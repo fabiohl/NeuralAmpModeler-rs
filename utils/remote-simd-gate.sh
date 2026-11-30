@@ -61,6 +61,20 @@ else
   FAILS+=("parity"); emit "PHASE: parity FAIL rc=$fail_rc log=$log_parity"; finish || true; exit 1
 fi
 
+PHASE_NAME=avx512-unit; phase avx512-unit
+log_unit="$LOG_DIR/remote-simd-unit.log"; rc_unit=0
+{
+  cargo test --locked --release --features avx512 --test isa_contract -- --nocapture &&
+  cargo test --locked --release --lib --features testing,avx512 -- --no-fail-fast &&
+  cargo test --locked --release --lib --features testing,avx512 -- avx512 --include-ignored --no-fail-fast &&
+  cargo test --locked --release --features testing,avx512 --test models -- prop_dot_product_avx512_vs_scalar --include-ignored --nocapture
+} > "$log_unit" 2>&1 || rc_unit=$?
+if [ "$rc_unit" -eq 0 ] && assert_ran_tests "$log_unit" 1; then
+  emit "PHASE: avx512-unit PASS log=$log_unit"
+else
+  FAILS+=("avx512-unit"); emit "PHASE: avx512-unit FAIL rc=${rc_unit:-1} log=$log_unit"; finish || true; exit 1
+fi
+
 if [ "$USE_SDE" -eq 0 ] && [ "$SKIP_BENCH" -eq 0 ]; then
   PHASE_NAME=bench; phase bench
   log_bench="$LOG_DIR/remote-simd-bench.log"; rc_bench=0

@@ -1069,6 +1069,70 @@ fn test_complex_mac_accumulate_parity() {
     }
 }
 
+#[test]
+fn test_wavenet_tanh_fast_kernels_parity() {
+    use crate::math::activations::scalar_pade_tanh;
+
+    fn check_backend<M: SimdMath>(sizes: &[usize]) {
+        for &len in sizes {
+            let init_block: Vec<f32> = (0..len).map(|i| ((i as f32 * 0.17).sin()) * 3.5).collect();
+            let init_head: Vec<f32> = (0..len).map(|i| (i as f32 * 0.23).cos()).collect();
+            let seed: Vec<f32> = (0..len).map(|i| (i as f32 * 0.41).sin()).collect();
+
+            // 1. tanh_and_accumulate_block_fast
+            let mut head_acc = init_head.clone();
+            let mut block_acc = init_block.clone();
+            // SAFETY: slices have equal length `len` and `M` matches dispatched ISA.
+            unsafe { M::tanh_and_accumulate_block_fast(&mut head_acc, &mut block_acc) };
+            for i in 0..len {
+                let t = scalar_pade_tanh(init_block[i]);
+                assert!((block_acc[i] - t).abs() < 1e-5, "acc block mismatch at {i}");
+                assert!(
+                    (head_acc[i] - (init_head[i] + t)).abs() < 1e-5,
+                    "acc head mismatch at {i}"
+                );
+            }
+
+            // 2. tanh_and_overwrite_block_fast
+            let mut head_ow = vec![-999.0; len];
+            let mut block_ow = init_block.clone();
+            // SAFETY: slices have equal length `len` and `M` matches dispatched ISA.
+            unsafe { M::tanh_and_overwrite_block_fast(&mut head_ow, &mut block_ow) };
+            for i in 0..len {
+                let t = scalar_pade_tanh(init_block[i]);
+                assert!((block_ow[i] - t).abs() < 1e-5, "ow block mismatch at {i}");
+                assert!((head_ow[i] - t).abs() < 1e-5, "ow head mismatch at {i}");
+            }
+
+            // 3. tanh_and_accumulate_with_seed_fast
+            let mut head_seed = vec![-999.0; len];
+            let mut block_seed = init_block.clone();
+            // SAFETY: slices have equal length `len` and `M` matches dispatched ISA.
+            unsafe {
+                M::tanh_and_accumulate_with_seed_fast(&mut head_seed, &mut block_seed, &seed)
+            };
+            for i in 0..len {
+                let t = scalar_pade_tanh(init_block[i]);
+                assert!(
+                    (block_seed[i] - t).abs() < 1e-5,
+                    "seed block mismatch at {i}"
+                );
+                assert!(
+                    (head_seed[i] - (seed[i] + t)).abs() < 1e-5,
+                    "seed head mismatch at {i}"
+                );
+            }
+        }
+    }
+
+    let sizes = [0, 1, 3, 7, 8, 9, 15, 16, 17, 24, 31, 64];
+    check_backend::<Avx2Math>(&sizes);
+    #[cfg(nam_avx512)]
+    if has_full_avx512() {
+        check_backend::<Avx512Math>(&sizes);
+    }
+}
+
 mod huge_alloc_tests {
     use crate::math::common::huge_alloc::{
         HugePageStatus, HugePageVec, allocate_huge_pages, deallocate_huge,

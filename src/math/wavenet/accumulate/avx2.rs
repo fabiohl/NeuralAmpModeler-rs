@@ -76,14 +76,17 @@ pub unsafe fn accumulate_head_avx2(dest: &mut [f32], src: &[f32]) {
     }
 }
 
-/// Masked tail for tanh + accumulate: polynomial tanh, f32 accumulation.
+/// Masked tail for tanh + accumulate: polynomial (Standard) or Padé (Fast) tanh, f32 accumulation.
 ///
-/// Runs the same `simd_tanh_poly_avx2` kernel and `_mm256_add_ps` f32 sum as
+/// Runs the same activation kernel and `_mm256_add_ps` f32 sum as
 /// the vector loop under an AVX2 mask, so the remainder lanes activate and
 /// accumulate identically to full vectors.
 #[cfg_attr(target_arch = "x86_64", target_feature(enable = "avx2,fma"))]
 #[cfg_attr(target_arch = "aarch64", target_feature(enable = "neon"))]
-unsafe fn tanh_and_accumulate_block_avx2_tail(head_input: &mut [f32], block: &mut [f32]) {
+unsafe fn tanh_and_accumulate_block_avx2_tail<const FAST: bool>(
+    head_input: &mut [f32],
+    block: &mut [f32],
+) {
     let rem = block.len();
     if rem == 0 {
         return;
@@ -94,25 +97,23 @@ unsafe fn tanh_and_accumulate_block_avx2_tail(head_input: &mut [f32], block: &mu
     unsafe {
         let mask = avx2_tail_mask(rem);
         let vb = _mm256_maskload_ps(block.as_ptr(), mask);
-        let vt = crate::math::activations::simd_tanh_poly_avx2(vb);
+        let vt = if FAST {
+            crate::math::activations::simd_tanh_avx2(vb)
+        } else {
+            crate::math::activations::simd_tanh_poly_avx2(vb)
+        };
         _mm256_maskstore_ps(block.as_mut_ptr(), mask, vt);
         let vh = _mm256_maskload_ps(head_input.as_ptr(), mask);
         _mm256_maskstore_ps(head_input.as_mut_ptr(), mask, _mm256_add_ps(vh, vt));
     }
 }
 
-/// Applies tanh in-place on block and accumulates into head_input using AVX2.
-/// Processes 2 ymm vectors per iteration to overlap `vdivps` latencies.
-///
-/// # Safety
-///
-/// - The CPU must support AVX2 and FMA (guaranteed by the ISA dispatch).
-/// - `head_input.len() >= block.len()`: the vector loop performs unaligned
-///   256-bit raw-pointer loads/stores up to `block.len()` on both slices; a
-///   shorter `head_input` is accessed out of bounds (UB).
 #[cfg_attr(target_arch = "x86_64", target_feature(enable = "avx2,fma"))]
 #[cfg_attr(target_arch = "aarch64", target_feature(enable = "neon"))]
-pub unsafe fn tanh_and_accumulate_block_avx2(head_input: &mut [f32], block: &mut [f32]) {
+unsafe fn tanh_and_accumulate_block_avx2_inner<const FAST: bool>(
+    head_input: &mut [f32],
+    block: &mut [f32],
+) {
     let len = block.len();
     let mut i = 0;
     // SAFETY: caller guarantees `head_input.len() >= block.len()`, loop guards keep all unaligned 256-bit loads/stores in bounds.
@@ -120,8 +121,14 @@ pub unsafe fn tanh_and_accumulate_block_avx2(head_input: &mut [f32], block: &mut
         while i + 16 <= len {
             let vb0 = _mm256_loadu_ps(block.as_ptr().add(i));
             let vb1 = _mm256_loadu_ps(block.as_ptr().add(i + 8));
-            let vt0 = crate::math::activations::simd_tanh_poly_avx2(vb0);
-            let vt1 = crate::math::activations::simd_tanh_poly_avx2(vb1);
+            let (vt0, vt1) = if FAST {
+                crate::math::activations::simd_tanh_dual_avx2(vb0, vb1)
+            } else {
+                (
+                    crate::math::activations::simd_tanh_poly_avx2(vb0),
+                    crate::math::activations::simd_tanh_poly_avx2(vb1),
+                )
+            };
             _mm256_storeu_ps(block.as_mut_ptr().add(i), vt0);
             _mm256_storeu_ps(block.as_mut_ptr().add(i + 8), vt1);
 
@@ -133,7 +140,11 @@ pub unsafe fn tanh_and_accumulate_block_avx2(head_input: &mut [f32], block: &mut
         }
         wavenet_simd_avx2!(i, len, {
             let vb = _mm256_loadu_ps(block.as_ptr().add(i));
-            let vt = crate::math::activations::simd_tanh_poly_avx2(vb);
+            let vt = if FAST {
+                crate::math::activations::simd_tanh_avx2(vb)
+            } else {
+                crate::math::activations::simd_tanh_poly_avx2(vb)
+            };
             _mm256_storeu_ps(block.as_mut_ptr().add(i), vt);
 
             let vh = _mm256_loadu_ps(head_input.as_ptr().add(i));
@@ -143,9 +154,37 @@ pub unsafe fn tanh_and_accumulate_block_avx2(head_input: &mut [f32], block: &mut
     if i < len {
         // SAFETY: same slice contract as the vector loop above; masked tail touches only `..rem`.
         unsafe {
-            tanh_and_accumulate_block_avx2_tail(&mut head_input[i..], &mut block[i..]);
+            tanh_and_accumulate_block_avx2_tail::<FAST>(&mut head_input[i..], &mut block[i..]);
         }
     }
+}
+
+/// Applies polynomial tanh (Standard) in-place on block and accumulates into head_input using AVX2.
+/// Processes 2 ymm vectors per iteration to overlap `vdivps` latencies.
+///
+/// # Safety
+///
+/// - The CPU must support AVX2 and FMA (guaranteed by the ISA dispatch).
+/// - `head_input.len() >= block.len()`: the vector loop performs unaligned
+///   256-bit raw-pointer loads/stores up to `block.len()` on both slices; a
+///   shorter `head_input` is accessed out of bounds (UB).
+#[cfg_attr(target_arch = "x86_64", target_feature(enable = "avx2,fma"))]
+#[cfg_attr(target_arch = "aarch64", target_feature(enable = "neon"))]
+pub unsafe fn tanh_and_accumulate_block_avx2(head_input: &mut [f32], block: &mut [f32]) {
+    // SAFETY: caller satisfies the slice length and ISA invariants forwarded to the inner helper.
+    unsafe { tanh_and_accumulate_block_avx2_inner::<false>(head_input, block) }
+}
+
+/// Applies Padé `[5,4]` tanh (Fast) in-place on block and accumulates into head_input using AVX2.
+///
+/// # Safety
+///
+/// Same contract as [`tanh_and_accumulate_block_avx2`].
+#[cfg_attr(target_arch = "x86_64", target_feature(enable = "avx2,fma"))]
+#[cfg_attr(target_arch = "aarch64", target_feature(enable = "neon"))]
+pub unsafe fn tanh_and_accumulate_block_fast_avx2(head_input: &mut [f32], block: &mut [f32]) {
+    // SAFETY: caller satisfies the slice length and ISA invariants forwarded to the inner helper.
+    unsafe { tanh_and_accumulate_block_avx2_inner::<true>(head_input, block) }
 }
 
 /// Full 8-wide channel vectors of one frame: activation + accumulate/overwrite.
@@ -440,13 +479,16 @@ pub unsafe fn gated_activation_and_accumulate_block_avx2(
     }
 }
 
-/// Masked tail for tanh + overwrite: polynomial tanh, in-place store.
+/// Masked tail for tanh + overwrite: polynomial (Standard) or Padé (Fast) tanh, in-place store.
 ///
-/// Runs the same `simd_tanh_poly_avx2` kernel as the vector loop under an AVX2
+/// Runs the same activation kernel as the vector loop under an AVX2
 /// mask, so the remainder lanes activate identically to full vectors.
 #[cfg_attr(target_arch = "x86_64", target_feature(enable = "avx2,fma"))]
 #[cfg_attr(target_arch = "aarch64", target_feature(enable = "neon"))]
-unsafe fn tanh_and_overwrite_block_avx2_tail(head_input: &mut [f32], block: &mut [f32]) {
+unsafe fn tanh_and_overwrite_block_avx2_tail<const FAST: bool>(
+    head_input: &mut [f32],
+    block: &mut [f32],
+) {
     let rem = block.len();
     if rem == 0 {
         return;
@@ -457,13 +499,63 @@ unsafe fn tanh_and_overwrite_block_avx2_tail(head_input: &mut [f32], block: &mut
     unsafe {
         let mask = avx2_tail_mask(rem);
         let vb = _mm256_maskload_ps(block.as_ptr(), mask);
-        let vt = crate::math::activations::simd_tanh_poly_avx2(vb);
+        let vt = if FAST {
+            crate::math::activations::simd_tanh_avx2(vb)
+        } else {
+            crate::math::activations::simd_tanh_poly_avx2(vb)
+        };
         _mm256_maskstore_ps(block.as_mut_ptr(), mask, vt);
         _mm256_maskstore_ps(head_input.as_mut_ptr(), mask, vt);
     }
 }
 
-/// Applies tanh in-place on block and overwrites head_input using AVX2.
+#[cfg_attr(target_arch = "x86_64", target_feature(enable = "avx2,fma"))]
+#[cfg_attr(target_arch = "aarch64", target_feature(enable = "neon"))]
+unsafe fn tanh_and_overwrite_block_avx2_inner<const FAST: bool>(
+    head_input: &mut [f32],
+    block: &mut [f32],
+) {
+    let len = block.len();
+    let mut i = 0;
+    // SAFETY: `head_input.len() >= block.len()`, loop guards keep loads/stores in bounds.
+    unsafe {
+        while i + 16 <= len {
+            let vb0 = _mm256_loadu_ps(block.as_ptr().add(i));
+            let vb1 = _mm256_loadu_ps(block.as_ptr().add(i + 8));
+            let (vt0, vt1) = if FAST {
+                crate::math::activations::simd_tanh_dual_avx2(vb0, vb1)
+            } else {
+                (
+                    crate::math::activations::simd_tanh_poly_avx2(vb0),
+                    crate::math::activations::simd_tanh_poly_avx2(vb1),
+                )
+            };
+            _mm256_storeu_ps(block.as_mut_ptr().add(i), vt0);
+            _mm256_storeu_ps(block.as_mut_ptr().add(i + 8), vt1);
+            _mm256_storeu_ps(head_input.as_mut_ptr().add(i), vt0);
+            _mm256_storeu_ps(head_input.as_mut_ptr().add(i + 8), vt1);
+            i += 16;
+        }
+        wavenet_simd_avx2!(i, len, {
+            let vb = _mm256_loadu_ps(block.as_ptr().add(i));
+            let vt = if FAST {
+                crate::math::activations::simd_tanh_avx2(vb)
+            } else {
+                crate::math::activations::simd_tanh_poly_avx2(vb)
+            };
+            _mm256_storeu_ps(block.as_mut_ptr().add(i), vt);
+            _mm256_storeu_ps(head_input.as_mut_ptr().add(i), vt);
+        });
+    }
+    if i < len {
+        // SAFETY: same slice contract as the vector loop above; masked tail touches only `..rem`.
+        unsafe {
+            tanh_and_overwrite_block_avx2_tail::<FAST>(&mut head_input[i..], &mut block[i..]);
+        }
+    }
+}
+
+/// Applies polynomial tanh (Standard) in-place on block and overwrites head_input using AVX2.
 /// Processes 2 ymm vectors per iteration to overlap `vdivps` latencies.
 ///
 /// # Safety
@@ -475,44 +567,30 @@ unsafe fn tanh_and_overwrite_block_avx2_tail(head_input: &mut [f32], block: &mut
 #[cfg_attr(target_arch = "x86_64", target_feature(enable = "avx2,fma"))]
 #[cfg_attr(target_arch = "aarch64", target_feature(enable = "neon"))]
 pub unsafe fn tanh_and_overwrite_block_avx2(head_input: &mut [f32], block: &mut [f32]) {
-    let len = block.len();
-    let mut i = 0;
-    // SAFETY: `head_input.len() >= block.len()`, loop guards keep loads/stores in bounds.
-    unsafe {
-        while i + 16 <= len {
-            let vb0 = _mm256_loadu_ps(block.as_ptr().add(i));
-            let vb1 = _mm256_loadu_ps(block.as_ptr().add(i + 8));
-            let vt0 = crate::math::activations::simd_tanh_poly_avx2(vb0);
-            let vt1 = crate::math::activations::simd_tanh_poly_avx2(vb1);
-            _mm256_storeu_ps(block.as_mut_ptr().add(i), vt0);
-            _mm256_storeu_ps(block.as_mut_ptr().add(i + 8), vt1);
-            _mm256_storeu_ps(head_input.as_mut_ptr().add(i), vt0);
-            _mm256_storeu_ps(head_input.as_mut_ptr().add(i + 8), vt1);
-            i += 16;
-        }
-        wavenet_simd_avx2!(i, len, {
-            let vb = _mm256_loadu_ps(block.as_ptr().add(i));
-            let vt = crate::math::activations::simd_tanh_poly_avx2(vb);
-            _mm256_storeu_ps(block.as_mut_ptr().add(i), vt);
-            _mm256_storeu_ps(head_input.as_mut_ptr().add(i), vt);
-        });
-    }
-    if i < len {
-        // SAFETY: same slice contract as the vector loop above; masked tail touches only `..rem`.
-        unsafe {
-            tanh_and_overwrite_block_avx2_tail(&mut head_input[i..], &mut block[i..]);
-        }
-    }
+    // SAFETY: caller satisfies the slice length and ISA invariants forwarded to the inner helper.
+    unsafe { tanh_and_overwrite_block_avx2_inner::<false>(head_input, block) }
 }
 
-/// Masked tail for fused seed + tanh + accumulate: polynomial tanh, f32 sum.
+/// Applies Padé `[5,4]` tanh (Fast) in-place on block and overwrites head_input using AVX2.
 ///
-/// Runs the same `simd_tanh_poly_avx2` kernel and f32 add as the vector loop
+/// # Safety
+///
+/// Same contract as [`tanh_and_overwrite_block_avx2`].
+#[cfg_attr(target_arch = "x86_64", target_feature(enable = "avx2,fma"))]
+#[cfg_attr(target_arch = "aarch64", target_feature(enable = "neon"))]
+pub unsafe fn tanh_and_overwrite_block_fast_avx2(head_input: &mut [f32], block: &mut [f32]) {
+    // SAFETY: caller satisfies the slice length and ISA invariants forwarded to the inner helper.
+    unsafe { tanh_and_overwrite_block_avx2_inner::<true>(head_input, block) }
+}
+
+/// Masked tail for fused seed + tanh + accumulate: polynomial (Standard) or Padé (Fast) tanh, f32 sum.
+///
+/// Runs the same activation kernel and f32 add as the vector loop
 /// under an AVX2 mask, so the remainder lanes compute `seed + tanh(block)`
 /// identically to full vectors.
 #[cfg_attr(target_arch = "x86_64", target_feature(enable = "avx2,fma"))]
 #[cfg_attr(target_arch = "aarch64", target_feature(enable = "neon"))]
-unsafe fn tanh_and_accumulate_with_seed_avx2_tail(
+unsafe fn tanh_and_accumulate_with_seed_avx2_tail<const FAST: bool>(
     head_input: &mut [f32],
     block: &mut [f32],
     seed: &[f32],
@@ -527,14 +605,74 @@ unsafe fn tanh_and_accumulate_with_seed_avx2_tail(
     unsafe {
         let mask = avx2_tail_mask(rem);
         let vb = _mm256_maskload_ps(block.as_ptr(), mask);
-        let vt = crate::math::activations::simd_tanh_poly_avx2(vb);
+        let vt = if FAST {
+            crate::math::activations::simd_tanh_avx2(vb)
+        } else {
+            crate::math::activations::simd_tanh_poly_avx2(vb)
+        };
         _mm256_maskstore_ps(block.as_mut_ptr(), mask, vt);
         let vs = _mm256_maskload_ps(seed.as_ptr(), mask);
         _mm256_maskstore_ps(head_input.as_mut_ptr(), mask, _mm256_add_ps(vs, vt));
     }
 }
 
-/// Fused Seed + Tanh + Head Accumulate using AVX2.
+#[cfg_attr(target_arch = "x86_64", target_feature(enable = "avx2,fma"))]
+#[cfg_attr(target_arch = "aarch64", target_feature(enable = "neon"))]
+unsafe fn tanh_and_accumulate_with_seed_avx2_inner<const FAST: bool>(
+    head_input: &mut [f32],
+    block: &mut [f32],
+    seed: &[f32],
+) {
+    let len = block.len();
+    let mut i = 0;
+    // SAFETY: `head_input.len() >= block.len()` and `seed.len() >= block.len()`, loop guards keep loads/stores in bounds.
+    unsafe {
+        while i + 16 <= len {
+            let vb0 = _mm256_loadu_ps(block.as_ptr().add(i));
+            let vb1 = _mm256_loadu_ps(block.as_ptr().add(i + 8));
+            let (vt0, vt1) = if FAST {
+                crate::math::activations::simd_tanh_dual_avx2(vb0, vb1)
+            } else {
+                (
+                    crate::math::activations::simd_tanh_poly_avx2(vb0),
+                    crate::math::activations::simd_tanh_poly_avx2(vb1),
+                )
+            };
+            _mm256_storeu_ps(block.as_mut_ptr().add(i), vt0);
+            _mm256_storeu_ps(block.as_mut_ptr().add(i + 8), vt1);
+
+            let vs0 = _mm256_loadu_ps(seed.as_ptr().add(i));
+            let vs1 = _mm256_loadu_ps(seed.as_ptr().add(i + 8));
+            _mm256_storeu_ps(head_input.as_mut_ptr().add(i), _mm256_add_ps(vs0, vt0));
+            _mm256_storeu_ps(head_input.as_mut_ptr().add(i + 8), _mm256_add_ps(vs1, vt1));
+            i += 16;
+        }
+        wavenet_simd_avx2!(i, len, {
+            let vb = _mm256_loadu_ps(block.as_ptr().add(i));
+            let vt = if FAST {
+                crate::math::activations::simd_tanh_avx2(vb)
+            } else {
+                crate::math::activations::simd_tanh_poly_avx2(vb)
+            };
+            _mm256_storeu_ps(block.as_mut_ptr().add(i), vt);
+
+            let vs = _mm256_loadu_ps(seed.as_ptr().add(i));
+            _mm256_storeu_ps(head_input.as_mut_ptr().add(i), _mm256_add_ps(vs, vt));
+        });
+    }
+    if i < len {
+        // SAFETY: same slice contract as the vector loop above; masked tail touches only `..rem`.
+        unsafe {
+            tanh_and_accumulate_with_seed_avx2_tail::<FAST>(
+                &mut head_input[i..],
+                &mut block[i..],
+                &seed[i..],
+            );
+        }
+    }
+}
+
+/// Fused Seed + polynomial Tanh (Standard) + Head Accumulate using AVX2.
 ///
 /// Computes `head_input[i] = seed[i] + tanh(block[i])`.
 /// Eliminates the separate `copy_from_slice(seed)` before `tanh_and_accumulate_block`.
@@ -554,43 +692,24 @@ pub unsafe fn tanh_and_accumulate_with_seed_avx2(
     block: &mut [f32],
     seed: &[f32],
 ) {
-    let len = block.len();
-    let mut i = 0;
-    // SAFETY: `head_input.len() >= block.len()` and `seed.len() >= block.len()`, loop guards keep loads/stores in bounds.
-    unsafe {
-        while i + 16 <= len {
-            let vb0 = _mm256_loadu_ps(block.as_ptr().add(i));
-            let vb1 = _mm256_loadu_ps(block.as_ptr().add(i + 8));
-            let vt0 = crate::math::activations::simd_tanh_poly_avx2(vb0);
-            let vt1 = crate::math::activations::simd_tanh_poly_avx2(vb1);
-            _mm256_storeu_ps(block.as_mut_ptr().add(i), vt0);
-            _mm256_storeu_ps(block.as_mut_ptr().add(i + 8), vt1);
+    // SAFETY: caller satisfies the slice length and ISA invariants forwarded to the inner helper.
+    unsafe { tanh_and_accumulate_with_seed_avx2_inner::<false>(head_input, block, seed) }
+}
 
-            let vs0 = _mm256_loadu_ps(seed.as_ptr().add(i));
-            let vs1 = _mm256_loadu_ps(seed.as_ptr().add(i + 8));
-            _mm256_storeu_ps(head_input.as_mut_ptr().add(i), _mm256_add_ps(vs0, vt0));
-            _mm256_storeu_ps(head_input.as_mut_ptr().add(i + 8), _mm256_add_ps(vs1, vt1));
-            i += 16;
-        }
-        wavenet_simd_avx2!(i, len, {
-            let vb = _mm256_loadu_ps(block.as_ptr().add(i));
-            let vt = crate::math::activations::simd_tanh_poly_avx2(vb);
-            _mm256_storeu_ps(block.as_mut_ptr().add(i), vt);
-
-            let vs = _mm256_loadu_ps(seed.as_ptr().add(i));
-            _mm256_storeu_ps(head_input.as_mut_ptr().add(i), _mm256_add_ps(vs, vt));
-        });
-    }
-    if i < len {
-        // SAFETY: same slice contract as the vector loop above; masked tail touches only `..rem`.
-        unsafe {
-            tanh_and_accumulate_with_seed_avx2_tail(
-                &mut head_input[i..],
-                &mut block[i..],
-                &seed[i..],
-            );
-        }
-    }
+/// Fused Seed + Padé `[5,4]` Tanh (Fast) + Head Accumulate using AVX2.
+///
+/// # Safety
+///
+/// Same contract as [`tanh_and_accumulate_with_seed_avx2`].
+#[cfg_attr(target_arch = "x86_64", target_feature(enable = "avx2,fma"))]
+#[cfg_attr(target_arch = "aarch64", target_feature(enable = "neon"))]
+pub unsafe fn tanh_and_accumulate_with_seed_fast_avx2(
+    head_input: &mut [f32],
+    block: &mut [f32],
+    seed: &[f32],
+) {
+    // SAFETY: caller satisfies the slice length and ISA invariants forwarded to the inner helper.
+    unsafe { tanh_and_accumulate_with_seed_avx2_inner::<true>(head_input, block, seed) }
 }
 
 /// Masked tail for ReLU + accumulate: vector max, f32 sum.

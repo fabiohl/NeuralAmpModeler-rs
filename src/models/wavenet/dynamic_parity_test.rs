@@ -682,3 +682,74 @@ fn test_delay_line_requires_block_margin() {
     assert!(state.is_sound_for(32));
     assert!(state.start_is_sound(0, 32));
 }
+
+#[test]
+fn test_wavenet_a1_activation_precision_fast_vs_standard() {
+    use crate::math::activations::{ActivationPrecision, set_thread_local_activation_precision};
+
+    let n = 128usize;
+    // Scale input so pre-activations reach ~2.5 where Padé [5,4] diverges from exact tanh (~2.3e-3 before head_scale).
+    let input: Vec<f32> = (0..n).map(|i| ((i as f32) * 0.13).sin() * 250.0).collect();
+
+    let run_static = |prec: ActivationPrecision| -> Vec<f32> {
+        let _guard = set_thread_local_activation_precision(Some(prec));
+        let mut m = build_const_generic_model::<16, 3, 8>();
+        m.prewarm();
+        let mut out = vec![0.0f32; n];
+        m.process(&input, &mut out);
+        out
+    };
+
+    let run_dyn = |prec: ActivationPrecision| -> Vec<f32> {
+        let _guard = set_thread_local_activation_precision(Some(prec));
+        let mut m = build_dynamic_model(16, 3, 8);
+        m.prewarm();
+        let mut out = vec![0.0f32; n];
+        m.process(&input, &mut out);
+        out
+    };
+
+    let s_std = run_static(ActivationPrecision::Standard);
+    let s_fast = run_static(ActivationPrecision::Fast);
+    let s_std_again = run_static(ActivationPrecision::Standard);
+
+    let d_std = run_dyn(ActivationPrecision::Standard);
+    let d_fast = run_dyn(ActivationPrecision::Fast);
+
+    assert_eq!(
+        s_std, s_std_again,
+        "Standard path must remain deterministic"
+    );
+    assert!(s_fast.iter().all(|v| v.is_finite()));
+    assert!(d_fast.iter().all(|v| v.is_finite()));
+
+    let max_diff_static = s_std
+        .iter()
+        .zip(s_fast.iter())
+        .map(|(a, b)| (a - b).abs())
+        .fold(0.0f32, f32::max);
+    let max_diff_dyn = d_std
+        .iter()
+        .zip(d_fast.iter())
+        .map(|(a, b)| (a - b).abs())
+        .fold(0.0f32, f32::max);
+
+    assert!(
+        max_diff_static > 1e-6,
+        "Static WaveNet A1 Fast must actually use Padé tanh (diff={max_diff_static})"
+    );
+    assert!(
+        max_diff_dyn > 1e-6,
+        "Dynamic WaveNet A1 Fast must actually use Padé tanh (diff={max_diff_dyn})"
+    );
+
+    let max_static_vs_dyn_fast = s_fast
+        .iter()
+        .zip(d_fast.iter())
+        .map(|(a, b)| (a - b).abs())
+        .fold(0.0f32, f32::max);
+    assert!(
+        max_static_vs_dyn_fast < 1e-5,
+        "Static vs Dynamic Fast parity diverged: {max_static_vs_dyn_fast}"
+    );
+}

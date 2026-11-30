@@ -235,6 +235,8 @@ impl<const IN: usize, const COND: usize, const CH: usize, const K: usize, const 
             return;
         }
         let states_ptr = self.states.as_mut_ptr();
+        let is_hf = crate::math::activations::activation_precision()
+            == crate::math::activations::ActivationPrecision::Standard;
 
         // SAFETY: `states_ptr` is derived from `self.states` with `layers.len() == states.len()`
         // (the `debug_assert_eq!` above), and every index used is `< num_layers <= states.len()`
@@ -293,34 +295,40 @@ impl<const IN: usize, const COND: usize, const CH: usize, const K: usize, const 
                 }
 
                 if i == last_layer {
-                    layer.process_block_internal::<M>(WavenetProcessContext {
-                        condition,
-                        head_input: &mut self.head_accum[0..num_frames * CH],
-                        output: &mut self.array_outputs[0..num_frames * CH],
-                        layer_buffer: &current_state.layer_buffer[..],
-                        buffer_start: current_state.buffer_start,
-                        num_frames,
-                        block: &mut self.block_buffer[0..num_frames * self.block_size],
-                        is_first_layer: i == 0,
-                        seed: if i == 0 { prev_head_outputs } else { None },
-                    });
+                    layer.process_block_with_precision::<M>(
+                        WavenetProcessContext {
+                            condition,
+                            head_input: &mut self.head_accum[0..num_frames * CH],
+                            output: &mut self.array_outputs[0..num_frames * CH],
+                            layer_buffer: &current_state.layer_buffer[..],
+                            buffer_start: current_state.buffer_start,
+                            num_frames,
+                            block: &mut self.block_buffer[0..num_frames * self.block_size],
+                            is_first_layer: i == 0,
+                            seed: if i == 0 { prev_head_outputs } else { None },
+                        },
+                        is_hf,
+                    );
                 } else {
                     let next_state = &mut *states_ptr.add(i + 1);
                     let n_start = next_state.buffer_start * CH;
                     let next_layer_buffer =
                         next_state.layer_buffer.window_mut(n_start, num_frames * CH);
 
-                    layer.process_block_internal::<M>(WavenetProcessContext {
-                        condition,
-                        head_input: &mut self.head_accum[0..num_frames * CH],
-                        output: next_layer_buffer,
-                        layer_buffer: &current_state.layer_buffer[..],
-                        buffer_start: current_state.buffer_start,
-                        num_frames,
-                        block: &mut self.block_buffer[0..num_frames * self.block_size],
-                        is_first_layer: i == 0,
-                        seed: if i == 0 { prev_head_outputs } else { None },
-                    });
+                    layer.process_block_with_precision::<M>(
+                        WavenetProcessContext {
+                            condition,
+                            head_input: &mut self.head_accum[0..num_frames * CH],
+                            output: next_layer_buffer,
+                            layer_buffer: &current_state.layer_buffer[..],
+                            buffer_start: current_state.buffer_start,
+                            num_frames,
+                            block: &mut self.block_buffer[0..num_frames * self.block_size],
+                            is_first_layer: i == 0,
+                            seed: if i == 0 { prev_head_outputs } else { None },
+                        },
+                        is_hf,
+                    );
                 }
 
                 if !PREWARM {

@@ -496,7 +496,7 @@ pub trait SimdMath {
     /// and must not alias.
     unsafe fn accumulate_head(dest: &mut [f32], src: &[f32]);
 
-    /// Fused Tanh + Head Accumulate.
+    /// Fused Tanh + Head Accumulate (Standard polynomial path).
     ///
     /// Computes `head_input[i] += tanh(block[i])`.
     /// No alignment required.
@@ -505,6 +505,19 @@ pub trait SimdMath {
     /// `head_input.len() == block.len()`. Both slices must be valid
     /// and must not alias.
     unsafe fn tanh_and_accumulate_block(head_input: &mut [f32], block: &mut [f32]);
+
+    /// Fused Tanh + Head Accumulate (Fast Padé `[5,4]` path).
+    ///
+    /// Computes `head_input[i] += pade_tanh(block[i])`.
+    /// Defaults to [`Self::tanh_and_accumulate_block`].
+    ///
+    /// # Safety
+    /// Same contract as [`Self::tanh_and_accumulate_block`].
+    #[inline(always)]
+    unsafe fn tanh_and_accumulate_block_fast(head_input: &mut [f32], block: &mut [f32]) {
+        // SAFETY: caller satisfies the `tanh_and_accumulate_block` contract.
+        unsafe { Self::tanh_and_accumulate_block(head_input, block) }
+    }
 
     /// Fused ReLU + Head Accumulate.
     ///
@@ -532,7 +545,7 @@ pub trait SimdMath {
         ch: usize,
     );
 
-    /// Fused Tanh + Head Overwrite.
+    /// Fused Tanh + Head Overwrite (Standard polynomial path).
     ///
     /// Computes `head_input[i] = tanh(block[i])`.
     /// No alignment required.
@@ -541,6 +554,19 @@ pub trait SimdMath {
     /// `head_input.len() == block.len()`. Both slices must be valid
     /// and must not alias.
     unsafe fn tanh_and_overwrite_block(head_input: &mut [f32], block: &mut [f32]);
+
+    /// Fused Tanh + Head Overwrite (Fast Padé `[5,4]` path).
+    ///
+    /// Computes `head_input[i] = pade_tanh(block[i])`.
+    /// Defaults to [`Self::tanh_and_overwrite_block`].
+    ///
+    /// # Safety
+    /// Same contract as [`Self::tanh_and_overwrite_block`].
+    #[inline(always)]
+    unsafe fn tanh_and_overwrite_block_fast(head_input: &mut [f32], block: &mut [f32]) {
+        // SAFETY: caller satisfies the `tanh_and_overwrite_block` contract.
+        unsafe { Self::tanh_and_overwrite_block(head_input, block) }
+    }
 
     /// Fused ReLU + Head Overwrite.
     ///
@@ -552,7 +578,7 @@ pub trait SimdMath {
     /// and must not alias.
     unsafe fn relu_and_overwrite_block(head_input: &mut [f32], block: &mut [f32]);
 
-    /// Fused Seed + Tanh + Head Accumulate.
+    /// Fused Seed + Tanh + Head Accumulate (Standard polynomial path).
     ///
     /// Computes `head_input[i] = seed[i] + tanh(block[i])`.
     /// Eliminates the separate `copy_from_slice(seed)` before
@@ -567,6 +593,23 @@ pub trait SimdMath {
         block: &mut [f32],
         seed: &[f32],
     );
+
+    /// Fused Seed + Tanh + Head Accumulate (Fast Padé `[5,4]` path).
+    ///
+    /// Computes `head_input[i] = seed[i] + pade_tanh(block[i])`.
+    /// Defaults to [`Self::tanh_and_accumulate_with_seed`].
+    ///
+    /// # Safety
+    /// Same contract as [`Self::tanh_and_accumulate_with_seed`].
+    #[inline(always)]
+    unsafe fn tanh_and_accumulate_with_seed_fast(
+        head_input: &mut [f32],
+        block: &mut [f32],
+        seed: &[f32],
+    ) {
+        // SAFETY: caller satisfies the `tanh_and_accumulate_with_seed` contract.
+        unsafe { Self::tanh_and_accumulate_with_seed(head_input, block, seed) }
+    }
 
     /// Fused Seed + ReLU + Head Accumulate.
     ///

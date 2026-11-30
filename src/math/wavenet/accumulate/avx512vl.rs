@@ -51,7 +51,66 @@ pub unsafe fn accumulate_head_avx512vl(dest: &mut [f32], src: &[f32]) {
     }
 }
 
-/// Applies tanh in-place on block and accumulates into head_input using AVX-512 VL256.
+#[target_feature(enable = "avx512f,avx512vl,avx512bw,avx512dq")]
+unsafe fn tanh_and_accumulate_block_avx512vl_inner<const FAST: bool>(
+    head_input: &mut [f32],
+    block: &mut [f32],
+) {
+    let len = block.len().min(head_input.len());
+    let mut i = 0;
+    // SAFETY: Slice geometry is self-clamped (`len = min(block.len(), head_input.len())`), loop guards and masked tails ensure in-bounds access.
+    unsafe {
+        while i + 16 <= len {
+            let vb0 = _mm256_loadu_ps(block.as_ptr().add(i));
+            let vb1 = _mm256_loadu_ps(block.as_ptr().add(i + 8));
+            let (vt0, vt1) = if FAST {
+                crate::math::activations::simd_tanh_dual_avx2(vb0, vb1)
+            } else {
+                (
+                    crate::math::activations::simd_tanh_poly_avx2(vb0),
+                    crate::math::activations::simd_tanh_poly_avx2(vb1),
+                )
+            };
+            _mm256_storeu_ps(block.as_mut_ptr().add(i), vt0);
+            _mm256_storeu_ps(block.as_mut_ptr().add(i + 8), vt1);
+
+            let vh0 = _mm256_loadu_ps(head_input.as_ptr().add(i));
+            let vh1 = _mm256_loadu_ps(head_input.as_ptr().add(i + 8));
+            _mm256_storeu_ps(head_input.as_mut_ptr().add(i), _mm256_add_ps(vh0, vt0));
+            _mm256_storeu_ps(head_input.as_mut_ptr().add(i + 8), _mm256_add_ps(vh1, vt1));
+            i += 16;
+        }
+        if i + 8 <= len {
+            let vb = _mm256_loadu_ps(block.as_ptr().add(i));
+            let vt = if FAST {
+                crate::math::activations::simd_tanh_avx2(vb)
+            } else {
+                crate::math::activations::simd_tanh_poly_avx2(vb)
+            };
+            _mm256_storeu_ps(block.as_mut_ptr().add(i), vt);
+
+            let vh = _mm256_loadu_ps(head_input.as_ptr().add(i));
+            _mm256_storeu_ps(head_input.as_mut_ptr().add(i), _mm256_add_ps(vh, vt));
+            i += 8;
+        }
+        if i < len {
+            let rem = len - i;
+            let mask = _cvtu32_mask8((1u32 << rem) - 1);
+            let vb = _mm256_maskz_loadu_ps(mask, block.as_ptr().add(i));
+            let vt = if FAST {
+                crate::math::activations::simd_tanh_avx2(vb)
+            } else {
+                crate::math::activations::simd_tanh_poly_avx2(vb)
+            };
+            _mm256_mask_storeu_ps(block.as_mut_ptr().add(i), mask, vt);
+
+            let vh = _mm256_maskz_loadu_ps(mask, head_input.as_ptr().add(i));
+            _mm256_mask_storeu_ps(head_input.as_mut_ptr().add(i), mask, _mm256_add_ps(vh, vt));
+        }
+    }
+}
+
+/// Applies polynomial tanh (Standard) in-place on block and accumulates into head_input using AVX-512 VL256.
 ///
 /// Computes `block[i] = tanh(block[i])` and `head_input[i] += block[i]`.
 /// Processes 2 ymm vectors per iteration with masked tail handling.
@@ -65,6 +124,26 @@ pub unsafe fn accumulate_head_avx512vl(dest: &mut [f32], src: &[f32]) {
 ///   and the tail uses fault-suppressing opmasks, so no length contract applies.
 #[target_feature(enable = "avx512f,avx512vl,avx512bw,avx512dq")]
 pub unsafe fn tanh_and_accumulate_block_avx512vl(head_input: &mut [f32], block: &mut [f32]) {
+    // SAFETY: caller guarantees the AVX-512 feature contract documented above.
+    unsafe { tanh_and_accumulate_block_avx512vl_inner::<false>(head_input, block) }
+}
+
+/// Applies Padé `[5,4]` tanh (Fast) in-place on block and accumulates into head_input using AVX-512 VL256.
+///
+/// # Safety
+///
+/// Same contract as [`tanh_and_accumulate_block_avx512vl`].
+#[target_feature(enable = "avx512f,avx512vl,avx512bw,avx512dq")]
+pub unsafe fn tanh_and_accumulate_block_fast_avx512vl(head_input: &mut [f32], block: &mut [f32]) {
+    // SAFETY: caller guarantees the AVX-512 feature contract documented above.
+    unsafe { tanh_and_accumulate_block_avx512vl_inner::<true>(head_input, block) }
+}
+
+#[target_feature(enable = "avx512f,avx512vl,avx512bw,avx512dq")]
+unsafe fn tanh_and_overwrite_block_avx512vl_inner<const FAST: bool>(
+    head_input: &mut [f32],
+    block: &mut [f32],
+) {
     let len = block.len().min(head_input.len());
     let mut i = 0;
     // SAFETY: Slice geometry is self-clamped (`len = min(block.len(), head_input.len())`), loop guards and masked tails ensure in-bounds access.
@@ -72,40 +151,47 @@ pub unsafe fn tanh_and_accumulate_block_avx512vl(head_input: &mut [f32], block: 
         while i + 16 <= len {
             let vb0 = _mm256_loadu_ps(block.as_ptr().add(i));
             let vb1 = _mm256_loadu_ps(block.as_ptr().add(i + 8));
-            let vt0 = crate::math::activations::simd_tanh_poly_avx2(vb0);
-            let vt1 = crate::math::activations::simd_tanh_poly_avx2(vb1);
+            let (vt0, vt1) = if FAST {
+                crate::math::activations::simd_tanh_dual_avx2(vb0, vb1)
+            } else {
+                (
+                    crate::math::activations::simd_tanh_poly_avx2(vb0),
+                    crate::math::activations::simd_tanh_poly_avx2(vb1),
+                )
+            };
             _mm256_storeu_ps(block.as_mut_ptr().add(i), vt0);
             _mm256_storeu_ps(block.as_mut_ptr().add(i + 8), vt1);
-
-            let vh0 = _mm256_loadu_ps(head_input.as_ptr().add(i));
-            let vh1 = _mm256_loadu_ps(head_input.as_ptr().add(i + 8));
-            _mm256_storeu_ps(head_input.as_mut_ptr().add(i), _mm256_add_ps(vh0, vt0));
-            _mm256_storeu_ps(head_input.as_mut_ptr().add(i + 8), _mm256_add_ps(vh1, vt1));
+            _mm256_storeu_ps(head_input.as_mut_ptr().add(i), vt0);
+            _mm256_storeu_ps(head_input.as_mut_ptr().add(i + 8), vt1);
             i += 16;
         }
         if i + 8 <= len {
             let vb = _mm256_loadu_ps(block.as_ptr().add(i));
-            let vt = crate::math::activations::simd_tanh_poly_avx2(vb);
+            let vt = if FAST {
+                crate::math::activations::simd_tanh_avx2(vb)
+            } else {
+                crate::math::activations::simd_tanh_poly_avx2(vb)
+            };
             _mm256_storeu_ps(block.as_mut_ptr().add(i), vt);
-
-            let vh = _mm256_loadu_ps(head_input.as_ptr().add(i));
-            _mm256_storeu_ps(head_input.as_mut_ptr().add(i), _mm256_add_ps(vh, vt));
+            _mm256_storeu_ps(head_input.as_mut_ptr().add(i), vt);
             i += 8;
         }
         if i < len {
             let rem = len - i;
             let mask = _cvtu32_mask8((1u32 << rem) - 1);
             let vb = _mm256_maskz_loadu_ps(mask, block.as_ptr().add(i));
-            let vt = crate::math::activations::simd_tanh_poly_avx2(vb);
+            let vt = if FAST {
+                crate::math::activations::simd_tanh_avx2(vb)
+            } else {
+                crate::math::activations::simd_tanh_poly_avx2(vb)
+            };
             _mm256_mask_storeu_ps(block.as_mut_ptr().add(i), mask, vt);
-
-            let vh = _mm256_maskz_loadu_ps(mask, head_input.as_ptr().add(i));
-            _mm256_mask_storeu_ps(head_input.as_mut_ptr().add(i), mask, _mm256_add_ps(vh, vt));
+            _mm256_mask_storeu_ps(head_input.as_mut_ptr().add(i), mask, vt);
         }
     }
 }
 
-/// Applies tanh in-place on block and overwrites head_input using AVX-512 VL256.
+/// Applies polynomial tanh (Standard) in-place on block and overwrites head_input using AVX-512 VL256.
 ///
 /// Computes `block[i] = tanh(block[i])` and `head_input[i] = block[i]`.
 ///
@@ -118,40 +204,82 @@ pub unsafe fn tanh_and_accumulate_block_avx512vl(head_input: &mut [f32], block: 
 ///   and the tail uses fault-suppressing opmasks, so no length contract applies.
 #[target_feature(enable = "avx512f,avx512vl,avx512bw,avx512dq")]
 pub unsafe fn tanh_and_overwrite_block_avx512vl(head_input: &mut [f32], block: &mut [f32]) {
-    let len = block.len().min(head_input.len());
+    // SAFETY: caller guarantees the AVX-512 feature contract documented above.
+    unsafe { tanh_and_overwrite_block_avx512vl_inner::<false>(head_input, block) }
+}
+
+/// Applies Padé `[5,4]` tanh (Fast) in-place on block and overwrites head_input using AVX-512 VL256.
+///
+/// # Safety
+///
+/// Same contract as [`tanh_and_overwrite_block_avx512vl`].
+#[target_feature(enable = "avx512f,avx512vl,avx512bw,avx512dq")]
+pub unsafe fn tanh_and_overwrite_block_fast_avx512vl(head_input: &mut [f32], block: &mut [f32]) {
+    // SAFETY: caller guarantees the AVX-512 feature contract documented above.
+    unsafe { tanh_and_overwrite_block_avx512vl_inner::<true>(head_input, block) }
+}
+
+#[target_feature(enable = "avx512f,avx512vl,avx512bw,avx512dq")]
+unsafe fn tanh_and_accumulate_with_seed_avx512vl_inner<const FAST: bool>(
+    head_input: &mut [f32],
+    block: &mut [f32],
+    seed: &[f32],
+) {
+    let len = block.len().min(head_input.len()).min(seed.len());
     let mut i = 0;
-    // SAFETY: Slice geometry is self-clamped (`len = min(block.len(), head_input.len())`), loop guards and masked tails ensure in-bounds access.
+    // SAFETY: Slice geometry is self-clamped (`len = min(block, head_input, seed)`), loop guards and masked tails ensure in-bounds access.
     unsafe {
         while i + 16 <= len {
             let vb0 = _mm256_loadu_ps(block.as_ptr().add(i));
             let vb1 = _mm256_loadu_ps(block.as_ptr().add(i + 8));
-            let vt0 = crate::math::activations::simd_tanh_poly_avx2(vb0);
-            let vt1 = crate::math::activations::simd_tanh_poly_avx2(vb1);
+            let (vt0, vt1) = if FAST {
+                crate::math::activations::simd_tanh_dual_avx2(vb0, vb1)
+            } else {
+                (
+                    crate::math::activations::simd_tanh_poly_avx2(vb0),
+                    crate::math::activations::simd_tanh_poly_avx2(vb1),
+                )
+            };
             _mm256_storeu_ps(block.as_mut_ptr().add(i), vt0);
             _mm256_storeu_ps(block.as_mut_ptr().add(i + 8), vt1);
-            _mm256_storeu_ps(head_input.as_mut_ptr().add(i), vt0);
-            _mm256_storeu_ps(head_input.as_mut_ptr().add(i + 8), vt1);
+
+            let vs0 = _mm256_loadu_ps(seed.as_ptr().add(i));
+            let vs1 = _mm256_loadu_ps(seed.as_ptr().add(i + 8));
+            _mm256_storeu_ps(head_input.as_mut_ptr().add(i), _mm256_add_ps(vs0, vt0));
+            _mm256_storeu_ps(head_input.as_mut_ptr().add(i + 8), _mm256_add_ps(vs1, vt1));
             i += 16;
         }
         if i + 8 <= len {
             let vb = _mm256_loadu_ps(block.as_ptr().add(i));
-            let vt = crate::math::activations::simd_tanh_poly_avx2(vb);
+            let vt = if FAST {
+                crate::math::activations::simd_tanh_avx2(vb)
+            } else {
+                crate::math::activations::simd_tanh_poly_avx2(vb)
+            };
             _mm256_storeu_ps(block.as_mut_ptr().add(i), vt);
-            _mm256_storeu_ps(head_input.as_mut_ptr().add(i), vt);
+
+            let vs = _mm256_loadu_ps(seed.as_ptr().add(i));
+            _mm256_storeu_ps(head_input.as_mut_ptr().add(i), _mm256_add_ps(vs, vt));
             i += 8;
         }
         if i < len {
             let rem = len - i;
             let mask = _cvtu32_mask8((1u32 << rem) - 1);
             let vb = _mm256_maskz_loadu_ps(mask, block.as_ptr().add(i));
-            let vt = crate::math::activations::simd_tanh_poly_avx2(vb);
+            let vt = if FAST {
+                crate::math::activations::simd_tanh_avx2(vb)
+            } else {
+                crate::math::activations::simd_tanh_poly_avx2(vb)
+            };
             _mm256_mask_storeu_ps(block.as_mut_ptr().add(i), mask, vt);
-            _mm256_mask_storeu_ps(head_input.as_mut_ptr().add(i), mask, vt);
+
+            let vs = _mm256_maskz_loadu_ps(mask, seed.as_ptr().add(i));
+            _mm256_mask_storeu_ps(head_input.as_mut_ptr().add(i), mask, _mm256_add_ps(vs, vt));
         }
     }
 }
 
-/// Fused Seed + Tanh + Head Accumulate using AVX-512 VL256.
+/// Fused Seed + polynomial Tanh (Standard) + Head Accumulate using AVX-512 VL256.
 ///
 /// Computes `head_input[i] = seed[i] + tanh(block[i])` and updates `block[i] = tanh(block[i])`.
 ///
@@ -168,44 +296,23 @@ pub unsafe fn tanh_and_accumulate_with_seed_avx512vl(
     block: &mut [f32],
     seed: &[f32],
 ) {
-    let len = block.len().min(head_input.len()).min(seed.len());
-    let mut i = 0;
-    // SAFETY: Slice geometry is self-clamped (`len = min(block, head_input, seed)`), loop guards and masked tails ensure in-bounds access.
-    unsafe {
-        while i + 16 <= len {
-            let vb0 = _mm256_loadu_ps(block.as_ptr().add(i));
-            let vb1 = _mm256_loadu_ps(block.as_ptr().add(i + 8));
-            let vt0 = crate::math::activations::simd_tanh_poly_avx2(vb0);
-            let vt1 = crate::math::activations::simd_tanh_poly_avx2(vb1);
-            _mm256_storeu_ps(block.as_mut_ptr().add(i), vt0);
-            _mm256_storeu_ps(block.as_mut_ptr().add(i + 8), vt1);
+    // SAFETY: caller guarantees the AVX-512 feature contract documented above.
+    unsafe { tanh_and_accumulate_with_seed_avx512vl_inner::<false>(head_input, block, seed) }
+}
 
-            let vs0 = _mm256_loadu_ps(seed.as_ptr().add(i));
-            let vs1 = _mm256_loadu_ps(seed.as_ptr().add(i + 8));
-            _mm256_storeu_ps(head_input.as_mut_ptr().add(i), _mm256_add_ps(vs0, vt0));
-            _mm256_storeu_ps(head_input.as_mut_ptr().add(i + 8), _mm256_add_ps(vs1, vt1));
-            i += 16;
-        }
-        if i + 8 <= len {
-            let vb = _mm256_loadu_ps(block.as_ptr().add(i));
-            let vt = crate::math::activations::simd_tanh_poly_avx2(vb);
-            _mm256_storeu_ps(block.as_mut_ptr().add(i), vt);
-
-            let vs = _mm256_loadu_ps(seed.as_ptr().add(i));
-            _mm256_storeu_ps(head_input.as_mut_ptr().add(i), _mm256_add_ps(vs, vt));
-            i += 8;
-        }
-        if i < len {
-            let rem = len - i;
-            let mask = _cvtu32_mask8((1u32 << rem) - 1);
-            let vb = _mm256_maskz_loadu_ps(mask, block.as_ptr().add(i));
-            let vt = crate::math::activations::simd_tanh_poly_avx2(vb);
-            _mm256_mask_storeu_ps(block.as_mut_ptr().add(i), mask, vt);
-
-            let vs = _mm256_maskz_loadu_ps(mask, seed.as_ptr().add(i));
-            _mm256_mask_storeu_ps(head_input.as_mut_ptr().add(i), mask, _mm256_add_ps(vs, vt));
-        }
-    }
+/// Fused Seed + Padé `[5,4]` Tanh (Fast) + Head Accumulate using AVX-512 VL256.
+///
+/// # Safety
+///
+/// Same contract as [`tanh_and_accumulate_with_seed_avx512vl`].
+#[target_feature(enable = "avx512f,avx512vl,avx512bw,avx512dq")]
+pub unsafe fn tanh_and_accumulate_with_seed_fast_avx512vl(
+    head_input: &mut [f32],
+    block: &mut [f32],
+    seed: &[f32],
+) {
+    // SAFETY: caller guarantees the AVX-512 feature contract documented above.
+    unsafe { tanh_and_accumulate_with_seed_avx512vl_inner::<true>(head_input, block, seed) }
 }
 
 /// Applies gated activation (tanh * sigmoid) in-place on block and accumulates into head_input using AVX-512 VL256.

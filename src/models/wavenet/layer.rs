@@ -156,6 +156,25 @@ impl<const COND: usize, const CH: usize, const K: usize> WaveNetLayer<COND, CH, 
     /// Invariante R6 garantido via teste executável `tests/models/wavenet_dual_frame_guard.rs`.
     #[inline]
     pub unsafe fn process_block_internal<M: SimdMath>(&mut self, ctx: WavenetProcessContext<'_>) {
+        let is_hf = crate::math::activations::activation_precision()
+            == crate::math::activations::ActivationPrecision::Standard;
+        // SAFETY: `ctx` satisfies `process_block_with_precision`'s identical contract.
+        unsafe { self.process_block_with_precision::<M>(ctx, is_hf) }
+    }
+
+    /// Processes a full WaveNet layer with a block-hoisted activation precision flag.
+    ///
+    /// Array callers read [`activation_precision`](crate::math::activations::activation_precision)
+    /// once per block and pass `is_hf`, avoiding repeated TLS reads across layers.
+    ///
+    /// # Safety
+    /// Same contract as [`Self::process_block_internal`].
+    #[inline]
+    pub unsafe fn process_block_with_precision<M: SimdMath>(
+        &mut self,
+        ctx: WavenetProcessContext<'_>,
+        is_hf: bool,
+    ) {
         let WavenetProcessContext {
             condition,
             head_input,
@@ -253,17 +272,20 @@ impl<const COND: usize, const CH: usize, const K: usize> WaveNetLayer<COND, CH, 
                     ActivationType::ReLU => {
                         M::relu_and_accumulate_with_seed(head_input, conv_slice, s)
                     }
-                    _ => M::tanh_and_accumulate_with_seed(head_input, conv_slice, s),
+                    _ if is_hf => M::tanh_and_accumulate_with_seed(head_input, conv_slice, s),
+                    _ => M::tanh_and_accumulate_with_seed_fast(head_input, conv_slice, s),
                 }
             } else if is_first_layer {
                 match &self.activation {
                     ActivationType::ReLU => M::relu_and_overwrite_block(head_input, conv_slice),
-                    _ => M::tanh_and_overwrite_block(head_input, conv_slice),
+                    _ if is_hf => M::tanh_and_overwrite_block(head_input, conv_slice),
+                    _ => M::tanh_and_overwrite_block_fast(head_input, conv_slice),
                 }
             } else {
                 match &self.activation {
                     ActivationType::ReLU => M::relu_and_accumulate_block(head_input, conv_slice),
-                    _ => M::tanh_and_accumulate_block(head_input, conv_slice),
+                    _ if is_hf => M::tanh_and_accumulate_block(head_input, conv_slice),
+                    _ => M::tanh_and_accumulate_block_fast(head_input, conv_slice),
                 }
             }
 

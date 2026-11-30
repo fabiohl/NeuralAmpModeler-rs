@@ -119,6 +119,22 @@ impl WaveNetLayerDyn {
     /// Math dispatch via pointer to inlined intrinsic functions.
     #[inline(always)]
     pub unsafe fn process_block_internal<M: SimdMath>(&mut self, ctx: WavenetProcessContext<'_>) {
+        let is_hf = crate::math::activations::activation_precision()
+            == crate::math::activations::ActivationPrecision::Standard;
+        // SAFETY: `ctx` satisfies `process_block_with_precision`'s identical contract.
+        unsafe { self.process_block_with_precision::<M>(ctx, is_hf) }
+    }
+
+    /// Processes a full dynamic WaveNet layer with a block-hoisted activation precision flag.
+    ///
+    /// # Safety
+    /// Same contract as [`Self::process_block_internal`].
+    #[inline(always)]
+    pub unsafe fn process_block_with_precision<M: SimdMath>(
+        &mut self,
+        ctx: WavenetProcessContext<'_>,
+        is_hf: bool,
+    ) {
         let ch = self.conv1d.in_ch;
         let scratch_len = ctx.num_frames * ch;
         debug_assert!(
@@ -153,19 +169,22 @@ impl WaveNetLayerDyn {
                     ActivationType::ReLU => {
                         M::relu_and_accumulate_with_seed(ctx.head_input, conv_slice, s)
                     }
-                    _ => M::tanh_and_accumulate_with_seed(ctx.head_input, conv_slice, s),
+                    _ if is_hf => M::tanh_and_accumulate_with_seed(ctx.head_input, conv_slice, s),
+                    _ => M::tanh_and_accumulate_with_seed_fast(ctx.head_input, conv_slice, s),
                 }
             } else if ctx.is_first_layer {
                 match &self.activation {
                     ActivationType::ReLU => M::relu_and_overwrite_block(ctx.head_input, conv_slice),
-                    _ => M::tanh_and_overwrite_block(ctx.head_input, conv_slice),
+                    _ if is_hf => M::tanh_and_overwrite_block(ctx.head_input, conv_slice),
+                    _ => M::tanh_and_overwrite_block_fast(ctx.head_input, conv_slice),
                 }
             } else {
                 match &self.activation {
                     ActivationType::ReLU => {
                         M::relu_and_accumulate_block(ctx.head_input, conv_slice)
                     }
-                    _ => M::tanh_and_accumulate_block(ctx.head_input, conv_slice),
+                    _ if is_hf => M::tanh_and_accumulate_block(ctx.head_input, conv_slice),
+                    _ => M::tanh_and_accumulate_block_fast(ctx.head_input, conv_slice),
                 }
             }
 

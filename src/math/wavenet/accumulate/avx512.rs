@@ -142,7 +142,81 @@ pub unsafe fn accumulate_head_avx512(dest: &mut [f32], src: &[f32]) {
     }
 }
 
-/// Applies tanh in-place on block and accumulates into head_input using AVX-512.
+macro_rules! avx512_tanh_block_loop {
+    ($tanh_fn:path, $head_input:expr, $block:expr, accumulate) => {{
+        let len = $block.len();
+        let mut i = 0;
+        // SAFETY: caller guarantees `head_input.len() >= block.len()`, loop guard `i + 16 <= len` and masked tail ensure in-bounds access.
+        unsafe {
+            while i + 16 <= len {
+                let vb = _mm512_loadu_ps($block.as_ptr().add(i));
+                let vt = $tanh_fn(vb);
+                _mm512_storeu_ps($block.as_mut_ptr().add(i), vt);
+
+                let vh = _mm512_loadu_ps($head_input.as_ptr().add(i));
+                _mm512_storeu_ps($head_input.as_mut_ptr().add(i), _mm512_add_ps(vh, vt));
+                i += 16;
+            }
+            if i < len {
+                let mask = _cvtu32_mask16((1u32 << (len - i)) - 1);
+                let vb = _mm512_maskz_loadu_ps(mask, $block.as_ptr().add(i));
+                let vt = $tanh_fn(vb);
+                _mm512_mask_storeu_ps($block.as_mut_ptr().add(i), mask, vt);
+
+                let vh = _mm512_maskz_loadu_ps(mask, $head_input.as_ptr().add(i));
+                _mm512_mask_storeu_ps($head_input.as_mut_ptr().add(i), mask, _mm512_add_ps(vh, vt));
+            }
+        }
+    }};
+    ($tanh_fn:path, $head_input:expr, $block:expr, overwrite) => {{
+        let len = $block.len();
+        let mut i = 0;
+        // SAFETY: caller guarantees `head_input.len() >= block.len()`, loop guard `i + 16 <= len` and masked tail ensure in-bounds access.
+        unsafe {
+            while i + 16 <= len {
+                let vb = _mm512_loadu_ps($block.as_ptr().add(i));
+                let vt = $tanh_fn(vb);
+                _mm512_storeu_ps($block.as_mut_ptr().add(i), vt);
+                _mm512_storeu_ps($head_input.as_mut_ptr().add(i), vt);
+                i += 16;
+            }
+            if i < len {
+                let mask = _cvtu32_mask16((1u32 << (len - i)) - 1);
+                let vb = _mm512_maskz_loadu_ps(mask, $block.as_ptr().add(i));
+                let vt = $tanh_fn(vb);
+                _mm512_mask_storeu_ps($block.as_mut_ptr().add(i), mask, vt);
+                _mm512_mask_storeu_ps($head_input.as_mut_ptr().add(i), mask, vt);
+            }
+        }
+    }};
+    ($tanh_fn:path, $head_input:expr, $block:expr, seed: $seed:expr) => {{
+        let len = $block.len();
+        let mut i = 0;
+        // SAFETY: caller guarantees `head_input.len() >= block.len()` and `seed.len() >= block.len()`, loop guard `i + 16 <= len` and masked tail ensure in-bounds access.
+        unsafe {
+            while i + 16 <= len {
+                let vb = _mm512_loadu_ps($block.as_ptr().add(i));
+                let vt = $tanh_fn(vb);
+                _mm512_storeu_ps($block.as_mut_ptr().add(i), vt);
+
+                let vs = _mm512_loadu_ps($seed.as_ptr().add(i));
+                _mm512_storeu_ps($head_input.as_mut_ptr().add(i), _mm512_add_ps(vs, vt));
+                i += 16;
+            }
+            if i < len {
+                let mask = _cvtu32_mask16((1u32 << (len - i)) - 1);
+                let vb = _mm512_maskz_loadu_ps(mask, $block.as_ptr().add(i));
+                let vt = $tanh_fn(vb);
+                _mm512_mask_storeu_ps($block.as_mut_ptr().add(i), mask, vt);
+
+                let vs = _mm512_maskz_loadu_ps(mask, $seed.as_ptr().add(i));
+                _mm512_mask_storeu_ps($head_input.as_mut_ptr().add(i), mask, _mm512_add_ps(vs, vt));
+            }
+        }
+    }};
+}
+
+/// Applies polynomial tanh (Standard) in-place on block and accumulates into head_input using AVX-512.
 ///
 /// # Safety
 ///
@@ -154,32 +228,30 @@ pub unsafe fn accumulate_head_avx512(dest: &mut [f32], src: &[f32]) {
 ///   slices; a shorter `head_input` is accessed out of bounds (UB).
 #[target_feature(enable = "avx512f,avx512vl")]
 pub unsafe fn tanh_and_accumulate_block_avx512(head_input: &mut [f32], block: &mut [f32]) {
-    let len = block.len();
-    let mut i = 0;
-    // SAFETY: caller guarantees `head_input.len() >= block.len()`, loop guard `i + 16 <= len` and masked tail ensure in-bounds access.
-    unsafe {
-        while i + 16 <= len {
-            let vb = _mm512_loadu_ps(block.as_ptr().add(i));
-            let vt = crate::math::activations::simd_tanh_poly_avx512(vb);
-            _mm512_storeu_ps(block.as_mut_ptr().add(i), vt);
-
-            let vh = _mm512_loadu_ps(head_input.as_ptr().add(i));
-            _mm512_storeu_ps(head_input.as_mut_ptr().add(i), _mm512_add_ps(vh, vt));
-            i += 16;
-        }
-        if i < len {
-            let mask = _cvtu32_mask16((1u32 << (len - i)) - 1);
-            let vb = _mm512_maskz_loadu_ps(mask, block.as_ptr().add(i));
-            let vt = crate::math::activations::simd_tanh_poly_avx512(vb);
-            _mm512_mask_storeu_ps(block.as_mut_ptr().add(i), mask, vt);
-
-            let vh = _mm512_maskz_loadu_ps(mask, head_input.as_ptr().add(i));
-            _mm512_mask_storeu_ps(head_input.as_mut_ptr().add(i), mask, _mm512_add_ps(vh, vt));
-        }
-    }
+    avx512_tanh_block_loop!(
+        crate::math::activations::simd_tanh_poly_avx512,
+        head_input,
+        block,
+        accumulate
+    );
 }
 
-/// Applies tanh in-place on block and overwrites head_input using AVX-512.
+/// Applies Padé `[5,4]` tanh (Fast) in-place on block and accumulates into head_input using AVX-512.
+///
+/// # Safety
+///
+/// Same contract as [`tanh_and_accumulate_block_avx512`] (additionally requires AVX-512DQ).
+#[target_feature(enable = "avx512f,avx512vl,avx512dq")]
+pub unsafe fn tanh_and_accumulate_block_fast_avx512(head_input: &mut [f32], block: &mut [f32]) {
+    avx512_tanh_block_loop!(
+        crate::math::activations::simd_tanh_avx512,
+        head_input,
+        block,
+        accumulate
+    );
+}
+
+/// Applies polynomial tanh (Standard) in-place on block and overwrites head_input using AVX-512.
 ///
 /// # Safety
 ///
@@ -191,28 +263,30 @@ pub unsafe fn tanh_and_accumulate_block_avx512(head_input: &mut [f32], block: &m
 ///   a shorter `head_input` is written out of bounds (UB).
 #[target_feature(enable = "avx512f,avx512vl")]
 pub unsafe fn tanh_and_overwrite_block_avx512(head_input: &mut [f32], block: &mut [f32]) {
-    let len = block.len();
-    let mut i = 0;
-    // SAFETY: caller guarantees `head_input.len() >= block.len()`, loop guard `i + 16 <= len` and masked tail ensure in-bounds access.
-    unsafe {
-        while i + 16 <= len {
-            let vb = _mm512_loadu_ps(block.as_ptr().add(i));
-            let vt = crate::math::activations::simd_tanh_poly_avx512(vb);
-            _mm512_storeu_ps(block.as_mut_ptr().add(i), vt);
-            _mm512_storeu_ps(head_input.as_mut_ptr().add(i), vt);
-            i += 16;
-        }
-        if i < len {
-            let mask = _cvtu32_mask16((1u32 << (len - i)) - 1);
-            let vb = _mm512_maskz_loadu_ps(mask, block.as_ptr().add(i));
-            let vt = crate::math::activations::simd_tanh_poly_avx512(vb);
-            _mm512_mask_storeu_ps(block.as_mut_ptr().add(i), mask, vt);
-            _mm512_mask_storeu_ps(head_input.as_mut_ptr().add(i), mask, vt);
-        }
-    }
+    avx512_tanh_block_loop!(
+        crate::math::activations::simd_tanh_poly_avx512,
+        head_input,
+        block,
+        overwrite
+    );
 }
 
-/// Fused Seed + Tanh + Head Accumulate using AVX-512.
+/// Applies Padé `[5,4]` tanh (Fast) in-place on block and overwrites head_input using AVX-512.
+///
+/// # Safety
+///
+/// Same contract as [`tanh_and_overwrite_block_avx512`] (additionally requires AVX-512DQ).
+#[target_feature(enable = "avx512f,avx512vl,avx512dq")]
+pub unsafe fn tanh_and_overwrite_block_fast_avx512(head_input: &mut [f32], block: &mut [f32]) {
+    avx512_tanh_block_loop!(
+        crate::math::activations::simd_tanh_avx512,
+        head_input,
+        block,
+        overwrite
+    );
+}
+
+/// Fused Seed + polynomial Tanh (Standard) + Head Accumulate using AVX-512.
 ///
 /// Computes `head_input[i] = seed[i] + tanh(block[i])`.
 /// Eliminates the separate `copy_from_slice(seed)` before `tanh_and_accumulate_block`.
@@ -232,29 +306,31 @@ pub unsafe fn tanh_and_accumulate_with_seed_avx512(
     block: &mut [f32],
     seed: &[f32],
 ) {
-    let len = block.len();
-    let mut i = 0;
-    // SAFETY: caller guarantees `head_input.len() >= block.len()` and `seed.len() >= block.len()`, loop guard `i + 16 <= len` and masked tail ensure in-bounds access.
-    unsafe {
-        while i + 16 <= len {
-            let vb = _mm512_loadu_ps(block.as_ptr().add(i));
-            let vt = crate::math::activations::simd_tanh_poly_avx512(vb);
-            _mm512_storeu_ps(block.as_mut_ptr().add(i), vt);
+    avx512_tanh_block_loop!(
+        crate::math::activations::simd_tanh_poly_avx512,
+        head_input,
+        block,
+        seed: seed
+    );
+}
 
-            let vs = _mm512_loadu_ps(seed.as_ptr().add(i));
-            _mm512_storeu_ps(head_input.as_mut_ptr().add(i), _mm512_add_ps(vs, vt));
-            i += 16;
-        }
-        if i < len {
-            let mask = _cvtu32_mask16((1u32 << (len - i)) - 1);
-            let vb = _mm512_maskz_loadu_ps(mask, block.as_ptr().add(i));
-            let vt = crate::math::activations::simd_tanh_poly_avx512(vb);
-            _mm512_mask_storeu_ps(block.as_mut_ptr().add(i), mask, vt);
-
-            let vs = _mm512_maskz_loadu_ps(mask, seed.as_ptr().add(i));
-            _mm512_mask_storeu_ps(head_input.as_mut_ptr().add(i), mask, _mm512_add_ps(vs, vt));
-        }
-    }
+/// Fused Seed + Padé `[5,4]` Tanh (Fast) + Head Accumulate using AVX-512.
+///
+/// # Safety
+///
+/// Same contract as [`tanh_and_accumulate_with_seed_avx512`] (additionally requires AVX-512DQ).
+#[target_feature(enable = "avx512f,avx512vl,avx512dq")]
+pub unsafe fn tanh_and_accumulate_with_seed_fast_avx512(
+    head_input: &mut [f32],
+    block: &mut [f32],
+    seed: &[f32],
+) {
+    avx512_tanh_block_loop!(
+        crate::math::activations::simd_tanh_avx512,
+        head_input,
+        block,
+        seed: seed
+    );
 }
 
 /// Applies ReLU in-place on block and accumulates into head_input using AVX-512.

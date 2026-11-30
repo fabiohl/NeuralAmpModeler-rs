@@ -157,7 +157,12 @@ impl StaticModel {
 
     /// Sets the slimmable quality level for `SlimmableModel` variants.
     ///
-    /// Only applies to `Container`. Other variants are a no-op.
+    /// Only applies to `Container` and `WavenetDyn`. Other variants are a no-op.
+    ///
+    /// Note that `ContainerModel::set_slimmable_size` performs a 32 ms linear
+    /// crossfade for glitch-free live transitions. For immediate switching
+    /// without crossfade (matching C++ `ContainerModel::SetSlimmableSize`),
+    /// use [`Self::set_slimmable_size_immediate`].
     ///
     /// `rt_status` — when on the RT hot-path, pass `Some(&rt_status)` so errors
     /// can be signaled atomically. Pass `None` in tests or off-RT contexts.
@@ -171,6 +176,22 @@ impl StaticModel {
             Self::Container(c) => c.set_slimmable_size(val, rt_status),
             Self::WavenetDyn(m) => m.set_slimmable_size(val, rt_status),
             _ => {}
+        }
+    }
+
+    /// Selects the slimmable tier for `val` immediately (off-RT), without crossfade.
+    ///
+    /// For `Container`, resets the target submodel and activates it directly
+    /// (matching C++ `ContainerModel::SetSlimmableSize`). For `WavenetDyn`,
+    /// delegates to `set_slimmable_size(val, None)`. Other variants are a no-op.
+    pub fn set_slimmable_size_immediate(&mut self, val: f32) -> anyhow::Result<()> {
+        match self {
+            Self::Container(c) => c.set_slimmable_size_immediate(val),
+            Self::WavenetDyn(m) => {
+                m.set_slimmable_size(val, None);
+                Ok(())
+            }
+            _ => Ok(()),
         }
     }
 

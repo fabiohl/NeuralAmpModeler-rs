@@ -82,6 +82,12 @@ pub trait SlimmableModel {
     ///
     /// `val` is in `[0.0, 1.0]` where `0.0` = minimum quality and `1.0` = full quality.
     ///
+    /// Note that `ContainerModel` applies a 32 ms linear crossfade on tier
+    /// switches to prevent audible clicks during real-time playback. Callers
+    /// needing an immediate switch without crossfade (for example offline
+    /// renders or C++ parity harnesses) should call
+    /// [`ContainerModel::set_slimmable_size_immediate`](super::container::ContainerModel::set_slimmable_size_immediate).
+    ///
     /// `rt_status` — when called from the RT hot-path, pass `Some(&rt_status)` so
     /// that errors from reset can be signaled atomically without I/O.
     fn set_slimmable_size(

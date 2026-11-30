@@ -22,7 +22,10 @@ use neural_amp_modeler_rs::loader::nam_json::parse_nam_json;
 use neural_amp_modeler_rs::models::a2::GatingMode;
 use neural_amp_modeler_rs::models::slimmable::SlimmableModel;
 use neural_amp_modeler_rs::models::{NamModel, StaticModel};
-use neural_amp_modeler_rs::testing::catalog::v2_sample_rates_for;
+use neural_amp_modeler_rs::testing::catalog::{
+    GOLDEN_GEN_CATALOG, V2Distribution, v2_sample_rates_for,
+};
+use neural_amp_modeler_rs::testing::report_skip;
 use std::fs;
 use std::path::PathBuf;
 
@@ -54,10 +57,20 @@ fn run_v2_golden_test(
     let fixtures_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
     let nam_path = model_path(model_filename);
 
+    let is_optional_model = GOLDEN_GEN_CATALOG.iter().any(|e| {
+        e.nam_file == model_filename && e.model_distribution == V2Distribution::OptionalExternal
+    });
+    let is_optional_golden = GOLDEN_GEN_CATALOG.iter().any(|e| {
+        e.nam_file == model_filename && e.golden_distribution == V2Distribution::OptionalExternal
+    });
+
     if !nam_path.exists() {
-        eprintln!(
-            "[STATUS] SKIP_CAPABILITY: model_not_found:{model_filename} — skipping v2 golden test"
-        );
+        let reason = if is_optional_model {
+            format!("community_model_absent:{model_filename}")
+        } else {
+            format!("model_not_found:{model_filename}")
+        };
+        report_skip(&format!("golden_vectors::{model_name}"), &reason);
         return;
     }
 
@@ -74,9 +87,12 @@ fn run_v2_golden_test(
                     "[STATUS] KNOWN_GAP id=\"condition_lstm_rejected_by_both\" reason=\"Concordant rejection: Rust fail-closed by policy (LSTM condition_dsp not supported); C++ NAMCore rejects the same fixture via its condition_size (3) != condition DSP output channels (LSTM defaults out_channels=1) — no golden binary can be generated\""
                 );
             } else {
-                eprintln!(
-                    "[STATUS] SKIP_CAPABILITY: golden_not_found:{golden_filename} — run './tests/fixtures/golden_gen_build.sh' to generate v2 multi-SR golden vectors"
-                );
+                let reason = if is_optional_golden {
+                    format!("community_model_absent:{golden_filename}")
+                } else {
+                    format!("golden_not_found:{golden_filename}")
+                };
+                report_skip(&format!("golden_vectors::{model_name}"), &reason);
             }
             continue;
         }
@@ -578,7 +594,10 @@ fn test_golden_vectors_wavenet_lite() {
 
     let nam_path = model_path("EVH-5150-Lite.nam");
     if !nam_path.exists() {
-        eprintln!("[STATUS] SKIP_CAPABILITY: model_not_found:EVH-5150-Lite.nam");
+        report_skip(
+            "golden_vectors::test_golden_vectors_wavenet_lite",
+            "community_model_absent:EVH-5150-Lite.nam",
+        );
         return;
     }
 
@@ -762,8 +781,9 @@ fn test_golden_vectors_container_a2_full() {
         read_golden_bin(&full_golden_path).expect("Failed to read golden_wavenet_a2_full.bin");
 
     if let StaticModel::Container(ref mut c) = model {
-        // Use set_active_index to skip crossfade and match existing golden
-        c.set_slimmable_size(0.75, None);
+        // Already active at index 1 (Full); immediate call is a no-op matching C++
+        c.set_slimmable_size_immediate(0.75)
+            .expect("Failed to select A2-Full immediately");
     } else {
         unreachable!("Expected Container variant");
     }
@@ -832,12 +852,9 @@ fn test_golden_vectors_container_a2_lite() {
         read_golden_bin(&lite_golden_path).expect("Failed to read golden_wavenet_a2_lite.bin");
 
     if let StaticModel::Container(ref mut c) = model {
-        // Switch to Lite submodel directly (bypass crossfade) to match existing golden
-        c.submodels_mut()[0]
-            .1
-            .reset(sample_rate, GOLDEN_BLOCK_SIZE)
-            .unwrap();
-        c.set_active_index(0);
+        // Immediate switch (no 32 ms crossfade) to match C++ SetSlimmableSize golden output
+        c.set_slimmable_size_immediate(0.25)
+            .expect("Failed to switch ContainerModel to A2-Lite immediately");
     } else {
         unreachable!("Expected Container variant");
     }
@@ -879,11 +896,6 @@ fn test_golden_vectors_wavenet_a2_container() {
         fs::read_to_string(&container_path).expect("Failed to read container model");
     let container_data = parse_nam_json(&container_json).expect("Failed to parse container");
 
-    let sample_rate = container_data
-        .sample_rate
-        .map(|s| s as u32)
-        .unwrap_or(48000);
-
     // 1) Test Lite submodel selection
     {
         let mut model = build_model(&container_data).expect("Dispatcher failed for container");
@@ -893,11 +905,8 @@ fn test_golden_vectors_wavenet_a2_container() {
             read_golden_bin(&lite_golden_path).expect("Failed to read golden_wavenet_a2_lite.bin");
 
         if let StaticModel::Container(ref mut c) = *model {
-            c.submodels_mut()[0]
-                .1
-                .reset(sample_rate, GOLDEN_BLOCK_SIZE)
-                .unwrap();
-            c.set_active_index(0);
+            c.set_slimmable_size_immediate(0.25)
+                .expect("Failed to switch ContainerModel to A2-Lite immediately");
         } else {
             unreachable!("Expected Container variant");
         }

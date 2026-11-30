@@ -25,6 +25,28 @@ pub unsafe fn accumulate_head_fallback(dest: &mut [f32], src: &[f32]) {
     }
 }
 
+#[inline]
+fn eval_tanh<const FAST: bool>(v: f32) -> f32 {
+    if FAST {
+        crate::math::activations::scalar_pade_tanh(v)
+    } else {
+        v.tanh()
+    }
+}
+
+unsafe fn tanh_and_accumulate_block_fallback_inner<const FAST: bool>(
+    head_input: &mut [f32],
+    block: &mut [f32],
+) {
+    let len = head_input.len();
+    for i in 0..len {
+        let activated = eval_tanh::<FAST>(block[i]);
+        block[i] = activated;
+        let acc = head_input[i] as f64 + activated as f64;
+        head_input[i] = acc as f32;
+    }
+}
+
 /// Applies the 'Tanh' activation and accumulates into the main output.
 /// Tanh (Hyperbolic Tangent) is a function that "squashes" any number to
 /// be between -1.0 and 1.0. It is very common in guitar amplifier modeling.
@@ -35,14 +57,18 @@ pub unsafe fn accumulate_head_fallback(dest: &mut [f32], src: &[f32]) {
 /// uses checked slice indexing only and expects `block.len() >= head_input.len()`;
 /// a violation panics instead of causing UB.
 pub unsafe fn tanh_and_accumulate_block_fallback(head_input: &mut [f32], block: &mut [f32]) {
-    let len = head_input.len();
-    for i in 0..len {
-        let v = block[i];
-        let activated = v.tanh(); // Apply the "squashing".
-        block[i] = activated; // Save the squashed value in the block.
-        let acc = head_input[i] as f64 + activated as f64;
-        head_input[i] = acc as f32; // Add the same value to the "head" accumulator.
-    }
+    // SAFETY: signature parity only; body uses checked indexing.
+    unsafe { tanh_and_accumulate_block_fallback_inner::<false>(head_input, block) }
+}
+
+/// Fast (Padé `[5,4]`) counterpart of [`tanh_and_accumulate_block_fallback`].
+///
+/// # Safety
+///
+/// Same contract as [`tanh_and_accumulate_block_fallback`].
+pub unsafe fn tanh_and_accumulate_block_fast_fallback(head_input: &mut [f32], block: &mut [f32]) {
+    // SAFETY: signature parity only; body uses checked indexing.
+    unsafe { tanh_and_accumulate_block_fallback_inner::<true>(head_input, block) }
 }
 
 /// Gated Activation + Accumulation.
@@ -82,6 +108,18 @@ pub unsafe fn gated_activation_and_accumulate_block_fallback(
     }
 }
 
+unsafe fn tanh_and_overwrite_block_fallback_inner<const FAST: bool>(
+    head_input: &mut [f32],
+    block: &mut [f32],
+) {
+    let len = head_input.len();
+    for i in 0..len {
+        let activated = eval_tanh::<FAST>(block[i]);
+        block[i] = activated;
+        head_input[i] = activated;
+    }
+}
+
 /// Applies the 'Tanh' activation and overwrites the main output.
 ///
 /// # Safety
@@ -90,12 +128,31 @@ pub unsafe fn gated_activation_and_accumulate_block_fallback(
 /// uses checked slice indexing only and expects `block.len() >= head_input.len()`;
 /// a violation panics instead of causing UB.
 pub unsafe fn tanh_and_overwrite_block_fallback(head_input: &mut [f32], block: &mut [f32]) {
+    // SAFETY: signature parity only; body uses checked indexing.
+    unsafe { tanh_and_overwrite_block_fallback_inner::<false>(head_input, block) }
+}
+
+/// Fast (Padé `[5,4]`) counterpart of [`tanh_and_overwrite_block_fallback`].
+///
+/// # Safety
+///
+/// Same contract as [`tanh_and_overwrite_block_fallback`].
+pub unsafe fn tanh_and_overwrite_block_fast_fallback(head_input: &mut [f32], block: &mut [f32]) {
+    // SAFETY: signature parity only; body uses checked indexing.
+    unsafe { tanh_and_overwrite_block_fallback_inner::<true>(head_input, block) }
+}
+
+unsafe fn tanh_and_accumulate_with_seed_fallback_inner<const FAST: bool>(
+    head_input: &mut [f32],
+    block: &mut [f32],
+    seed: &[f32],
+) {
     let len = head_input.len();
     for i in 0..len {
-        let v = block[i];
-        let activated = v.tanh();
+        let activated = eval_tanh::<FAST>(block[i]);
         block[i] = activated;
-        head_input[i] = activated;
+        let acc = seed[i] as f64 + activated as f64;
+        head_input[i] = acc as f32;
     }
 }
 
@@ -115,14 +172,22 @@ pub unsafe fn tanh_and_accumulate_with_seed_fallback(
     block: &mut [f32],
     seed: &[f32],
 ) {
-    let len = head_input.len();
-    for i in 0..len {
-        let v = block[i];
-        let activated = v.tanh();
-        block[i] = activated;
-        let acc = seed[i] as f64 + activated as f64;
-        head_input[i] = acc as f32;
-    }
+    // SAFETY: signature parity only; body uses checked indexing.
+    unsafe { tanh_and_accumulate_with_seed_fallback_inner::<false>(head_input, block, seed) }
+}
+
+/// Fast (Padé `[5,4]`) counterpart of [`tanh_and_accumulate_with_seed_fallback`].
+///
+/// # Safety
+///
+/// Same contract as [`tanh_and_accumulate_with_seed_fallback`].
+pub unsafe fn tanh_and_accumulate_with_seed_fast_fallback(
+    head_input: &mut [f32],
+    block: &mut [f32],
+    seed: &[f32],
+) {
+    // SAFETY: signature parity only; body uses checked indexing.
+    unsafe { tanh_and_accumulate_with_seed_fallback_inner::<true>(head_input, block, seed) }
 }
 
 /// Gated Activation + Overwrite.

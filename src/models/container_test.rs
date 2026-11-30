@@ -737,3 +737,77 @@ fn test_host_reset_cancels_in_flight_crossfade() {
         "post-reset block must come from the surviving active model"
     );
 }
+
+#[test]
+fn test_set_slimmable_size_immediate_switches_without_crossfade_and_survives_reset() {
+    const SR: u32 = 48_000;
+    const BLOCK: usize = 64;
+    const TIER0_DC: f32 = -0.25;
+    const TIER1_DC: f32 = 0.75;
+
+    let submodels = vec![
+        (0.5, make_linear_dc(TIER0_DC)),
+        (1.0, make_linear_dc(TIER1_DC)),
+    ];
+    let mut container = ContainerModel::new(submodels, SR).unwrap();
+    assert_eq!(container.active_index(), 1);
+
+    container.set_slimmable_size_immediate(0.0).unwrap();
+    assert_eq!(container.active_index(), 0);
+    assert!(!container.is_crossfading());
+    assert!(!container.is_preparing());
+    assert_eq!(container.requested_index(), None);
+
+    let input = vec![0.0f32; BLOCK];
+    let mut output = vec![0.0f32; BLOCK];
+    container.process(&input, &mut output);
+    assert!(
+        output.iter().all(|s| (*s - TIER0_DC).abs() < 1e-6),
+        "first block after immediate switch must come purely from tier 0"
+    );
+
+    // Subsequent host reset must preserve the immediately selected tier.
+    container.reset(SR, BLOCK).unwrap();
+    assert_eq!(container.active_index(), 0);
+    container.process(&input, &mut output);
+    assert!(
+        output.iter().all(|s| (*s - TIER0_DC).abs() < 1e-6),
+        "tier selected via set_slimmable_size_immediate must survive reset()"
+    );
+}
+
+#[test]
+fn test_set_slimmable_size_immediate_cancels_in_flight_transition() {
+    use crate::common::spsc::RtStatusFlags;
+
+    let submodels = vec![
+        (0.4, make_linear_dc(-0.5)),
+        (0.7, make_linear_dc(0.25)),
+        (1.0, make_linear_dc(1.0)),
+    ];
+    let mut container = ContainerModel::new(submodels, 48_000).unwrap();
+    container.reset(48_000, 64).unwrap();
+    let status = RtStatusFlags::new();
+
+    // Start an RT crossfade and queue a replacement.
+    container.set_slimmable_size(0.0, Some(&status));
+    let input = vec![0.0f32; 64];
+    let mut output = vec![0.0f32; 64];
+    container.process(&input, &mut output);
+    container.set_slimmable_size(0.5, Some(&status));
+    assert!(container.is_crossfading());
+    assert_eq!(container.requested_index(), Some(1));
+
+    // Immediate switch to tier 1 must cancel the crossfade and activate tier 1.
+    container.set_slimmable_size_immediate(0.5).unwrap();
+    assert_eq!(container.active_index(), 1);
+    assert!(!container.is_crossfading());
+    assert!(!container.is_preparing());
+    assert_eq!(container.requested_index(), None);
+
+    container.process(&input, &mut output);
+    assert!(
+        output.iter().all(|s| (*s - 0.25).abs() < 1e-6),
+        "output must immediately come from tier 1"
+    );
+}

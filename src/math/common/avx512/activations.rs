@@ -32,6 +32,18 @@ macro_rules! impl_avx512_activations {
 
         #[inline(always)]
         // SAFETY: head_input and block are valid mutable slices with head_input.len() >= block.len();
+        // CPU supports AVX-512F+VL+BW+DQ (verified by dispatch). Kernel uses unaligned loads/stores.
+        unsafe fn tanh_and_accumulate_block_fast(head_input: &mut [f32], block: &mut [f32]) {
+            // SAFETY: head_input and block satisfy the function's documented invariants.
+            unsafe {
+                crate::math::wavenet::accumulate::tanh_and_accumulate_block_fast_avx512vl(
+                    head_input, block,
+                )
+            }
+        }
+
+        #[inline(always)]
+        // SAFETY: head_input and block are valid mutable slices with head_input.len() >= block.len();
         // CPU supports AVX-512F+VL (verified by dispatch). Kernel uses unaligned loads/stores.
         unsafe fn relu_and_accumulate_block(head_input: &mut [f32], block: &mut [f32]) {
             // SAFETY: head_input and block satisfy the function's documented invariants.
@@ -72,6 +84,18 @@ macro_rules! impl_avx512_activations {
 
         #[inline(always)]
         // SAFETY: head_input and block are valid mutable slices of equal length;
+        // CPU supports AVX-512F+VL+BW+DQ (verified by dispatch).
+        unsafe fn tanh_and_overwrite_block_fast(head_input: &mut [f32], block: &mut [f32]) {
+            // SAFETY: head_input and block satisfy the function's documented invariants.
+            unsafe {
+                crate::math::wavenet::accumulate::tanh_and_overwrite_block_fast_avx512vl(
+                    head_input, block,
+                )
+            }
+        }
+
+        #[inline(always)]
+        // SAFETY: head_input and block are valid mutable slices of equal length;
         // CPU supports AVX-512F+VL (verified by dispatch).
         unsafe fn relu_and_overwrite_block(head_input: &mut [f32], block: &mut [f32]) {
             // SAFETY: head_input and block satisfy the function's documented invariants.
@@ -93,6 +117,22 @@ macro_rules! impl_avx512_activations {
             // SAFETY: arguments satisfy the function's documented invariants.
             unsafe {
                 crate::math::wavenet::accumulate::tanh_and_accumulate_with_seed_avx512vl(
+                    head_input, block, seed,
+                )
+            }
+        }
+
+        #[inline(always)]
+        // SAFETY: head_input, block, and seed are valid slices of equal length;
+        // CPU supports AVX-512F+VL+BW+DQ (verified by dispatch).
+        unsafe fn tanh_and_accumulate_with_seed_fast(
+            head_input: &mut [f32],
+            block: &mut [f32],
+            seed: &[f32],
+        ) {
+            // SAFETY: arguments satisfy the function's documented invariants.
+            unsafe {
+                crate::math::wavenet::accumulate::tanh_and_accumulate_with_seed_fast_avx512vl(
                     head_input, block, seed,
                 )
             }
@@ -266,6 +306,12 @@ macro_rules! impl_avx512vnni_bf16_activations {
 
         #[inline(always)]
         // SAFETY: head_input and block are valid mutable slices; CPU supports AVX-512 VNNI+BF16.
+        unsafe fn tanh_and_accumulate_block_fast(head_input: &mut [f32], block: &mut [f32]) {
+            Avx512Math::tanh_and_accumulate_block_fast(head_input, block)
+        }
+
+        #[inline(always)]
+        // SAFETY: head_input and block are valid mutable slices; CPU supports AVX-512 VNNI+BF16.
         unsafe fn relu_and_accumulate_block(head_input: &mut [f32], block: &mut [f32]) {
             Avx512Math::relu_and_accumulate_block(head_input, block)
         }
@@ -291,6 +337,13 @@ macro_rules! impl_avx512vnni_bf16_activations {
         #[inline(always)]
         // SAFETY: head_input and block are valid mutable slices of equal length;
         // CPU supports AVX-512 VNNI+BF16.
+        unsafe fn tanh_and_overwrite_block_fast(head_input: &mut [f32], block: &mut [f32]) {
+            Avx512Math::tanh_and_overwrite_block_fast(head_input, block)
+        }
+
+        #[inline(always)]
+        // SAFETY: head_input and block are valid mutable slices of equal length;
+        // CPU supports AVX-512 VNNI+BF16.
         unsafe fn relu_and_overwrite_block(head_input: &mut [f32], block: &mut [f32]) {
             Avx512Math::relu_and_overwrite_block(head_input, block)
         }
@@ -304,6 +357,17 @@ macro_rules! impl_avx512vnni_bf16_activations {
             seed: &[f32],
         ) {
             Avx512Math::tanh_and_accumulate_with_seed(head_input, block, seed)
+        }
+
+        #[inline(always)]
+        // SAFETY: head_input, block, and seed are valid slices of equal length;
+        // CPU supports AVX-512 VNNI+BF16.
+        unsafe fn tanh_and_accumulate_with_seed_fast(
+            head_input: &mut [f32],
+            block: &mut [f32],
+            seed: &[f32],
+        ) {
+            Avx512Math::tanh_and_accumulate_with_seed_fast(head_input, block, seed)
         }
 
         #[inline(always)]

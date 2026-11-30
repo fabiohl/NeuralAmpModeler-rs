@@ -323,6 +323,40 @@ impl ContainerModel {
         self.crossfade_elapsed = 0;
     }
 
+    /// Selects and activates the submodel for `val` immediately without crossfade,
+    /// matching C++ `NAM::ContainerModel::SetSlimmableSize`.
+    ///
+    /// Unlike [`SlimmableModel::set_slimmable_size`], which performs a 32 ms linear
+    /// crossfade for glitch-free live audio transitions, this method cancels any
+    /// in-flight transition, resets and prewarms the selected submodel (if
+    /// `prewarm_on_reset` is enabled), and switches `active_index` immediately
+    /// so the very next output sample comes from the target tier.
+    ///
+    /// Intended for off-RT host initialization, offline rendering, and C++
+    /// parity harnesses (where a subsequent `reset()` preserves the selected tier).
+    /// Do not call on the real-time audio thread (`reset()` may allocate/log).
+    pub fn set_slimmable_size_immediate(&mut self, val: f32) -> anyhow::Result<()> {
+        let next = self.index_for_size(val);
+        if next == self.active_index
+            && self.pending_index.is_none()
+            && self.preparing_index.is_none()
+            && self.requested_index.is_none()
+        {
+            return Ok(());
+        }
+
+        self.preparing_index = None;
+        self.pending_index = None;
+        self.requested_index = None;
+        self.crossfade_elapsed = 0;
+
+        self.submodels[next]
+            .1
+            .reset(self.sample_rate, self.max_buffer_size)?;
+        self.active_index = next;
+        Ok(())
+    }
+
     /// Returns the index of the pending submodel during crossfade, if any.
     pub fn pending_index(&self) -> Option<usize> {
         self.pending_index
