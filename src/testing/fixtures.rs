@@ -230,7 +230,7 @@ pub fn render_bin_path() -> PathBuf {
 /// - `output_mult_adj` scales the output signal after the model
 ///
 /// This is the documented recomputation path for parity testing: it uses the
-/// same LUT-based `db_to_linear` as the production loader, so residuals
+/// same `db_to_linear_fast` polynomial as the production loader, so residuals
 /// reflect only DSP divergence, not LUT-vs-exact mismatch.
 pub fn calibration_multipliers_from_model_json(model_json_path: &Path) -> (f32, f32) {
     let file =
@@ -256,9 +256,8 @@ pub fn calibration_multipliers_from_model_json(model_json_path: &Path) -> (f32, 
     let input_db_adj = DEFAULT_INPUT_LEVEL_DBU - input_level_dbu;
     let output_db_adj = DEFAULT_LOUDNESS_DB - loudness;
 
-    let lut = crate::math::dsp::gain_lut::get_gain_lut();
-    let input_mult_adj = lut.db_to_linear(input_db_adj);
-    let output_mult_adj = lut.db_to_linear(output_db_adj);
+    let input_mult_adj = crate::math::dsp::gain_lut::db_to_linear_fast(input_db_adj);
+    let output_mult_adj = crate::math::dsp::gain_lut::db_to_linear_fast(output_db_adj);
 
     (input_mult_adj, output_mult_adj)
 }

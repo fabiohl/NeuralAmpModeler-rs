@@ -650,3 +650,79 @@ fn test_cab_sim_ir_log_buffer_observability() {
         "LogBuffer must capture '[Loader] IR loaded successfully' with mono and file size in bytes"
     );
 }
+
+fn write_stereo_f32_wav(
+    path: &std::path::Path,
+    interleaved: &[f32],
+    sample_rate: u32,
+) -> std::io::Result<()> {
+    let channels: u16 = 2;
+    let data_size = (interleaved.len() * 4) as u32;
+    let byte_rate = sample_rate * u32::from(channels) * 4;
+    let mut buf = Vec::with_capacity(44 + data_size as usize);
+    buf.extend_from_slice(b"RIFF");
+    buf.extend_from_slice(&(36 + data_size).to_le_bytes());
+    buf.extend_from_slice(b"WAVE");
+    buf.extend_from_slice(b"fmt ");
+    buf.extend_from_slice(&16u32.to_le_bytes());
+    buf.extend_from_slice(&3u16.to_le_bytes());
+    buf.extend_from_slice(&channels.to_le_bytes());
+    buf.extend_from_slice(&sample_rate.to_le_bytes());
+    buf.extend_from_slice(&byte_rate.to_le_bytes());
+    buf.extend_from_slice(&(channels * 4).to_le_bytes());
+    buf.extend_from_slice(&32u16.to_le_bytes());
+    buf.extend_from_slice(b"data");
+    buf.extend_from_slice(&data_size.to_le_bytes());
+    for &s in interleaved {
+        buf.extend_from_slice(&s.to_le_bytes());
+    }
+    std::fs::write(path, &buf)
+}
+
+#[test]
+fn stereo_loaded_ir_preserves_linked_channel_difference() {
+    let (_guard, path) = temp_wav_path("stereo_level_policy.wav");
+    let mut interleaved = Vec::new();
+    for n in 0..256 {
+        let l = ((n as f32 + 1.0) * 0.01).sin() * 0.5;
+        interleaved.push(l);
+        interleaved.push(l * 0.5);
+    }
+    write_stereo_f32_wav(&path, &interleaved, 48_000).expect("write stereo wav");
+
+    let ir = CabSimLoadedIr::load_from_path(&path, 48_000, IrLevelPolicy::LoudnessNormalized)
+        .expect("load stereo policy IR");
+    let right = ir.samples_r.as_ref().expect("stereo right channel");
+    assert_eq!(ir.samples_l.len(), right.len());
+    assert_eq!(ir.sample_rate, 48_000);
+    assert!(ir.applied_gain_db.is_finite());
+
+    let e_l: f64 = ir
+        .samples_l
+        .iter()
+        .map(|&s| f64::from(s) * f64::from(s))
+        .sum();
+    let e_r: f64 = right.iter().map(|&s| f64::from(s) * f64::from(s)).sum();
+    let delta_db = 10.0 * (e_l / e_r).log10();
+    // Measured: 6.0206 dB preserved by the single linked scalar
+    assert!((delta_db - 6.020_6).abs() < 0.01, "delta {delta_db} dB");
+
+    let legacy = CabSimIr::load(&path, 48_000, false);
+    assert!(
+        legacy.is_err(),
+        "legacy CabSimIr must keep rejecting stereo"
+    );
+}
+
+#[test]
+fn mono_loaded_ir_matches_legacy_length_and_policy() {
+    let (_guard, path) = temp_wav_path("mono_level_policy.wav");
+    let samples: Vec<f32> = (0..64).map(|n| (n as f32 * 0.1).cos() * 0.25).collect();
+    write_f32_wav_raw(&path, &samples, 48_000).expect("write mono wav");
+
+    let ir = CabSimLoadedIr::load_from_path(&path, 0, IrLevelPolicy::Preserved)
+        .expect("load mono policy IR");
+    assert!(ir.samples_r.is_none());
+    assert_eq!(ir.samples_l, samples);
+    assert_eq!(ir.applied_gain_db, 0.0);
+}

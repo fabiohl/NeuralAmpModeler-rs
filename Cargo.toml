@@ -181,6 +181,9 @@ harness = false
 name = "s8_bench"
 harness = false
 
+[[bench]]
+name = "sprint3_hotpath"
+harness = false
 
 [features]
 default = ["dual-mono"]

@@ -34,13 +34,12 @@ fn test_apply_gain_simd() {
 /// Ensures that the dB -> Linear conversion and application are correct.
 #[test]
 fn test_combined_gain_staging() {
-    let lut = crate::math::dsp::gain_lut::get_gain_lut();
     let user_input_db: f32 = 6.0;
     let model_input_adj_db: f32 = -3.0;
 
     // In the new architecture, the Main Thread sends linear multipliers.
-    let user_input_mult = lut.db_to_linear(user_input_db);
-    let model_input_adj_mult = lut.db_to_linear(model_input_adj_db);
+    let user_input_mult = crate::math::dsp::gain_lut::db_to_linear_fast(user_input_db);
+    let model_input_adj_mult = crate::math::dsp::gain_lut::db_to_linear_fast(model_input_adj_db);
 
     // The RT thread simply multiplies them (zero powf/LUT in the hot-path).
     let gain_linear = user_input_mult * model_input_adj_mult;
@@ -48,7 +47,7 @@ fn test_combined_gain_staging() {
     let mut buffer = [1.0f32; 16];
     apply_gain_simd(&mut buffer, gain_linear);
 
-    let expected = lut.db_to_linear(3.0);
+    let expected = crate::math::dsp::gain_lut::db_to_linear_fast(3.0);
     for &sample in &buffer {
         assert!(
             (sample - expected).abs() < 1e-5,
@@ -61,9 +60,8 @@ fn test_combined_gain_staging() {
 /// and positive (+24dB ≈ 15.85) without Float32 underflow/overflow.
 #[test]
 fn test_extreme_gain_values() {
-    let lut = crate::math::dsp::gain_lut::get_gain_lut();
     // -60 dB → gain ≈ 0.001
-    let gain_neg60 = lut.db_to_linear(-60.0);
+    let gain_neg60 = crate::math::dsp::gain_lut::db_to_linear_fast(-60.0);
     assert!(gain_neg60 > 0.0 && gain_neg60.is_finite());
 
     let mut buffer = [1.0f32; 20];
@@ -76,7 +74,7 @@ fn test_extreme_gain_values() {
     }
 
     // +24 dB → gain ≈ 15.85
-    let gain_pos24 = lut.db_to_linear(24.0);
+    let gain_pos24 = crate::math::dsp::gain_lut::db_to_linear_fast(24.0);
     assert!(gain_pos24 > 10.0 && gain_pos24.is_finite());
 
     let mut buffer2 = [0.5f32; 20];
@@ -130,9 +128,8 @@ fn test_gain_roundtrip_6db() {
         .map(|i| (2.0 * std::f32::consts::PI * 440.0 * (i as f32) / 48000.0).sin())
         .collect();
 
-    let lut = crate::math::dsp::gain_lut::get_gain_lut();
-    let gain_up = lut.db_to_linear(6.0); // +6 dB
-    let gain_down = lut.db_to_linear(-6.0); // -6 dB
+    let gain_up = crate::math::dsp::gain_lut::db_to_linear_fast(6.0); // +6 dB
+    let gain_down = crate::math::dsp::gain_lut::db_to_linear_fast(-6.0); // -6 dB
 
     let mut buffer = original.clone();
     apply_gain_simd(&mut buffer, gain_up);

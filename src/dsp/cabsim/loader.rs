@@ -9,6 +9,9 @@
 
 use super::ir_parse;
 use super::ir_resample;
+use super::level_policy::{
+    IrLevelPolicy, apply_ir_level_policy, apply_ir_level_policy_stereo, gain_to_db,
+};
 use log::{debug, info};
 
 use std::io;
@@ -152,6 +155,100 @@ impl CabSimIr {
     /// (e.g. downstream integration test suites).
     pub fn resample(input: &[f32], input_rate: u32, output_rate: u32) -> io::Result<Vec<f32>> {
         ir_resample::resample(input, input_rate, output_rate)
+    }
+}
+
+/// A WAV IR loaded with the physical resampling and level policy of Sprint 2.
+///
+/// Unlike the legacy [`CabSimIr`], this struct supports stereo IRs, applies
+/// [`IrLevelPolicy`] and reports the exact scalar gain. All operations are
+/// strictly off-RT.
+#[non_exhaustive]
+pub struct CabSimLoadedIr {
+    /// Deinterleaved left (or mono) channel at `sample_rate`.
+    pub samples_l: Vec<f32>,
+    /// Deinterleaved right channel when the source WAV is stereo.
+    pub samples_r: Option<Vec<f32>>,
+    /// Effective rate of the returned samples.
+    pub sample_rate: u32,
+    /// Sample rate of the source WAV before resampling.
+    pub original_rate: u32,
+    /// Policy applied to the samples.
+    pub policy: IrLevelPolicy,
+    /// Scalar gain applied by the policy, in dB.
+    pub applied_gain_db: f32,
+}
+
+impl CabSimLoadedIr {
+    /// Loads a mono or stereo WAV IR from `path` (off-RT only).
+    #[cold]
+    pub fn load_from_path(
+        path: &Path,
+        target_rate: u32,
+        policy: IrLevelPolicy,
+    ) -> io::Result<Box<Self>> {
+        let data = ir_parse::read_file(path)?;
+        info!(
+            "[Loader] Loading policy-aware IR from \"{}\" ({} bytes, target_rate={} Hz, policy={})",
+            path.display(),
+            data.len(),
+            target_rate,
+            policy
+        );
+        Self::load_from_memory(&data, target_rate, policy)
+    }
+
+    /// Loads a mono or stereo WAV IR from in-memory bytes (off-RT only).
+    #[cold]
+    pub fn load_from_memory(
+        data: &[u8],
+        target_rate: u32,
+        policy: IrLevelPolicy,
+    ) -> io::Result<Box<Self>> {
+        let (mut left, right, original_rate) = ir_parse::parse_wav_stereo(data)?;
+        let needs_resample = target_rate != 0 && target_rate != original_rate;
+        let effective_rate = if needs_resample {
+            target_rate
+        } else {
+            original_rate
+        };
+
+        let mut right = right;
+        if needs_resample {
+            info!(
+                "[Loader] Policy IR resampling: {} Hz -> {} Hz (aligned)",
+                original_rate, effective_rate
+            );
+            left = ir_resample::resample_ir_aligned(&left, original_rate, effective_rate)?;
+            if let Some(ch) = right.as_mut() {
+                *ch = ir_resample::resample_ir_aligned(ch, original_rate, effective_rate)?;
+            }
+        }
+
+        let gain = match right.as_mut() {
+            Some(r) => apply_ir_level_policy_stereo(&mut left, r, policy, effective_rate),
+            None => apply_ir_level_policy(&mut left, policy, effective_rate),
+        };
+        let applied_gain_db = gain_to_db(gain);
+
+        info!(
+            "[Loader] Policy IR loaded: {} samples/ch, {} Hz (original {} Hz, {}, policy={}, gain={:+.2} dB)",
+            left.len(),
+            effective_rate,
+            original_rate,
+            if right.is_some() { "stereo" } else { "mono" },
+            policy,
+            applied_gain_db
+        );
+
+        Ok(Box::new(Self {
+            samples_l: left,
+            samples_r: right,
+            sample_rate: effective_rate,
+            original_rate,
+            policy,
+            applied_gain_db,
+        }))
     }
 }
 

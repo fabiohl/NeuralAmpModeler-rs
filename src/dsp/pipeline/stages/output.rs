@@ -8,13 +8,11 @@ use crate::dsp::adaptive::AdaptiveCompute;
 use crate::dsp::gate::DynamicHysteresis;
 use crate::math::common::SimdMath;
 
-use super::input::DENORMAL_DITHER_OFFSET;
-
 /// Mirrors the authoritative mono left channel into the right channel.
 ///
 /// Mono processing only advances the left channel (`process_mono == true`), so
 /// the right channel must receive the *final* left samples after gain, gating,
-/// dither subtraction, clipping detection and non-finite sanitization. Doing
+/// clipping detection and non-finite sanitization. Doing
 /// this at the end of the output stage keeps every consumer of the working
 /// buffers (recording, monitoring bridge, hosts) coherent: `R == L` in mono.
 #[inline(always)]
@@ -91,7 +89,7 @@ pub fn apply_output_stage_sanitized(
     }
     // Mono: `R` is not an independent signal. Publish the sanitized final `L`
     // only after every output-stage transform so consumers never observe a
-    // pre-gain/pre-dither/pre-gate right channel.
+    // pre-gain/pre-gate right channel.
     if process_mono {
         mirror_mono_right(resamp_out_l, resamp_out_r, n_pw);
     }
@@ -206,8 +204,6 @@ pub(crate) unsafe fn apply_output_stage_inner<M: SimdMath>(
     sample_rate: u32,
 ) {
     let n_pw = clamp_output_len(resamp_out_l, resamp_out_r, n_pw, process_mono, rt_status);
-    // 1. FINAL VOLUME ADJUSTMENT, CLIPPING PROTECTION, NOISE GATE, AND DENORMAL DITHER COMPENSATION
-    // Fused into a single SIMD pass per channel to eliminate separate dither subtraction memory passes.
     if silence_hysteresis.is_steady() {
         let gate_mult = silence_hysteresis.multiplier();
         if gate_mult == 0.0 {
@@ -218,13 +214,9 @@ pub(crate) unsafe fn apply_output_stage_inner<M: SimdMath>(
         } else if process_mono {
             let fused_gain = output_gain_mult * gate_mult;
             let has_clipped = {
-                // SAFETY: slice is valid, gain and dither offset are finite.
+                // SAFETY: slice is valid and gain is finite.
                 unsafe {
-                    M::apply_gain_with_dither_and_detect_clipping_mono(
-                        &mut resamp_out_l[..n_pw],
-                        fused_gain,
-                        DENORMAL_DITHER_OFFSET,
-                    )
+                    M::apply_gain_and_detect_clipping_mono(&mut resamp_out_l[..n_pw], fused_gain)
                 }
             };
             if has_clipped {
@@ -233,13 +225,12 @@ pub(crate) unsafe fn apply_output_stage_inner<M: SimdMath>(
         } else {
             let fused_gain = output_gain_mult * gate_mult;
             let has_clipped = {
-                // SAFETY: slices are valid, gain and dither offset are finite.
+                // SAFETY: slices are valid and gain is finite.
                 unsafe {
-                    M::apply_gain_with_dither_and_detect_clipping_stereo(
+                    M::apply_gain_and_detect_clipping_stereo(
                         &mut resamp_out_l[..n_pw],
                         &mut resamp_out_r[..n_pw],
                         fused_gain,
-                        DENORMAL_DITHER_OFFSET,
                     )
                 }
             };
@@ -249,13 +240,9 @@ pub(crate) unsafe fn apply_output_stage_inner<M: SimdMath>(
         }
     } else if process_mono {
         let has_clipped = {
-            // SAFETY: slice is valid, gain and dither offset are finite.
+            // SAFETY: slice is valid and gain is finite.
             unsafe {
-                M::apply_gain_with_dither_and_detect_clipping_mono(
-                    &mut resamp_out_l[..n_pw],
-                    output_gain_mult,
-                    DENORMAL_DITHER_OFFSET,
-                )
+                M::apply_gain_and_detect_clipping_mono(&mut resamp_out_l[..n_pw], output_gain_mult)
             }
         };
         silence_hysteresis.apply_gain_rt(&mut resamp_out_l[..n_pw], n_pw);
@@ -264,13 +251,12 @@ pub(crate) unsafe fn apply_output_stage_inner<M: SimdMath>(
         }
     } else {
         let has_clipped = {
-            // SAFETY: slices are valid, gain and dither offset are finite.
+            // SAFETY: slices are valid and gain is finite.
             unsafe {
-                M::apply_gain_with_dither_and_detect_clipping_stereo(
+                M::apply_gain_and_detect_clipping_stereo(
                     &mut resamp_out_l[..n_pw],
                     &mut resamp_out_r[..n_pw],
                     output_gain_mult,
-                    DENORMAL_DITHER_OFFSET,
                 )
             }
         };
@@ -346,8 +332,8 @@ mod tests {
         use crate::common::spsc::RT_STATUS_HOST_CONTRACT_VIOLATION;
 
         // Stereo case: n_pw=1024 over 256-sample buffers
-        let mut out_l = vec![0.25f32 + DENORMAL_DITHER_OFFSET; 256];
-        let mut out_r = vec![-0.125f32 + DENORMAL_DITHER_OFFSET; 256];
+        let mut out_l = vec![0.25f32; 256];
+        let mut out_r = vec![-0.125f32; 256];
         let mut hysteresis = DynamicHysteresis::new();
         let rt_status = RtStatusFlags::default();
         let mut adaptive = AdaptiveCompute::new(crate::common::params::AdaptiveComputeMode::Off);
@@ -372,7 +358,7 @@ mod tests {
         }
 
         // Mono case with empty R slice and sanitized entry
-        let mut out_mono_l = vec![0.25f32 + DENORMAL_DITHER_OFFSET; 256];
+        let mut out_mono_l = vec![0.25f32; 256];
         out_mono_l[17] = f32::NAN;
         let mut empty_r: [f32; 0] = [];
         let rt_status_mono = RtStatusFlags::default();

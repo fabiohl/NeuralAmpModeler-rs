@@ -24,6 +24,7 @@ Minor feature release adding allocation-free runtime weight updates, host-precom
 - **`ContainerModel` RT preparation accessors & immediate switching:** Added `preparing_index`, `requested_index`, `is_preparing`, and `set_slimmable_size_immediate` on `ContainerModel` (plus `StaticModel::set_slimmable_size_immediate`) to inspect in-flight split-prewarm/queued transitions and perform off-RT immediate submodel activation without crossfade.
 - **WaveNet fast Padé `tanh` dispatch:** Added fast Padé `[5,4]` `tanh` accumulation kernels (`avx2`, `avx512`, `avx512vl`, `scalar`) with block-hoisted `ActivationPrecision` selection in WaveNet A1 layers (`Standard` exact-grade remains default).
 - **`.namb` layout validation helpers & typed errors:** Added `NambHeader::try_get_layout`, `layout_name`, `v1_crc_is_missing`, and `NambError` variants `UnsupportedLayout`, `LayoutArchitectureMismatch`, and `LayoutGeometryMismatch`.
+- **Signal conditioning and output protection primitives:** Documented and hardened `ParamSmoother` gain ramps, the 5 Hz `f64` `DcBlocker`, stereo-aware `IrLevelPolicy` (`LoudnessNormalized`, `RmsNormalized`, `PeakNormalized`, `Preserved`, `LegacyNamPlugin`) and the `OutputLimiter` (`Off`, `Clamp`, `SoftClip`, `TruePeak`) as the shared contract for every host (see [`docs/gain-staging.md`](docs/gain-staging.md) and [`docs/output-protection.md`](docs/output-protection.md)).
 
 ### Changed [4.1.0]
 

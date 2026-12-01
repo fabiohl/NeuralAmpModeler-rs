@@ -45,6 +45,20 @@ The audit tracks the canonical C++ reference at tag **`v0.6.0`** (commit `0b3d3c
    - `NAM/version.h`: C++ version declaration header (intentionally bypassed in favor of [`variables.env`](../variables.env) commit pinning).
    - `Dependencies/AudioDSPTools/dsp/*` and `ResamplingContainer/*`: Auxiliary tools in upstream repositories not included by `NAM/` core headers and not part of neural inference.
 
+### 0.1.1 Conditioning Blocks Outside the C++ Mirror
+
+The reference renderer has no equivalent of the following engine-only blocks, so
+they are **not** part of C++ parity claims:
+
+- 5 Hz `DcBlocker` (`src/dsp/dc_blocker.rs`).
+- `OutputLimiter` policies `Clamp`, `SoftClip` and `TruePeak` (`src/dsp/limiter.rs`).
+- Per-sample `ParamSmoother` gain ramps (`src/dsp/smoother.rs`).
+- `LoudnessNormalized` / `RmsNormalized` IR policies (`src/dsp/cabsim/level_policy.rs`);
+  only `LegacyNamPlugin` mirrors the historical `-18 dB` C++ scaling.
+
+Parity tests disable these blocks or select the legacy policy. A host that
+enables them is intentionally departing from the reference renderer.
+
 ### 0.2 Numerical Scope & ISA Independence
 
 This audit targets **numerical and architectural semantics**. NeuralAmpModeler-rs implements multiple SIMD dispatch backends (`scalar`, `avx2`, and opt-in `avx512`). All vector kernels are required to produce bit-exact or sub-ULP equivalent results to the scalar reference. ISA parity verification is enforced by dedicated cross-ISA test suites (`tests/parity/isa_parity.rs`) and the binary parity vector protocol (`NAMPARV1` via `nam_parity_vector`), maintaining strict separation between bit-exact cross-platform identity (`f32::to_bits()`) and C++ NAMCore/f64 perceptual and mathematical tolerance envelopes.

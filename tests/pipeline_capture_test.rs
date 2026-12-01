@@ -85,10 +85,10 @@ struct StreamPipeline {
 
 impl StreamPipeline {
     fn new(gate_params: GateParams) -> Self {
-        use neural_amp_modeler_rs::math::dsp::gain_lut::get_gain_lut;
-        let lut = get_gain_lut();
-        let open_lin = lut.db_to_linear(gate_params.threshold_open_db);
-        let close_lin = lut.db_to_linear(gate_params.threshold_close_db);
+        let open_lin =
+            neural_amp_modeler_rs::math::dsp::db_to_linear_fast(gate_params.threshold_open_db);
+        let close_lin =
+            neural_amp_modeler_rs::math::dsp::db_to_linear_fast(gate_params.threshold_close_db);
         Self {
             resampler: NamResampler::new_simple(HOST_RATE, NAM_RATE).expect("resampler"),
             stream: StreamingResampleBuffer::new(HOST_RATE, NAM_RATE, MAX_RESAMP_BUF)

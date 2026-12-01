@@ -436,6 +436,19 @@ impl NamResampler {
         self.nam_rate
     }
 
+    /// Returns the input-stage polyphase group delay in output-rate samples.
+    ///
+    /// Batch/offline converters that only use [`process_input_mono`](Self::process_input_mono)
+    /// need this value to trim the hidden pre-delay without counting the unused
+    /// output stage. Returns `0.0` in bypass mode.
+    #[inline]
+    pub fn input_group_delay(&self) -> f64 {
+        match self.inner {
+            Some(ref core) => core.group_delay(),
+            None => 0.0,
+        }
+    }
+
     /// Computes the total latency (input + output) in host-rate samples.
     ///
     /// Uses the empirical group delay from the polyphase bank:

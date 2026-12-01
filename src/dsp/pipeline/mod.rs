@@ -35,14 +35,14 @@ pub use bridge::{MAX_BRIDGE_BUF, MAX_RESAMP_BUF};
 /// DSP buffer types and pipeline context for per-call stack allocation.
 pub use context::{DspBuffers, DspPipelineContext, StreamingDspBuffers};
 
-/// Denormal dither offset value for FTZ/DAZ protection on the hot path.
+/// Legacy denormal dither offset retained for API compatibility.
 pub use stages::DENORMAL_DITHER_OFFSET;
 #[cfg(feature = "testing")]
 #[cfg_attr(docsrs, doc(cfg(feature = "testing")))]
 pub use stages::DISABLE_GATE;
-/// Input stage: gate processing, denormal dither, and silence bypass detection.
+/// Input stage: gate processing, input gain, and silence bypass detection.
 pub use stages::apply_input_stage;
-/// Input stage (mono): gate processing, denormal dither, and mono locking.
+/// Input stage (mono): gate processing, input gain, and mono locking.
 pub use stages::apply_input_stage_mono;
 /// Output stage: final volume adjustment, clipping detection, and post-DSP smoothing.
 pub use stages::apply_output_stage;

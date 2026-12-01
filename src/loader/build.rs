@@ -580,9 +580,8 @@ fn build_model_pair_from_data(
         })
     })?;
 
-    let lut = crate::math::dsp::gain_lut::get_gain_lut();
-    let input_mult_adj = lut.db_to_linear(input_db_adj);
-    let output_mult_adj = lut.db_to_linear(output_db_adj);
+    let input_mult_adj = crate::math::dsp::gain_lut::db_to_linear_fast(input_db_adj);
+    let output_mult_adj = crate::math::dsp::gain_lut::db_to_linear_fast(output_db_adj);
 
     let model_name = meta.name.as_deref().unwrap_or("(unnamed)");
     debug!(

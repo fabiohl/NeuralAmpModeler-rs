@@ -309,14 +309,18 @@ pub mod prelude {
     };
     pub use crate::dsp::cabsim::adapter::CabSimAdapter;
     pub use crate::dsp::cabsim::conv::ConvEngine;
-    pub use crate::dsp::cabsim::loader::CabSimIr;
+    pub use crate::dsp::cabsim::level_policy::IrLevelPolicy;
+    pub use crate::dsp::cabsim::loader::{CabSimIr, CabSimLoadedIr};
+    pub use crate::dsp::cabsim::resample_ir_aligned;
     pub use crate::dsp::calibration::{
-        CalibrationGains, ModelCalibrationMeta, OutputMode, compute_calibration_gains,
-        sanitize_calibration_level_dbu,
+        CalibrationConfig, CalibrationGains, CalibrationResolved, ModelCalibrationMeta, OutputMode,
+        compute_calibration_gains, resolve_calibration, sanitize_calibration_level_dbu,
     };
+    pub use crate::dsp::dc_blocker::DcBlocker;
     pub use crate::dsp::gate::{GateParams, GateParamsBuilder};
+    pub use crate::dsp::limiter::{OutputLimitPolicy, OutputLimiter};
     pub use crate::dsp::musical_gate::MusicalNoiseGate;
-    pub use crate::dsp::oversample::{OversampleEngine, OversampleFactor};
+    pub use crate::dsp::oversample::{OversampleEngine, OversampleFactor, SriModelBank};
     pub use crate::dsp::resampler::NamResampler;
     pub use crate::dsp::utils::DelayLine;
     pub use crate::loader::{

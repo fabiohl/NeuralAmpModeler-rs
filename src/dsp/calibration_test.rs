@@ -111,3 +111,44 @@ fn loudness_outside_sane_bounds_is_rejected() {
         assert_eq!(meta.loudness, Some(valid));
     }
 }
+
+#[test]
+fn resolve_calibration_reports_deltas_and_missing_metadata() {
+    let meta = ModelCalibrationMeta {
+        has_model: true,
+        input_level_dbu: Some(18.0),
+        output_level_dbu: Some(12.0),
+        loudness: Some(-24.0),
+    };
+    let resolved = resolve_calibration(
+        meta,
+        CalibrationConfig::new(true, 12.0, OutputMode::Calibrated),
+    );
+    assert!((resolved.input_delta_db - (-6.0)).abs() < 1e-6);
+    assert!((resolved.output_delta_db - 0.0).abs() < 1e-6);
+    assert!(!resolved.missing_input_meta);
+    assert!(!resolved.missing_output_meta);
+    assert!((20.0 * resolved.input_mult.log10() - (-6.0)).abs() < 1e-5);
+
+    let partial = ModelCalibrationMeta {
+        has_model: true,
+        input_level_dbu: None,
+        output_level_dbu: None,
+        loudness: None,
+    };
+    let resolved = resolve_calibration(
+        partial,
+        CalibrationConfig::new(true, 24.0, OutputMode::Normalized),
+    );
+    assert_eq!(resolved.input_mult, 1.0);
+    assert_eq!(resolved.output_mult, 1.0);
+    assert!(resolved.missing_input_meta);
+    assert!(resolved.missing_output_meta);
+
+    let empty = resolve_calibration(
+        ModelCalibrationMeta::empty(),
+        CalibrationConfig::new(true, 24.0, OutputMode::Calibrated),
+    );
+    assert!(!empty.missing_input_meta && !empty.missing_output_meta);
+    assert_eq!(empty.input_delta_db, 0.0);
+}

@@ -95,9 +95,10 @@ struct CabsimPipeline {
 impl CabsimPipeline {
     fn new(host_rate: u32, nam_rate: u32) -> Self {
         let gate_params = GateParams::default();
-        let lut = neural_amp_modeler_rs::math::dsp::gain_lut::get_gain_lut();
-        let open_lin = lut.db_to_linear(gate_params.threshold_open_db);
-        let close_lin = lut.db_to_linear(gate_params.threshold_close_db);
+        let open_lin =
+            neural_amp_modeler_rs::math::dsp::db_to_linear_fast(gate_params.threshold_open_db);
+        let close_lin =
+            neural_amp_modeler_rs::math::dsp::db_to_linear_fast(gate_params.threshold_close_db);
         Self {
             resampler: NamResampler::new_simple(host_rate, nam_rate).expect("resampler"),
             os_l: OversampleEngine::new(OversampleFactor::Off, MAX_RESAMP_BUF).expect("os"),

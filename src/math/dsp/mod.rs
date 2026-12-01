@@ -22,7 +22,7 @@ pub mod fft;
 pub mod fft_radix4;
 /// Linear gain application and SIMD ramp kernels for smooth audio transitions.
 pub mod gain;
-/// Pre-computed dB-to-linear gain lookup table.
+/// dB-to-linear conversion: polynomial fast path and deprecated lookup table.
 pub mod gain_lut;
 /// SIMD non-finite detection and sanitization for f32 audio buffers.
 pub mod nonfinite;
@@ -31,6 +31,7 @@ pub mod rfft;
 /// Stereo audio utilities: convolution, energy computation, peak detection.
 pub mod stereo;
 
+pub use gain_lut::db_to_linear_fast;
 pub use nonfinite::{
     all_finite_f32, sanitize_copy_peak, sanitize_copy_peak_avx2, sanitize_nonfinite_f32,
 };

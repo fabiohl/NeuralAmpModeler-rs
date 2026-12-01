@@ -11,30 +11,73 @@ use crate::dsp::pipeline::test_util::infra::{TrackingGuard, get_alloc_count};
 use crate::dsp::resampler::NamResampler;
 
 #[test]
-fn test_denormal_dither_mono_symmetry() {
-    use super::super::stages::{apply_input_stage, apply_output_stage};
+fn test_silent_relu_pipeline_matches_model_reference_without_dc_dither() {
+    use crate::loader::dispatcher::build_model;
+    use crate::loader::nam_json::parse_nam_json;
+    use crate::models::NamModel;
 
+    let json = r#"{
+        "version": "0.5.4",
+        "architecture": "ConvNet",
+        "config": {
+            "channels": 1,
+            "dilations": [1],
+            "batchnorm": false,
+            "activation": "ReLU"
+        },
+        "weights": [2.0, 0.0, 0.0, 1.0, 0.0],
+        "sample_rate": 48000
+    }"#;
+    let model_data = parse_nam_json(json).expect("parse ReLU pipeline model");
     let n = 64;
-    let mut samples_l = vec![0.0_f32; n];
+    let zero_input = vec![0.0_f32; n];
+    let mut reference_model = build_model(&model_data).expect("build reference model");
+    let mut reference = vec![0.0_f32; n];
+    reference_model.process(&zero_input, &mut reference);
+
+    let positive_input = vec![DENORMAL_DITHER_OFFSET; n];
+    let mut positive_model = build_model(&model_data).expect("build positive probe model");
+    let mut positive_response = vec![0.0_f32; n];
+    positive_model.process(&positive_input, &mut positive_response);
+    let mut negative_model = build_model(&model_data).expect("build negative probe model");
+    let negative_input = vec![-DENORMAL_DITHER_OFFSET; n];
+    let mut negative_response = vec![0.0_f32; n];
+    negative_model.process(&negative_input, &mut negative_response);
+    assert!(positive_response[1..].iter().any(|&sample| sample > 0.0));
+    assert!(negative_response.iter().all(|&sample| sample == 0.0));
+    assert_ne!(positive_response[1] - DENORMAL_DITHER_OFFSET, reference[1]);
+
+    let mut model_l = Some(build_model(&model_data).expect("build pipeline model"));
+    let mut model_r = None;
+    let mut samples_l = zero_input;
     let mut samples_r = vec![0.0_f32; n];
-    let rt_status = RtStatusFlags::default();
     let mut resampler = NamResampler::new_simple(48000, 48000).unwrap();
+    let mut os_engine_l = OversampleEngine::new(OversampleFactor::Off, MAX_RESAMP_BUF).unwrap();
+    let mut os_engine_r = OversampleEngine::new(OversampleFactor::Off, MAX_RESAMP_BUF).unwrap();
+    let rt_status = RtStatusFlags::default();
     let gate_params = GateParams::new(-70.0, -80.0, 0, 0, 1e-4);
     let mut silence_hysteresis = DynamicHysteresis::new();
     let mut mono_hysteresis = DynamicHysteresis::new();
-    let mut process_mono = true;
-
+    let mut process_mono = false;
     let mut adaptive = AdaptiveCompute::new(AdaptiveComputeMode::Off);
-
-    let mut os_engine_l = OversampleEngine::new(OversampleFactor::Off, MAX_RESAMP_BUF).unwrap();
-    let mut os_engine_r = OversampleEngine::new(OversampleFactor::Off, MAX_RESAMP_BUF).unwrap();
-
-    let mut ctx = DspPipelineContext {
+    let mut resamp_mid_l = vec![0.0_f32; MAX_RESAMP_BUF];
+    let mut resamp_mid_r = vec![0.0_f32; MAX_RESAMP_BUF];
+    let mut resamp_out_l = vec![0.0_f32; MAX_RESAMP_BUF];
+    let mut resamp_out_r = vec![0.0_f32; MAX_RESAMP_BUF];
+    let mut model_out_l = vec![0.0_f32; MAX_RESAMP_BUF];
+    let mut model_out_r = vec![0.0_f32; MAX_RESAMP_BUF];
+    let mut os_buf = vec![0.0_f32; MAX_RESAMP_BUF * 6];
+    let (os_in_l, rest) = os_buf.split_at_mut(MAX_RESAMP_BUF);
+    let (os_in_r, rest) = rest.split_at_mut(MAX_RESAMP_BUF);
+    let (os_model_l, rest) = rest.split_at_mut(MAX_RESAMP_BUF);
+    let (os_model_r, rest) = rest.split_at_mut(MAX_RESAMP_BUF);
+    let (crossfade_scratch_l, crossfade_scratch_r) = rest.split_at_mut(MAX_RESAMP_BUF);
+    let ctx = DspPipelineContext {
         resampler: &mut resampler,
         os_l: &mut os_engine_l,
         os_r: &mut os_engine_r,
-        active_model_l: &mut None,
-        active_model_r: &mut None,
+        active_model_l: &mut model_l,
+        active_model_r: &mut model_r,
         input_gain_mult: 1.0,
         output_gain_mult: 1.0,
         gate_params: &gate_params,
@@ -49,49 +92,31 @@ fn test_denormal_dither_mono_symmetry() {
         conv: None,
         conv_pair: None,
     };
+    let bufs = DspBuffers {
+        resamp_mid_l: &mut resamp_mid_l,
+        resamp_mid_r: &mut resamp_mid_r,
+        resamp_out_l: &mut resamp_out_l,
+        resamp_out_r: &mut resamp_out_r,
+        model_out_l: &mut model_out_l,
+        model_out_r: &mut model_out_r,
+        os_in_l,
+        os_in_r,
+        os_model_l,
+        os_model_r,
+        crossfade_scratch_l,
+        crossfade_scratch_r,
+    };
 
-    // 1. Run input stage (under mono mode, R shouldn't get dither)
-    apply_input_stage(&mut samples_l, &mut samples_r, n, &mut ctx);
+    let processed = capture_dsp_pipeline(&mut samples_l, &mut samples_r, n, ctx, bufs, 48000);
 
-    // Sanity check: verify process_mono is indeed true
-    assert!(*ctx.process_mono);
-
-    // Under mono mode, samples_l should have DENORMAL_DITHER_OFFSET, samples_r should not.
-    for &val in &samples_l {
-        assert!((val - 1.0e-11_f32).abs() < 1e-15_f32);
-    }
-    for &val in &samples_r {
-        assert!(val.abs() < 1e-15_f32);
-    }
-
-    // 2. Run output stage (with process_mono = true, R shouldn't have dither subtracted)
-    apply_output_stage(
-        &mut samples_l,
-        &mut samples_r,
-        n,
-        1.0,
-        &mut silence_hysteresis,
-        &rt_status,
-        true,
-        &mut adaptive,
-        48000,
+    assert_eq!(processed, n);
+    assert_eq!(&resamp_out_l[..n], reference.as_slice());
+    assert_eq!(&resamp_out_r[..n], reference.as_slice());
+    assert!(
+        resamp_out_l[..n]
+            .iter()
+            .all(|sample| !sample.is_subnormal())
     );
-
-    // After output stage, both should be back to exactly 0.0 (or within float epsilon).
-    for &val in &samples_l {
-        assert!(
-            val.abs() < 1e-15_f32,
-            "L channel DC offset is too high: {}",
-            val
-        );
-    }
-    for &val in &samples_r {
-        assert!(
-            val.abs() < 1e-15_f32,
-            "R channel DC offset is too high: {}",
-            val
-        );
-    }
 }
 
 /// TEST: Dither addition SIMD vs Scalar parity.

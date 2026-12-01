@@ -220,13 +220,12 @@ Under continuous zero input, WaveNet models produce a static DC residual output 
 - **Root Cause:** Direct mathematical consequence of accumulating non-zero Conv1D bias terms ($0.001$ per layer across 12 layers) through $1 \times 1$ projections and `head_scale` ($0.1$).
 - **Engine Policy:** Consistent with C++ NAMcore (`NAM/dsp.h`). The inference hot-path does **not** clamp small outputs to zero, preserving authentic analog noise floors and saturation characteristics. Gating is managed strictly by the DSP noise gate stage ([`src/dsp/gate.rs`](../src/dsp/gate.rs)).
 
-### 4.2 Subnormal Prevention via DC Dither
+### 4.2 Subnormal Prevention via Hardware FTZ/DAZ
 
 To prevent CPU soft-emulation penalties when handling subnormal (denormal) floating-point numbers:
 
-- A constant offset `DENORMAL_DITHER_OFFSET = 1.0e-11` ($-220\text{ dBFS}$) is added during input conditioning ([`src/dsp/pipeline/stages/input.rs`](../src/dsp/pipeline/stages/input.rs)).
-- The exact offset is subtracted in the output stage ([`src/dsp/pipeline/stages/output.rs`](../src/dsp/pipeline/stages/output.rs)) within the fused gain, clipping, and gating SIMD loop (`apply_gain_with_dither_and_detect_clipping_*`).
-- The offset lies $76\text{ dB}$ below the 24-bit DAC noise floor, making it inaudible and introducing zero extra memory passes.
+- The full DSP callback reasserts native DAZ/FTZ on supported `x86_64` and `aarch64` targets ([`src/dsp/pipeline/capture.rs`](../src/dsp/pipeline/capture.rs), [`src/math/common/ops.rs`](../src/math/common/ops.rs)).
+- `DENORMAL_DITHER_OFFSET = 1.0e-11` remains public for API compatibility but is not injected into model input or subtracted from its output; this avoids a fixed DC perturbation through nonlinear models.
 
 ### 4.3 Prohibition of Unspecified Algebraic Float Operations (`algebraic_*`)
 

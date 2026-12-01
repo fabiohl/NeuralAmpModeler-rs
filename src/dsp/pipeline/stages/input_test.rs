@@ -61,8 +61,8 @@ fn input_stage_stereo_clamps_oversized_n_samples_and_flags_violation() {
     assert_eq!(state, GateState::Open);
     assert!(rt_status.check_flag(RT_STATUS_HOST_CONTRACT_VIOLATION));
 
-    let expected_l = 0.25 * 2.0 + DENORMAL_DITHER_OFFSET;
-    let expected_r = -0.125 * 2.0 + DENORMAL_DITHER_OFFSET;
+    let expected_l = 0.25 * 2.0;
+    let expected_r = -0.125 * 2.0;
     for &s in &samples_l {
         assert!((s - expected_l).abs() < 1e-7);
     }
@@ -112,7 +112,7 @@ fn input_stage_mono_clamps_oversized_n_samples_and_flags_violation() {
     assert!(*ctx.process_mono);
     assert!(rt_status.check_flag(RT_STATUS_HOST_CONTRACT_VIOLATION));
 
-    let expected_l = 0.25 * 2.0 + DENORMAL_DITHER_OFFSET;
+    let expected_l = 0.25 * 2.0;
     for &s in &samples_l {
         assert!((s - expected_l).abs() < 1e-7);
     }

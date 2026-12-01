@@ -33,11 +33,27 @@
 //!
 //! Factor changes require rebuilding or swapping off-RT, following the same
 //! protocol as model hot-swapping.
+//!
+//! ## Sample-Rate-Independent (SRI) polyphase bank
+//!
+//! Feeding a fixed-rate model directly at `M × fs` shortens every internal
+//! delay by `M`, shifting the tonal response by +1/+2 octaves. SriModelBank
+//! fixes this with the Deinterleaved Polyphase Equivalence Theorem: the `M`
+//! dilated graph is decomposed into `M` independent congruence classes, each
+//! served by one native model instance, then reinterleaved and downsampled.
+//! See the `sri` and `kernels` submodules for the RT contract and the AVX2/NEON
+//! deinterleave/reinterleave primitives.
 
 use super::stage::X2Stage;
 use crate::common::diagnostics::NamErrorCode;
 use crate::common::spsc::{RT_STATUS_HOST_CONTRACT_VIOLATION, RtStatusFlags};
 use crate::math::common::AlignedVec;
+
+mod kernels;
+mod sri;
+
+pub use kernels::{deinterleave_x2, deinterleave_x4, reinterleave_x2, reinterleave_x4};
+pub use sri::{SriBankPair, SriModelBank};
 
 /// Half-band FIR filter length (≡ 1 mod 4 so D=HB_TAPS/2 is even).
 /// 25 taps, D=12. Kaiser β=12 → >100 dB stop-band rejection.

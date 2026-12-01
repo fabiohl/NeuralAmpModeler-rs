@@ -10,14 +10,20 @@ pub mod adaptive;
 pub mod cabsim;
 /// Input calibration and output level mode math for neural amp models.
 pub mod calibration;
+/// First-order `f64` DC blocker (transposed direct form II).
+pub mod dc_blocker;
 /// Noise gate: envelope-based gate with configurable hysteresis and fade curve.
 pub mod gate;
 /// Gate runtime state flags: per-sample clipping, gain applied, gate open/closed signaling.
 pub mod gate_flags;
+/// Output safety limiter: clamp, residual ADAA soft clip and true-peak look-ahead.
+pub mod limiter;
 /// Mirror buffer: zero-copy virtual-memory ring buffer with automatic GPU/DMA mirroring.
 pub mod mirror_buf;
 /// Reference-compatible musical noise gate (quadratic downward expander).
 pub mod musical_gate;
+/// Unified noise gate: modern log-domain expander, eco silence gate and legacy parity.
+pub mod noise_gate;
 /// Oversampling engine: 2× UPSAMPLE → PROCESS → 2× DOWNSAMPLE via half-band FIR stages.
 pub mod oversample;
 /// DSP processing pipeline: staged audio graph with input, inference, output, and telemetry.

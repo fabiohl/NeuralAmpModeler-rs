@@ -168,6 +168,82 @@ impl Default for CalibrationGains {
     }
 }
 
+/// Host-agnostic calibration request shared by all consumers.
+///
+/// The fields mirror the historical host adapters. The struct is
+/// `#[non_exhaustive]` so additional policies can be added without breaking
+/// SemVer `4.x`; construct it with [`CalibrationConfig::new`].
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CalibrationConfig {
+    /// Opt-in flag enabling input level calibration before neural inference.
+    pub calibrate_input: bool,
+    /// Host converter `0 dBFS` reference level in dBu.
+    pub input_calibration_level_dbu: f32,
+    /// Model output compensation policy.
+    pub output_mode: OutputMode,
+}
+
+impl CalibrationConfig {
+    /// Builds a calibration request from explicit host values.
+    #[inline]
+    pub const fn new(
+        calibrate_input: bool,
+        input_calibration_level_dbu: f32,
+        output_mode: OutputMode,
+    ) -> Self {
+        Self {
+            calibrate_input,
+            input_calibration_level_dbu,
+            output_mode,
+        }
+    }
+}
+
+impl Default for CalibrationConfig {
+    #[inline]
+    fn default() -> Self {
+        Self::new(false, DEFAULT_CALIBRATION_DBU, OutputMode::Normalized)
+    }
+}
+
+/// Fully resolved calibration result including dB deltas and metadata status.
+///
+/// `input_delta_db`/`output_delta_db` expose the applied compensation in dB so
+/// hosts can render banners or parameter readouts without re-deriving the
+/// equations. Missing metadata always contributes unity gain and sets the
+/// corresponding `missing_*` flags instead of fabricating dBu values.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CalibrationResolved {
+    /// Pre-model input calibration multiplier.
+    pub input_mult: f32,
+    /// Post-model output calibration multiplier.
+    pub output_mult: f32,
+    /// Applied input compensation in dB.
+    pub input_delta_db: f32,
+    /// Applied output compensation in dB.
+    pub output_delta_db: f32,
+    /// True when input calibration was requested but the model has no `input_level_dbu`.
+    pub missing_input_meta: bool,
+    /// True when the selected output mode requires metadata the model does not provide.
+    pub missing_output_meta: bool,
+}
+
+impl Default for CalibrationResolved {
+    #[inline]
+    fn default() -> Self {
+        Self {
+            input_mult: 1.0,
+            output_mult: 1.0,
+            input_delta_db: 0.0,
+            output_delta_db: 0.0,
+            missing_input_meta: false,
+            missing_output_meta: false,
+        }
+    }
+}
+
 /// Validates and clamps an input calibration dBu level to `[MIN_CALIBRATION_DBU, MAX_CALIBRATION_DBU]`.
 #[inline]
 pub fn sanitize_calibration_level_dbu(val: f32) -> f32 {
@@ -211,12 +287,32 @@ pub fn compute_calibration_gains(
     input_calibration_level_dbu: f32,
     output_mode: OutputMode,
 ) -> CalibrationGains {
+    let resolved = resolve_calibration(
+        meta,
+        CalibrationConfig::new(calibrate_input, input_calibration_level_dbu, output_mode),
+    );
+    CalibrationGains {
+        input_mult: resolved.input_mult,
+        output_mult: resolved.output_mult,
+    }
+}
+
+/// Resolves a [`CalibrationConfig`] into multipliers, dB deltas and metadata flags.
+///
+/// When no model is active every multiplier is unity and no metadata is
+/// reported as missing (silence is not a metadata defect).
+#[inline]
+pub fn resolve_calibration(
+    meta: ModelCalibrationMeta,
+    cfg: CalibrationConfig,
+) -> CalibrationResolved {
     if !meta.has_model {
-        return CalibrationGains::default();
+        return CalibrationResolved::default();
     }
 
-    let cal_dbu = sanitize_calibration_level_dbu(input_calibration_level_dbu);
-    let input_db = if calibrate_input {
+    let cal_dbu = sanitize_calibration_level_dbu(cfg.input_calibration_level_dbu);
+    let missing_input_meta = cfg.calibrate_input && meta.input_level_dbu.is_none();
+    let input_db = if cfg.calibrate_input {
         match meta.input_level_dbu {
             Some(model_in_dbu) => cal_dbu - model_in_dbu,
             None => 0.0,
@@ -225,21 +321,27 @@ pub fn compute_calibration_gains(
         0.0
     };
 
-    let output_db = match output_mode {
-        OutputMode::Raw => 0.0,
+    let (output_db, missing_output_meta) = match cfg.output_mode {
+        OutputMode::Raw => (0.0, false),
         OutputMode::Normalized => match meta.loudness {
-            Some(loudness_db) if is_valid_loudness(loudness_db) => TARGET_LOUDNESS_DB - loudness_db,
-            _ => 0.0,
+            Some(loudness_db) if is_valid_loudness(loudness_db) => {
+                (TARGET_LOUDNESS_DB - loudness_db, false)
+            }
+            _ => (0.0, true),
         },
         OutputMode::Calibrated => match meta.output_level_dbu {
-            Some(model_out_dbu) if is_valid_dbu(model_out_dbu) => model_out_dbu - cal_dbu,
-            _ => 0.0,
+            Some(model_out_dbu) if is_valid_dbu(model_out_dbu) => (model_out_dbu - cal_dbu, false),
+            _ => (0.0, true),
         },
     };
 
-    CalibrationGains {
+    CalibrationResolved {
         input_mult: db_to_linear_exact(input_db),
         output_mult: db_to_linear_exact(output_db),
+        input_delta_db: input_db,
+        output_delta_db: output_db,
+        missing_input_meta,
+        missing_output_meta,
     }
 }
 

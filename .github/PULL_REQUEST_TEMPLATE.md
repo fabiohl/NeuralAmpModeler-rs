@@ -35,7 +35,7 @@ Fixes #
 - [ ] **Multichannel API Contract & Buffer Safety**: Multichannel routing (`NamModel::process_multichannel_in_place`) guarantees zero allocation for up to 16 channels via stack pointer tables; asymmetric buffer slices clamp safely (`output.len().min(input.len())`) with zero panics.
 - [ ] **Cache Isolation & False Sharing Prevention**: Cross-thread shared structures (RT ↔ Main) enforce 128-byte cache line alignment (`#[repr(align(128))]`).
 - [ ] **Memory Ordering Determinism**: RT thread strictly uses `Ordering::Relaxed` for metrics/counters and `Ordering::Acquire`/`Release` for SPSC rings; never `SeqCst` on the audio thread.
-- [ ] **Denormal / Subnormal Protection**: Subnormal float handling is protected via FTZ/DAZ or deterministic dither offset (`-220 dBFS`).
+- [ ] **Denormal / Subnormal Protection**: Supported `x86_64` and `aarch64` audio callbacks reassert hardware FTZ/DAZ; avoid fixed DC dither through nonlinear models.
 
 ---
 

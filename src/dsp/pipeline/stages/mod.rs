@@ -24,12 +24,12 @@ pub use bridge::write_bridge_stamped;
 pub use inference::run_inference;
 /// Streaming inference pass with strict host cardinality (F-PERF-002).
 pub use inference::run_inference_streaming;
-/// Denormal dither offset constant for FTZ/DAZ maintenance on the audio hot path.
+/// Legacy denormal dither offset retained for API compatibility.
 pub use input::DENORMAL_DITHER_OFFSET;
 #[cfg(feature = "testing")]
 #[cfg_attr(docsrs, doc(cfg(feature = "testing")))]
 pub use input::DISABLE_GATE;
-/// Applies input DSP stage: gate, denormal dither, and silence detection.
+/// Applies input DSP stage: gate, input gain, and silence detection.
 pub use input::apply_input_stage;
 pub(crate) use input::apply_input_stage_inner;
 /// Applies input DSP stage for mono signals without right-channel processing.

@@ -20,7 +20,7 @@ The upstream `.nam` and `.namb` specifications define only: network topology (Wa
 | **3** | **LSTM State Precision**    | ❌    | ✅ Yes                           | ❌ No              | Interop ESR $\sim 10^{-11} \text{ to } 10^{-13}$ vs NAMCore; tracks f64 oracle to $\sim 10^{-12} \text{ to } 10^{-13}$.     | ✅ Active          |
 | **4** | **Polyphase Resampler**     | ❌    | ✅ When $f_s \neq 48\text{ kHz}$ | ❌ No              | 64-tap minimum-phase sinc FIR; passband ripple $< 0.05\text{ dB}$; stopband attenuation $\ge 105\text{ dB}$. 48 kHz bypass. | ✅ Active          |
 | **5** | **Neural Oversampling**     | ❌    | ❌ Off by default                | ✅ Host / CLI      | Multi-stage Kaiser half-band FIR; suppresses aliasing; adds 12/24 samples latency; recurrent time-constant shift in LSTMs.  | ✅ Active          |
-| **6** | **Denormal Prevention**     | ❌    | ✅ Yes                           | ❌ No              | Symmetrical $\pm 10^{-11}$ dither offset ($-220\text{ dBFS}$) + hardware MXCSR/FPCR FTZ/DAZ; zero CPU microcode stalls.     | ✅ Active          |
+| **6** | **Denormal Prevention**     | ❌    | ✅ Yes                           | ❌ No              | Hardware MXCSR/FPCR FTZ/DAZ is reasserted per callback; no fixed DC dither enters the nonlinear model.                    | ✅ Active          |
 | **7** | **Adaptive Compute**        | ❌    | ✅ Default (Auto)                | ✅ `--slim` / Host | Graceful fallback FSM (Full → Reduced → Minimal) under CPU spikes to prevent xruns.                                         | ✅ Active          |
 | **8** | **CabSim UPOLS Partitions** | ❌    | ✅ Host policy                   | ✅ Host / CLI      | Uniform-partitioned overlap-save FIR; zero frequency distortion; trades latency ($P$ samples) vs FFT event rate ($f_s/P$).  | ✅ Active          |
 
@@ -160,29 +160,65 @@ Every layer in the DSP pipeline is covered by structural invariance tests valida
 | Mode              | Stages | Added Latency                                | Relative CPU Cost           | Architectural Behavior                                                                |
 |:----------------- |:------:|:--------------------------------------------:|:---------------------------:|:------------------------------------------------------------------------------------- |
 | **Off** (Default) | 0      | 0 samples                                    | $1.0\times$                 | Native reference (all topologies)                                                     |
-| **2×**            | 1      | 12 samples @ native rate (~0.25 ms @ 48 kHz) | $\sim 2.0\times$ model cost | Anti-aliasing extension; sample-domain memory scaling; Timbre shift in recurrent LSTM |
-| **4×**            | 2      | 24 samples @ native rate (~0.50 ms @ 48 kHz) | $\sim 4.0\times$ model cost | Anti-aliasing extension; sample-domain memory scaling; Timbre shift in recurrent LSTM |
+| **2×**            | 1      | 12 samples @ native rate (~0.25 ms @ 48 kHz) | $\sim 2.0\times$ model cost | Anti-aliasing extension; sample-domain memory scaling; tonal shift in every nonlinear model under the legacy rate-shifting path |
+| **4×**            | 2      | 18 samples @ native rate (~0.375 ms @ 48 kHz) | $\sim 4.0\times$ model cost | Anti-aliasing extension; sample-domain memory scaling; tonal shift in every nonlinear model under the legacy rate-shifting path |
 
 Latency is reported dynamically to the host via `OversampleEngine::latency_samples()`.
+
+### 6.1 Sample-Rate-Independent (SRI) Polyphase Bank
+
+The **Deinterleaved Polyphase Equivalence Theorem** removes the tonal shift without
+touching the SIMD kernels: an `M`-dilated feed-forward graph (and an `M`-sample
+recurrent delay) couples samples only within each congruence class
+`n ≡ p (mod M)`. Running `M` *native* model instances on the deinterleaved phase
+planes is therefore bit-identical to the `M`-dilated graph at `M × fs`:
+
+```text
+upsample → deinterleave M phases → M × native model.process → reinterleave → downsample
+```
+
+`SriModelBank` pre-allocates the `M` instances and all scratch planes off-RT and
+fans `reset`, `prewarm_step`, `set_effective_layers` and `inject_rt_status_rt`
+out to every phase in lockstep (a diverging phase would inject a carrier at
+`fs/M`). A `StaticModel::Linear` model is strictly linear and therefore
+aliasing-free, so it keeps a single instance, bypasses oversampling and reports
+zero added latency even when `X2`/`X4` is requested.
+
+Measured on the reference host with `BossWN-nano`:
+
+| Path (vs `SRI 4×` reference) | ESR     |
+|:---------------------------- |:-------:|
+| `SRI 2×`                     | −52.9 dB |
+| Legacy naive `2×`            | +4.3 dB  |
+| Legacy naive `4×`            | +6.1 dB  |
+| `Off (1×)`                   | −35.3 dB |
+
+High-gain `5.5 kHz` sine (`BossWN-standard`), non-harmonic spur ratio:
+`SRI 4× = −42.4 dB`, legacy naive `2×` = −38.5 dB, `Off` = −27.4 dB.
+
+The engine-side bank is complete and covered by bit-exact polyphase-equivalence
+tests. **Host adoption (process delay compensation and dynamic factor swap) is
+the remaining `DEF-07` step**; until it lands, the shipped pipeline still uses the
+legacy rate-shifting path and the UI must keep the experimental labels.
 
 ### Rejected Alternative: Antiderivative Anti-Aliasing (ADAA)
 
 ADAA requires analytical antiderivatives per activation function, conflicting with generic polymorphic SIMD vectorization across arbitrary activation graphs. Half-band FIR oversampling is activation-agnostic and universally compatible across all neural topologies.
 
-**Implementation:** [`src/dsp/oversample.rs`](../src/dsp/oversample.rs), [`src/dsp/pipeline/stages/inference.rs`](../src/dsp/pipeline/stages/inference.rs).
+**Implementation:** [`src/dsp/oversample.rs`](../src/dsp/oversample.rs), [`src/dsp/oversample/sri.rs`](../src/dsp/oversample/sri.rs), [`src/dsp/oversample/kernels.rs`](../src/dsp/oversample/kernels.rs), [`src/dsp/pipeline/stages/inference.rs`](../src/dsp/pipeline/stages/inference.rs).
 
 ---
 
-## 7. Denormal Prevention: Dither + Hardware FTZ/DAZ
+## 7. Denormal Prevention: Hardware FTZ/DAZ
 
-**Architecture:** Two complementary defenses prevent subnormal (denormal) floating-point numbers from entering neural network state buffers, avoiding 10–100× microcode execution stalls on `x86_64` and `aarch64` processors:
+**Architecture:** Native flushing handles vector arithmetic on supported `x86_64` and `aarch64` targets, while scalar remainder tails explicitly flush subnormal values. The full pipeline reasserts hardware state at every audio callback.
 
-1. **Deterministic Symmetrical Dither:** A constant offset `DENORMAL_DITHER_OFFSET = 1.0e-11` ($-220\text{ dBFS}$) is injected into input samples before inference and subtracted after inference ([`src/dsp/pipeline/stages/input.rs`](../src/dsp/pipeline/stages/input.rs), [`src/dsp/pipeline/stages/output.rs`](../src/dsp/pipeline/stages/output.rs)). Because the neural network represents a non-linear transfer function $f$, $f(x + d) - d \neq f(x)$; subtraction does not yield mathematical bit-exact cancellation. However, the $-220\text{ dBFS}$ offset sits more than 70 dB below the `f32` floating-point machine epsilon ($\sim -144\text{ dBFS}$), maintaining effective noise-floor neutrality while keeping subnormal values flushed from arithmetic pipelines.
-2. **Hardware FTZ/DAZ (`MXCSR` / `FPCR` Registers):** Configures hardware subnormal flushing across supported target architectures:
+1. **Hardware FTZ/DAZ (`MXCSR` / `FPCR` Registers):** Configures hardware subnormal flushing across supported target architectures:
    - **`x86_64` (`SSE2 MXCSR`):** Sets bits 6 (DAZ, Denormals-Are-Zero) and 15 (FTZ, Flush-To-Zero; `0x8040`) via `stmxcsr`/`ldmxcsr`.
    - **`aarch64` (`FPCR`):** Sets bit 24 (`FZ`, `1 << 24`) via `mrs`/`msr fpcr`.
-   - **Scalar Remainder Tails:** Scalar activation and math helpers invoke `flush_subnormal()` to clamp values with $|x| < \text{f32::MIN\_POSITIVE}$ to signed zero.
-     Hardware flags are reasserted at the entry of every audio buffer callback ([`src/dsp/pipeline/capture.rs`](../src/dsp/pipeline/capture.rs)) to defend against host environments that reset floating-point control registers between callbacks.
+   Hardware flags are reasserted at the entry of every audio buffer callback ([`src/dsp/pipeline/capture.rs`](../src/dsp/pipeline/capture.rs)) to defend against host environments that reset floating-point control registers between callbacks.
+2. **Scalar Remainder Tails:** Scalar activation and math helpers invoke `flush_subnormal()` to clamp values with $|x| < \text{f32::MIN\_POSITIVE}$ to signed zero.
+3. **No Fixed DC Dither:** `DENORMAL_DITHER_OFFSET = 1.0e-11` remains public for API compatibility, but the pipeline no longer injects it before inference or subtracts it afterward. This avoids a DC perturbation because nonlinear models generally satisfy $f(x + d) - d \neq f(x)$.
 
 **Implementation:** [`src/math/common/ops.rs`](../src/math/common/ops.rs) (`set_daz_ftz`, `flush_subnormal`).
 
@@ -244,6 +280,13 @@ Partition sizing in UPOLS has **zero impact on audio fidelity**:
 - Host buffer size changes at constant sample rate reuse the active instance in-place with zero memory allocation and zero audio glitches.
 
 **Implementation:** [`src/dsp/cabsim/conv.rs`](../src/dsp/cabsim/conv.rs), [`src/dsp/cabsim/adapter.rs`](../src/dsp/cabsim/adapter.rs), [`benches/cabsim_bench.rs`](../benches/cabsim_bench.rs).
+
+### 9.5 IR Level Policy, DC Blocking and Output Protection Fidelity
+
+- **IR level policy is perceptual, not sample-exact.** `LoudnessNormalized` uses a continuous K-weighted energy integral over the IR kernel; `RmsNormalized`, `PeakNormalized`, `Preserved` and `LegacyNamPlugin` are deterministic scalar gains. All policies are applied once, per channel, off the audio thread. Stereo WAV IRs retain independent L/R kernels.
+- **DC blocking is transparent by construction.** The 5 Hz TDF-II `f64` high-pass has unity gain in-band and a monotonic phase response; it removes only sub-audio offset. Golden model/IR parity tests disable it explicitly to keep bit-exact baselines.
+- **Output protection preserves the below-threshold signal.** `Clamp` and `SoftClip` are zero-latency; `SoftClip` integrates the ADAA residual so the transfer curve is continuous at the `-1.5 dBFS` knee and asymptotes to `-0.1 dBFS`. `TruePeak` adds a 4× oversampled look-ahead and is the only policy that changes latency; hosts must account for `OutputLimiter::latency_samples()` in PDC.
+- **Recording is upstream of protection.** The limiter is a playback-delivery stage, never a capture stage, so recorded float WAVs preserve excursions above 1.0.
 
 ---
 

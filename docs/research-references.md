@@ -355,6 +355,57 @@ around the carrier.
 
 ---
 
+### R16 · Giannoulis, Massberg & Reiss (2012)
+
+**Giannoulis, D., Massberg, M., & Reiss, J. D. (2012).**
+*"Digital dynamic range compressor design — A tutorial and analysis."*
+Journal of the Audio Engineering Society, 60(6), 399–408.
+
+**Why relevant.** Defines the feed-forward compressor/expander topology, soft-knee
+and attack/hold/release timing used as the reference for `UnifiedNoiseGate`'s
+`ModernMusical` personality (`src/dsp/noise_gate.rs`).
+
+| Traceability | Reference |
+|:------------ |:--------- |
+| Topic | Musical expander topology, soft-knee and timing |
+| Files | `src/dsp/noise_gate.rs`, `src/dsp/noise_gate_test.rs` |
+
+---
+
+### R17 · Laakso, Välimäki, Karjalainen & Laine (1996)
+
+**Laakso, T. I., Välimäki, V., Karjalainen, M., & Laine, U. K. (1996).**
+*"Splitting the unit delay — Tools for fractional delay filter design."*
+IEEE Signal Processing Magazine, 13(1), 30–60.
+
+**Why relevant.** Fractional-delay all-pass design underpinning the Thiran linear
+path used by the residual-ADAA soft clipper to keep the below-threshold signal
+phase-aligned (`src/dsp/limiter.rs`).
+
+| Traceability | Reference |
+|:------------ |:--------- |
+| Topic | Fractional delay / Thiran all-pass |
+| Files | `src/dsp/limiter.rs` |
+
+---
+
+### R18 · Chowdhury (2022)
+
+**Chowdhury, J. (2022).**
+*"A comparison of virtual analog modelling techniques for real-time audio."*
+PhD thesis / technical report on nonlinear virtual-analog DSP.
+
+**Why relevant.** Survey of antiderivative anti-aliasing and memoryless
+nonlinearity approximations that motivates the residual-ADAA soft clip and the
+true-peak look-ahead choice (`src/dsp/limiter.rs`).
+
+| Traceability | Reference |
+|:------------ |:--------- |
+| Topic | ADAA nonlinearities and virtual-analog output stages |
+| Files | `src/dsp/limiter.rs`, `docs/output-protection.md` |
+
+---
+
 ## Reference Index by Topic
 
 | Topic                                         | References     |
@@ -368,3 +419,6 @@ around the carrier.
 | MR-STFT spectral regression gate              | R11            |
 | Spectral-fidelity suite (FR, THD, THD+N, IMD) | R12, R13, R15  |
 | Loudness, loudness range, true-peak           | R14            |
+| Musical gate topology and timing              | R16            |
+| Fractional-delay all-pass (Thiran)            | R17            |
+| ADAA nonlinear output stages                  | R18            |

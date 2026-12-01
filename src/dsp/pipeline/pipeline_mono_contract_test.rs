@@ -12,7 +12,7 @@
 //! * the monitoring bridge back-buffer, which independently mirrors L into R.
 //!
 //! The mirror is applied at the end of the output stage, after gain, gating,
-//! dither subtraction, clipping detection and non-finite sanitization.
+//! clipping detection and non-finite sanitization.
 
 use super::super::*;
 use crate::common::params::AdaptiveComputeMode;
@@ -205,11 +205,8 @@ fn mono_input() -> Vec<f32> {
 }
 
 #[test]
-fn output_stage_mono_mirrors_final_left_after_gain_and_dither() {
+fn output_stage_mono_mirrors_final_left_after_gain() {
     let mut out_l = mono_input();
-    for sample in &mut out_l {
-        *sample += DENORMAL_DITHER_OFFSET;
-    }
     let mut out_r = vec![0.125f32; N];
     let mut hysteresis = DynamicHysteresis::new();
     let rt_status = RtStatusFlags::default();
@@ -232,7 +229,7 @@ fn output_stage_mono_mirrors_final_left_after_gain_and_dither() {
     for (i, (&sample, &input)) in out_l.iter().zip(reference.iter()).enumerate() {
         assert!(
             (sample - 2.0 * input).abs() < 1e-6,
-            "sample {i}: dither must be subtracted before the mono mirror, got {sample}"
+            "sample {i}: output gain must be applied before the mono mirror, got {sample}"
         );
     }
 }

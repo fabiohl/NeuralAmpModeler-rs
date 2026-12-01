@@ -136,6 +136,24 @@ pub(crate) fn read_ir_reader<R: io::Read>(
 /// Handles PCM16, PCM24, and IEEE float32 in mono.
 /// Scans for `"fmt "` and `"data"` chunks rather than assuming fixed offsets.
 pub(crate) fn parse_wav(data: &[u8]) -> io::Result<(Vec<f32>, u32)> {
+    let (left, right, rate) = parse_wav_inner(data, 1)?;
+    debug_assert!(
+        right.is_none(),
+        "mono parser must not return a right channel"
+    );
+    Ok((left, rate))
+}
+
+/// Parses a WAV byte buffer accepting mono or stereo, returning
+/// `(left, optional right, sample_rate)` deinterleaved per channel.
+pub(crate) fn parse_wav_stereo(data: &[u8]) -> io::Result<(Vec<f32>, Option<Vec<f32>>, u32)> {
+    parse_wav_inner(data, 2)
+}
+
+fn parse_wav_inner(
+    data: &[u8],
+    max_channels: u16,
+) -> io::Result<(Vec<f32>, Option<Vec<f32>>, u32)> {
     if data.len() < WAV_HEADER_MIN {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
@@ -174,7 +192,7 @@ pub(crate) fn parse_wav(data: &[u8]) -> io::Result<(Vec<f32>, u32)> {
         )
     })?;
 
-    let fmt = crate::loader::wav::parse_fmt_chunk(&data[fmt_offset..end], fmt_size, 1)
+    let fmt = crate::loader::wav::parse_fmt_chunk(&data[fmt_offset..end], fmt_size, max_channels)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("IR WAV: {e}")))?;
 
     let raw_audio_format = fmt.raw_format;
@@ -211,12 +229,28 @@ pub(crate) fn parse_wav(data: &[u8]) -> io::Result<(Vec<f32>, u32)> {
         ));
     }
     let num_samples = payload_len / bytes_per_sample;
-    if num_samples > MAX_IR_LENGTH {
+    let channels = num_channels as usize;
+    if !(1..=2).contains(&channels) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("IR WAV: unsupported channel count {num_channels} (only mono/stereo)"),
+        ));
+    }
+    if !num_samples.is_multiple_of(channels) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             format!(
-                "IR WAV: too many samples ({} samples, max is {})",
-                num_samples, MAX_IR_LENGTH
+                "IR WAV: {num_samples} interleaved samples are not a multiple of {channels} channels"
+            ),
+        ));
+    }
+    let num_frames = num_samples / channels;
+    if num_frames > MAX_IR_LENGTH {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "IR WAV: too many samples ({} samples/channel, max is {})",
+                num_frames, MAX_IR_LENGTH
             ),
         ));
     }
@@ -275,7 +309,19 @@ pub(crate) fn parse_wav(data: &[u8]) -> io::Result<(Vec<f32>, u32)> {
 
     validate_samples(&mut samples)?;
 
-    Ok((samples, sample_rate))
+    let (left, right) = if channels == 2 {
+        let mut left = Vec::with_capacity(num_frames);
+        let mut right = Vec::with_capacity(num_frames);
+        for frame in samples.chunks_exact(2) {
+            left.push(frame[0]);
+            right.push(frame[1]);
+        }
+        (left, Some(right))
+    } else {
+        (samples, None)
+    };
+
+    Ok((left, right, sample_rate))
 }
 
 /// Computes and validates the exclusive end offset of the declared RIFF

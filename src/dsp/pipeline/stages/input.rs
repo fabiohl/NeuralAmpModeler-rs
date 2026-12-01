@@ -20,9 +20,7 @@ use super::super::context::DspPipelineContext;
 /// this state across instances.
 pub static DISABLE_GATE: AtomicBool = AtomicBool::new(false);
 
-/// Ultra-low DC offset injected at the input stage to prevent subnormal floats
-/// from propagating through neural network activations during fade-out/silence.
-/// At -220 dBFS, this bias is 76 dB below the 24-bit DAC noise floor and inaudible.
+/// Legacy offset retained for API compatibility; the pipeline relies on FTZ/DAZ.
 pub const DENORMAL_DITHER_OFFSET: f32 = 1.0e-11;
 
 /// Silence Bypass: signals silence and zeros the bridge so that playback emits silence.
@@ -72,7 +70,7 @@ pub fn apply_input_stage(
     }
 }
 
-/// Stage 1 (Mono): Gate, Input Gain, and Denormal Suppression for a single channel.
+/// Stage 1 (Mono): Gate and Input Gain for a single channel.
 ///
 /// Bypasses right-channel energy calculation and stereo difference detection,
 /// locking `*ctx.process_mono = true`.
@@ -159,19 +157,9 @@ pub(crate) unsafe fn apply_input_stage_mono_inner<M: SimdMath>(
     // 2. MONO FORCED
     *ctx.process_mono = true;
 
-    // 3. INPUT VOLUME ADJUSTMENT (GAIN) + DENORMAL SUPPRESSION (FUSED WHEN POSSIBLE)
     if (ctx.input_gain_mult - 1.0).abs() >= 1e-6 {
-        // SAFETY: `samples_l[..n_samples]` is in-bounds and gain/offset are finite f32 values.
-        unsafe {
-            M::apply_gain_then_dither(
-                &mut samples_l[..n_samples],
-                ctx.input_gain_mult,
-                DENORMAL_DITHER_OFFSET,
-            )
-        };
-    } else {
-        // SAFETY: slice is valid and offset is a finite f32.
-        unsafe { M::apply_dither_add(&mut samples_l[..n_samples], DENORMAL_DITHER_OFFSET) };
+        // SAFETY: slice is valid and gain is finite.
+        unsafe { M::apply_gain(&mut samples_l[..n_samples], ctx.input_gain_mult) };
     }
 
     ctx.silence_hysteresis.state()
@@ -271,38 +259,14 @@ pub(crate) unsafe fn apply_input_stage_inner<M: SimdMath>(
         *ctx.process_mono = true;
     }
 
-    // 3. INPUT VOLUME ADJUSTMENT (GAIN) + DENORMAL SUPPRESSION (FUSED WHEN POSSIBLE)
-    // SAFETY: slice is valid; gain and offset are finite f32.
     if (ctx.input_gain_mult - 1.0).abs() >= 1e-6 {
-        // SAFETY: `samples_l[..n_samples]` is in-bounds (`n_samples` clamped to
-        // the slice length by the caller) and gain/offset are finite f32 values.
-        unsafe {
-            M::apply_gain_then_dither(
-                &mut samples_l[..n_samples],
-                ctx.input_gain_mult,
-                DENORMAL_DITHER_OFFSET,
-            )
-        };
+        // SAFETY: slice is valid and gain is finite.
+        unsafe { M::apply_gain(&mut samples_l[..n_samples], ctx.input_gain_mult) };
 
         #[cfg(feature = "dual-mono")]
         if !*ctx.process_mono {
-            // SAFETY: slice is valid; gain and offset are finite f32.
-            unsafe {
-                M::apply_gain_then_dither(
-                    &mut samples_r[..n_samples],
-                    ctx.input_gain_mult,
-                    DENORMAL_DITHER_OFFSET,
-                )
-            };
-        }
-    } else {
-        // SAFETY: slice is valid and offset is a finite f32.
-        unsafe { M::apply_dither_add(&mut samples_l[..n_samples], DENORMAL_DITHER_OFFSET) };
-
-        #[cfg(feature = "dual-mono")]
-        if !*ctx.process_mono {
-            // SAFETY: slice is valid and offset is a finite f32.
-            unsafe { M::apply_dither_add(&mut samples_r[..n_samples], DENORMAL_DITHER_OFFSET) };
+            // SAFETY: slice is valid and gain is finite.
+            unsafe { M::apply_gain(&mut samples_r[..n_samples], ctx.input_gain_mult) };
         }
     }
 

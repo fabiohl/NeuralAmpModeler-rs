@@ -297,7 +297,7 @@ pub unsafe fn tanh_poly_slice_avx2(slice: &mut [f32]) {
 ///
 /// Input must be pre-clamped to [-POLY_ACTIVATION_CLAMP, POLY_ACTIVATION_CLAMP].
 #[inline]
-fn scalar_exp_poly_inner(x: f32) -> f32 {
+pub(crate) fn scalar_exp_poly_inner(x: f32) -> f32 {
     let k_f64 = (x as f64) * (POLY_LOG2_E as f64);
     let k = k_f64.round_ties_even() as f32;
     let r = (-k).mul_add(POLY_LN2, x);

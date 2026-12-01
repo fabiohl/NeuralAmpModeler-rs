@@ -509,9 +509,9 @@ behaviour:
   override. Covered by `tests/feature_surface.rs`.
 - **Gate override.** `dsp::pipeline::DISABLE_GATE` exists under `testing` but is
   `false` until a caller stores `true`; the input stage only consults it when
-  the feature is compiled in. `NAM-Audio-Pipe` gates its `NAM_DISABLE_GATE`
-  environment switch behind its own `testing` feature, so release builds do not
-  arm it.
+  the feature is compiled in. A downstream host may gate its own
+  `NAM_DISABLE_GATE` environment switch behind a testing feature, so release
+  builds do not arm it.
 - **A2 capture.** `WaveNetA2Dyn::enable_diagnostics` allocates and arms the
   dump explicitly; `DiagnosticState::default()` has no active dump, so enabling
   the feature alone keeps the processing loop inert.
@@ -559,6 +559,7 @@ Neural networks are trained at a fixed 48 kHz sample rate. When the host runs at
 
 - **Schmitt Trigger Gate (`dsp::gate`):** The pipeline noise gate ([`src/dsp/gate.rs`](../src/dsp/gate.rs)) employs a Schmitt trigger with independent opening and closing thresholds to prevent chattering at noise floor boundaries, applying vectorized linear ramping for smooth gain transitions.
 - **Musical Noise Gate (`dsp::musical_gate`):** [`MusicalNoiseGate`](../src/dsp/musical_gate.rs) provides a reference-compatible quadratic downward expander matching `AudioDSPTools/dsp/NoiseGate` (`10 ms` RMS envelope, `0.1` quadratic gain-reduction ratio, `5 ms` attack, `10 ms` hold, `50 ms` release, `-120.0 dB` floor). Sample-rate constants are precomputed off the per-sample loop in `prepare()`, and hot-path `log10`/`10^x` evaluations use exact-range IEEE-754 bit reduction and Horner polynomials with zero `libm` calls, locks, or allocations.
+- **Unified Noise Gate (`dsp::noise_gate`):** [`UnifiedNoiseGate`](../src/dsp/noise_gate.rs) consolidates three host-facing personalities: `ModernMusical` (90 Hz second-order Butterworth sidechain HPF in `f64` TDF-II, true linked stereo `max(l², r²)`, 5 dB hysteresis, 6 dB soft-knee, configurable ratio, millisecond attack/hold/release and a pre-allocated gain-envelope delay line for `latency_align_samples`), `EcoSilence` (sample-rate invariant hold/fade times, cosine fade-in, `should_skip_inference()` and `just_reopened()` cleanup hint) and `LegacyNamPlugin` (bit-exact delegation to `MusicalNoiseGate`). dB conversion uses pure IEEE-754 `fast_log2_f32` / `fast_exp2_f32` polynomials, keeping the hot path free of `libm`, locks and allocations.
 
 **Zero-input model offset:** some trained models carry a large constant offset in their zero-input response (the reference C++ renderer reproduces it sample-constantly from sample 0, so it is model content, not a parity deviation). The gate is born Open (unity gain, steady), so the first blocks deliver that offset unattenuated and `RT_STATUS_HAS_CLIPPED` fires truthfully at unity gain; once sustained silent input closes the gate, the output mutes to zero without flagging. Clipping-flag observation point: with a steady gate the detection runs on the post-gate (fused) signal, i.e. the delivered sample; while the gate is fading it runs on the pre-gate signal before the fade ramp is applied. See [`apply_output_stage`](../src/dsp/pipeline/stages/output.rs), [`RT_STATUS_HAS_CLIPPED`](../src/common/spsc/status.rs), and the locked behavioral proof [`tests/models/dc_offset_clipping_proof.rs`](../tests/models/dc_offset_clipping_proof.rs).
 
@@ -569,6 +570,22 @@ Amp model gain staging is modeled in [`src/dsp/calibration.rs`](../src/dsp/calib
 - **`ModelCalibrationMeta`:** RT-safe (`Copy`, zero-allocation) snapshot of `input_level_dbu`, `output_level_dbu`, and `loudness` extracted from [`LoadedModelPair`](../src/loader/loaded_model_pair.rs) and bounded to physically plausible limits (`[-60.0, 60.0]` dBu and `[-120.0, 60.0]` dB).
 - **`OutputMode`:** Selects `Raw` (`0.0 dB` compensation), `Normalized` (default, targets `TARGET_LOUDNESS_DB = -18.0` dB using model `loudness`), or `Calibrated` (scales output relative to `input_calibration_level_dbu`, default `DEFAULT_CALIBRATION_DBU = 12.0` dBu, using model `output_level_dbu`).
 - **`compute_calibration_gains`:** Evaluates linear `(input_mult, output_mult)` multipliers in `f64` precision; absent metadata fields contribute `0.0 dB` (`1.0x`) rather than fabricating defaults.
+
+### 4.2.2 Signal Conditioning: Gain Staging, DC Blocking and Output Protection
+
+The engine exposes host-agnostic primitives that every consumer composes in the same order:
+
+```
+input → trim → calibration → gate → model → cabinet/IR → DC blocker
+      → output calibration → output trim → output limiter
+```
+
+- **`ParamSmoother` (`dsp::smoother`):** one-pole, `f64` accumulator, 20 Hz default, with snap-below-threshold. Hosts use four instances (`input_gain`, `output_gain`, `cal_in`, `cal_out`) so runtime automation and model swaps are click-free. The gate detector is always placed after the user trim and before calibration.
+- **`DcBlocker` (`dsp::dc_blocker`):** 5 Hz TDF-II high-pass in `f64`. It is allocation-free and state-resettable; hosts insert it after the cabinet/IR and before output calibration so the limiter never spends headroom on DC.
+- **`OutputLimiter` (`dsp::limiter`):** zero-latency `Clamp` and residual-ADAA `SoftClip`, plus a 4× look-ahead `TruePeak` policy. `TruePeak` is the only policy with latency (`latency_samples()`), and hosts that enable it must add that value to their published PDC. `Off` is a true no-op for bit-exact reference playback.
+- **`db_to_linear_fast` (`math::dsp::gain_lut`):** polynomial dB→linear conversion used on the hot path. The legacy `GainLUT` table is deprecated; it remains only for historical parity tests.
+
+Recording taps must remain upstream of the output limiter: the limiter protects monitoring/DAC delivery, never the captured float stream.
 
 ### 4.3 Oversampling Engine (Anti-Aliasing)
 
@@ -595,6 +612,20 @@ The cabsim stage convolves model output with speaker cabinet impulse responses (
 - **Algorithm:** Uniform-Partitioned Overlap-Save (UPOLS) in the frequency domain. Partition size matches the audio block size.
 - **Frequency Delay Line (FDL):** Pre-allocated circular buffer of input spectra, convolving all partitions in the frequency domain before an inverse FFT.
 - **Release-Safe Block Contract:** `ConvEngine::process()` verifies in both debug and release builds that input and output slices meet or exceed `partition_size`. If a sub-partition block is received, the engine safely clears the output buffer and signals `RT_STATUS_CABSIM_CONTRACT_VIOLATION` without panicking. Variable-block hosts buffer samples through `CabSimAdapter`.
+
+### 4.5.1 IR Level Policies and Stereo IRs
+
+`dsp::cabsim::IrLevelPolicy` is evaluated per channel over the full IR kernel:
+
+| Policy | Gain law |
+| --- | --- |
+| `LoudnessNormalized` (default) | continuous K-weighted energy normalized to the reference bandwidth (`IR_LEVEL_REFERENCE_BANDWIDTH_HZ = 48_000.0`) |
+| `RmsNormalized` | flat RMS over the kernel |
+| `PeakNormalized` | absolute peak → 1.0 |
+| `Preserved` | 1:1 WAV amplitude |
+| `LegacyNamPlugin` | `10^(-18/20) * 48000 / fs` |
+
+`CabSimLoadedIr::load_from_path` preserves stereo WAV channels (`samples_l` / `samples_r`) and applies the selected policy independently to each channel. Hosts that rebuild IRs on rate change must resample each channel before applying the policy.
 
 ### 4.6 Multichannel Processing Contract
 
@@ -689,9 +720,9 @@ It does not claim hardware stack sampling where none was performed.
   from every crossfade block. The only remaining crossfade-local scratch is the
   512-frame oversampled chunk (`new_chunk`, 2 KiB). The engine therefore leaves
   the callback frame small and does not prescribe a host stack size; the host
-  remains responsible for the stack its audio thread provides (`NAM-Plug`'s
-  real-time hardening prefaults 64 KiB in its benchmark gate, while PipeWire
-  owns the data-loop stack in `NAM-Audio-Pipe`). The separate 16 KiB limit in
+  remains responsible for the stack its audio thread provides (for example, one
+  host prefaults 64 KiB in its benchmark gate while another's audio server owns
+  the data-loop stack). The separate 16 KiB limit in
   the quality policy applies to the zero-allocation panic-report buffer, not to
   the whole callback.
   `adaptive_test::crossfade_stack_footprint_is_bounded_by_controller_state`

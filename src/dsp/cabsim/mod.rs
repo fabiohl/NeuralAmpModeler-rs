@@ -13,8 +13,13 @@ pub mod adapter;
 pub mod conv;
 pub(crate) mod ir_parse;
 pub(crate) mod ir_resample;
+/// Cabinet IR level policies (continuous loudness/RMS normalization).
+pub mod level_policy;
 /// IR loader: parses WAV files, resamples to target rate, builds convolution buffers.
 pub mod loader;
+
+pub use ir_resample::resample_ir_aligned;
+pub use level_policy::{IrLevelPolicy, apply_ir_level_policy, apply_ir_level_policy_stereo};
 
 use crate::models::StaticModel;
 

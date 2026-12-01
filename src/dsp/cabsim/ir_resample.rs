@@ -16,12 +16,63 @@ use std::io;
 /// This is a batch/offline operation: feeds the entire IR through `NamResampler`
 /// and pads with zeros to flush the filter’s delay line.
 pub(crate) fn resample(input: &[f32], input_rate: u32, output_rate: u32) -> io::Result<Vec<f32>> {
+    resample_impl(input, input_rate, output_rate).map(|(output, _)| output)
+}
+
+/// Resamples an IR and compensates the polyphase group delay and rate scaling.
+///
+/// The legacy mono `resample` semantics are intentionally preserved for
+/// [`CabSimIr::resample`](super::loader::CabSimIr::resample). This variant
+/// matches the physical sampling convention of NAMCore PR `#333`: it trims the
+/// initial `group_delay()` samples (no hidden pre-delay) and multiplies by
+/// `input_rate / output_rate` so a continuous-time IR keeps its analog energy.
+pub fn resample_ir_aligned(
+    input: &[f32],
+    input_rate: u32,
+    output_rate: u32,
+) -> io::Result<Vec<f32>> {
+    let (mut output, group_delay) = resample_impl(input, input_rate, output_rate)?;
+    // The analytic centroid is close to, but not exactly, the kernel peak for a
+    // minimum-phase bank. Refine the trim with a unit-impulse probe so the
+    // resampled IR has no hidden pre-delay for any rate pair.
+    let probe_peak = impulse_peak_delay(input_rate, output_rate).unwrap_or(0);
+    let analytic = group_delay.round() as usize;
+    let skip = probe_peak.max(analytic).min(output.len().saturating_sub(1));
+    if skip > 0 {
+        output = output.split_off(skip);
+    }
+    let scale = f64::from(input_rate) / f64::from(output_rate);
+    for sample in &mut output {
+        *sample = (f64::from(*sample) * scale) as f32;
+    }
+    Ok(output)
+}
+
+/// Returns the output index of the resampled unit impulse (the kernel peak).
+fn impulse_peak_delay(input_rate: u32, output_rate: u32) -> io::Result<usize> {
+    if input_rate == output_rate {
+        return Ok(0);
+    }
+    let mut impulse = vec![0.0f32; TAPS_PER_PHASE];
+    impulse[0] = 1.0;
+    let (probe, _) = resample_impl(&impulse, input_rate, output_rate)?;
+    Ok(probe
+        .iter()
+        .enumerate()
+        .fold((0usize, 0.0f32), |(bi, bp), (i, &v)| {
+            if v.abs() > bp { (i, v.abs()) } else { (bi, bp) }
+        })
+        .0)
+}
+
+fn resample_impl(input: &[f32], input_rate: u32, output_rate: u32) -> io::Result<(Vec<f32>, f64)> {
     let mut resampler = NamResampler::new_simple_typed(input_rate, output_rate).map_err(|e| {
         io::Error::other(format!(
             "IR resample failed ({} Hz → {} Hz): {}",
             input_rate, output_rate, e
         ))
     })?;
+    let group_delay = resampler.input_group_delay();
 
     // Bounded by both buffers: when downsampling, the output bound exceeds `in_buf`.
     let max_input_chunk =
@@ -73,5 +124,5 @@ pub(crate) fn resample(input: &[f32], input_rate: u32, output_rate: u32) -> io::
         return Err(io::Error::other("IR resample produced no output samples"));
     }
 
-    Ok(output)
+    Ok((output, group_delay))
 }
