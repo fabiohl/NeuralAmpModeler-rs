@@ -370,7 +370,10 @@ impl WaveNetA2Dyn {
         debug_assert!(bs >= lookback);
         debug_assert!(bs + nf * channels <= ring_size * 2);
 
-        if (use_gating || use_blending)
+        // On NEON, batching the convolution avoids reloading each weight
+        // vector for every frame in the multichannel conditioning path.
+        let tile_conditioned = cfg!(target_arch = "aarch64") && cond_size > 1;
+        if (use_gating || use_blending || tile_conditioned)
             && z_out_ch <= 16
             && matches!(
                 self.layers[li].conv,
@@ -615,17 +618,14 @@ impl WaveNetA2Dyn {
         let history = &self.layer_buffers[li][bs - lookback..bs + nf * channels];
         let layer = &mut self.layers[li];
 
-        let mut z_block_uninit =
-            [core::mem::MaybeUninit::<f32>::uninit(); WAVENET_MAX_NUM_FRAMES * Z_BLOCK_MAX_CH];
-        let z_block_ptr = z_block_uninit.as_mut_ptr() as *mut f32;
-        if let crate::models::a2::conv1d::A2Conv1d::Standard(ref conv_std) = layer.conv {
-            // SAFETY: `z_block_uninit` holds `WAVENET_MAX_NUM_FRAMES * Z_BLOCK_MAX_CH` elements,
-            // `nf <= WAVENET_MAX_NUM_FRAMES`, `z_out_ch <= Z_BLOCK_MAX_CH`, and
-            // `process_block_no_mixin_4wide` initializes every element of `0..nf * z_out_ch`.
-            unsafe {
-                let z_block = core::slice::from_raw_parts_mut(z_block_ptr, nf * z_out_ch);
-                conv_std.process_block_no_mixin_4wide(history, z_block, max_lookback_cols, nf);
-            }
+        let mut z_block = [0.0; WAVENET_MAX_NUM_FRAMES * Z_BLOCK_MAX_CH];
+        let crate::models::a2::conv1d::A2Conv1d::Standard(ref conv_std) = layer.conv else {
+            unreachable!("block dispatch requires standard convolution");
+        };
+        // SAFETY: The dispatcher checks convolution layout, bias, history and
+        // output width. The scratch buffer covers every frame in this chunk.
+        unsafe {
+            conv_std.process_block_no_mixin_4wide(history, &mut z_block, max_lookback_cols, nf);
         }
 
         let mixin_scratch = &mut self.mixin_scratch;
@@ -641,9 +641,7 @@ impl WaveNetA2Dyn {
             == crate::math::activations::ActivationPrecision::Standard;
 
         for f in 0..nf {
-            // SAFETY: `process_block_no_mixin_4wide` initialized `0..nf * z_out_ch`.
-            let z_frame =
-                unsafe { core::slice::from_raw_parts_mut(z_block_ptr.add(f * z_out_ch), z_out_ch) };
+            let z_frame = &mut z_block[f * z_out_ch..(f + 1) * z_out_ch];
             let bc = blending_config.as_deref_mut();
             // SAFETY: `z_frame` holds the precomputed conv output for frame `f`; remaining
             // preconditions match `process_frame_dyn::<M, false>`.
