@@ -110,6 +110,7 @@ jobs:
           cargo run --release --locked --bin simd_probe -- --check-avx512 || rc=$?
           if [ "$rc" -eq 0 ]; then
             echo "AVX512_GENERATED=1" > target/parity-vectors/x86_64-avx512/status.env
+            cargo test --locked --release --lib --features testing,avx512 --no-fail-fast -- --test-threads=1
             cargo build --release --locked -p nam-qa --bin nam_parity_vector --features NeuralAmpModeler-rs/avx512
             for stem in BossWN-standard BossLSTM-1x16 BossLSTM-2x8 wavenet_a2_lite wavenet_a2_full convnet_nobn linear_nobias; do
               ./target/release/nam_parity_vector generate \

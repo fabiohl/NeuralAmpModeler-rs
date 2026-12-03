@@ -72,7 +72,7 @@ log_unit="$LOG_DIR/remote-simd-unit.log"; rc_unit=0
 if [ "$rc_unit" -eq 0 ] && assert_ran_tests "$log_unit" 1; then
   emit "PHASE: avx512-unit PASS log=$log_unit"
 else
-  if command -v gdb >/dev/null 2>&1; then
+  if [ "$rc_unit" -ge 128 ] && command -v gdb >/dev/null 2>&1; then
     diag_json="$LOG_DIR/remote-simd-diag.json"
     CARGO_PROFILE_RELEASE_STRIP=none CARGO_PROFILE_RELEASE_DEBUG=line-tables-only \
       cargo test --locked --release --lib --features testing,avx512 --no-run --message-format=json > "$diag_json" 2>>"$log_unit" || true

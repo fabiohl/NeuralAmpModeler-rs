@@ -159,7 +159,7 @@ proptest! {
     #[ignore = "long: proptest de math SIMD"]
     fn prop_dot_product_avx512_vs_scalar((vec_a, vec_b) in vec_pair_strategy()) {
             // Mandatory runtime check to prevent SIGILL on older CPUs
-        if std::is_x86_feature_detected!("avx512f") {
+        if std::is_x86_feature_detected!("avx512f") && std::is_x86_feature_detected!("avx512vl") {
             let simd_result = unsafe { dot_product_avx512(&vec_a, &vec_b) };
 
             let scalar_result: f64 = vec_a.iter().zip(vec_b.iter()).map(|(&x, &y)| (x as f64) * (y as f64)).sum();

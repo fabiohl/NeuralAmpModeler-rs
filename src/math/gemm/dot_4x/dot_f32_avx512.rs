@@ -11,10 +11,11 @@
 //!
 //! # Precision
 //! The AVX‑512 kernel (`_mm512_fmadd_ps`) and the scalar reference (`mul_add`)
-//! both use FMA3 fused multiply‑add with identical summation order →
-//! **bit‑identical** result on any x86 CPU with FMA support (x86‑64‑v3).
-//! The AVX2 kernel uses 4‑way accumulator splitting for latency hiding, so
-//! cross‑ISA comparisons may differ by < 2 ULP.
+//! both use FMA3 fused multiply‑add. Because this kernel accumulates 4
+//! independent 128‑bit lane chains followed by a tree reduction (and fuses
+//! `init` pre‑loop in accumulate variants), results may differ by `< 2 ULP`
+//! from the strictly serial scalar summation order. The AVX2 kernel likewise
+//! uses 4‑way accumulator splitting.
 
 use core::arch::x86_64::*;
 
@@ -116,9 +117,9 @@ pub unsafe fn dot_product_4x_f32_avx512(weights: &[[f32; 4]], state: &[f32]) -> 
 ///   FMA rounding chain preserved for both frames.
 ///
 /// # Precision
-/// Uses the same FMA3 instructions as the scalar reference → bit‑identical
-/// result on any x86‑64‑v3 CPU. The AVX2 dual kernel uses accumulator
-/// splitting and may differ by < 2 ULP.
+/// Uses the same FMA3 arithmetic as the scalar reference, with 4‑lane
+/// accumulator reduction → results agree within `< 2 ULP`. The AVX2 dual
+/// kernel likewise uses accumulator splitting.
 ///
 /// # Safety
 /// Caller must ensure `weights.len() >= state_f0.len()` and
