@@ -58,6 +58,9 @@ mod update_weights;
 /// feed and reporting fictitious convergence.
 pub(crate) const PREWARM_STACK_WIDTH: usize = 512;
 
+/// Maximum convolution output width for the block-tiled path.
+const Z_BLOCK_MAX_CH: usize = 16;
+
 /// Runtime-dimensioned WaveNet A2 model.
 ///
 /// Supports the full A2 topology spectrum: arbitrary channel counts,
@@ -190,6 +193,9 @@ pub struct WaveNetA2Dyn {
     /// Per-frame scratch buffer for conv output (2*bottleneck elements).
     /// When gating/blending is active, the conv output is 2× wide.
     pub(crate) z_scratch: AlignedVec<f32>,
+
+    /// Convolution output for one tiled chunk, reused across layers.
+    z_block_scratch: AlignedVec<f32>,
 
     /// Scratch buffer for isolated mixin output before FiLM (2*bottleneck elements).
     pub(crate) mixin_scratch: AlignedVec<f32>,
@@ -482,6 +488,7 @@ impl WaveNetA2Dyn {
             layer_raw: None,
             condition_size: 1,
             z_scratch: AlignedVec::new(bottleneck * 2, 0.0f32)?,
+            z_block_scratch: AlignedVec::new(max_buf * Z_BLOCK_MAX_CH.min(bottleneck * 2), 0.0f32)?,
             mixin_scratch: AlignedVec::new(bottleneck * 2, 0.0f32)?,
             l1x1_scratch: AlignedVec::new(channels, 0.0f32)?,
             cond_scratch: AlignedVec::new(1, 0.0f32)?,
