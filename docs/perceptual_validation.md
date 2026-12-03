@@ -368,6 +368,9 @@ The decomposition renderer (`src/testing/qa/render/sections.rs`) distinguishes t
 2. **Cold-start transient (`total ≫ combined` on a transient-prone architecture):** emits the uncolored *"expected cold-start buffer fill-in transient"* notice. This is reserved for the case where the measured total exceeds the modeled sources because the receptive field exceeds the `prewarm = 0`, 256-sample window; the notice directs the reader to the paired warmup measurement. Example: `A2-Generic-Max` (≈18×).
 3. **Unexplained discrepancy (neither of the above):** emits the yellow `Rule 5 … violated` alert. Example: an out-of-regime `LSTM-1x10` report.
 
+> [!NOTE]
+> **Dashboard renderer note (`sections.rs`):** `render_f64_decomposition` in [`src/testing/qa/render/sections.rs`](../src/testing/qa/render/sections.rs) still prints a legacy `(i) These measurements are cold-start (256 samples, NO prewarm)` banner above the decomposition block. In the current suite, `test_decomposition_lstm` (`LSTM-H3`) executes **prewarm-paired** (`24,000 + 4,096` samples on `stress_v2`) with `ActivationPrecision::Fast` forced (`ESR = 2.59e-3`, `activation = 2.58e-3`, `combined = 2.02e-3`); it is **not** an un-warmed 256-sample run and does not reflect the production `Standard` mode (`2.71e-12`).
+
 ### 5.3 NumPy Anchor Ground-Truth Floor
 
 Cross-checks between the Rust f64 oracle and Python NumPy f64 reference (`test_oracle_vs_python_anchor_*`) establish a consistent residual error floor:
@@ -398,6 +401,9 @@ Under `ActivationPrecision::Standard` (exact-grade polynomial exp activations, u
 | **LSTM Official (H=3)** | $29.3\text{ dB}$     | $120.5\text{ dB}$         | **$+91.2\text{ dB}$** |
 
 *Average SNR gain with `Standard` activations across LSTM models: **$+89.5\text{ dB}$**.*
+
+> [!NOTE]
+> **Dashboard table distinction (`lstm_activation_precision`):** The dashboard renders two `ACTIVATION PRECISION` tables using the same column headers (`Fast(Pade)` | `Standard(exact)` | `Δ SNR`). Only the second table (`vs f64 Reference Oracle (Cold-Start / Stress)`, backed by `test_lstm_activation_precision_gain_stress_v2`) actively switches between `ActivationPrecision::Fast` and `ActivationPrecision::Standard` ($15.9\text{–}29.3\text{ dB}$ vs. $103.2\text{–}120.5\text{ dB}$). The first table (`vs NAMCore (Warm, Goldens)`, backed by `test_lstm_activation_precision_gain`) invokes default `ActivationPrecision::Standard` (SIMD, `110.7 / 110.0 / 121.0 dB`) against `process_scalar` (`libm` `f32::tanh`, `111.0 / 110.1 / 121.2 dB`, mean $\Delta = +0.2\text{ dB}$).
 
 ### LSTM: NAMCore × f64 — Oracle Map
 

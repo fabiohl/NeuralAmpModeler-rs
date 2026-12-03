@@ -125,6 +125,17 @@ Below is the committed reference baseline measured on release builds under an is
 
 *Note: All single-model static and dynamic inferences (except A2-Max) consume $\le 3.9\%$ of the real-time block budget; even A2-Max and 4× oversampled pipelines maintain $> 87\%$ real-time headroom.*
 
+### Post-Contract Measurement Deltas (`2692394` vs. Committed `ce179ea` Contract)
+
+Subsequent verification on commit `2692394` (`rustc 1.100.1`, AMD Ryzen 7 5700U, `x86-64-v3`) against the committed `ce179ea` contract (`rustc 1.100.0`) passed all 22 latency envelopes (`latency_mult = 1.10`), with two notable shifts outside the $\pm 2.5\%$ noise band:
+
+| Target ID              | Committed Contract (`ce179ea`) | Measured (`2692394`) | Δ (%)       | Observation                                                                                                                 |
+|:---------------------- |:------------------------------:|:--------------------:|:-----------:|:--------------------------------------------------------------------------------------------------------------------------- |
+| `RT_Linear_Direct_RF4` | `0.17 µs`                      | **`0.025 µs`**       | **−85.4%**  | Chunked mirror-buffer direct convolution (`convolve_direct_small_chunk` for `rf < 8` in `src/models/linear/process.rs`).     |
+| `RT_A2_Max_CH4`        | `141.10 µs`                    | **`151.09 µs`**      | **+7.08%**  | Within the `1.10×` contract ceiling (`155.21 µs`; `11.3%` budget, `88.7%` headroom). Observed alongside `FiLMLayer` modulation gating, `prelu_slice_tail` (`#[inline(never)]` on `len = 2` channels), `WaveNetA2Dyn` struct additions, and `rustc 1.100.0` $\to$ `1.100.1`. |
+
+The remaining 20 benchmarks stayed within **−1.29%** (`RT_WaveNet_Nano_CH4`, `11.82 µs`) to **+2.19%** (`RT_A2_Dyn_Blended_CH3`, `22.63 µs`) of the committed contract (`RT_WaveNet_Std_CH16` `41.60 µs`, `RT_DSP_Pipeline_Base_NoOS` `42.14 µs`, `RT_DSP_Pipeline_HQ_4xOS` `171.38 µs`, `RT_DSP_Pipeline_AdaptiveOn` `29.64 µs`).
+
 ---
 
 ## 4. Regression Gate — Automated Performance Defense
@@ -217,7 +228,7 @@ never duplicates the logic, and the crate is not coupled to any consumer name.
 Because the DSP engine operates in a state of extreme micro-architectural optimization, latency measurements are highly sensitive to thermal throttling, DVFS transitions, and background operating system jitter.
 
 > [!WARNING]
-> **Risk of False Alarms:** In sub-microsecond and microsecond-scale benchmarks (e.g. `RT_Linear_Direct_RF4` at ~340 ns or `RT_LSTM_2x8` at ~7.1 µs), small environmental variations, CPU thermal drift, or concurrent OS tasks can trigger false-positive regression alarms ($+2–4\%$ variation). Exercise caution and do not hastily bootstrap new baselines or revert code without verifying that the result is reproducible under isolated conditions.
+> **Risk of False Alarms:** In sub-microsecond and microsecond-scale benchmarks (e.g. `RT_Linear_Direct_RF4` at ~25 ns after chunked direct convolution, previously ~170–340 ns, or `RT_LSTM_2x8` at ~7.0 µs), small environmental variations, CPU thermal drift, or concurrent OS tasks can trigger false-positive regression alarms ($+2–4\%$ variation). Exercise caution and do not hastily bootstrap new baselines or revert code without verifying that the result is reproducible under isolated conditions.
 
 #### Recommended Mitigation Measures
 
@@ -333,7 +344,7 @@ utils/quality-dashboard.sh --check docs/quality-contract_x86_zen3_laptop.json
 > spans two commands.
 
 **Flaky dashboard `--check` after a green standalone gate:**
-The quality dashboard runs several minutes of functional fidelity checks prior to executing Criterion. This pre-test workload increases CPU die temperatures and OS noise. Very fast micro-benchmarks near the noise floor (`RT_Linear_Direct_RF4` ~340 ns, `RT_LSTM_2x8` ~7.1 µs) can report a spurious $+2–4\%$ variation. If standalone `--check` passes on a cool machine, do not bootstrap a new baseline solely to silence transient thermal drift.
+The quality dashboard runs several minutes of functional fidelity checks prior to executing Criterion. This pre-test workload increases CPU die temperatures and OS noise. Very fast micro-benchmarks near the noise floor (`RT_Linear_Direct_RF4` ~25 ns, previously ~170–340 ns; `RT_LSTM_2x8` ~7.0 µs) can report a spurious $+2–4\%$ variation. If standalone `--check` passes on a cool machine, do not bootstrap a new baseline solely to silence transient thermal drift.
 
 ---
 
@@ -415,7 +426,7 @@ The Linear model family supports multichannel FIR convolution across $1 \to N$ (
 1. **Strict Zero-Regression on Legacy Mono ($1 \to 1$):**
 
    * Legacy mono models build with `multichannel = None`, preserving the original branch-free, time-domain and partitioned FFT inner loops.
-   * Under regression gate auditing (`regression_gate`), `RT_Linear_Direct_RF4` executes in **~134 ns** (well beneath the 330 ns contract threshold), and `RT_Linear_Fft_RF2048` executes in **~4.85 µs** (statistically identical to the 4.84 µs baseline, delta = 0.0%).
+   * Under regression gate auditing (`regression_gate`), `RT_Linear_Direct_RF4` executes in **~25 ns** (`0.025 µs` after `convolve_direct_small_chunk`; previously `~134–170 ns` in `ce179ea` / earlier baselines), and `RT_Linear_Fft_RF2048` executes in **~4.96 µs** (committed contract `4.91 µs`).
 
 2. **Multichannel Allocation Isolation & Throughput Scaling:**
 
