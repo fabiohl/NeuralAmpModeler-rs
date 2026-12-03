@@ -27,7 +27,7 @@ use crate::save::save_dashboard_contract;
 use crate::third_party::{
     check_third_party, detect_active_isa, host_has_full_avx512, run_dashboard_phase,
 };
-use crate::verify::execute_verify;
+use crate::verify::{execute_verify, load_contract};
 
 pub(crate) fn cmd_dashboard(args: &[String]) {
     // `--check` without a value means the canonical contract, so the shell
@@ -82,6 +82,10 @@ pub(crate) fn cmd_dashboard(args: &[String]) {
         .get("check")
         .or_else(|| flags.get("contract"))
         .unwrap_or("docs/quality-contract_x86_zen3_laptop.json");
+    if flags.get("check").is_some() {
+        // Fail fast before running ~8 min of benchmarks if the contract path is missing or invalid.
+        let _ = load_contract(contract_path);
+    }
     let log_dir_str = flags.get("log-dir").unwrap_or("target/logs");
     let log_dir = PathBuf::from(log_dir_str);
     if let Err(e) = fs::create_dir_all(&log_dir) {

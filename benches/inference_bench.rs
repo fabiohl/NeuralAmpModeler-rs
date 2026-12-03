@@ -23,6 +23,12 @@
 //! | `A2Dyn_FiLM_Dense_CH8_64samp_48kHz`     | A2 Dynamic Full (CH=8) + dense FiLM     | FiLM cost at full dimensions (groups=1)  |
 //! | `A2Dyn_FiLM_Dense_CH3_64samp_48kHz`     | A2 Dynamic Lite (CH=3) + dense FiLM     | FiLM cost at lite dimensions (groups=1)  |
 //! | `A2Dyn_FiLM_Grouped_A2Max_64samp_48kHz` | A2-Max flagship: grouped FiLM + cascade | Grouped FiLM + last-layer residual path  |
+//! | `A2Dyn_Ungated_Cond2_CH10_{64,128}samp_48kHz` | A2-Dynamic ungated `CH=10`, `cond_size=2` | Multichannel conditioning, 64/128-frame blocks |
+//! | `A2Dyn_Ungated_Cond2_CH8_{64,128}samp_48kHz` | A2-Dynamic ungated `CH=8`, `cond_size=2` | Multichannel conditioning, 64/128-frame blocks |
+//! | `A2Dyn_FiLM_ActPre_Projected_CH8_64samp_48kHz` | Activation-pre FiLM projection path | Per-block `cond_to_scale_shift` GEMV |
+//! | `A2Dyn_FiLM_ActPre_Precomputed_CH8_64samp_48kHz` | Activation-pre FiLM precomputed path | Block-constant scale/shift, GEMV skipped |
+//! | `A2_RuntimeWeightUpdate_StaticCH8` | Isolated `update_weights` on `WaveNetA2<8>` | Hypernetwork block budget (#9) |
+//! | `A2_RuntimeWeightUpdate_DynCH8` | Isolated `update_weights` on `WaveNetA2Dyn` (`CH=8`) | Hypernetwork block budget (#9) |
 //!
 //! ## Interpreting the results
 //!
@@ -92,6 +98,10 @@ criterion_group!(
     misc::bench_wavenet_a2_dyn_cond_dsp_process,
     misc::bench_wavenet_a2_dyn_film_grouped_process,
     misc::bench_wavenet_a2_dyn_film_dense_process,
+    misc::bench_wavenet_a2_dyn_ungated_cond2_ch10_process,
+    misc::bench_wavenet_a2_dyn_ungated_cond2_ch8_process,
+    misc::bench_wavenet_a2_dyn_activation_film_precomputed_process,
+    misc::bench_a2_runtime_weight_update,
     misc::bench_wavenet_a2_max_film_grouped_process,
     wavenet::bench_wavenet_comparison,
     a2::bench_a2_comparison,

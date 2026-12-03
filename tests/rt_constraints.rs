@@ -95,6 +95,10 @@ mod a2_heap_audit;
 mod cabsim_heap_audit;
 #[path = "rt_constraints/film_modulation_heap_audit.rs"]
 mod film_modulation_heap_audit;
+#[path = "rt_constraints/multichannel_25ch_heap_audit.rs"]
+mod multichannel_25ch_heap_audit;
+#[path = "rt_constraints/parametric_combined_heap_audit.rs"]
+mod parametric_combined_heap_audit;
 #[path = "rt_constraints/prewarm_heap_audit.rs"]
 mod prewarm_heap_audit;
 #[path = "rt_constraints/resampler_heap_audit.rs"]

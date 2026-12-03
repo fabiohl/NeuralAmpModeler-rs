@@ -370,9 +370,12 @@ impl WaveNetA2Dyn {
         debug_assert!(bs >= lookback);
         debug_assert!(bs + nf * channels <= ring_size * 2);
 
-        // On NEON, batching the convolution avoids reloading each weight
-        // vector for every frame in the multichannel conditioning path.
-        let tile_conditioned = cfg!(target_arch = "aarch64") && cond_size > 1;
+        // Batch the convolution across the block for every conditioned layer.
+        // The tiled kernel reuses each weight across frames, which beats the
+        // per-frame loop on both x86-64-v3 (AVX2/FMA) and aarch64 (NEON) for
+        // ungated layers with multiple conditioning inputs. Gated and blended
+        // layers already require the tiled path regardless of conditioning.
+        let tile_conditioned = cond_size > 1;
         if (use_gating || use_blending || tile_conditioned)
             && z_out_ch <= Z_BLOCK_MAX_CH
             && matches!(

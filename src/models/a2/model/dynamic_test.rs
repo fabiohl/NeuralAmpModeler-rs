@@ -223,13 +223,13 @@ fn test_wavenet_a2_dyn_multichannel_tiled_conv_parity() {
     const CONDITION_SIZE: usize = 2;
     const KERNEL: usize = 6;
     const DILATION: usize = 2;
-    let block_sizes = [3, 9, 15, 63, 67];
+    let block_sizes = [1, 3, 7, 9, 15, 63, 64, 67];
     let frame_count = block_sizes.iter().sum::<usize>();
     let input: Vec<f32> = (0..frame_count * CONDITION_SIZE)
         .map(|i| ((i * 13 % 31) as f32 - 15.0) / 16.0)
         .collect();
 
-    for ch in [5, 10] {
+    for ch in [4, 5, 8, 10] {
         let mut model = WaveNetA2Dyn::new(
             CONDITION_SIZE,
             ch,
@@ -273,12 +273,12 @@ fn test_wavenet_a2_dyn_multichannel_tiled_conv_parity() {
                 &mut output,
             );
 
-            #[cfg(target_arch = "aarch64")]
+            #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
             assert!(
                 model.z_block_scratch[..block_size.min(WAVENET_MAX_NUM_FRAMES) * ch]
                     .iter()
                     .all(|v| v.is_finite()),
-                "the ungated multichannel model must use the tiled scratch on AArch64"
+                "the ungated multichannel model must use the tiled scratch on x86_64/aarch64"
             );
 
             for (frame, actual) in (pos..end).zip(output) {
@@ -299,6 +299,102 @@ fn test_wavenet_a2_dyn_multichannel_tiled_conv_parity() {
             }
             pos = end;
         }
+    }
+}
+
+#[test]
+fn test_wavenet_a2_dyn_condition_dsp_tiled_conv_parity() {
+    use crate::loader::nam_json::LinearImplementation;
+    use crate::models::StaticModel;
+    use crate::models::linear::LinearModel;
+
+    const CONDITION_SIZE: usize = 4;
+    const CHANNELS: usize = 4;
+    const KERNEL: usize = 6;
+    const DILATION: usize = 2;
+    const LINEAR_TAPS: [f32; 2] = [0.5, 0.25];
+    let block_sizes = [1, 3, 7, 9, 15, 63, 64, 67];
+    let frame_count = block_sizes.iter().sum::<usize>();
+    let input: Vec<f32> = (0..frame_count)
+        .map(|i| ((i * 13 % 31) as f32 - 15.0) / 16.0)
+        .collect();
+
+    let mut model = WaveNetA2Dyn::new(
+        1,
+        CHANNELS,
+        CHANNELS,
+        1,
+        CHANNELS,
+        CHANNELS,
+        1,
+        &[KERNEL],
+        &[DILATION],
+        make_standard_activations(1),
+        make_standard_gating(1),
+        make_standard_secondary(1),
+    )
+    .unwrap();
+    model.condition_size = CONDITION_SIZE;
+
+    let mut weights = vec![0.0; CHANNELS]; // Rechannel from the mono audio input.
+    let conv_start = weights.len();
+    weights.resize(conv_start + CHANNELS * CHANNELS * KERNEL, 0.0);
+    for c in 0..CHANNELS {
+        weights[c] = 1.0;
+        weights[conv_start + (c * CHANNELS + c) * KERNEL] = (c + 1) as f32 / 16.0;
+    }
+    weights.extend((0..CHANNELS).map(|c| (c + 1) as f32 / 64.0)); // Conv bias.
+    for _ in 0..CHANNELS {
+        // The mono condition_dsp output is broadcast to all condition channels,
+        // so a single non-zero mixin tap selects it once.
+        weights.extend([0.25, 0.0, 0.0, 0.0]);
+    }
+    weights.resize(weights.len() + CHANNELS * CHANNELS + CHANNELS, 0.0); // Last-layer residual.
+    weights.resize(weights.len() + CHANNELS, 1.0); // Sum channels in the head.
+    weights.extend([0.0, 1.0]); // Head bias and scale.
+    model.set_weights(&weights).unwrap();
+
+    let linear = LinearModel::new(LINEAR_TAPS.to_vec(), 0.0, LinearImplementation::Direct).unwrap();
+    model
+        .set_condition_dsp(
+            Some(Box::new(StaticModel::Linear(Box::new(linear)))),
+            WAVENET_MAX_NUM_FRAMES,
+        )
+        .unwrap();
+
+    let mut pos = 0;
+    for block_size in block_sizes {
+        model.z_block_scratch.fill(f32::NAN);
+        let mut output = vec![0.0; block_size];
+        let end = pos + block_size;
+        model.process(&input[pos..end], &mut output);
+
+        #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+        assert!(
+            model.z_block_scratch[..block_size.min(WAVENET_MAX_NUM_FRAMES) * CHANNELS]
+                .iter()
+                .all(|v| v.is_finite()),
+            "the condition_dsp multichannel model must use the tiled scratch on x86_64/aarch64"
+        );
+
+        for (frame, actual) in (pos..end).zip(output) {
+            let delayed_audio = frame
+                .checked_sub((KERNEL - 1) * DILATION)
+                .map_or(0.0, |f| input[f]);
+            let control = LINEAR_TAPS[0] * input[frame]
+                + LINEAR_TAPS[1] * if frame == 0 { 0.0 } else { input[frame - 1] };
+            let expected: f32 = (1..=CHANNELS)
+                .map(|c| {
+                    let z = c as f32 * (delayed_audio / 16.0 + 1.0 / 64.0) + control * 0.25;
+                    if z < 0.0 { z * A2_LEAKY_SLOPE } else { z }
+                })
+                .sum();
+            assert!(
+                (actual - expected).abs() < 1e-6,
+                "cond_dsp CH={CHANNELS}, block={block_size}, frame={frame}: {actual} vs {expected}"
+            );
+        }
+        pos = end;
     }
 }
 

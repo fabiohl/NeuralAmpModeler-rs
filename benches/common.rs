@@ -346,6 +346,182 @@ fn make_wavenet_a2_dyn_cond_data(with_grouped_film: bool) -> NamModelData {
     )
 }
 
+/// Total serialized weight count for a dense, ungated A2-Dynamic array with
+/// `head_size = 1` and `head_accum_size = bottleneck`.
+///
+/// Mirrors the stream consumed by `WaveNetA2Dyn::set_weights`: rechannel →
+/// per layer (conv, conv bias, input mixin, layer1x1, layer1x1 bias) →
+/// head rechannel, head bias and head scale.
+pub fn a2_dyn_dense_ungated_weight_count(
+    input_channels: usize,
+    channels: usize,
+    bottleneck: usize,
+    condition_size: usize,
+) -> usize {
+    use neural_amp_modeler_rs::models::a2::{A2_HEAD_KERNEL_SIZE, A2_KERNEL_SIZES};
+
+    let mut total = input_channels * channels;
+    for &ksize in A2_KERNEL_SIZES.iter() {
+        total += channels * bottleneck * ksize;
+        total += bottleneck;
+        total += bottleneck * condition_size;
+        total += bottleneck * channels;
+        total += channels;
+    }
+    total += A2_HEAD_KERNEL_SIZE * bottleneck;
+    total += 1;
+    total += 1;
+    total
+}
+
+/// Builds synthetic `NamModelData` for an ungated A2-Dynamic array with
+/// `condition_size > 1` and matching `input_channels` (the non-`condition_dsp`
+/// multichannel conditioning contract).
+///
+/// Uses the canonical A2 layer geometry (`K = 6/15`, standard dilations) so the
+/// resulting model mirrors the `concat-a1-switch` / `ConcatWaveNet` profiles
+/// exercised for conditioned dynamic A2 tiling, without any external fixture.
+pub fn make_wavenet_a2_dyn_ungated_cond_data(
+    channels: usize,
+    bottleneck: usize,
+    condition_size: usize,
+    input_channels: usize,
+) -> NamModelData {
+    use neural_amp_modeler_rs::models::a2::{A2_DILATIONS, A2_HEAD_KERNEL_SIZE, A2_KERNEL_SIZES};
+
+    let total_weights =
+        a2_dyn_dense_ungated_weight_count(input_channels, channels, bottleneck, condition_size);
+
+    let layer_raw = serde_json::json!({
+        "head": {
+            "out_channels": 1,
+            "kernel_size": A2_HEAD_KERNEL_SIZE,
+            "bias": true
+        }
+    });
+
+    let config = {
+        let mut config = NamConfig::new(vec![NamLayerConfig {
+            input_size: Some(input_channels),
+            condition_size: Some(condition_size),
+            channels: Some(channels),
+            bottleneck: Some(bottleneck),
+            kernel_sizes: Some(A2_KERNEL_SIZES.to_vec()),
+            dilations: Some(A2_DILATIONS.to_vec()),
+            activation: Some("LeakyReLU".to_string()),
+            gated: Some(false),
+            head_bias: Some(true),
+            layer_raw: Some(layer_raw),
+            ..Default::default()
+        }]);
+        config.head = None;
+        config.head_scale = Some(0.02);
+        config
+    };
+    NamModelData::new(
+        Some("0.5.4".to_string()),
+        "WaveNet".to_string(),
+        config,
+        vec![0.01; total_weights],
+        Some(48000.0),
+        None,
+        neural_amp_modeler_rs::loader::nam_json::WeightsLayout::Original,
+    )
+}
+
+/// Builds synthetic `NamModelData` for a dense A2-Dynamic array (`CH=8` by
+/// default) whose only FiLM insertion point is `activation_pre_film`.
+///
+/// A nested Linear `condition_dsp` (RF 8) produces the conditioning vector and
+/// is broadcast to `condition_size`, matching the production FiLM topology.
+/// This isolates the precomputed activation-pre projection path from the
+/// other FiLM slots exercised by the grouped-FiLM fixtures.
+pub fn make_wavenet_a2_dyn_activation_film_data(
+    channels: usize,
+    condition_size: usize,
+) -> NamModelData {
+    use neural_amp_modeler_rs::models::a2::{A2_DILATIONS, A2_HEAD_KERNEL_SIZE, A2_KERNEL_SIZES};
+
+    let bottleneck = channels;
+    let film_weights = bottleneck * 2 * condition_size;
+    let film_bias = bottleneck * 2;
+
+    let mut total_weights = channels;
+    for &ksize in A2_KERNEL_SIZES.iter() {
+        total_weights += channels * bottleneck * ksize;
+        total_weights += bottleneck;
+        total_weights += bottleneck * condition_size;
+        total_weights += bottleneck * channels;
+        total_weights += channels;
+        total_weights += film_weights;
+        total_weights += film_bias;
+    }
+    total_weights += A2_HEAD_KERNEL_SIZE * bottleneck;
+    total_weights += 1;
+    total_weights += 1;
+
+    let layer_raw = serde_json::json!({
+        "head": {
+            "out_channels": 1,
+            "kernel_size": A2_HEAD_KERNEL_SIZE,
+            "bias": true
+        },
+        "activation_pre_film": {
+            "active": true,
+            "shift": true,
+            "groups": 1
+        }
+    });
+
+    let cond_dsp = serde_json::to_value(make_linear_data(8, true))
+        .expect("synthetic Linear condition_dsp must serialize to JSON");
+
+    let config = {
+        let mut config = NamConfig::new(vec![NamLayerConfig {
+            input_size: Some(1),
+            condition_size: Some(condition_size),
+            channels: Some(channels),
+            bottleneck: Some(bottleneck),
+            kernel_sizes: Some(A2_KERNEL_SIZES.to_vec()),
+            dilations: Some(A2_DILATIONS.to_vec()),
+            activation: Some("LeakyReLU".to_string()),
+            gated: Some(false),
+            head_bias: Some(true),
+            layer_raw: Some(layer_raw),
+            ..Default::default()
+        }]);
+        config.head = None;
+        config.head_scale = Some(0.02);
+        config.condition_dsp = Some(cond_dsp);
+        config
+    };
+    NamModelData::new(
+        Some("0.5.4".to_string()),
+        "WaveNet".to_string(),
+        config,
+        vec![0.01; total_weights],
+        Some(48000.0),
+        None,
+        neural_amp_modeler_rs::loader::nam_json::WeightsLayout::Original,
+    )
+}
+
+/// Builds a deterministic interleaved input for multichannel-conditioned A2
+/// models: channel 0 carries the 440 Hz excitation, while the remaining
+/// channels hold constant block-level control values.
+pub fn generate_control_input(num_frames: usize, in_channels: usize) -> Vec<f32> {
+    let audio = generate_sine_440hz(num_frames);
+    let in_channels = in_channels.max(1);
+    let mut input = vec![0.0f32; num_frames * in_channels];
+    for (frame, sample) in audio.iter().enumerate() {
+        input[frame * in_channels] = *sample;
+        for channel in 1..in_channels {
+            input[frame * in_channels + channel] = 0.2 + channel as f32 * 0.1;
+        }
+    }
+    input
+}
+
 /// Builds synthetic `NamModelData` for a `Linear` FIR model with the given
 /// receptive field and optional bias scalar.
 ///

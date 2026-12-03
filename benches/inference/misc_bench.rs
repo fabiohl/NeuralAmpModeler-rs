@@ -13,10 +13,16 @@ use neural_amp_modeler_rs::models::StaticModel;
 use neural_amp_modeler_rs::models::container::ContainerModel;
 use neural_amp_modeler_rs::models::slimmable::SlimmableModel;
 
+use neural_amp_modeler_rs::models::a2::{
+    A2_DILATIONS, A2_HEAD_KERNEL_SIZE, A2_KERNEL_SIZES, ActivationType, GatingMode, WaveNetA2,
+    WaveNetA2Dyn, a2_weight_count,
+};
+
 use super::common::{
-    generate_sine_440hz, load_and_prewarm, load_model_data, make_lstm_data,
+    a2_dyn_dense_ungated_weight_count, generate_control_input, generate_sine_440hz,
+    load_and_prewarm, load_model_data, make_lstm_data, make_wavenet_a2_dyn_activation_film_data,
     make_wavenet_a2_dyn_cond_dsp_data, make_wavenet_a2_dyn_data,
-    make_wavenet_a2_dyn_film_grouped_data,
+    make_wavenet_a2_dyn_film_grouped_data, make_wavenet_a2_dyn_ungated_cond_data,
 };
 
 /// Benchmarks the LinearModel dot product kernel (AVX2/AVX-512 SIMD vs scalar).
@@ -184,6 +190,182 @@ pub fn bench_wavenet_a2_dyn_film_dense_process(c: &mut Criterion) {
             });
         });
     }
+}
+
+/// Measures the conditioned ungated A2-Dynamic hot path for `cond_size > 1`
+/// without an embedded `condition_dsp`, so `input_channels == condition_size`.
+///
+/// Mirrors the multichannel `concat-a1-switch` (`CH=10`) and `ConcatWaveNet`
+/// (`CH=8`) profiles evaluated for conditioned dynamic A2 tiling. On the
+/// reference `x86-64-v3` host this remains the per-frame path; the paired
+/// 64/128-frame targets keep block-size scaling visible for the A/B decision.
+fn bench_a2_dyn_ungated_cond2(
+    c: &mut Criterion,
+    channels: usize,
+    bottleneck: usize,
+    frames: usize,
+) {
+    let data = make_wavenet_a2_dyn_ungated_cond_data(channels, bottleneck, 2, 2);
+    let mut model =
+        build_model(&data).expect("Dispatcher failed for ungated conditioned A2-Dynamic benchmark");
+    model
+        .set_max_buffer_size(frames)
+        .expect("A2-Dynamic set_max_buffer_size must accept the bench block size");
+    model.prewarm(2048);
+
+    let input = generate_control_input(frames, 2);
+    let mut output = vec![0.0f32; frames];
+    let id = format!("A2Dyn_Ungated_Cond2_CH{channels}_{frames}samp_48kHz");
+
+    c.bench_function(&id, |b| {
+        b.iter(|| {
+            model.process(
+                std::hint::black_box(&input),
+                std::hint::black_box(&mut output),
+            );
+        });
+    });
+}
+
+/// Registers the `CH=10` ungated conditioned A2-Dynamic targets.
+pub fn bench_wavenet_a2_dyn_ungated_cond2_ch10_process(c: &mut Criterion) {
+    bench_a2_dyn_ungated_cond2(c, 10, 10, 64);
+    bench_a2_dyn_ungated_cond2(c, 10, 10, 128);
+}
+
+/// Registers the `CH=8` ungated conditioned A2-Dynamic targets.
+pub fn bench_wavenet_a2_dyn_ungated_cond2_ch8_process(c: &mut Criterion) {
+    bench_a2_dyn_ungated_cond2(c, 8, 8, 64);
+    bench_a2_dyn_ungated_cond2(c, 8, 8, 128);
+}
+
+fn expect_a2_dyn_mut(model: &mut StaticModel) -> &mut WaveNetA2Dyn {
+    match model {
+        StaticModel::WavenetA2Dyn(model) => model,
+        _ => panic!("synthetic FiLM model routed to an unexpected StaticModel variant"),
+    }
+}
+
+/// Compares the activation-pre FiLM projection path against the precomputed
+/// block-constant path on the same `CH=8` conditioned A2-Dynamic topology.
+///
+/// Both targets process the same deterministic mono excitation through the
+/// nested Linear `condition_dsp`; the delta isolates the per-block
+/// `cond_to_scale_shift` GEMV that the precomputed path skips.
+pub fn bench_wavenet_a2_dyn_activation_film_precomputed_process(c: &mut Criterion) {
+    let input = generate_sine_440hz(64);
+    let mut output = vec![0.0f32; 64];
+
+    let mut projected = build_model(&make_wavenet_a2_dyn_activation_film_data(8, 8))
+        .expect("Dispatcher failed for projected activation-pre FiLM benchmark");
+    projected.prewarm(2048);
+    expect_a2_dyn_mut(&mut projected)
+        .resume_activation_conditioning()
+        .expect("activation-pre projection must be prepared");
+
+    c.bench_function("A2Dyn_FiLM_ActPre_Projected_CH8_64samp_48kHz", |b| {
+        b.iter(|| {
+            projected.process(
+                std::hint::black_box(&input),
+                std::hint::black_box(&mut output),
+            );
+        });
+    });
+
+    let mut precomputed = build_model(&make_wavenet_a2_dyn_activation_film_data(8, 8))
+        .expect("Dispatcher failed for precomputed activation-pre FiLM benchmark");
+    precomputed.prewarm(2048);
+    let modulation = expect_a2_dyn_mut(&mut precomputed);
+    let feature_count = modulation
+        .activation_modulation_size()
+        .expect("activation-pre FiLM must be prepared");
+    modulation
+        .set_activation_modulation(&vec![1.0; feature_count], &vec![0.0; feature_count])
+        .expect("precomputed activation modulation must accept finite identity coefficients");
+
+    c.bench_function("A2Dyn_FiLM_ActPre_Precomputed_CH8_64samp_48kHz", |b| {
+        b.iter(|| {
+            precomputed.process(
+                std::hint::black_box(&input),
+                std::hint::black_box(&mut output),
+            );
+        });
+    });
+}
+
+/// Measures the isolated `update_weights` cost on `WaveNetA2<8>` and a dense
+/// `WaveNetA2Dyn` (`CH=8`) by alternating two caller-owned streams.
+///
+/// The alternation prevents a single cached stream from being measured and
+/// mirrors the block-boundary budget a state-preserving hypernetwork host must
+/// respect; both models stay loaded and prewarmed throughout.
+pub fn bench_a2_runtime_weight_update(c: &mut Criterion) {
+    let static_count = a2_weight_count::<8>();
+    let mut static_model = WaveNetA2::<8>::new().expect("WaveNetA2<8> construction must succeed");
+    static_model
+        .set_weights(&vec![0.01; static_count])
+        .expect("static A2 weight load must succeed");
+    let static_a = vec![0.01; static_count];
+    let static_b = vec![0.02; static_count];
+    let mut static_toggle = false;
+
+    c.bench_function("A2_RuntimeWeightUpdate_StaticCH8", |b| {
+        b.iter(|| {
+            let weights = if static_toggle { &static_a } else { &static_b };
+            static_toggle = !static_toggle;
+            static_model
+                .update_weights(std::hint::black_box(weights))
+                .expect("static A2 runtime weight update must accept the prepared stream");
+        });
+    });
+
+    let layer_count = A2_KERNEL_SIZES.len();
+    let mut dynamic_model = WaveNetA2Dyn::new(
+        1,
+        8,
+        8,
+        1,
+        8,
+        8,
+        A2_HEAD_KERNEL_SIZE,
+        &A2_KERNEL_SIZES,
+        &A2_DILATIONS,
+        vec![
+            ActivationType::LeakyReLU {
+                negative_slope: 0.01
+            };
+            layer_count
+        ],
+        vec![GatingMode::None; layer_count],
+        vec![None; layer_count],
+    )
+    .expect("WaveNetA2Dyn construction must succeed");
+    let dynamic_count = a2_dyn_dense_ungated_weight_count(1, 8, 8, 1);
+    dynamic_model
+        .set_weights(&vec![0.01; dynamic_count])
+        .expect("dynamic A2 weight load must succeed");
+    assert_eq!(
+        dynamic_model.runtime_weight_count().ok(),
+        Some(dynamic_count),
+        "dynamic A2 runtime weight layout must match the synthetic stream"
+    );
+    let dynamic_a = vec![0.01; dynamic_count];
+    let dynamic_b = vec![0.02; dynamic_count];
+    let mut dynamic_toggle = false;
+
+    c.bench_function("A2_RuntimeWeightUpdate_DynCH8", |b| {
+        b.iter(|| {
+            let weights = if dynamic_toggle {
+                &dynamic_a
+            } else {
+                &dynamic_b
+            };
+            dynamic_toggle = !dynamic_toggle;
+            dynamic_model
+                .update_weights(std::hint::black_box(weights))
+                .expect("dynamic A2 runtime weight update must accept the prepared stream");
+        });
+    });
 }
 
 /// Measures the processing time of the flagship A2-Max topology

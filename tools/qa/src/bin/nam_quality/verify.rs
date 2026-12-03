@@ -55,14 +55,18 @@ pub(crate) fn cmd_verify(args: &[String]) {
     exit(exit_code);
 }
 
-pub(crate) fn execute_verify(contract_path: &str, report_path: &str, fidelity_only: bool) -> i32 {
-    let contract = match fs::read_to_string(contract_path)
+pub(crate) fn load_contract(contract_path: &str) -> QualityContract {
+    match fs::read_to_string(contract_path)
         .map_err(|e| format!("cannot read contract {contract_path}: {e}"))
         .and_then(|s| QualityContract::from_json_str(&s).map_err(|e| e.to_string()))
     {
         Ok(c) => c,
         Err(e) => run_error(e),
-    };
+    }
+}
+
+pub(crate) fn execute_verify(contract_path: &str, report_path: &str, fidelity_only: bool) -> i32 {
+    let contract = load_contract(contract_path);
     let report = match parse_verify_report_file(report_path) {
         Ok(r) => r,
         Err(e) => run_error(format!("cannot parse verify report {report_path}: {e}")),
