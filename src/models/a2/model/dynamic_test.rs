@@ -219,6 +219,90 @@ fn test_wavenet_a2_dyn_process_silence_no_weights() {
 }
 
 #[test]
+fn test_wavenet_a2_dyn_multichannel_tiled_conv_parity() {
+    const CONDITION_SIZE: usize = 2;
+    const KERNEL: usize = 6;
+    const DILATION: usize = 2;
+    let block_sizes = [3, 9, 15, 63, 67];
+    let frame_count = block_sizes.iter().sum::<usize>();
+    let input: Vec<f32> = (0..frame_count * CONDITION_SIZE)
+        .map(|i| ((i * 13 % 31) as f32 - 15.0) / 16.0)
+        .collect();
+
+    for ch in [5, 10] {
+        let mut model = WaveNetA2Dyn::new(
+            CONDITION_SIZE,
+            ch,
+            ch,
+            1,
+            ch,
+            ch,
+            1,
+            &[KERNEL],
+            &[DILATION],
+            make_standard_activations(1),
+            make_standard_gating(1),
+            make_standard_secondary(1),
+        )
+        .unwrap();
+        model.condition_size = CONDITION_SIZE;
+
+        let mut weights = vec![0.0; ch * CONDITION_SIZE];
+        let conv_start = weights.len();
+        weights.resize(conv_start + ch * ch * KERNEL, 0.0);
+        for c in 0..ch {
+            weights[c * CONDITION_SIZE] = 1.0; // Rechannel from the audio input.
+            weights[conv_start + (c * ch + c) * KERNEL] = (c + 1) as f32 / 16.0;
+        }
+        weights.extend((0..ch).map(|c| (c + 1) as f32 / 64.0)); // Conv bias.
+        for _ in 0..ch {
+            weights.extend([0.0, 0.25]); // Mixin from the second condition channel.
+        }
+        weights.resize(weights.len() + ch * ch + ch, 0.0); // Last-layer residual.
+        weights.resize(weights.len() + ch, 1.0); // Sum channels in the head.
+        weights.extend([0.0, 1.0]); // Head bias and scale.
+        model.set_weights(&weights).unwrap();
+
+        let mut pos = 0;
+        for block_size in block_sizes {
+            model.z_block_scratch.fill(f32::NAN);
+            let mut output = vec![0.0; block_size];
+            let end = pos + block_size;
+            model.process(
+                &input[pos * CONDITION_SIZE..end * CONDITION_SIZE],
+                &mut output,
+            );
+
+            #[cfg(target_arch = "aarch64")]
+            assert!(
+                model.z_block_scratch[..block_size.min(WAVENET_MAX_NUM_FRAMES) * ch]
+                    .iter()
+                    .all(|v| v.is_finite()),
+                "the ungated multichannel model must use the tiled scratch on AArch64"
+            );
+
+            for (frame, actual) in (pos..end).zip(output) {
+                let delayed_audio = frame
+                    .checked_sub((KERNEL - 1) * DILATION)
+                    .map_or(0.0, |f| input[f * CONDITION_SIZE]);
+                let control = input[frame * CONDITION_SIZE + 1];
+                let expected: f32 = (1..=ch)
+                    .map(|c| {
+                        let z = c as f32 * (delayed_audio / 16.0 + 1.0 / 64.0) + control * 0.25;
+                        if z < 0.0 { z * A2_LEAKY_SLOPE } else { z }
+                    })
+                    .sum();
+                assert!(
+                    (actual - expected).abs() < 1e-6,
+                    "CH={ch}, block={block_size}, frame={frame}: {actual} vs {expected}"
+                );
+            }
+            pos = end;
+        }
+    }
+}
+
+#[test]
 fn test_wavenet_a2_dyn_prewarm_zeroes() {
     let mut model = WaveNetA2Dyn::new(
         1,
