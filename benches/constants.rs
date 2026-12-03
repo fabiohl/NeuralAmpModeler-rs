@@ -17,6 +17,6 @@
 /// timer jitter alone; a fixed batch keeps timer noise below the threshold.
 /// Criterion params (sample_size/measurement/noise) stay canonical. Reported
 /// time is for the full batch (not per-block) — the quality dashboard divides
-/// by this factor before comparing to `docs/quality-contract.json`
+/// by this factor before comparing to `docs/quality-contract_x86_zen3_laptop.json`
 /// (`batch_factor`, per-block contract units).
 pub const DSP_MICRO_BATCH: usize = 64;

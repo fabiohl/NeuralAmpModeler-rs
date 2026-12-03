@@ -63,7 +63,7 @@ body:
     attributes:
       label: Numerical Fidelity & Oracle Impact
       description: How does this proposal interact with C++ NAMCore parity and the f64 numerical oracle?
-      placeholder: "Describe whether this introduces new oracles, changes thresholds in `docs/quality-contract.json`, affects C++ NAMCore or f64 reference parity, or maintains bit-exact behavior..."
+      placeholder: "Describe whether this introduces new oracles, changes thresholds in `docs/quality-contract_x86_zen3_laptop.json`, affects C++ NAMCore or f64 reference parity, or maintains bit-exact behavior..."
     validations:
       required: false
 

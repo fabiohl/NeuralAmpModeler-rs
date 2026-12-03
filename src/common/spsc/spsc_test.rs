@@ -204,6 +204,185 @@ fn test_gc_corrupted_slot_null_type_non_null_ptr() {
     drop(drained_again);
 }
 
+#[test]
+fn test_t7_1_saturation_accounting_and_no_double_free() {
+    use std::sync::Arc;
+    use std::sync::atomic::AtomicUsize;
+
+    let (mut gc_prod, mut gc_cons) = RingBuffer::<GcItem>::new(4);
+    let rt_status = RtStatusFlags::new();
+    let overflow = GcOverflowBuffer::new(8);
+    let mut parking_lot: [Option<GcItem>; 16] = Default::default();
+    let drops = Arc::new(AtomicUsize::new(0));
+
+    // Total capacity across SPSC (4) + parking lot (16) + overflow (8) = 28.
+    // Push 35 items with consumer suspended -> 7 overwrites in overflow.
+    let allocations = 35usize;
+    for _ in 0..allocations {
+        gc_cascade(
+            Some(GcItem::TestDrop(Box::new(TestDropGuard::new(Arc::clone(
+                &drops,
+            ))))),
+            &mut gc_prod,
+            &mut parking_lot,
+            &overflow,
+            &rt_status,
+        );
+    }
+
+    let overwritten = overflow.overwritten_total() as usize;
+    let discarded = overflow.discarded_total() as usize;
+    assert_eq!(overwritten, 0);
+    assert_eq!(discarded, 7);
+    // Consumer is suspended: zero drops on RT producer path.
+    assert_eq!(drops.load(Ordering::Relaxed), 0);
+
+    let pending_before_drain = 4 + 16 + 8;
+    assert_eq!(
+        allocations,
+        drops.load(Ordering::Relaxed) + pending_before_drain + overwritten + discarded
+    );
+
+    // Resume consumer and drain everything off-RT.
+    let drained = drain_gc_channels(&mut gc_cons, &overflow, &mut parking_lot, &rt_status);
+    assert_eq!(drained, 28);
+    assert_eq!(
+        allocations,
+        drops.load(Ordering::Relaxed) + overwritten + discarded
+    );
+}
+
+#[test]
+fn test_t7_2_gc_overflow_try_push_never_overwrites_or_leaks() {
+    use std::sync::Arc;
+    use std::sync::atomic::AtomicUsize;
+
+    let rt_status = RtStatusFlags::new();
+    let overflow = GcOverflowBuffer::new(4);
+    let drops = Arc::new(AtomicUsize::new(0));
+
+    for _ in 0..4 {
+        overflow
+            .try_push(GcItem::TestDrop(Box::new(TestDropGuard::new(Arc::clone(
+                &drops,
+            )))))
+            .expect("slot within capacity must succeed");
+    }
+    assert!(overflow.is_full());
+    assert_eq!(overflow.free_slots(), 0);
+    assert_eq!(overflow.occupied(), 4);
+
+    // 5th item must be rejected without overwriting any existing slot.
+    let rejected = overflow
+        .try_push(GcItem::TestDrop(Box::new(TestDropGuard::new(Arc::clone(
+            &drops,
+        )))))
+        .expect_err("full buffer must reject N+1th item");
+    assert_eq!(overflow.overwritten_total(), 0);
+    assert_eq!(overflow.discarded_total(), 1);
+    assert_eq!(drops.load(Ordering::Relaxed), 0);
+
+    // Caller owns the rejected item and drops it off-RT.
+    drop(rejected);
+    assert_eq!(drops.load(Ordering::Relaxed), 1);
+
+    // All 4 original items remain intact and are recovered on drain.
+    let drained = overflow.drain(&rt_status);
+    assert_eq!(drained.len(), 4);
+    drop(drained);
+    assert_eq!(drops.load(Ordering::Relaxed), 5);
+    assert_eq!(overflow.free_slots(), 4);
+    assert!(!overflow.is_full());
+}
+
+#[test]
+fn test_t7_2_control_backpressure_rejects_n_plus_1_swap_and_recovers() {
+    use crate::common::diagnostics::NamErrorCode;
+    use std::sync::Arc;
+    use std::sync::atomic::AtomicUsize;
+
+    const FORWARD_CAP: usize = 32;
+    let (mut swap_tx, mut swap_rx) = RingBuffer::<Box<TestDropGuard>>::new(FORWARD_CAP);
+    let (mut gc_prod, mut gc_cons) = RingBuffer::<GcItem>::new(4);
+    let overflow = GcOverflowBuffer::new(8);
+    let rt_status = RtStatusFlags::new();
+    let mut parking_lot: [Option<GcItem>; 16] = Default::default();
+    let drops = Arc::new(AtomicUsize::new(0));
+
+    // Active object currently held on the RT thread.
+    let mut rt_active = Box::new(TestDropGuard::new(Arc::clone(&drops)));
+    let mut total_allocated = 1usize;
+
+    // Total GC cascade capacity = 4 (SPSC) + 16 (parking lot) + 8 (overflow) = 28.
+    // Run 28 swaps while GC consumer is suspended; RT processes each swap and retires old object.
+    for _ in 0..28 {
+        let pending_in_ring = FORWARD_CAP - swap_tx.slots();
+        let next_obj = Box::new(TestDropGuard::new(Arc::clone(&drops)));
+        total_allocated += 1;
+
+        try_push_with_gc_backpressure(&mut swap_tx, next_obj, &overflow, 1, pending_in_ring)
+            .expect("swap within GC capacity must succeed");
+
+        if let Ok(incoming) = swap_rx.pop() {
+            let old = std::mem::replace(&mut rt_active, incoming);
+            gc_cascade(
+                Some(GcItem::TestDrop(old)),
+                &mut gc_prod,
+                &mut parking_lot,
+                &overflow,
+                &rt_status,
+            );
+        }
+    }
+
+    assert_eq!(overflow.free_slots(), 0);
+    assert_eq!(overflow.overwritten_total(), 0);
+    assert_eq!(overflow.discarded_total(), 0);
+    assert!(!rt_status.check_flag(RT_STATUS_GC_OVERFLOW));
+    assert_eq!(drops.load(Ordering::Relaxed), 0);
+
+    // N+1th swap: discard queue is full -> control thread rejects with typed error (E3101)
+    // and retains payload without leaking or touching RT.
+    let pending_in_ring = FORWARD_CAP - swap_tx.slots();
+    let swap_29 = Box::new(TestDropGuard::new(Arc::clone(&drops)));
+    total_allocated += 1;
+    let (err_code, retained_29) =
+        try_push_with_gc_backpressure(&mut swap_tx, swap_29, &overflow, 1, pending_in_ring)
+            .expect_err("N+1th swap must be rejected with GcOverflow");
+    assert_eq!(err_code, NamErrorCode::GcOverflow);
+    assert_eq!(overflow.overwritten_total(), 0);
+    assert_eq!(overflow.discarded_total(), 0);
+    assert_eq!(drops.load(Ordering::Relaxed), 0);
+
+    // Resume consumer and drain all 28 retired objects.
+    let drained = drain_gc_channels(&mut gc_cons, &overflow, &mut parking_lot, &rt_status);
+    assert_eq!(drained, 28);
+    assert_eq!(drops.load(Ordering::Relaxed), 28);
+    assert_eq!(overflow.free_slots(), 8);
+
+    // Retry the retained 29th swap: succeeds now that GC has headroom.
+    let pending_in_ring = FORWARD_CAP - swap_tx.slots();
+    try_push_with_gc_backpressure(&mut swap_tx, retained_29, &overflow, 1, pending_in_ring)
+        .expect("retained N+1th swap must succeed after GC drain");
+
+    if let Ok(incoming) = swap_rx.pop() {
+        let old = std::mem::replace(&mut rt_active, incoming);
+        gc_cascade(
+            Some(GcItem::TestDrop(old)),
+            &mut gc_prod,
+            &mut parking_lot,
+            &overflow,
+            &rt_status,
+        );
+    }
+
+    // Final drain + teardown of active RT object: 100% of allocations destroyed once, zero leaks.
+    let final_drained = drain_gc_channels(&mut gc_cons, &overflow, &mut parking_lot, &rt_status);
+    assert_eq!(final_drained, 1);
+    drop(rt_active);
+    assert_eq!(drops.load(Ordering::Relaxed), total_allocated);
+}
+
 /// Concurrent push/drain stress test with real threads.
 /// Exercises the race window between push overwrites and drain reads.
 #[test]

@@ -15,7 +15,9 @@ use neural_amp_modeler_rs::testing::qa::QualityContract;
 use neural_amp_modeler_rs::testing::qa::env::EnvProbe;
 use neural_amp_modeler_rs::testing::qa::ids;
 use neural_amp_modeler_rs::testing::qa::metrics::{FidelityRecord, MetricValue};
-use neural_amp_modeler_rs::testing::qa::verify::{PROVENANCE_PHASE, parse_verify_report_file};
+use neural_amp_modeler_rs::testing::qa::verify::{
+    MANDATORY_FIDELITY_PHASES, PROVENANCE_PHASE, parse_verify_report_file,
+};
 
 use crate::cli::{HELP_REQUEST, parse_flags, required, run_error, usage_error};
 use crate::ingest::read_jsonl_lines;
@@ -45,15 +47,17 @@ pub(crate) fn cmd_save(args: &[String]) {
 
 /// Reads and validates the phase receipt before saving a contract.
 ///
-/// Refuses (`run_error`) if the provenance phase (`freshness`) or any fidelity
-/// phase failed; when `require_perf` is true, also refuses if `regression_gate`
-/// failed or did not complete with `PASS`.
+/// Refuses (`run_error`) if the provenance phase (`freshness`) or any mandatory
+/// fidelity phase is absent, did not complete with `PASS`, or suffered a record
+/// shortfall, or if any non-performance phase failed; when `require_perf` is
+/// true, also refuses if `regression_gate` failed or did not complete with
+/// `PASS`.
 fn validate_receipt_for_save(receipt_path: &str, require_perf: bool) {
     let receipt_lines = match read_jsonl_lines(receipt_path) {
         Ok(lines) => lines,
         Err(e) => run_error(format!("cannot read phase receipt {receipt_path}: {e}")),
     };
-    let mut perf_status: Option<String> = None;
+    let mut latest_phases: HashMap<String, (String, u64, u64)> = HashMap::new();
     for (i, line) in receipt_lines.iter().enumerate() {
         let value: Value = match serde_json::from_str(line) {
             Ok(v) => v,
@@ -68,6 +72,14 @@ fn validate_receipt_for_save(receipt_path: &str, require_perf: bool) {
             continue;
         };
         let status = value.get("status").and_then(Value::as_str).unwrap_or("");
+        let observed = value
+            .get("observed_records")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        let expected = value
+            .get("expected_records")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
         if status == "FAIL" && phase_id == PROVENANCE_PHASE {
             run_error(format!(
                 "contract NOT saved: provenance phase '{phase_id}' FAILed (--save requires fresh fixtures)"
@@ -78,22 +90,91 @@ fn validate_receipt_for_save(receipt_path: &str, require_perf: bool) {
                 "contract NOT saved: fidelity phase '{phase_id}' FAILed (--save requires all fidelity phases to pass)"
             ));
         }
-        if phase_id == "regression_gate" {
-            perf_status = Some(status.to_string());
+        latest_phases.insert(
+            phase_id.to_string(),
+            (status.to_string(), observed, expected),
+        );
+    }
+
+    match latest_phases.get(PROVENANCE_PHASE) {
+        Some((status, observed, expected))
+            if status == "PASS" && !(*expected > 0 && *observed < *expected) => {}
+        Some((status, observed, expected)) => run_error(format!(
+            "contract NOT saved: provenance phase '{PROVENANCE_PHASE}' status is '{status}' (observed={observed}/{expected}; --save requires PASS)"
+        )),
+        None => run_error(format!(
+            "contract NOT saved: provenance phase '{PROVENANCE_PHASE}' is missing (--save requires PASS)"
+        )),
+    }
+
+    for phase_id in MANDATORY_FIDELITY_PHASES {
+        match latest_phases.get(phase_id) {
+            Some((status, observed, expected))
+                if status == "PASS" && !(*expected > 0 && *observed < *expected) => {}
+            Some((status, observed, expected)) => run_error(format!(
+                "contract NOT saved: mandatory fidelity phase '{phase_id}' status is '{status}' (observed={observed}/{expected}; --save requires PASS)"
+            )),
+            None => run_error(format!(
+                "contract NOT saved: mandatory fidelity phase '{phase_id}' is missing (--save requires PASS)"
+            )),
         }
     }
-    if require_perf && perf_status.as_deref() != Some("PASS") {
-        let actual = perf_status.as_deref().unwrap_or("NOT_RUN");
-        run_error(format!(
-            "contract NOT saved: regression_gate status is '{actual}' (--save without --fidelity-only requires PASS)"
-        ));
+
+    for (phase_id, (status, observed, expected)) in &latest_phases {
+        if phase_id != "regression_gate"
+            && phase_id != PROVENANCE_PHASE
+            && *expected > 0
+            && *observed < *expected
+            && (status == "PASS" || status == "NOT_RUN")
+        {
+            run_error(format!(
+                "contract NOT saved: phase '{phase_id}' has record shortfall (observed={observed}/{expected})"
+            ));
+        }
+    }
+
+    if require_perf {
+        match latest_phases.get("regression_gate") {
+            Some((status, observed, expected))
+                if status == "PASS" && !(*expected > 0 && *observed < *expected) => {}
+            Some((status, observed, expected)) => run_error(format!(
+                "contract NOT saved: regression_gate status is '{status}' (observed={observed}/{expected}; --save without --fidelity-only requires PASS)"
+            )),
+            None => run_error(
+                "contract NOT saved: regression_gate status is 'NOT_RUN' (--save without --fidelity-only requires PASS)"
+                    .to_string(),
+            ),
+        }
     }
 }
 
-fn parse_finite_metric(v: &MetricValue) -> Option<f64> {
-    v.as_finite()
-        .and_then(|s| s.parse::<f64>().ok())
-        .filter(|x| x.is_finite())
+fn parse_finite_metric(v: &MetricValue, label: &str, field: &str) -> f64 {
+    let Some(raw) = v.as_raw() else {
+        run_error(format!(
+            "contract NOT saved: missing {field} metric for '{label}'"
+        ));
+    };
+    let Ok(val) = raw.parse::<f64>() else {
+        run_error(format!(
+            "contract NOT saved: unparseable {field}='{raw}' for '{label}'"
+        ));
+    };
+    if !val.is_finite() {
+        run_error(format!(
+            "contract NOT saved: non-finite {field}='{raw}' for '{label}'"
+        ));
+    }
+    val
+}
+
+fn parse_non_negative_metric(v: &MetricValue, label: &str, field: &str) -> f64 {
+    let val = parse_finite_metric(v, label, field);
+    if val < 0.0 {
+        run_error(format!(
+            "contract NOT saved: negative {field}={val} for '{label}'"
+        ));
+    }
+    val
 }
 
 pub(crate) fn save_dashboard_contract(
@@ -145,42 +226,63 @@ pub(crate) fn save_dashboard_contract(
         }
     }
 
+    if contract.fidelity.is_empty() {
+        run_error("contract NOT saved: fidelity contract has no entries".to_string());
+    }
+
     let mut worst_esr: f64 = 0.0;
     for entry in &mut contract.fidelity {
         if let Some(record) = report_by_label.get(entry.label.as_str()).copied() {
-            if let Some(esr) = parse_finite_metric(&record.esr) {
-                entry.esr_namcore = esr;
-            }
-            if let Some(esr_f64) = parse_finite_metric(&record.esr_f64)
-                && !record
-                    .f64_oracle_provenance
-                    .as_deref()
-                    .is_some_and(|p| p.starts_with("proxy:"))
-            {
-                entry.esr_f64 = Some(esr_f64);
-            } else if let Some(esr_f64) = parse_finite_metric(&record.esr_f64)
-                && entry.esr_f64.is_some()
-            {
-                entry.esr_f64 = Some(esr_f64);
-            }
-            match &record.snr_db {
-                MetricValue::Null => entry.snr_db = None,
-                raw => {
-                    if let Some(snr) = parse_finite_metric(raw) {
-                        entry.snr_db = Some(snr);
+            let esr = parse_non_negative_metric(&record.esr, &entry.label, "esr");
+            entry.esr_namcore = esr;
+
+            match &record.esr_f64 {
+                MetricValue::Na | MetricValue::Null => {
+                    if entry.esr_f64.is_some() {
+                        run_error(format!(
+                            "contract NOT saved: missing required esr_f64 metric for '{}'",
+                            entry.label
+                        ));
+                    }
+                }
+                _ => {
+                    let esr_f64 =
+                        parse_non_negative_metric(&record.esr_f64, &entry.label, "esr_f64");
+                    let is_proxy = record
+                        .f64_oracle_provenance
+                        .as_deref()
+                        .is_some_and(|p| p.starts_with("proxy:"));
+                    if !is_proxy || entry.esr_f64.is_some() {
+                        entry.esr_f64 = Some(esr_f64);
                     }
                 }
             }
-            if let Some(mrstft) = parse_finite_metric(&record.mrstft) {
-                entry.mrstft = mrstft;
+
+            match &record.snr_db {
+                MetricValue::Null => {
+                    if esr > 0.0 {
+                        run_error(format!(
+                            "contract NOT saved: inconsistent snr_db=null with esr={esr} > 0 for '{}'",
+                            entry.label
+                        ));
+                    }
+                    entry.snr_db = None;
+                }
+                raw => {
+                    let snr = parse_finite_metric(raw, &entry.label, "snr_db");
+                    entry.snr_db = Some(snr);
+                }
             }
+
+            let mrstft = parse_non_negative_metric(&record.mrstft, &entry.label, "mrstft");
+            entry.mrstft = mrstft;
         } else if !entry.optional {
             run_error(format!(
                 "contract NOT saved: missing mandatory fidelity record '{}'",
                 entry.label
             ));
         }
-        if !entry.optional && entry.esr_namcore.is_finite() {
+        if !entry.optional {
             worst_esr = worst_esr.max(entry.esr_namcore);
         }
     }
@@ -197,6 +299,12 @@ pub(crate) fn save_dashboard_contract(
                     entry.id
                 ));
             };
+            if !lat.median_latency_us.is_finite() || lat.median_latency_us < 0.0 {
+                run_error(format!(
+                    "contract NOT saved: invalid latency {} for '{}'",
+                    lat.median_latency_us, entry.id
+                ));
+            }
             entry.median_latency_us = (lat.median_latency_us * 100.0).round() / 100.0;
         }
     }
@@ -256,9 +364,10 @@ fn print_save_help() {
     println!();
     println!("Transactionally promotes the validated contract JSON at <path>");
     println!("(temp file in the same directory + atomic rename). Refuses with exit 1");
-    println!("when any fidelity phase (golden_vectors, reference_oracle_f64,");
-    println!("quick_parity — or any phase other than regression_gate) FAILed in the");
-    println!("phase receipt, or when the provenance phase (freshness) FAILed.");
+    println!("when provenance (freshness) or any mandatory fidelity phase");
+    println!("(golden_vectors, reference_oracle_f64, quick_parity) is absent or not");
+    println!("PASS, when any phase other than regression_gate FAILed, or when any");
+    println!("required metric is missing, non-finite, or negative.");
     println!("Performance NOT_VERIFIED never blocks (PERF-006).");
 }
 

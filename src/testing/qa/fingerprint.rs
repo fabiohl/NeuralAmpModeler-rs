@@ -336,7 +336,3 @@ impl Fingerprint {
         self.compare(&baseline)
     }
 }
-
-#[cfg(test)]
-#[path = "fingerprint_test.rs"]
-mod tests;

@@ -65,13 +65,24 @@ PHASE_NAME=avx512-unit; phase avx512-unit
 log_unit="$LOG_DIR/remote-simd-unit.log"; rc_unit=0
 {
   cargo test --locked --release --features avx512 --test isa_contract -- --nocapture &&
-  cargo test --locked --release --lib --features testing,avx512 -- --no-fail-fast &&
-  cargo test --locked --release --lib --features testing,avx512 -- avx512 --include-ignored --no-fail-fast &&
+  cargo test --locked --release --lib --features testing,avx512 --no-fail-fast -- --test-threads=1 &&
+  cargo test --locked --release --lib --features testing,avx512 --no-fail-fast -- avx512 --include-ignored --test-threads=1 &&
   cargo test --locked --release --features testing,avx512 --test models -- prop_dot_product_avx512_vs_scalar --include-ignored --nocapture
 } > "$log_unit" 2>&1 || rc_unit=$?
 if [ "$rc_unit" -eq 0 ] && assert_ran_tests "$log_unit" 1; then
   emit "PHASE: avx512-unit PASS log=$log_unit"
 else
+  if command -v gdb >/dev/null 2>&1; then
+    diag_json="$LOG_DIR/remote-simd-diag.json"
+    CARGO_PROFILE_RELEASE_STRIP=none CARGO_PROFILE_RELEASE_DEBUG=line-tables-only \
+      cargo test --locked --release --lib --features testing,avx512 --no-run --message-format=json > "$diag_json" 2>>"$log_unit" || true
+    diag_bin=$(sed -n 's/.*"executable":"\([^"]*neural_amp_modeler_rs[^"]*\)".*/\1/p' "$diag_json" || true)
+    diag_bin="${diag_bin%%$'\n'*}"
+    if [ -n "$diag_bin" ] && [ -x "$diag_bin" ]; then
+      gdb -batch -ex "set pagination off" -ex "run --test-threads=1" -ex "bt" -ex "info registers rip rsp rbp rdi rsi" "$diag_bin" >> "$log_unit" 2>&1 || true
+    fi
+    rm -f "$diag_json"
+  fi
   FAILS+=("avx512-unit"); emit "PHASE: avx512-unit FAIL rc=${rc_unit:-1} log=$log_unit"; finish || true; exit 1
 fi
 

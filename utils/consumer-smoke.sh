@@ -24,7 +24,8 @@ rc=0
   pkg_args=(--locked --no-verify --target-dir "$d/pkg")
   [ -n "$(git status --porcelain 2>/dev/null || true)" ] && pkg_args+=(--allow-dirty)
   cargo package "${pkg_args[@]}"
-  ver=$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -n 1)
+  _ver_out=$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml)
+  ver="${_ver_out%%$'\n'*}"
   mkdir -p "$d/crate" "$d/consumer/src"
   tar -xzf "$d/pkg/package/NeuralAmpModeler-rs-$ver.crate" -C "$d/crate"
   crate_dir="$d/crate/NeuralAmpModeler-rs-$ver"

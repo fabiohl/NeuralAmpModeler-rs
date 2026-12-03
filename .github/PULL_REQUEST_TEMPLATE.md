@@ -18,7 +18,7 @@ Fixes #
 - [ ] **Model Loading & Formats** (`src/loader/`, `.nam` JSON parser, `.namb` v1/v2 binary formats, WAV IR loader, dynamic dispatcher)
 - [ ] **Real-Time Host Hardening & OS Thread Isolation** (`src/rt_hardening/`, CPU affinity, PM QoS, `SCHED_FIFO`, `mlockall`, THP disable)
 - [ ] **Concurrency & Telemetry** (`src/common/spsc/`, `src/common/diagnostics/`, `src/common/tsc.rs`, `src/dsp/telemetry.rs` / HdrHistogram)
-- [ ] **Benchmarks & Quality Gates** (`benches/`, `src/testing/`, `tests/`, `docs/quality-contract.json`, `docs/benchmarks.md`)
+- [ ] **Benchmarks & Quality Gates** (`benches/`, `src/testing/`, `tests/`, `docs/quality-contract_x86_zen3_laptop.json`, `docs/benchmarks.md`)
 - [ ] **Documentation & Examples** (`docs/`, `examples/`, `README.md`)
 
 ---
@@ -57,7 +57,7 @@ Fixes #
 - [ ] **C++ NAMCore Parity**: Parity tests (`tests/parity/cpp_parity.rs`) pass within calibrated SNR/ESR/MSE/MR-STFT thresholds (validated locally or by GitHub CI `cpp-parity` job).
 - [ ] **f64 Numerical Oracle**: Ideal numerical behavior is maintained against the reference implementation (`tests/parity/reference_oracle_f64.rs`) without unexpected float drift.
 - [ ] **Block-Invariance & Provenance Coherence**: Block slicing equivalence (`tests/models/block_invariance_test.rs`) and provenance/coherence suites (`tests/models/sample_rate_provenance_test.rs`, `tests/models/thp_coherence.rs`) pass.
-- [ ] **Quality Contract Compliance**: If quality thresholds are affected, measurement comments are provided and `docs/quality-contract.json` is validated via `utils/quality-dashboard.sh --check docs/quality-contract.json`.
+- [ ] **Quality Contract Compliance**: If quality thresholds are affected, measurement comments are provided and `docs/quality-contract_x86_zen3_laptop.json` is validated via `utils/quality-dashboard.sh --check docs/quality-contract_x86_zen3_laptop.json`.
 - [ ] **Parser Fuzzing & Property Tests**: If loaders or deserializers were modified, proptest fuzzing suites (`tests/models/proptest_parsers.rs`) pass.
 
 ---

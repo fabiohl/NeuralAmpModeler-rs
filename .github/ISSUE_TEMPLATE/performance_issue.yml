@@ -55,7 +55,7 @@ body:
         - Measured Throughput / Time: e.g. WaveNet Standard: 28.1 us / 64 samples (2.26x slower)
         - Or observed CPU %: e.g. 45% in host DAW at 64 samples
         - Regression Gate output (if ran): `cargo bench --bench regression_gate`
-        - Quality Contract comparison (if ran): `utils/quality-dashboard.sh --check docs/quality-contract.json`
+        - Quality Contract comparison (if ran): `utils/quality-dashboard.sh --check docs/quality-contract_x86_zen3_laptop.json`
       render: shell
     validations:
       required: false
@@ -82,8 +82,8 @@ body:
         1. cargo run --quiet --bin simd_probe                                  # Probe CPU SIMD flags & governor
         2. taskset -c <isolated-core> cargo bench --bench regression_gate
         # Canonical regression & quality contract gates:
-        3. cargo run --locked --release --features testing --bin nam_perf_gate -- run --check docs/quality-contract.json
-        4. utils/quality-dashboard.sh --check docs/quality-contract.json
+        3. cargo run --locked --release --features testing --bin nam_perf_gate -- run --check docs/quality-contract_x86_zen3_laptop.json
+        4. utils/quality-dashboard.sh --check docs/quality-contract_x86_zen3_laptop.json
         5. Observe regression on benchmark group `wavenet_standard`
     validations:
       required: true

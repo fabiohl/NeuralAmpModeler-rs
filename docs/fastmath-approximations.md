@@ -8,7 +8,7 @@ Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights 
 Technical specification, numerical error bounds, and hardware implementation guidelines for transcendental activation functions (`tanh`, `sigmoid`, `silu`) and precision modes in the NeuralAmpModeler-rs DSP hot-path.
 
 > [!IMPORTANT]
-> The numerical kernels documented here govern production inference. Any modifications require validation via Criterion benchmarks (`cargo bench --bench math_bench`), parity verification against the C++ NAMcore reference, and confirmation against the numerical envelopes in [`quality-contract.json`](quality-contract.json).
+> The numerical kernels documented here govern production inference. Any modifications require validation via Criterion benchmarks (`cargo bench --bench math_bench`), parity verification against the C++ NAMcore reference, and confirmation against the numerical envelopes in [`quality-contract_x86_zen3_laptop.json`](quality-contract_x86_zen3_laptop.json).
 
 ---
 
@@ -296,7 +296,7 @@ When modifying or introducing activation kernels:
 - [ ] **Hardware Division:** Use `_mm256_div_ps` for rational kernels; do not replace it with Newton-Raphson reciprocal chains on `f32` paths.
 - [ ] **IEEE 754 Determinism:** Do not use `f32::algebraic_*` or `f64::algebraic_*` methods (see §4.3).
 - [ ] **Performance Validation:** Run `cargo bench --bench math_bench` to confirm that throughput remains within expected envelope baselines (~110 ns for Standard, ~54 ns for Fast per 256 elements).
-- [ ] **Fidelity & Regression Gate:** Run `utils/tests-quick.sh` and verify that quality metrics stay within baseline contracts in [`quality-contract.json`](quality-contract.json).
+- [ ] **Fidelity & Regression Gate:** Run `utils/tests-quick.sh` and verify that quality metrics stay within baseline contracts in [`quality-contract_x86_zen3_laptop.json`](quality-contract_x86_zen3_laptop.json).
 
 ---
 
@@ -309,4 +309,4 @@ When modifying or introducing activation kernels:
 - [`audio_fidelity_map.md`](audio_fidelity_map.md) — Canonical Audio Fidelity, Parity, and Distortion Trade-offs.
 - [`benchmarks.md`](benchmarks.md) — Criterion Performance Benchmarking Guide.
 - [`testing.md`](testing.md) — Verification Suite Structure and Quality Gates.
-- [`quality-contract.json`](quality-contract.json) — Automated Quality Dashboard Baseline Envelopes.
+- [`quality-contract_x86_zen3_laptop.json`](quality-contract_x86_zen3_laptop.json) — Automated Quality Dashboard Baseline Envelopes.

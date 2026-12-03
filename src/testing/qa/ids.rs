@@ -4,7 +4,7 @@
 //! Label↔canonical-entity alias tables of the QA engine.
 //!
 //! Old reports may carry labels that predate the canonical `id`/`label`
-//! space of `docs/quality-contract.json` (e.g. quick_parity labels mapped
+//! space of `docs/quality-contract_x86_zen3_laptop.json` (e.g. quick_parity labels mapped
 //! onto the golden_vectors key space by the bash `_LMAP` remap of
 //! `parse_jsonl_fidelity`). The verify engine resolves those aliases **only**
 //! through this table — never with ad-hoc string matching in `verify.rs`.
@@ -114,7 +114,7 @@ pub fn resolve_fixture_by_label(label: &str) -> Option<&'static str> {
 pub struct RtBenchEntry {
     /// Criterion `bench_function` label of `benches/regression_gate.rs`.
     pub bench_label: &'static str,
-    /// Canonical performance id of `docs/quality-contract.json` (identical to
+    /// Canonical performance id of `docs/quality-contract_x86_zen3_laptop.json` (identical to
     /// the bench label since the legacy-id rename — the resolver remains the
     /// explicit registry consulted by the verify engine).
     pub contract_id: &'static str,
@@ -123,7 +123,7 @@ pub struct RtBenchEntry {
 }
 
 /// Explicit `RT_*` table of `benches/regression_gate.rs` — the contract ids
-/// are the ones of the current `docs/quality-contract.json` performance
+/// are the ones of the current `docs/quality-contract_x86_zen3_laptop.json` performance
 /// section, kept in sync by `rt_table_contract_ids_match_committed_contract`.
 pub static RT_BENCH_TABLE: &[RtBenchEntry] = &[
     RtBenchEntry {
@@ -240,7 +240,7 @@ pub static RT_BENCH_TABLE: &[RtBenchEntry] = &[
 
 /// Resolves a Criterion bench label of `regression_gate.rs` to its canonical
 /// contract performance id. Since the legacy-id rename in
-/// `docs/quality-contract.json` (contract ids now equal the bench labels),
+/// `docs/quality-contract_x86_zen3_laptop.json` (contract ids now equal the bench labels),
 /// this is an identity projection over `RT_BENCH_TABLE`; it is kept as the
 /// single join point for the verify engine so future label divergences stay
 /// one-table fixes.
@@ -263,7 +263,7 @@ pub fn resolve_rt_contract_id(bench_label: &str) -> Option<&'static str> {
 /// verify key that `verify_contract` reads.
 ///
 /// Guarded by `f64_oracle_fixture_table_covers_every_contract_esr_f64_entry`
-/// against `docs/quality-contract.json`, so it can never silently drift from
+/// against `docs/quality-contract_x86_zen3_laptop.json`, so it can never silently drift from
 /// the contract.
 pub static F64_ORACLE_FIXTURE_TABLE: &[(&str, &str)] = &[
     ("BossWN-standard", "BossWN-standard.nam"),

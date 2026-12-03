@@ -436,11 +436,10 @@ impl NamResampler {
         self.nam_rate
     }
 
-    /// Returns the input-stage polyphase group delay in output-rate samples.
+    /// Returns the input-stage polyphase group delay in input-rate (`host_rate`) samples.
     ///
-    /// Batch/offline converters that only use [`process_input_mono`](Self::process_input_mono)
-    /// need this value to trim the hidden pre-delay without counting the unused
-    /// output stage. Returns `0.0` in bypass mode.
+    /// Multiply by `output_rate as f64 / input_rate as f64` to express this
+    /// delay in output-rate samples. Returns `0.0` in bypass mode.
     #[inline]
     pub fn input_group_delay(&self) -> f64 {
         match self.inner {
@@ -490,7 +489,8 @@ impl NamResampler {
     /// Consumer-neutral capacity helper (host-agnostic).
     ///
     /// # Parameters
-    /// - `input_samples`: number of input samples to be processed.
+    /// - `input_samples`: number of input samples to be processed (`0` computes
+    ///   the worst-case pending tail drain capacity).
     /// - `in_rate`: input sample rate (Hz).
     /// - `out_rate`: output sample rate (Hz).
     ///
@@ -517,12 +517,28 @@ impl NamResampler {
         if in_rate == 0 {
             return None;
         }
-        let numer = if let Some(v) = (input_samples as u64).checked_mul(out_rate as u64) {
-            v
-        } else {
+        if out_rate == 0 {
+            return Some(0);
+        }
+        if in_rate == out_rate {
+            return Some(input_samples);
+        }
+
+        // Upsampling (`out_rate > in_rate`) may hold up to one input-sample
+        // interval of fractional phase pending from a prior output-bounded
+        // call, even when `input_samples == 0`. Downsampling (`in_rate > out_rate`)
+        // always has `phase_step > 1.0` input samples per output, so `input_samples == 0`
+        // produces zero outputs; for `input_samples > 0`, add `+ 1` headroom to
+        // absorb fixed-point `phase_step` rounding over non-dyadic ratios.
+        let pending = u64::from(out_rate > in_rate);
+        let headroom = u64::from(input_samples > 0 || out_rate > in_rate);
+        let Some(effective_in) = (input_samples as u64).checked_add(pending) else {
             return Some(usize::MAX);
         };
-        let min = numer.div_ceil(in_rate as u64);
+        let Some(numer) = effective_in.checked_mul(out_rate as u64) else {
+            return Some(usize::MAX);
+        };
+        let min = numer.div_ceil(in_rate as u64).saturating_add(headroom);
         Some(if min > usize::MAX as u64 {
             usize::MAX
         } else {
@@ -716,3 +732,7 @@ impl NamResampler {
 #[cfg(test)]
 #[path = "../resampler_test.rs"]
 mod resampler_test;
+
+#[cfg(test)]
+#[path = "../resampler_drain_test.rs"]
+mod resampler_drain_test;

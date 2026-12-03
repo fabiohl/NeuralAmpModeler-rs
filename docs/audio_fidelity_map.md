@@ -84,7 +84,7 @@ Standard exact activations and neural stage oversampling operate synergistically
 | **BossLSTM-2×8**        | **$1.00 \times 10^{-11}$** | $110.0\text{ dB}$ | **$5.78 \times 10^{-13}$** | ✅ Noise-floor interop (< 1e-11) |
 | **Official lstm (H=3)** | **$7.86 \times 10^{-13}$** | $121.0\text{ dB}$ | **$2.71 \times 10^{-12}$** | ✅ Noise-floor interop (< 1e-11) |
 
-*Measurements taken after 24,000-sample warmup prewarm in canonical live mode ([`docs/quality-contract.json`](quality-contract.json)).*
+*Measurements taken after 24,000-sample warmup prewarm in canonical live mode ([`docs/quality-contract_x86_zen3_laptop.json`](quality-contract_x86_zen3_laptop.json)).*
 
 ### 3.1 Steady-State Prewarm vs. Cold-Start Decomposition
 
@@ -300,7 +300,7 @@ All fidelity and performance thresholds are governed by the automated verificati
 | **Layer 1 — Pre-committed Goldens** | [`tests/models/golden_vectors.rs`](../tests/models/golden_vectors.rs) — validates Rust output vs `.golden.bin` | [`utils/tests-quick.sh`](../utils/tests-quick.sh) (`PHASE: tests`) |
 | **Layer 2 — Live Parity**           | [`tests/parity/cpp_parity.rs`](../tests/parity/cpp_parity.rs) — cross-engine C++ execution                     | [`utils/tests-long.sh`](../utils/tests-long.sh)                    |
 
-The golden freshness manifest [`tests/fixtures/.golden_manifest.sha256`](../tests/fixtures/.golden_manifest.sha256) (along with audited generator attestations in [`tests/fixtures/.golden_attest`](../tests/fixtures/.golden_attest)) is enforced as a hard gate in Phase 1 (`PHASE: freshness`) of [`utils/tests-quick.sh`](../utils/tests-quick.sh) via `nam_freshness` ([`src/testing/freshness.rs`](../src/testing/freshness.rs)). Regression baselines are recorded in [`docs/quality-contract.json`](quality-contract.json).
+The golden freshness manifest [`tests/fixtures/.golden_manifest.sha256`](../tests/fixtures/.golden_manifest.sha256) (along with audited generator attestations in [`tests/fixtures/.golden_attest`](../tests/fixtures/.golden_attest)) is enforced as a hard gate in Phase 1 (`PHASE: freshness`) of [`utils/tests-quick.sh`](../utils/tests-quick.sh) via `nam_freshness` ([`src/testing/freshness.rs`](../src/testing/freshness.rs)). Regression baselines are recorded in [`docs/quality-contract_x86_zen3_laptop.json`](quality-contract_x86_zen3_laptop.json).
 
 ---
 
@@ -318,7 +318,7 @@ The golden freshness manifest [`tests/fixtures/.golden_manifest.sha256`](../test
 
 ### 12.1 Observed Fidelity Drift
 
-To distinguish genuine algorithmic changes from benign compiler code-generation shifts (FMA contraction/reassociation) and upstream reference updates (NAMCore v0.6.0), Quality Dashboard ([`docs/quality-contract.json`](quality-contract.json)) baselines are audited across both reference axes (`NAMCore` and `f64` oracle). The matrix below preserves the forensic bisection record (`58e2d02` $\to$ `bfdb21e` / `829b3d3`); current active contract baselines (e.g., `wavenet-a2-dyn-gated` at `esr_namcore = 2.81e-14`, `esr_f64 = 1.84e-14`, `snr_db = 135.5 dB`, `mrstft = 9.33e-6`; `linear-fft-rf2048` at `1.08e-14`) are tracked in [`docs/quality-contract.json`](quality-contract.json).
+To distinguish genuine algorithmic changes from benign compiler code-generation shifts (FMA contraction/reassociation) and upstream reference updates (NAMCore v0.6.0), Quality Dashboard ([`docs/quality-contract_x86_zen3_laptop.json`](quality-contract_x86_zen3_laptop.json)) baselines are audited across both reference axes (`NAMCore` and `f64` oracle). The matrix below preserves the forensic bisection record (`58e2d02` $\to$ `bfdb21e` / `829b3d3`); current active contract baselines (e.g., `wavenet-a2-dyn-gated` at `esr_namcore = 2.81e-14`, `esr_f64 = 1.84e-14`, `snr_db = 135.5 dB`, `mrstft = 9.33e-6`; `linear-fft-rf2048` at `1.08e-14`) are tracked in [`docs/quality-contract_x86_zen3_laptop.json`](quality-contract_x86_zen3_laptop.json).
 
 #### Fidelity Drift Matrix (`model × commit × ESR_NAMCore × ESR_f64`)
 
@@ -370,7 +370,7 @@ To distinguish genuine algorithmic changes from benign compiler code-generation 
      This simultaneous convergence against independent C++ and 64-bit mathematical implementations proves that the shift represents a genuine bug fix in the dynamic A2 inference engine.
 
 5. **Contract Action & Baseline Renewal:**
-   The baseline in [`docs/quality-contract.json`](quality-contract.json) was renewed from the former $5.03 \times 10^{-11}$ floor (recorded at $2.56 \times 10^{-14}$ during the bisection audit and maintained in the current contract at $2.81 \times 10^{-14}$ vs NAMCore, $1.84 \times 10^{-14}$ vs `f64`, $\text{SNR} = 135.5\text{ dB}$, $\text{MR-STFT} = 9.33 \times 10^{-6}$), cementing the tighter envelope and preventing regressions.
+   The baseline in [`docs/quality-contract_x86_zen3_laptop.json`](quality-contract_x86_zen3_laptop.json) was renewed from the former $5.03 \times 10^{-11}$ floor (recorded at $2.56 \times 10^{-14}$ during the bisection audit and maintained in the current contract at $2.81 \times 10^{-14}$ vs NAMCore, $1.84 \times 10^{-14}$ vs `f64`, $\text{SNR} = 135.5\text{ dB}$, $\text{MR-STFT} = 9.33 \times 10^{-6}$), cementing the tighter envelope and preventing regressions.
 
 ---
 
@@ -379,5 +379,5 @@ To distinguish genuine algorithmic changes from benign compiler code-generation 
 - [`docs/fastmath-approximations.md`](fastmath-approximations.md) — Numerical error bounds and polynomial activation kernel specifications.
 - [`docs/perceptual_validation.md`](perceptual_validation.md) — Measurement methodology, ESR thresholds, and oracle calibration governance.
 - [`docs/architecture.md`](architecture.md) — Architectural overview, pipeline lifecycle, and memory layouts.
-- [`docs/quality-contract.json`](quality-contract.json) — Automated Quality Dashboard Baseline (JSON).
+- [`docs/quality-contract_x86_zen3_laptop.json`](quality-contract_x86_zen3_laptop.json) — Automated Quality Dashboard Baseline (JSON).
 - [`docs/fixtures.md`](fixtures.md) — Golden vector test supply chain contract.

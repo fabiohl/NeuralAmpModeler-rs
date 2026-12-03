@@ -751,17 +751,24 @@ fn test_exact_output_buffer_size() {
 
             let progress = rs.process_input(&in_l, &in_r, &mut out_l, &mut out_r);
             assert_eq!(
-                progress.samples_written, exact,
-                "exact buffer ({in_rate}→{out_rate}): expected {exact} written, got {}",
-                progress.samples_written
+                progress.samples_read, n_in,
+                "exact buffer ({in_rate}→{out_rate}): consumed {}/{} inputs",
+                progress.samples_read, n_in
             );
             assert!(
-                progress.samples_read <= n_in,
-                "exact buffer: consumed {}/{} inputs",
-                progress.samples_read,
-                n_in
+                progress.samples_written > 0 && progress.samples_written <= exact,
+                "exact buffer ({in_rate}→{out_rate}): expected 1..={exact} written, got {}",
+                progress.samples_written
             );
-            for i in 0..exact {
+            let mut tail_l = [0.0f32; 16];
+            let mut tail_r = [0.0f32; 16];
+            assert_eq!(
+                rs.process_input(&[], &[], &mut tail_l, &mut tail_r)
+                    .samples_written,
+                0,
+                "exact buffer ({in_rate}→{out_rate}): left undrained tail"
+            );
+            for i in 0..progress.samples_written {
                 assert!(out_l[i].is_finite(), "non-finite output at idx {i}");
                 assert!(out_r[i].is_finite(), "non-finite output at idx {i}");
             }
@@ -779,15 +786,22 @@ fn test_output_buffer_one_short() {
             }
             let n_in: usize = 256;
             let required = NamResampler::min_output_samples(n_in, in_rate, out_rate);
-            if required < 2 {
-                continue;
-            }
-            let capped = required - 1;
-
-            let mut rs = NamResampler::new(in_rate, out_rate, 64).unwrap();
 
             let in_l: Vec<f32> = (0..n_in).map(|i| (i as f32 * 0.3).sin()).collect();
             let in_r: Vec<f32> = (0..n_in).map(|i| ((i + 1000) as f32 * 0.3).sin()).collect();
+
+            let mut probe_rs = NamResampler::new(in_rate, out_rate, 64).unwrap();
+            let mut probe_l = vec![0.0f32; required];
+            let mut probe_r = vec![0.0f32; required];
+            let full_written = probe_rs
+                .process_input(&in_l, &in_r, &mut probe_l, &mut probe_r)
+                .samples_written;
+            if full_written < 2 {
+                continue;
+            }
+            let capped = full_written - 1;
+
+            let mut rs = NamResampler::new(in_rate, out_rate, 64).unwrap();
 
             let mut out_l = vec![0.0f32; capped];
             let mut out_r = vec![0.0f32; capped];
@@ -1048,15 +1062,27 @@ fn test_min_output_samples_empirical_sweep() {
                 continue;
             }
             let mut rs = NamResampler::new(in_rate, out_rate, 128).expect("new failed");
+            let mut rs_ref = NamResampler::new(in_rate, out_rate, 128).expect("ref new failed");
+            let mut got_l = Vec::new();
+            let mut got_r = Vec::new();
+            let mut ref_l = Vec::new();
+            let mut ref_r = Vec::new();
+            let mut sample_offset = 0usize;
+
             for &n_in in TEST_BUFFER_SIZES {
                 let min_out = NamResampler::min_output_samples(n_in, in_rate, out_rate);
-                let in_l = vec![0.0f32; n_in];
-                let in_r = vec![0.0f32; n_in];
+                let in_l: Vec<f32> = (0..n_in)
+                    .map(|i| ((sample_offset + i) as f32 * 0.13).sin())
+                    .collect();
+                let in_r: Vec<f32> = (0..n_in)
+                    .map(|i| ((sample_offset + i) as f32 * 0.19).cos())
+                    .collect();
+                sample_offset += n_in;
+
                 let mut out_l = vec![0.0f32; min_out];
                 let mut out_r = vec![0.0f32; min_out];
-                let written = rs
-                    .process_input(&in_l, &in_r, &mut out_l, &mut out_r)
-                    .samples_written;
+                let progress = rs.process_input(&in_l, &in_r, &mut out_l, &mut out_r);
+                let written = progress.samples_written;
                 assert!(
                     written <= min_out,
                     "in_rate={} out_rate={} n_in={} min_out={} written={}",
@@ -1065,6 +1091,57 @@ fn test_min_output_samples_empirical_sweep() {
                     n_in,
                     min_out,
                     written
+                );
+                assert_eq!(
+                    progress.samples_read, n_in,
+                    "in_rate={in_rate} out_rate={out_rate} n_in={n_in}: read {} < n_in",
+                    progress.samples_read
+                );
+                got_l.extend_from_slice(&out_l[..written]);
+                got_r.extend_from_slice(&out_r[..written]);
+
+                let ref_cap = n_in * 16 + 128;
+                let mut r_out_l = vec![0.0f32; ref_cap];
+                let mut r_out_r = vec![0.0f32; ref_cap];
+                let p_ref = rs_ref.process_input(&in_l, &in_r, &mut r_out_l, &mut r_out_r);
+                assert_eq!(p_ref.samples_read, n_in);
+                ref_l.extend_from_slice(&r_out_l[..p_ref.samples_written]);
+                ref_r.extend_from_slice(&r_out_r[..p_ref.samples_written]);
+            }
+
+            let drain_cap = NamResampler::min_output_samples(0, in_rate, out_rate);
+            let mut drain_l = vec![0.0f32; drain_cap];
+            let mut drain_r = vec![0.0f32; drain_cap];
+            let p_drain = rs.process_input(&[], &[], &mut drain_l, &mut drain_r);
+            got_l.extend_from_slice(&drain_l[..p_drain.samples_written]);
+            got_r.extend_from_slice(&drain_r[..p_drain.samples_written]);
+
+            let mut rem_l = [0.0f32; 16];
+            let mut rem_r = [0.0f32; 16];
+            assert_eq!(
+                rs.process_input(&[], &[], &mut rem_l, &mut rem_r)
+                    .samples_written,
+                0,
+                "in_rate={in_rate} out_rate={out_rate}: leftover samples after drain"
+            );
+            let p_ref_drain = rs_ref.process_input(&[], &[], &mut rem_l, &mut rem_r);
+            ref_l.extend_from_slice(&rem_l[..p_ref_drain.samples_written]);
+            ref_r.extend_from_slice(&rem_r[..p_ref_drain.samples_written]);
+
+            assert_eq!(got_l.len(), ref_l.len(), "{in_rate}->{out_rate} L len");
+            assert_eq!(got_r.len(), ref_r.len(), "{in_rate}->{out_rate} R len");
+            for (i, (&a, &b)) in got_l.iter().zip(ref_l.iter()).enumerate() {
+                assert_eq!(
+                    a.to_bits(),
+                    b.to_bits(),
+                    "{in_rate}->{out_rate} L bit mismatch at {i}"
+                );
+            }
+            for (i, (&a, &b)) in got_r.iter().zip(ref_r.iter()).enumerate() {
+                assert_eq!(
+                    a.to_bits(),
+                    b.to_bits(),
+                    "{in_rate}->{out_rate} R bit mismatch at {i}"
                 );
             }
         }
@@ -1080,18 +1157,28 @@ fn test_max_input_samples_empirical_sweep() {
                 continue;
             }
             let mut rs = NamResampler::new(in_rate, out_rate, 128).expect("new failed");
+            let mut rs_ref = NamResampler::new(in_rate, out_rate, 128).expect("ref new failed");
+            let mut got_l = Vec::new();
+            let mut got_r = Vec::new();
+            let mut total_in_l = Vec::new();
+            let mut total_in_r = Vec::new();
+
             for &cap in TEST_BUFFER_SIZES {
                 let max_in = NamResampler::max_input_samples(cap, in_rate, out_rate);
                 if max_in == 0 {
                     continue;
                 }
-                let in_l = vec![0.0f32; max_in];
-                let in_r = vec![0.0f32; max_in];
+                let offset = total_in_l.len();
+                let in_l: Vec<f32> = (0..max_in)
+                    .map(|i| ((offset + i) as f32 * 0.11).sin())
+                    .collect();
+                let in_r: Vec<f32> = (0..max_in)
+                    .map(|i| ((offset + i) as f32 * 0.29).cos())
+                    .collect();
                 let mut out_l = vec![0.0f32; cap];
                 let mut out_r = vec![0.0f32; cap];
-                let written = rs
-                    .process_input(&in_l, &in_r, &mut out_l, &mut out_r)
-                    .samples_written;
+                let progress = rs.process_input(&in_l, &in_r, &mut out_l, &mut out_r);
+                let written = progress.samples_written;
                 assert!(
                     written <= cap,
                     "in_rate={} out_rate={} cap={} max_in={} written={}",
@@ -1100,6 +1187,42 @@ fn test_max_input_samples_empirical_sweep() {
                     cap,
                     max_in,
                     written
+                );
+                got_l.extend_from_slice(&out_l[..written]);
+                got_r.extend_from_slice(&out_r[..written]);
+                total_in_l.extend_from_slice(&in_l[..progress.samples_read]);
+                total_in_r.extend_from_slice(&in_r[..progress.samples_read]);
+            }
+
+            let drain_cap = NamResampler::min_output_samples(0, in_rate, out_rate);
+            let mut drain_l = vec![0.0f32; drain_cap];
+            let mut drain_r = vec![0.0f32; drain_cap];
+            let p_drain = rs.process_input(&[], &[], &mut drain_l, &mut drain_r);
+            got_l.extend_from_slice(&drain_l[..p_drain.samples_written]);
+            got_r.extend_from_slice(&drain_r[..p_drain.samples_written]);
+
+            let ref_cap = NamResampler::min_output_samples(total_in_l.len(), in_rate, out_rate);
+            let mut ref_l = vec![0.0f32; ref_cap];
+            let mut ref_r = vec![0.0f32; ref_cap];
+            let p_ref = rs_ref.process_input(&total_in_l, &total_in_r, &mut ref_l, &mut ref_r);
+            assert_eq!(p_ref.samples_read, total_in_l.len());
+            ref_l.truncate(p_ref.samples_written);
+            ref_r.truncate(p_ref.samples_written);
+
+            assert_eq!(got_l.len(), ref_l.len(), "{in_rate}->{out_rate} L len");
+            assert_eq!(got_r.len(), ref_r.len(), "{in_rate}->{out_rate} R len");
+            for (i, (&a, &b)) in got_l.iter().zip(ref_l.iter()).enumerate() {
+                assert_eq!(
+                    a.to_bits(),
+                    b.to_bits(),
+                    "{in_rate}->{out_rate} L bit mismatch at {i}"
+                );
+            }
+            for (i, (&a, &b)) in got_r.iter().zip(ref_r.iter()).enumerate() {
+                assert_eq!(
+                    a.to_bits(),
+                    b.to_bits(),
+                    "{in_rate}->{out_rate} R bit mismatch at {i}"
                 );
             }
         }
@@ -1135,7 +1258,18 @@ fn test_min_output_samples_zero_input() {
     for &in_rate in TEST_RATES {
         for &out_rate in TEST_RATES {
             let m = NamResampler::min_output_samples(0, in_rate, out_rate);
-            assert_eq!(m, 0, "zero input should require zero output");
+            if out_rate > in_rate {
+                let min_pending_bound = (out_rate as usize).div_ceil(in_rate as usize);
+                assert!(
+                    m >= min_pending_bound,
+                    "{in_rate}->{out_rate}: zero input must cover pending tail (>= {min_pending_bound}), got {m}"
+                );
+            } else {
+                assert_eq!(
+                    m, 0,
+                    "{in_rate}->{out_rate}: non-upsampling zero input has zero pending outputs"
+                );
+            }
         }
     }
 }

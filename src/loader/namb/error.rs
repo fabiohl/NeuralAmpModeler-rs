@@ -5,9 +5,11 @@
 
 /// Typed error for `.namb` file parsing.
 ///
-/// Each variant corresponds to a specific integrity or format failure
-/// of the binary file, enabling precise diagnosis via
-/// `downcast_ref` in the `loader` module.
+/// Propagated directly via `?` into [`LoadError::Namb`](crate::loader::LoadError::Namb),
+/// each variant corresponds to a specific integrity or format failure of the
+/// binary file. Callers can inspect failures via
+/// [`LoadError::code`](crate::loader::LoadError::code) or by matching
+/// `LoadError::Namb(err)` with a wildcard fallback arm (`#[non_exhaustive]`).
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum NambError {

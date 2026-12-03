@@ -96,7 +96,7 @@ pub struct PolyphaseBank {
     coeffs: AlignedVec<f32>,
     /// Taps per phase (always TAPS_PER_PHASE, already a multiple of 8).
     pub taps_per_phase: usize,
-    /// Empirical group delay (centroid of energy) in output-rate samples.
+    /// Empirical group delay (energy centroid) in input-rate (`from_rate`) samples.
     /// For linear-phase: always `TAPS_PER_PHASE / 2`.
     /// For minimum-phase: `centroid_of_prototype / NUM_PHASES`.
     pub group_delay: f64,

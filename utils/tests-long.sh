@@ -3,7 +3,7 @@
 # Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
 # tests-long.sh — long-duration audit, stress, and verification suite. Classe B.
 # Uso: utils/tests-long.sh [--strict] [--only <fase>[,<fase>]]
-# Orçamento: 365         # inclui precedência FAIL/GAP autorizada, recibo .partial, telemetria por rodada, publish atômico e carrier consumer-smoke-status.tsv
+# Orçamento: 375         # +10: verificação do marcador RT_JITTER measured na fase rt-jitter
 set -x; PS4='+ ${BASH_SOURCE##*/}:${LINENO}: '
 set -o pipefail
 cd "$(dirname "$0")/.."
@@ -81,7 +81,11 @@ fi
 RECEIPT_OUT="$LOG_DIR/long-audit-receipt.${NAM_RUN_ID}.partial.jsonl"
 SKIPS="$LOG_DIR/skips-${NAM_RUN_ID}.jsonl"
 export NAM_METRICS_JSONL="$LOG_DIR/fidelity-metrics-${NAM_RUN_ID}.jsonl"
-: > "$NAM_METRICS_JSONL"
+if [ -s "$NAM_METRICS_JSONL" ]; then
+  echo "ERROR: NAM_RUN_ID collision: $NAM_METRICS_JSONL already exists and is non-empty" >&2
+  FAILS+=("run-id-collision"); emit "PHASE: run-id-collision FAIL"; finish || true; exit 2
+fi
+: >> "$NAM_METRICS_JSONL"
 if [ ${#ONLY_PHASES[@]} -eq 0 ]; then rm -rf "$LONG_ROOT"; fi
 rm -f "$RECEIPT_OUT"; xtrace_side_channel "$LOG_DIR/long-xtrace.log"
 
@@ -149,6 +153,7 @@ phase_gap_authorized() {
   [ "$req" -eq 0 ] && return 0
   case "$PHASE_GAP" in
     no-bench-core) ! ran_tests "$log" ;;
+    rt-jitter-not-measured) ran_tests "$log" && [ "$STRICT" -eq 0 ] ;;
     skip-capability:*) ran_tests "$log" ;;
     *) return 1 ;;
   esac
@@ -299,9 +304,19 @@ run_phase_rt_jitter() {
   if [ -z "${NAM_BENCH_CORE:-}" ]; then
     local pick_args=(); [ "$STRICT" -eq 1 ] && pick_args+=("--strict")
     local core; core=$(run_cmd "$PERF_GATE_BIN" pick-core "${pick_args[@]}") || return $?
-    if [ "$core" = "GAP" ]; then PHASE_GAP=no-bench-core; [ "$STRICT" -eq 1 ] && return 1; else export NAM_BENCH_CORE="$core"; fi
+    if [ "$core" = "GAP" ]; then
+      PHASE_GAP=no-bench-core
+      [ "$STRICT" -eq 1 ] && return 1
+      return 0
+    fi
+    export NAM_BENCH_CORE="$core"
   fi
-  run_cmd cargo test --locked --release --features testing,pinned --test rt_pinned rt_jitter:: -- --include-ignored --nocapture
+  run_cmd cargo test --locked --release --features testing,pinned --test rt_pinned rt_jitter:: -- --include-ignored --nocapture || return $?
+  if ! sed -E 's/\x1b\[[0-9;]*[a-zA-Z]//g' "$LOG_DIR/long-rt-jitter.log" 2>/dev/null | grep -qE '\[STATUS\] RT_JITTER measured blocks=[1-9][0-9]*'; then
+    PHASE_GAP=rt-jitter-not-measured
+    [ "$STRICT" -eq 1 ] && return 1
+  fi
+  return 0
 }
 exec_phase "phase6" "rt-jitter" 300 1 run_phase_rt_jitter
 
@@ -318,7 +333,7 @@ run_phase_perf() {
   [ "$STRICT" -eq 1 ] && pick_args+=("--strict")
   local core
   core=$(run_cmd "$PERF_GATE_BIN" pick-core "${pick_args[@]}") || return $?
-  local perf_args=(run --check docs/quality-contract.json)
+  local perf_args=(run --check docs/quality-contract_x86_zen3_laptop.json)
   [ "$core" != "GAP" ] && perf_args+=(--bench-core "$core")
   [ "$STRICT" -eq 1 ] && perf_args+=(--strict)
   run_cmd "$PERF_GATE_BIN" "${perf_args[@]}"

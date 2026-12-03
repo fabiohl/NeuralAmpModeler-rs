@@ -31,10 +31,10 @@
 //!   the comparison — the rounded value is the effective gate
 //!   (`quality-dashboard.sh:2241-2250`, verification note). SNR, MR-STFT and latency
 //!   compare the exact limit.
-//! - The f64 ESR oracle gets **no** syntactic finite gate (the bash compares
-//!   it directly via `awk cur+0`); `inf`/`nan` flow through f64 comparison
-//!   semantics. Unparseable garbage is fail-closed instead of awk's
-//!   coercion to `0.0` (documented divergence).
+//! - All ESR metrics (NAMCore and f64 oracle) require finite, non-negative
+//!   `f64` values; `nan`, `inf`, `-inf`, overflows (`"1e400"`), negative values,
+//!   and unparseable literals fail closed as `Malformed` rather than passing
+//!   comparisons or coercing to `0.0`.
 //! - The performance domain is only consulted when the contract carries
 //!   latency entries (bash quirk preserved): with an empty performance
 //!   contract a failing `regression_gate` does not flip the verdict.
@@ -295,8 +295,8 @@ pub enum FidelityVerdict {
         /// Total fidelity violation count.
         violations: u32,
     },
-    /// Provenance failed, so the fixtures behind the fidelity phases cannot be
-    /// certified either way (neither a green nor a red assertion).
+    /// Provenance failed or was not run, so the fixtures behind the fidelity
+    /// phases cannot be certified as green (or, on `Fail`, neither green nor red).
     NotVerified,
 }
 
@@ -371,20 +371,25 @@ pub struct VerifyOutcome {
 }
 
 impl VerifyOutcome {
-    /// `0` only when both domains pass and no oracle review is pending —
-    /// mirror of the bash `return 0/1` of `verify_contract`.
+    /// `0` only when provenance, fidelity, and performance all pass and no
+    /// oracle review is pending — mirror of the bash `return 0/1` of
+    /// `verify_contract`.
     pub fn exit_code(&self) -> i32 {
-        if self.fidelity.is_ok() && self.performance.is_ok() && self.review_required == 0 {
+        if self.fidelity.is_ok()
+            && self.provenance.is_ok()
+            && self.performance.is_ok()
+            && self.review_required == 0
+        {
             0
         } else {
             1
         }
     }
 
-    /// `0` when only the fidelity domain passes and no oracle review is pending,
-    /// ignoring whether performance was certified.
+    /// `0` when provenance and the fidelity domain pass and no oracle review
+    /// is pending, ignoring whether performance was certified.
     pub fn fidelity_exit_code(&self) -> i32 {
-        if self.fidelity.is_ok() && self.review_required == 0 {
+        if self.fidelity.is_ok() && self.provenance.is_ok() && self.review_required == 0 {
             0
         } else {
             1
@@ -526,9 +531,20 @@ pub enum PerfResult {
 /// `verify_contract` (`quality-dashboard.sh:2113-2488`).
 pub fn verify_contract(contract: &QualityContract, report: &VerifyReport) -> VerifyOutcome {
     let phase_violations = count_phase_violations(report);
-    let provenance = match phase_status(report, PROVENANCE_PHASE) {
-        "PASS" => ProvenanceVerdict::Ok,
-        "FAIL" => ProvenanceVerdict::Fail,
+    let provenance = match report
+        .phases
+        .iter()
+        .rev()
+        .find(|p| p.phase_id == PROVENANCE_PHASE)
+    {
+        Some(p) if p.status == "PASS" => {
+            if p.expected_records > 0 && p.observed_records < p.expected_records {
+                ProvenanceVerdict::Fail
+            } else {
+                ProvenanceVerdict::Ok
+            }
+        }
+        Some(p) if p.status == "FAIL" => ProvenanceVerdict::Fail,
         _ => ProvenanceVerdict::NotRun,
     };
 
@@ -546,6 +562,9 @@ pub fn verify_contract(contract: &QualityContract, report: &VerifyReport) -> Ver
         FidelityVerdict::Fail {
             violations: fidelity_violations,
         }
+    } else if !provenance.is_ok() {
+        // Missing provenance (`NotRun`) cannot back a green fidelity verdict.
+        FidelityVerdict::NotVerified
     } else {
         FidelityVerdict::Ok
     };
@@ -705,38 +724,48 @@ fn verify_fidelity_entry(
                     outcome: MetricOutcome::Malformed(MalformedReason::NonFinite(raw.clone())),
                 });
             }
-            MetricValue::Raw(raw) => {
-                let current = parse_finite(raw);
-                let (noise_limit, safety_limit) = esr_limits(esr_baseline, &envelopes.esr_namcore);
-                if current > safety_limit {
+            MetricValue::Raw(raw) => match parse_non_negative_metric(raw, "ESR") {
+                Err(reason) => {
                     violations += 1;
                     namcore_ok = false;
                     metrics.push(MetricCheck {
                         metric: Metric::EsrNamcore,
-                        outcome: MetricOutcome::SafetyCeiling {
-                            current,
-                            limit: safety_limit,
-                            baseline: esr_baseline,
-                        },
-                    });
-                } else if current > noise_limit {
-                    violations += 1;
-                    namcore_ok = false;
-                    metrics.push(MetricCheck {
-                        metric: Metric::EsrNamcore,
-                        outcome: MetricOutcome::NoiseEnvelope {
-                            current,
-                            limit: noise_limit,
-                            baseline: esr_baseline,
-                        },
-                    });
-                } else {
-                    metrics.push(MetricCheck {
-                        metric: Metric::EsrNamcore,
-                        outcome: MetricOutcome::Ok,
+                        outcome: MetricOutcome::Malformed(reason),
                     });
                 }
-            }
+                Ok(current) => {
+                    let (noise_limit, safety_limit) =
+                        esr_limits(esr_baseline, &envelopes.esr_namcore);
+                    if current > safety_limit {
+                        violations += 1;
+                        namcore_ok = false;
+                        metrics.push(MetricCheck {
+                            metric: Metric::EsrNamcore,
+                            outcome: MetricOutcome::SafetyCeiling {
+                                current,
+                                limit: safety_limit,
+                                baseline: esr_baseline,
+                            },
+                        });
+                    } else if current > noise_limit {
+                        violations += 1;
+                        namcore_ok = false;
+                        metrics.push(MetricCheck {
+                            metric: Metric::EsrNamcore,
+                            outcome: MetricOutcome::NoiseEnvelope {
+                                current,
+                                limit: noise_limit,
+                                baseline: esr_baseline,
+                            },
+                        });
+                    } else {
+                        metrics.push(MetricCheck {
+                            metric: Metric::EsrNamcore,
+                            outcome: MetricOutcome::Ok,
+                        });
+                    }
+                }
+            },
         }
     }
 
@@ -750,15 +779,13 @@ fn verify_fidelity_entry(
                     outcome: MetricOutcome::Missing,
                 });
             }
-            Some(raw) => match raw.parse::<f64>() {
-                Err(_) => {
-                    // Fail-closed: the bash awk coerced garbage to 0.
+            Some(raw) => match parse_non_negative_metric(raw, "ESR") {
+                Err(reason) => {
+                    // Fail-closed: non-finite, unparseable, or negative ESR must never pass.
                     violations += 1;
                     metrics.push(MetricCheck {
                         metric: Metric::EsrF64,
-                        outcome: MetricOutcome::Malformed(MalformedReason::NonFinite(
-                            raw.to_string(),
-                        )),
+                        outcome: MetricOutcome::Malformed(reason),
                     });
                 }
                 Ok(current) => {
@@ -804,8 +831,8 @@ fn verify_fidelity_entry(
                     // finite; opposite 0.85/1.15 moves need review.
                     if esr_baseline > 0.0
                         && let Some(cur_n_raw) = record.esr.as_finite()
+                        && let Ok(cur_n) = parse_non_negative_metric(cur_n_raw, "ESR")
                     {
-                        let cur_n = parse_finite(cur_n_raw);
                         let rn = cur_n / esr_baseline;
                         let rf = current / f64_baseline;
                         if (rn < 0.85 && rf > 1.15) || (rn > 1.15 && rf < 0.85) {
@@ -869,22 +896,30 @@ fn verify_fidelity_entry(
             }
             MetricValue::Raw(raw) => {
                 let current = parse_finite(raw);
-                let limit = snr_baseline - envelopes.snr_db_drop;
-                if current < limit {
+                if !current.is_finite() {
                     violations += 1;
                     metrics.push(MetricCheck {
                         metric: Metric::SnrDb,
-                        outcome: MetricOutcome::Envelope {
-                            current,
-                            limit,
-                            baseline: snr_baseline,
-                        },
+                        outcome: MetricOutcome::Malformed(MalformedReason::NonFinite(raw.clone())),
                     });
                 } else {
-                    metrics.push(MetricCheck {
-                        metric: Metric::SnrDb,
-                        outcome: MetricOutcome::Ok,
-                    });
+                    let limit = snr_baseline - envelopes.snr_db_drop;
+                    if current < limit {
+                        violations += 1;
+                        metrics.push(MetricCheck {
+                            metric: Metric::SnrDb,
+                            outcome: MetricOutcome::Envelope {
+                                current,
+                                limit,
+                                baseline: snr_baseline,
+                            },
+                        });
+                    } else {
+                        metrics.push(MetricCheck {
+                            metric: Metric::SnrDb,
+                            outcome: MetricOutcome::Ok,
+                        });
+                    }
                 }
             }
         }
@@ -907,26 +942,34 @@ fn verify_fidelity_entry(
                     outcome: MetricOutcome::Malformed(MalformedReason::NonFinite(raw.clone())),
                 });
             }
-            MetricValue::Raw(raw) => {
-                let current = parse_finite(raw);
-                let limit = entry.mrstft * envelopes.mrstft_mult;
-                if current > limit {
+            MetricValue::Raw(raw) => match parse_non_negative_metric(raw, "MR-STFT") {
+                Err(reason) => {
                     violations += 1;
                     metrics.push(MetricCheck {
                         metric: Metric::Mrstft,
-                        outcome: MetricOutcome::Envelope {
-                            current,
-                            limit,
-                            baseline: entry.mrstft,
-                        },
-                    });
-                } else {
-                    metrics.push(MetricCheck {
-                        metric: Metric::Mrstft,
-                        outcome: MetricOutcome::Ok,
+                        outcome: MetricOutcome::Malformed(reason),
                     });
                 }
-            }
+                Ok(current) => {
+                    let limit = entry.mrstft * envelopes.mrstft_mult;
+                    if current > limit {
+                        violations += 1;
+                        metrics.push(MetricCheck {
+                            metric: Metric::Mrstft,
+                            outcome: MetricOutcome::Envelope {
+                                current,
+                                limit,
+                                baseline: entry.mrstft,
+                            },
+                        });
+                    } else {
+                        metrics.push(MetricCheck {
+                            metric: Metric::Mrstft,
+                            outcome: MetricOutcome::Ok,
+                        });
+                    }
+                }
+            },
         }
     }
 
@@ -1059,11 +1102,26 @@ fn round_printf_2e(v: f64) -> f64 {
 
 /// Parses a raw metric that passed the `is_finite_num` syntactic gate.
 ///
-/// Values like `"1e400"` yield `inf` — the same fail-closed semantics of the
-/// bash `awk cur+0` comparisons.
+/// Values like `"1e400"` yield `inf` — callers must still validate finitude.
 fn parse_finite(raw: &str) -> f64 {
     raw.parse::<f64>()
         .expect("is_finite_num accepted a non-parseable literal")
+}
+
+/// Parses and validates a non-negative finite metric (`ESR`, `MR-STFT`).
+fn parse_non_negative_metric(raw: &str, metric_label: &str) -> Result<f64, MalformedReason> {
+    let Ok(v) = raw.parse::<f64>() else {
+        return Err(MalformedReason::NonFinite(raw.to_string()));
+    };
+    if !v.is_finite() {
+        return Err(MalformedReason::NonFinite(raw.to_string()));
+    }
+    if v < 0.0 {
+        return Err(MalformedReason::Inconsistent(format!(
+            "negative {metric_label}: {raw}"
+        )));
+    }
+    Ok(v)
 }
 
 /// Matches a contract performance entry against the report latency records:
@@ -1091,7 +1149,3 @@ fn normalize_bench_label(label: &str) -> String {
         .replace("  ", " ")
         .to_lowercase()
 }
-
-#[cfg(test)]
-#[path = "verify_test.rs"]
-mod tests;

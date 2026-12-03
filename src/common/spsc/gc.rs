@@ -56,6 +56,17 @@ macro_rules! define_gc_item {
         }
 
         impl GcItem {
+            /// Returns the raw user-space address of the boxed allocation without
+            /// transferring ownership.
+            fn raw_addr(&self) -> u64 {
+                match self {
+                    $(
+                        $(#[$attr])*
+                        GcItem::$variant(b) => (&raw const **b as usize) as u64,
+                    )*
+                }
+            }
+
             /// Returns the type ID for the overflow buffer.
             fn type_id(&self) -> u8 {
                 match self {
@@ -181,6 +192,8 @@ define_gc_item! {
     OsEnginePair(crate::dsp::oversample::OsEnginePair) = 11,
     #[cfg(test)]
     Test(std::sync::Arc<std::sync::atomic::AtomicU32>) = 255,
+    #[cfg(test)]
+    TestDrop(TestDropGuard) = 252,
     // Loom-model-checking payloads (long suite phase 6, `--cfg loom`): these
     // are never compiled into any normal build. `LoomProbe` wraps a loom
     // `UnsafeCell` so the permutation engine can detect a payload data race
@@ -239,6 +252,34 @@ impl GcItem {
     }
 }
 
+/// Test-only drop-counting guard verifying exact destruction counts and zero double frees.
+#[cfg(test)]
+#[derive(Debug)]
+pub struct TestDropGuard {
+    drops: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    dropped: bool,
+}
+
+#[cfg(test)]
+impl TestDropGuard {
+    /// Creates a new guard incrementing `drops` when dropped.
+    pub fn new(drops: std::sync::Arc<std::sync::atomic::AtomicUsize>) -> Self {
+        Self {
+            drops,
+            dropped: false,
+        }
+    }
+}
+
+#[cfg(test)]
+impl Drop for TestDropGuard {
+    fn drop(&mut self) {
+        assert!(!self.dropped, "double free detected in TestDropGuard");
+        self.dropped = true;
+        self.drops.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
 /// Circular "final parking" buffer for GC items.
 ///
 /// Each slot is a single `AtomicU64` packing type_id (bits 56-63) and
@@ -246,11 +287,16 @@ impl GcItem {
 /// window that existed when type and pointer were swapped independently.
 ///
 /// Used when the main SPSC channel and the thread's parking lot are both full.
-/// Ensures no object is dropped on the audio thread at the cost of a controlled leak
-/// or overwrite in extreme stress scenarios.
+/// Under the backpressure policy, slots are never overwritten (`compare_exchange`
+/// probes for an empty slot); off-RT callers reject new swaps before saturation,
+/// and the audio thread never drops heap objects.
 pub struct GcOverflowBuffer {
     pub(crate) slots: Box<[AtomicU64]>,
     write_idx: AtomicU64,
+    /// Monotonic count of undrained overflow slots overwritten (telemetry).
+    overwritten_total: AtomicU64,
+    /// Monotonic count of items discarded/rejected without entering a slot (telemetry).
+    discarded_total: AtomicU64,
 }
 
 impl GcOverflowBuffer {
@@ -291,55 +337,120 @@ impl GcOverflowBuffer {
         Self {
             slots: slots.into_boxed_slice(),
             write_idx: AtomicU64::new(0),
+            overwritten_total: AtomicU64::new(0),
+            discarded_total: AtomicU64::new(0),
         }
     }
 
-    /// Attempts to park an item in the overflow buffer without RT allocations.
+    /// Returns the total slot capacity of the overflow buffer.
+    #[inline]
+    pub fn capacity(&self) -> usize {
+        self.slots.len()
+    }
+
+    /// Returns the number of slots currently occupied in the overflow buffer.
+    #[inline]
+    pub fn occupied(&self) -> usize {
+        self.slots
+            .iter()
+            .filter(|slot| slot.load(Ordering::Acquire) != 0)
+            .count()
+    }
+
+    /// Returns the number of currently free slots in the overflow buffer.
+    #[inline]
+    pub fn free_slots(&self) -> usize {
+        self.slots.len().saturating_sub(self.occupied())
+    }
+
+    /// Returns `true` when every slot in the overflow buffer is occupied.
+    #[inline]
+    pub fn is_full(&self) -> bool {
+        self.slots
+            .iter()
+            .all(|slot| slot.load(Ordering::Acquire) != 0)
+    }
+
+    /// Returns the monotonic count of undrained slots overwritten in the overflow buffer.
+    #[inline]
+    pub fn overwritten_total(&self) -> u64 {
+        self.overwritten_total.load(Ordering::Relaxed)
+    }
+
+    /// Returns the monotonic count of items discarded or rejected when full/unpackable.
+    #[inline]
+    pub fn discarded_total(&self) -> u64 {
+        self.discarded_total.load(Ordering::Relaxed)
+    }
+
+    /// Attempts to park `item` into an empty slot of the overflow buffer without
+    /// overwriting any existing slot.
     ///
-    /// If the buffer is full, the oldest item is overwritten (leak).
-    /// Returns `true` if an overwrite (controlled leak) occurred.
+    /// Returns `Ok(())` on success, or `Err(item)` if every slot is currently
+    /// occupied (or if the heap address exceeds 56 bits), preserving ownership
+    /// so off-RT callers can retain or drop the item without leaking.
+    pub fn try_push(&self, item: GcItem) -> Result<(), GcItem> {
+        if item.raw_addr() >= (1u64 << 56) {
+            self.discarded_total.fetch_add(1, Ordering::Relaxed);
+            return Err(item);
+        }
+
+        let Some(packed) = item.into_packed() else {
+            // Unreachable after the `raw_addr` check above, kept fail-closed.
+            self.discarded_total.fetch_add(1, Ordering::Relaxed);
+            return Ok(());
+        };
+
+        let len = self.slots.len();
+        let start = (self.write_idx.fetch_add(1, Ordering::Relaxed) % len as u64) as usize; // Relaxed safe: cursor only distributes probe starts; happens-before via slot compare_exchange(AcqRel)
+
+        for offset in 0..len {
+            let idx = (start + offset) % len;
+            if self.slots[idx]
+                .compare_exchange(0, packed, Ordering::AcqRel, Ordering::Acquire)
+                .is_ok()
+            {
+                return Ok(());
+            }
+        }
+
+        self.discarded_total.fetch_add(1, Ordering::Relaxed);
+        // SAFETY: `packed` was produced by `GcItem::into_packed` just above and
+        // was never stored into any slot; `from_packed` recovers the exact `Box`
+        // with its exposed provenance.
+        if let Some(rebuilt) = unsafe { GcItem::from_packed(packed) } {
+            Err(rebuilt)
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Attempts to park an item in the overflow buffer without RT allocations
+    /// or heap drops.
     ///
-    /// ## Packing-failure path (A10 / R-4)
-    ///
-    /// If `GcItem::into_packed` returns `None` (a heap pointer ≥ 2⁵⁶ on a
-    /// non-conforming platform), `into_packed` has already discarded the item
-    /// **in place**: its raw allocation is intentionally leaked — never
-    /// re-boxed via `Box::from_raw`, so no heap drop occurs on the RT thread
-    /// (Zero-Heap-Drop preserved) and no unwinding crosses the host callback.
-    /// This method then reports a controlled leak (`true`) so the caller raises
-    /// the overflow/leak status flag. The branch is unreachable in practice:
-    /// `GcOverflowBuffer::new` runs an off-RT setup probe that fails
-    /// deterministically on any system whose heap addresses exceed 56 bits
-    /// (H-01), keeping the fail-fast guarantee without panicking on the audio
-    /// thread.
+    /// Scans for an empty slot using `compare_exchange` (`AcqRel`/`Acquire`) so
+    /// existing parked pointers are never overwritten. If every slot is occupied
+    /// (e.g. called directly on RT bypassing control-thread backpressure), the
+    /// new item is intentionally leaked via `mem::forget` (`Zero-Heap-Drop`),
+    /// `discarded_total` is incremented, and `true` is returned so `gc_cascade`
+    /// raises `RT_STATUS_GC_OVERFLOW`.
     ///
     /// ## Concurrency note
     ///
-    /// `write_idx` uses `Relaxed` because this is an SPSC overflow buffer:
-    /// only the producer (RT thread) writes/reads this index. The drain
-    /// path (main thread) never touches `write_idx` — it sweeps all slots
-    /// via `swap(AcqRel)` on each slot. That `AcqRel` pair (producer at
-    /// `swap(packed, AcqRel)` in `push`, consumer at `swap(0, AcqRel)` in
-    /// `drain`) provides the happens-before edge for the item payload.
-    ///
-    /// The window between `fetch_add` and `swap` means a slot may be
-    /// collected one cycle later than its write. This is benign: no
-    /// double-free or leak can occur because the consumer always replaces
-    /// the slot value with 0.
+    /// `write_idx` uses `Relaxed` to distribute probe starting indices across
+    /// pushes; the `AcqRel` `compare_exchange` on each slot paired with the
+    /// `AcqRel` `swap(0)` in [`Self::drain`] establishes the happens-before edge.
     pub fn push(&self, item: GcItem) -> bool {
-        let Some(packed) = item.into_packed() else {
-            // Packing failed: into_packed already leaked the raw allocation in
-            // place (never Box::from_raw'd on this thread). Nothing was parked —
-            // signal a controlled leak so gc_cascade raises the status flag.
-            return true;
-        };
-
-        let len = self.slots.len() as u64;
-        let idx = (self.write_idx.fetch_add(1, Ordering::Relaxed) % len) as usize; // Relaxed safe: SPSC — only producer touches write_idx; happens-before via slot swap(AcqRel)
-
-        let old = self.slots[idx].swap(packed, Ordering::AcqRel);
-
-        old != 0
+        match self.try_push(item) {
+            Ok(()) => false,
+            Err(rejected) => {
+                // RT-safety: never call `drop(rejected)` on the audio thread.
+                // Control-thread backpressure makes this path unreachable in
+                // normal operation.
+                std::mem::forget(rejected);
+                true
+            }
+        }
     }
 
     /// Drains all accumulated items from the overflow buffer.
@@ -555,4 +666,52 @@ pub fn drain_gc_channels(
     // 3. Drain the RT parking lot (16 slots of last-resort contingency)
     count += drain_parking_lot(parking_lot);
     count
+}
+
+/// Checks on the control thread whether `gc_overflow` has headroom for at least
+/// `required_gc_slots` retired items before enqueueing a structural swap.
+///
+/// Returns `Err(NamErrorCode::GcOverflow)` (`E3101`) when saturated so the
+/// caller rejects or retains the swap off-RT without dropping or leaking on RT.
+pub fn check_gc_backpressure(
+    gc_overflow: &GcOverflowBuffer,
+    required_gc_slots: usize,
+) -> Result<(), crate::common::diagnostics::NamErrorCode> {
+    if required_gc_slots == 0 || gc_overflow.free_slots() >= required_gc_slots {
+        Ok(())
+    } else {
+        Err(crate::common::diagnostics::NamErrorCode::GcOverflow)
+    }
+}
+
+/// Pushes `payload` onto a control-to-RT SPSC `producer` with GC backpressure.
+///
+/// When `gc_overflow` lacks `required_gc_slots + pending_gc_slots` free slots,
+/// the swap is rejected on the control thread with
+/// [`NamErrorCode::GcOverflow`](crate::common::diagnostics::NamErrorCode::GcOverflow)
+/// (`E3101`) and `payload` is returned intact to the caller (zero leak, zero RT
+/// drop). If the forward SPSC ring itself is full, returns
+/// [`NamErrorCode::ParamChannelFull`](crate::common::diagnostics::NamErrorCode::ParamChannelFull)
+/// (`E3100`) together with `payload`.
+pub fn try_push_with_gc_backpressure<T>(
+    producer: &mut rtrb::Producer<T>,
+    payload: T,
+    gc_overflow: &GcOverflowBuffer,
+    required_gc_slots: usize,
+    pending_gc_slots: usize,
+) -> Result<(), (crate::common::diagnostics::NamErrorCode, T)> {
+    let needed = required_gc_slots.saturating_add(pending_gc_slots);
+    if needed > 0 && gc_overflow.free_slots() < needed {
+        return Err((
+            crate::common::diagnostics::NamErrorCode::GcOverflow,
+            payload,
+        ));
+    }
+    producer.push(payload).map_err(|err| {
+        let rtrb::PushError::Full(rejected) = err;
+        (
+            crate::common::diagnostics::NamErrorCode::ParamChannelFull,
+            rejected,
+        )
+    })
 }

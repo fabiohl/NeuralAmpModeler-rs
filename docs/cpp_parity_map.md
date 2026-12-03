@@ -185,7 +185,7 @@ Backbone weights are stored in native `f32` vectors (`AlignedVec<f32>`), matchin
 
 In Standard mode (universal default), activation functions execute exact polynomial exp-based kernels (error $\sim 2 \times 10^{-7}$). In Fast mode, Padé [5,4] rational $\tanh$ and minimax degree-17 $\sigma$ are used.
 
-**Measured Interop Results (Standard Mode @ 48 kHz, [`quality-contract.json`](quality-contract.json)):**
+**Measured Interop Results (Standard Mode @ 48 kHz, [`quality-contract_x86_zen3_laptop.json`](quality-contract_x86_zen3_laptop.json)):**
 
 | Model         | ESR vs. NAMcore | ESR vs. f64 Ideal | SNR (dB) | MR-STFT  | Parity Verdict             |
 |:------------- |:---------------:|:-----------------:|:--------:|:--------:|:-------------------------- |
@@ -310,7 +310,7 @@ Topologies containing any of the above return `WavenetTopologyResult::Rejected("
 
 ### 3.5 Measured Interop Metrics
 
-Measured against NAMcore baseline at 48 kHz ([`quality-contract.json`](quality-contract.json)):
+Measured against NAMcore baseline at 48 kHz ([`quality-contract_x86_zen3_laptop.json`](quality-contract_x86_zen3_laptop.json)):
 
 | Model                   | ESR vs. NAMcore | ESR vs. f64 Ideal | SNR (dB) | MR-STFT  | Parity Verdict     |
 |:----------------------- |:---------------:|:-----------------:|:--------:|:--------:|:------------------ |
@@ -367,7 +367,7 @@ Models matching these constraints route to `WaveNetA2<3>` or `WaveNetA2<8>`. Top
 
 ### 4.2 Measured Interop Metrics (Fast & Dynamic Paths)
 
-Measured against NAMcore at 48 kHz ([`quality-contract.json`](quality-contract.json)):
+Measured against NAMcore at 48 kHz ([`quality-contract_x86_zen3_laptop.json`](quality-contract_x86_zen3_laptop.json)):
 
 | Variant / Fixture                | ESR vs. NAMcore | ESR vs. f64 Ideal | SNR (dB) | MR-STFT  | Parity Verdict     |
 |:-------------------------------- |:---------------:|:-----------------:|:--------:|:--------:|:------------------ |

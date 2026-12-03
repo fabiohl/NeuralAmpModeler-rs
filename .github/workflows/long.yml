@@ -88,7 +88,7 @@ jobs:
         run: lib_quiet=1 ./utils/remote-simd-gate.sh --skip-bench
       - name: Quality Dashboard (fidelity + parity)
         if: always()
-        run: lib_quiet=1 ./utils/quality-dashboard.sh --check docs/quality-contract.json --fidelity-only
+        run: lib_quiet=1 ./utils/quality-dashboard.sh --check docs/quality-contract_x86_zen3_laptop.json --fidelity-only
       - name: Publish step summary
         if: always()
         uses: ./.github/actions/qa-summary

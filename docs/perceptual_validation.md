@@ -252,14 +252,14 @@ If `max_esr > esr_cap`, `max_esr` is clamped to `esr_cap` and `mse_limit` is pro
 
 ### 3.4 Quality Dashboard Envelopes & Dual-Oracle Governance
 
-Build-to-build regression monitoring via `utils/quality-dashboard.sh --check docs/quality-contract.json` applies noise envelopes:
+Build-to-build regression monitoring via `utils/quality-dashboard.sh --check docs/quality-contract_x86_zen3_laptop.json` applies noise envelopes:
 
 - **Noise Limit:** $\text{noise\_limit} = \max(\text{baseline} \times 3.0, \text{baseline} + 5.0 \times 10^{-14})$. Anchored by an absolute floor of $5 \times 10^{-14}$ to prevent false alarms on machine epsilon noise.
 - **Safety Ceiling:** $\text{safety\_limit} = \max(\text{baseline} \times 10.0, 1.0 \times 10^{-12})$.
 - **Dual-Oracle Governance (`REVIEW_REQUIRED`):**
   - **Threshold Disagreement:** NAMCore parity passes while f64 oracle fails, or vice versa.
   - **Directional Divergence:** One oracle ratio improves ($R < 0.85$) while the other degrades ($R > 1.15$).
-  - **Policy:** Neither oracle automatically prevails. Any disagreement blocks automated baseline renewal, requiring human inspection before updating [`docs/quality-contract.json`](quality-contract.json).
+  - **Policy:** Neither oracle automatically prevails. Any disagreement blocks automated baseline renewal, requiring human inspection before updating [`docs/quality-contract_x86_zen3_laptop.json`](quality-contract_x86_zen3_laptop.json).
 
 ---
 
@@ -445,7 +445,7 @@ The LSTM telemetry contains measurements that look contradictory unless the **or
 
 **Reading.**
 
-- **`Standard` (exact-grade) is indistinguishable from the f64 ideal.** Across every model × signal it stays at the f64 agreement floor (`ESR ≤ 5.5e-12`, `SNR ≥ 112.6 dB`), renders `green`/`IDENTICAL`, and its MR-STFT (`3.4e-5 … 2.0e-4`) sits at the per-model implementation baselines (`≈ 1e-5 … 3e-5` in `quality-contract.json`). `Standard` is the universal production default, so the LSTM parity contract is already satisfied by the shipped configuration — no kernel or default change is required.
+- **`Standard` (exact-grade) is indistinguishable from the f64 ideal.** Across every model × signal it stays at the f64 agreement floor (`ESR ≤ 5.5e-12`, `SNR ≥ 112.6 dB`), renders `green`/`IDENTICAL`, and its MR-STFT (`3.4e-5 … 2.0e-4`) sits at the per-model implementation baselines (`≈ 1e-5 … 3e-5` in `quality-contract_x86_zen3_laptop.json`). `Standard` is the universal production default, so the LSTM parity contract is already satisfied by the shipped configuration — no kernel or default change is required.
 - **`Fast` (Padé) is *not* transparent in recurrent models.** The Padé residual feeds back through $c_t$/$h_t$, so every `Fast` row lands in the `yellow` band (`ESR ≥ 4.9e-4`). The most excitable case (`BossLSTM-1×16` × `stress_v2`) crosses the `1e-2` auditory boundary: `ESR = 2.97e-2`, `SNR = 15.3 dB`, `MR-STFT = 5.06e-1` — roughly **four orders of magnitude** above the LSTM MR-STFT baselines/ceilings (`baseline × 10` policy multiplier). The remaining rows (`2×8`, `Official`) are `A/B SCIENTIFIC`: measurable, subtle, but not transparent.
 - **Legend note.** The dashboard `esr_color_class` treats the entire `[1e-5, 1e-1)` interval as `yellow`; the auditory boundary used by `esr_verdict_short` sits one decade lower, at `1e-2`. The empirical mapping above reports both, clarifying that the `A/B SCIENTIFIC` verdict corresponds to the $< 10^{-2}$ auditory threshold rather than the broader color band.
 

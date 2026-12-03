@@ -289,7 +289,3 @@ pub fn resolve_bench_core_with_affinity(
     // 4. Sem afinidade (GAP)
     None
 }
-
-#[cfg(test)]
-#[path = "pick_core_test.rs"]
-mod tests;

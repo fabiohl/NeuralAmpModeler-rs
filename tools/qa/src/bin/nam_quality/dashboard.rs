@@ -36,7 +36,10 @@ pub(crate) fn cmd_dashboard(args: &[String]) {
     if let Some(i) = args.iter().position(|a| a == "--check")
         && args.get(i + 1).is_none_or(|v| v.starts_with("--"))
     {
-        args.insert(i + 1, "docs/quality-contract.json".to_string());
+        args.insert(
+            i + 1,
+            "docs/quality-contract_x86_zen3_laptop.json".to_string(),
+        );
     }
     if let Some(i) = args.iter().position(|a| a == "--save")
         && let Some(next) = args.get(i + 1)
@@ -78,7 +81,7 @@ pub(crate) fn cmd_dashboard(args: &[String]) {
     let contract_path = flags
         .get("check")
         .or_else(|| flags.get("contract"))
-        .unwrap_or("docs/quality-contract.json");
+        .unwrap_or("docs/quality-contract_x86_zen3_laptop.json");
     let log_dir_str = flags.get("log-dir").unwrap_or("target/logs");
     let log_dir = PathBuf::from(log_dir_str);
     if let Err(e) = fs::create_dir_all(&log_dir) {
@@ -651,6 +654,24 @@ pub(crate) fn cmd_dashboard(args: &[String]) {
     }
 
     // ── Check / Save ──
+    if flags.get("check").is_some() {
+        let exit_code = execute_verify(contract_path, &report_path_str, fidelity_only);
+        if exit_code != 0 {
+            exit(exit_code);
+        }
+        if flags.get("save").is_some() {
+            save_dashboard_contract(
+                contract_path,
+                &receipt_path_str,
+                &report_path_str,
+                &run_id,
+                fidelity_only,
+                perf_passed,
+            );
+        }
+        exit(0);
+    }
+
     if flags.get("save").is_some() {
         save_dashboard_contract(
             contract_path,
@@ -660,11 +681,7 @@ pub(crate) fn cmd_dashboard(args: &[String]) {
             fidelity_only,
             perf_passed,
         );
-    }
-
-    if flags.get("check").is_some() {
-        let exit_code = execute_verify(contract_path, &report_path_str, fidelity_only);
-        exit(exit_code);
+        exit(0);
     }
 
     let receipt_lines = read_jsonl_lines(&receipt_path_str).unwrap_or_default();
@@ -681,7 +698,7 @@ pub(crate) fn cmd_dashboard(args: &[String]) {
 }
 
 fn print_dashboard_help() {
-    println!("Usage: nam_quality dashboard [--check <contract>] [--save]");
+    println!("Usage: nam_quality dashboard [--check [<contract>]] [--save [<contract>]]");
     println!("                               [--contract <path>] [--fidelity-only]");
     println!("                               [--bench-core <core>] [--run-id <id>]");
     println!("                               [--log-dir <dir>] [--criterion-dir <dir>]");
@@ -691,6 +708,16 @@ fn print_dashboard_help() {
     println!("phases, invokes the performance regression check, ingests the verified");
     println!("report, renders the human-facing table, and verifies or saves the contract.");
     println!();
+    println!("Execution order: when both --check and --save are passed, --check runs first");
+    println!("against the existing contract; --save executes only if --check passes (never");
+    println!("saving before checking in the same pass).");
+    println!();
+    println!(
+        "  --check [<path>] verify report against contract (default: docs/quality-contract_x86_zen3_laptop.json)."
+    );
+    println!(
+        "  --save [<path>]  promote validated metrics into contract after phase/metric checks."
+    );
     println!("  --fidelity-only  verify only the fidelity domain (skips performance).");
     println!("  --ansi           ANSI color escape sequences (default on a TTY).");
     println!("  --plain          plain text (default when stdout is not a TTY).");

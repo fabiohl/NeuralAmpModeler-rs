@@ -10,8 +10,7 @@
 //! (`rustc --version`, host triple, `RUSTFLAGS`), frequency governor and git
 //! state (`rev-parse HEAD`, dirty). S3 reuses this type for the fingerprint.
 //!
-//! CPU parsing is pure (`parse_cpuinfo`, `classify_isa`) and covered by the
-//! fixtures of `tests/fixtures/qa/cpuinfo_*.txt`; only `EnvProbe::probe()`
+//! CPU parsing is pure (`parse_cpuinfo`, `classify_isa`); only `EnvProbe::probe()`
 //! touches the live system.
 
 use std::fs;
@@ -101,7 +100,7 @@ pub fn classify_hardware_class(
     let model_lower = cpu_model.to_lowercase();
     let triple_lower = host_triple.to_lowercase();
 
-    // Latency contracts in docs/quality-contract.json are calibrated for Linux bare-metal;
+    // Latency contracts in docs/quality-contract_x86_zen3_laptop.json are calibrated for Linux bare-metal;
     // keep Windows hosts fail-closed as Unknown until calibrated native baselines exist.
     if triple_lower.contains("windows") {
         return HardwareClass::Unknown;
@@ -407,7 +406,3 @@ fn git_is_dirty() -> bool {
     let output = Command::new("git").args(["status", "--porcelain"]).output();
     matches!(output, Ok(out) if out.status.success() && !out.stdout.is_empty())
 }
-
-#[cfg(test)]
-#[path = "env_test.rs"]
-mod tests;

@@ -19,25 +19,51 @@ pub(crate) fn resample(input: &[f32], input_rate: u32, output_rate: u32) -> io::
     resample_impl(input, input_rate, output_rate).map(|(output, _)| output)
 }
 
-/// Resamples an IR and compensates the polyphase group delay and rate scaling.
+/// Resamples an IR from `input_rate` (Hz) to `output_rate` (Hz), trimming only
+/// effectively null leading samples and applying continuous-time rate scaling.
 ///
-/// The legacy mono `resample` semantics are intentionally preserved for
-/// [`CabSimIr::resample`](super::loader::CabSimIr::resample). This variant
-/// matches the physical sampling convention of NAMCore PR `#333`: it trims the
-/// initial `group_delay()` samples (no hidden pre-delay) and multiplies by
-/// `input_rate / output_rate` so a continuous-time IR keeps its analog energy.
+/// # Parameters
+/// - `input`: mono IR samples at `input_rate` (Hz).
+/// - `input_rate`: source sample rate of `input`, in Hz.
+/// - `output_rate`: target sample rate of the returned vector, in Hz.
+///
+/// # Alignment & Scaling Contract
+/// The legacy [`CabSimIr::resample`](super::loader::CabSimIr::resample) path
+/// preserves raw polyphase output without trimming or scaling. This function
+/// instead:
+/// 1. Resamples `input` through the polyphase converter (`input_rate` →
+///    `output_rate` Hz) and drains the FIR window.
+/// 2. Trims only leading output samples whose magnitude is effectively zero
+///    (`|x| <= 1e-9 * max_abs`), capped at the unit-impulse probe peak index
+///    (in output-rate samples) so neither the causal rising edge before the
+///    minimum-phase peak nor intentional IR pre-delay beyond the kernel delay
+///    is discarded. The input-rate analytic group delay is not used to trim
+///    output samples.
+/// 3. Scales every remaining sample by `input_rate / output_rate` (dimensionless)
+///    so a continuous-time IR preserves its physical integral/energy across
+///    sample rates.
 pub fn resample_ir_aligned(
     input: &[f32],
     input_rate: u32,
     output_rate: u32,
 ) -> io::Result<Vec<f32>> {
-    let (mut output, group_delay) = resample_impl(input, input_rate, output_rate)?;
-    // The analytic centroid is close to, but not exactly, the kernel peak for a
-    // minimum-phase bank. Refine the trim with a unit-impulse probe so the
-    // resampled IR has no hidden pre-delay for any rate pair.
+    let (mut output, _group_delay) = resample_impl(input, input_rate, output_rate)?;
     let probe_peak = impulse_peak_delay(input_rate, output_rate).unwrap_or(0);
-    let analytic = group_delay.round() as usize;
-    let skip = probe_peak.max(analytic).min(output.len().saturating_sub(1));
+    let max_abs = output
+        .iter()
+        .fold(0.0f64, |acc, &s| acc.max(f64::from(s).abs()));
+    let threshold = 1e-9 * max_abs;
+    let leading_null = if max_abs > 0.0 {
+        output
+            .iter()
+            .take_while(|&&s| f64::from(s).abs() <= threshold)
+            .count()
+    } else {
+        0
+    };
+    let skip = leading_null
+        .min(probe_peak)
+        .min(output.len().saturating_sub(1));
     if skip > 0 {
         output = output.split_off(skip);
     }
@@ -126,3 +152,7 @@ fn resample_impl(input: &[f32], input_rate: u32, output_rate: u32) -> io::Result
 
     Ok((output, group_delay))
 }
+
+#[cfg(test)]
+#[path = "ir_resample_alignment_test.rs"]
+mod ir_resample_alignment_test;

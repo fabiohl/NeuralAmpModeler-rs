@@ -3,7 +3,7 @@
 # Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
 # ensure_lanczos_probe.sh — compila o probe Lanczos C++ de comparação a partir do espelho vendor. Classe D: stdout é apenas o caminho do binário; RESULT: vai para stderr.
 # Uso: utils/ensure_lanczos_probe.sh [flags canônicas]
-# Orçamento: 64        # +9: fingerprint com espelho plugin/NAMCore + receipt .build_provenance
+# Orçamento: 66        # +11: fingerprint com espelho plugin/NAMCore + receipt .build_provenance + captura segura sem pipe head
 set -x; PS4='+ ${BASH_SOURCE##*/}:${LINENO}: '
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -21,10 +21,11 @@ ensure_lanczos_probe() {
     command -v "$cxx" >/dev/null 2>&1 || { warn "no C++ compiler found ($cxx)"; return 1; }
     [ -f "$src" ] || { warn "probe source missing: $src"; return 2; }
     [ -f "$container_dir/ResamplingContainer.h" ] || { warn "vendor ResamplingContainer.h missing at $container_dir"; return 3; }
-    local core_commit plugin_commit cxx_ver cont_md5 lan_md5 src_md5
+    local core_commit plugin_commit cxx_ver cont_md5 lan_md5 src_md5 _cxx_out
     core_commit=$(git -C "$core_dir" rev-parse HEAD 2>/dev/null || echo unknown)
     plugin_commit=$(git -C "$plugin_dir" rev-parse HEAD 2>/dev/null || echo absent)
-    cxx_ver=$("$cxx" --version 2>/dev/null | head -n 1)
+    _cxx_out=$("$cxx" --version 2>/dev/null) || _cxx_out=""
+    cxx_ver="${_cxx_out%%$'\n'*}"
     cont_md5=$(md5sum "$container_dir/ResamplingContainer.h" | awk '{print $1}')
     lan_md5=$(md5sum "$container_dir/Dependencies/LanczosResampler.h" | awk '{print $1}')
     src_md5=$(md5sum "$src" | awk '{print $1}')

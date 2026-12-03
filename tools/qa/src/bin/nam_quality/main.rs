@@ -6,7 +6,7 @@
 //! The dashboard bash wrapper only orchestrates phases and delegates all
 //! contract interpretation to this binary; there is **no** ASCII-contract
 //! loader and no `jq` anywhere in the pipeline. The contract authority is
-//! `docs/quality-contract.json`.
+//! `docs/quality-contract_x86_zen3_laptop.json`.
 //!
 //! Subcommands:
 //! - `ingest`: merge the dashboard artifacts (phase receipt, fidelity metrics
@@ -85,7 +85,9 @@ fn print_help() {
     println!("NeuralAmpModeler-rs Quality Gate");
     println!();
     println!("The JSON-only verify engine: contracts come from");
-    println!("docs/quality-contract.json; reports are JSONL. No ASCII loader, no jq.");
+    println!(
+        "docs/quality-contract_x86_zen3_laptop.json; reports are JSONL. No ASCII loader, no jq."
+    );
     println!();
     println!("Usage:");
     println!("  nam_quality dashboard [--check <contract>] [--save] [--contract <path>]");

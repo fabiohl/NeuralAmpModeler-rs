@@ -69,6 +69,7 @@
 
 pub(crate) use super::budget::{BLOCK_SIZE, RT_DEADLINE_US};
 use super::common;
+use super::rt_jitter_gate::{JitterOutcome, classify_jitter_preflight, parse_rt_strict};
 use common::rt_helpers::{self, RtPreflightStatus};
 use common::*;
 
@@ -213,7 +214,6 @@ fn stress_worker(running: Arc<AtomicBool>) {
 fn load_and_prewarm(filename: &str) -> Option<neural_amp_modeler_rs::models::StaticModel> {
     let path = model_path(filename);
     if !path.exists() {
-        eprintln!("[STATUS] SKIP_CAPABILITY reason=\"model_not_found:{filename}\"");
         return None;
     }
     let json_data = fs::read_to_string(&path).ok()?;
@@ -480,17 +480,41 @@ fn run_jitter_characterization(
 #[test]
 #[ignore = "long: RT jitter characterization"]
 fn test_jitter_characterization_baseline_wavenet_standard() {
+    let strict = parse_rt_strict(std::env::var("NAM_RT_STRICT").ok().as_deref());
     let preflight = rt_helpers::rt_preflight_jitter();
     rt_helpers::print_preflight(&preflight);
 
-    if preflight.status != RtPreflightStatus::Pass {
-        println!("[STATUS] INCONCLUSIVE — skipping jitter characterization");
-        println!("  Environment preconditions not met; jitter telemetry would be");
-        println!("  invalid without performance governor and low background load.");
-        println!(
-            "[RECEIPT] status=INCONCLUSIVE reason=\"preflight_failed\" p50_us=N/A p90_us=N/A p99_us=N/A p99.9_us=N/A exact_max_us=N/A violations=N/A"
-        );
-        return;
+    let preflight_ok = preflight.status == RtPreflightStatus::Pass;
+    let mut model_opt = if preflight_ok {
+        load_and_prewarm("BossWN-standard.nam")
+    } else {
+        None
+    };
+
+    match classify_jitter_preflight(preflight_ok, model_opt.is_some(), strict) {
+        JitterOutcome::Fail { reason } => {
+            panic!("[STRICT] rt_jitter failed under NAM_RT_STRICT=1 ({reason})");
+        }
+        JitterOutcome::Skip { reason } => {
+            neural_amp_modeler_rs::testing::report_skip(
+                "rt_jitter::test_jitter_characterization_baseline_wavenet_standard",
+                reason,
+            );
+            if !preflight_ok {
+                println!("[STATUS] INCONCLUSIVE — skipping jitter characterization");
+                println!("  Environment preconditions not met; jitter telemetry would be");
+                println!("  invalid without performance governor and low background load.");
+                println!(
+                    "[RECEIPT] status=INCONCLUSIVE reason=\"{reason}\" p50_us=N/A p90_us=N/A p99_us=N/A p99.9_us=N/A exact_max_us=N/A violations=N/A"
+                );
+            } else {
+                println!(
+                    "[RECEIPT] status=SKIP_CAPABILITY reason=\"{reason}\" p50_us=N/A p90_us=N/A p99_us=N/A p99.9_us=N/A exact_max_us=N/A violations=N/A"
+                );
+            }
+            return;
+        }
+        JitterOutcome::Measured => {}
     }
 
     println!("[STATUS] PASS — preflight OK");
@@ -505,70 +529,77 @@ fn test_jitter_characterization_baseline_wavenet_standard() {
         JitterStats::affinity_cores(),
         std::env::var("NAM_BENCH_CORE").unwrap_or_default(),
     );
-    if let Some(mut model) = load_and_prewarm("BossWN-standard.nam") {
-        let baseline = measure_latency("WaveNet-Std-char-baseline", &mut model, 0);
+    let mut model = model_opt
+        .take()
+        .expect("JitterOutcome::Measured guarantees a loaded model");
+    let baseline = measure_latency("WaveNet-Std-char-baseline", &mut model, 0);
+    let mut total_measured_blocks = baseline.total_blocks;
 
-        // Emit typed receipt with percentiles as completion marker.
-        // `status=CHARACTERIZED` (S5-T2): jitter telemetry never asserts a
-        // deadline, so the token must not read as a gate approval.
-        emit_receipt("WaveNet-Std-char-baseline", 0, &baseline);
+    // Emit typed receipt with percentiles as completion marker.
+    // `status=CHARACTERIZED` (S5-T2): jitter telemetry never asserts a
+    // deadline, so the token must not read as a gate approval.
+    emit_receipt("WaveNet-Std-char-baseline", 0, &baseline);
 
-        // Run stress characterizations with delta against this baseline.
-        // Stress-1 and stress-2 carry 1 and 2 real CPU-burn workers.
-        run_jitter_characterization("WaveNet-Std-char-stress-1", &mut model, Some(&baseline), 1);
-        run_jitter_characterization("WaveNet-Std-char-stress-2", &mut model, Some(&baseline), 2);
+    // Run stress characterizations with delta against this baseline.
+    // Stress-1 and stress-2 carry 1 and 2 real CPU-burn workers.
+    if let Some(s) =
+        run_jitter_characterization("WaveNet-Std-char-stress-1", &mut model, Some(&baseline), 1)
+    {
+        total_measured_blocks += s.total_blocks;
+    }
+    if let Some(s) =
+        run_jitter_characterization("WaveNet-Std-char-stress-2", &mut model, Some(&baseline), 2)
+    {
+        total_measured_blocks += s.total_blocks;
+    }
 
-        // Saturation: resilience characterization, no hard assertion on zero
-        // violations. Kept isolated and dynamic: one worker per core minus one
-        // (the DSP thread keeps its own core whenever the host allows).
-        let num_cpus = JitterStats::affinity_cores();
-        let sat_threads = num_cpus.saturating_sub(1).max(1);
+    // Saturation: resilience characterization, no hard assertion on zero
+    // violations. Kept isolated and dynamic: one worker per core minus one
+    // (the DSP thread keeps its own core whenever the host allows).
+    let num_cpus = JitterStats::affinity_cores();
+    let sat_threads = num_cpus.saturating_sub(1).max(1);
+    println!(
+        "\n[WaveNet-Std-char-saturate-{sat_threads}] CHARACTERIZATION — saturation resilience"
+    );
+    println!(
+        "[WaveNet-Std-char-saturate-{sat_threads}] Baseline violations={}/{} ({:.2}%)",
+        baseline.violations,
+        baseline.total_blocks,
+        baseline.violation_pct()
+    );
+    let sat_stats = run_jitter_characterization(
+        "WaveNet-Std-char-saturate",
+        &mut model,
+        Some(&baseline),
+        sat_threads,
+    );
+    if let Some(sat_stats) = sat_stats {
+        total_measured_blocks += sat_stats.total_blocks;
+        let note = if sat_stats.exact_max_us < baseline.exact_max_us {
+            " (informative: baseline > stress)"
+        } else {
+            ""
+        };
         println!(
-            "\n[WaveNet-Std-char-saturate-{sat_threads}] CHARACTERIZATION — saturation resilience"
-        );
-        println!(
-            "[WaveNet-Std-char-saturate-{sat_threads}] Baseline violations={}/{} ({:.2}%)",
+            "[WaveNet-Std-char-saturate] Δ violations: {}→{}  \
+             Δ P99≈: {}  Δ max: {}{}",
             baseline.violations,
-            baseline.total_blocks,
-            baseline.violation_pct()
+            sat_stats.violations,
+            delta_pct(sat_stats.p99_us, baseline.p99_us),
+            delta_pct(sat_stats.exact_max_us, baseline.exact_max_us),
+            note,
         );
-        let sat_stats = run_jitter_characterization(
-            "WaveNet-Std-char-saturate",
-            &mut model,
-            Some(&baseline),
-            sat_threads,
-        );
-        if let Some(sat_stats) = sat_stats {
-            let note = if sat_stats.exact_max_us < baseline.exact_max_us {
-                " (informative: baseline > stress)"
-            } else {
-                ""
-            };
-            println!(
-                "[WaveNet-Std-char-saturate] Δ violations: {}→{}  \
-                 Δ P99≈: {}  Δ max: {}{}",
-                baseline.violations,
-                sat_stats.violations,
-                delta_pct(sat_stats.p99_us, baseline.p99_us),
-                delta_pct(sat_stats.exact_max_us, baseline.exact_max_us),
-                note,
-            );
-            println!(
-                "[WaveNet-Std-char-saturate] Violations under saturation — \
-                 environmental characterization, NOT a deadline gate."
-            );
-        }
-        // Every scenario (baseline, stress-1, stress-2 and
-        // saturate-N, including the single-core `saturate-1`) ended its
-        // section with a canonical `[RECEIPT]`/`[STATUS]` terminal line — the
-        // section-level marker closes the test so a truncated log is visible.
         println!(
-            "[STATUS] PASS — jitter characterization complete (all scenarios emitted terminal receipts)"
-        );
-    } else {
-        println!("[STATUS] SKIP_CAPABILITY: model_not_found:BossWN-standard.nam");
-        println!(
-            "[RECEIPT] status=SKIP_CAPABILITY reason=\"model_not_found\" p50_us=N/A p90_us=N/A p99_us=N/A p99.9_us=N/A exact_max_us=N/A violations=N/A"
+            "[WaveNet-Std-char-saturate] Violations under saturation — \
+             environmental characterization, NOT a deadline gate."
         );
     }
+    println!("[STATUS] RT_JITTER measured blocks={total_measured_blocks}");
+    // Every scenario (baseline, stress-1, stress-2 and
+    // saturate-N, including the single-core `saturate-1`) ended its
+    // section with a canonical `[RECEIPT]`/`[STATUS]` terminal line — the
+    // section-level marker closes the test so a truncated log is visible.
+    println!(
+        "[STATUS] PASS — jitter characterization complete (all scenarios emitted terminal receipts)"
+    );
 }

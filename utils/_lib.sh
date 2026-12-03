@@ -63,9 +63,9 @@ run_step() {
   local log="$LOG_DIR/${SCRIPT_NAME}-${name}.log" rc=0 trc=0
   PHASE_NAME="$name"; emit "PHASE: $name"; set +e
   (set -e; "$@") 2>&1 | tee "$log"; rc=${PIPESTATUS[0]} trc=${PIPESTATUS[1]}; set -e
-  if [ "$trc" -ne 0 ]; then FAILS+=("log-$name"); emit "PHASE: $name FAIL rc=$trc log=$log (tee)"; return 0; fi
+  if [ "$trc" -ne 0 ]; then FAILS+=("log-$name"); emit "PHASE: $name FAIL rc=$trc log=$log (tee)"; finish || true; exit 1; fi
   if [ "$rc" -eq 0 ]; then emit "PHASE: $name PASS"
-  else FAILS+=("$name"); emit "PHASE: $name FAIL rc=$rc log=$log"; fi
+  else FAILS+=("$name"); emit "PHASE: $name FAIL rc=$rc log=$log"; finish || true; exit 1; fi
 }
 
 trap_fail() {
@@ -156,7 +156,10 @@ ensure_namcore_render() {
   local core_commit plugin_commit cxx_ver cmake_ver
   core_commit=$(git -C "$CORE_DIR" rev-parse HEAD 2>/dev/null || echo unknown)
   plugin_commit=$(git -C "$THIRD_PARTY_DIR/NeuralAmpModelerPlugin" rev-parse HEAD 2>/dev/null || echo absent)
-  cxx_ver=$("$cxx" --version 2>/dev/null | head -n 1); cmake_ver=$(cmake --version 2>/dev/null | head -n 1)
+  local _cxx_out _cmake_out
+  _cxx_out=$("$cxx" --version 2>/dev/null) || _cxx_out=""
+  _cmake_out=$(cmake --version 2>/dev/null) || _cmake_out=""
+  cxx_ver="${_cxx_out%%$'\n'*}"; cmake_ver="${_cmake_out%%$'\n'*}"
   local fingerprint="$cxx:$build_type:$flags:std=20:a2=ON:core=$core_commit:plugin=$plugin_commit:cc=$cxx_ver:cmake=$cmake_ver"
   if [ -n "$bin" ] && [ -f "$config_file" ] && [ "$(cat "$config_file" 2>/dev/null)" = "$fingerprint" ]; then echo "$bin"; return 0; fi
   rm -rf "$build_dir"; mkdir -p "$build_dir" "$logs_dir"

@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 /// engine is fail-closed on any other version.
 pub const SCHEMA_VERSION: u32 = 1;
 
-/// Root of the persisted quality contract (`docs/quality-contract.json`).
+/// Root of the persisted quality contract (`docs/quality-contract_x86_zen3_laptop.json`).
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct QualityContract {
@@ -293,10 +293,6 @@ pub mod fingerprint;
 /// Label↔canonical-entity alias tables (old-report labels, catalog
 /// label↔fixture projection, explicit `RT_*` bench table).
 pub mod ids;
-
-#[cfg(test)]
-#[path = "ids_test.rs"]
-mod ids_test;
 
 /// Canonical QA phase-identifier constants shared by renderer, verify docs
 /// and the dashboard receipt emitter (maintains distinct self-consistency vs. cross-ISA phase records).

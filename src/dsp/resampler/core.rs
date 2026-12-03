@@ -66,7 +66,7 @@ pub(crate) struct ResamplerCore {
     /// Guarantees phase step precision down to ~9e-13 phase units per sample without floating-point
     /// accumulation drift over arbitrarily long stream renders.
     pub phase_step: u64,
-    /// Empirical group delay in output-rate samples (from source bank).
+    /// Empirical group delay in input-rate (`from_rate`) samples (from source bank).
     pub group_delay: f64,
 }
 
@@ -95,7 +95,7 @@ impl ResamplerCore {
         })
     }
 
-    /// Returns the empirical group delay in output-rate samples.
+    /// Returns the empirical group delay in input-rate (`from_rate`) samples.
     #[inline]
     pub fn group_delay(&self) -> f64 {
         self.group_delay

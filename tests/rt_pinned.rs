@@ -25,6 +25,8 @@ mod budget;
 mod rt_deadline;
 #[path = "rt_constraints/rt_jitter.rs"]
 mod rt_jitter;
+#[path = "rt_constraints/rt_jitter_gate.rs"]
+mod rt_jitter_gate;
 
 // ── Budget coherence: both suites must observe the same RT budget ────────────
 #[cfg(test)]

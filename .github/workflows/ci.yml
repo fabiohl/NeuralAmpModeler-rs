@@ -463,25 +463,7 @@ jobs:
       - name: Targeted C++ oracle parity (require C++ oracle)
         env:
           NAM_REQUIRE_CPP_ORACLE: '1'
-        run: |
-          set -euo pipefail
-          . utils/_lib.sh
-          STATUS_NAME=cpp-parity
-          lib_init
-          trap 'trap_fail $?' ERR
-          PHASE_NAME=cpp-parity; phase cpp-parity
-          log="$LOG_DIR/cpp-parity.log"
-          rc=0
-          cargo test --locked --features testing --test parity --no-fail-fast -- --ignored test_linear_multichannel_ test_wav_ir_ 2>&1 | tee "$log" || rc=$?
-          if [ "$rc" -eq 0 ] && assert_ran_tests "$log" 15; then
-            emit "PHASE: cpp-parity PASS log=$log"
-          else
-            FAILS+=("cpp-parity")
-            emit "PHASE: cpp-parity FAIL rc=${rc:-1} log=$log"
-            finish || true
-            exit 1
-          fi
-          finish
+        run: ./utils/cpp-parity-quick.sh
       - name: Publish step summary
         if: always()
         uses: ./.github/actions/qa-summary

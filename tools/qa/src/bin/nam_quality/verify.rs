@@ -84,7 +84,7 @@ fn print_verify_help() {
     println!("Usage: nam_quality verify --contract <path> --report <path> [--fidelity-only]");
     println!();
     println!("Runs the literal port of the bash `verify_contract` against");
-    println!("docs/quality-contract.json (JSON-only) and a JSONL report produced");
+    println!("docs/quality-contract_x86_zen3_laptop.json (JSON-only) and a JSONL report produced");
     println!("by `nam_quality ingest` (or by the test fixtures).");
     println!();
     println!("Options:");
@@ -287,6 +287,7 @@ fn render_outcome(
     }
 
     if outcome.fidelity.is_ok()
+        && outcome.provenance.is_ok()
         && (outcome.performance.is_ok() || fidelity_only)
         && outcome.review_required > 0
     {

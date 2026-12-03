@@ -256,7 +256,3 @@ pub fn count_tests_executed_from_log(path: &Path) -> u64 {
     }
     total
 }
-
-#[cfg(test)]
-#[path = "log_parser_test.rs"]
-mod tests;

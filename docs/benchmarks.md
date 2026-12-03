@@ -8,7 +8,7 @@ Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights 
 NeuralAmpModeler-rs uses **Criterion.rs** as its official statistical performance benchmarking suite. In a real-time digital signal processing (DSP) engine, execution latency and timing determinism must be measured with statistical rigor to isolate algorithmic throughput from operating system noise, scheduling jitter, and dynamic frequency scaling.
 
 > [!NOTE]
-> **Document Scope.** This document is the authoritative reference for performance benchmarking in NeuralAmpModeler-rs: how to run and interpret benchmarks, the performance regression gate (`nam_perf_gate run --check`), contract performance baselines ([`docs/quality-contract.json`](quality-contract.json)), and micro-architectural invariants.
+> **Document Scope.** This document is the authoritative reference for performance benchmarking in NeuralAmpModeler-rs: how to run and interpret benchmarks, the performance regression gate (`nam_perf_gate run --check`), contract performance baselines ([`docs/quality-contract_x86_zen3_laptop.json`](quality-contract_x86_zen3_laptop.json)), and micro-architectural invariants.
 > Functional correctness, mathematical oracle hierarchies, and test suites are documented separately in [`testing.md`](testing.md).
 
 ---
@@ -92,7 +92,7 @@ WaveNet_Standard_CH16_64samp_48kHz
 
 ## 3. Reference Latency Snapshot (Quality Contract)
 
-The single canonical source of truth for committed performance baselines is [`docs/quality-contract.json`](quality-contract.json).
+The single canonical source of truth for committed performance baselines is [`docs/quality-contract_x86_zen3_laptop.json`](quality-contract_x86_zen3_laptop.json).
 
 Below is the committed reference baseline measured on release builds under an isolated x86-64-v3 environment (AMD Ryzen 7 5700U, AVX2/FMA, 64-sample blocks @ 48 kHz):
 
@@ -315,10 +315,10 @@ nam_perf_gate run --bootstrap-baseline
 nam_perf_gate run --check
 
 # 3. Update the committed quality contract (requires all tests & gates to PASS)
-utils/quality-dashboard.sh --save docs/quality-contract.json
+utils/quality-dashboard.sh --save docs/quality-contract_x86_zen3_laptop.json
 
 # 4. Validate the loop on the same git revision
-utils/quality-dashboard.sh --check docs/quality-contract.json
+utils/quality-dashboard.sh --check docs/quality-contract_x86_zen3_laptop.json
 ```
 
 > [!WARNING]
@@ -339,7 +339,7 @@ The quality dashboard runs several minutes of functional fidelity checks prior t
 
 ## 5. Quality Contract — Performance Integration
 
-The **Quality Contract** ([`quality-contract.json`](quality-contract.json)) integrates fidelity and performance into a single machine-readable specification:
+The **Quality Contract** ([`quality-contract_x86_zen3_laptop.json`](quality-contract_x86_zen3_laptop.json)) integrates fidelity and performance into a single machine-readable specification:
 
 * **Regression Gate (`nam_perf_gate run --check`):** Strict relative statistical wall evaluating whether mean latency regressed above the $+5\%$ noise band.
 * **Dashboard Check (`utils/quality-dashboard.sh --check`):** Broad integration check applying a conservative **10% margin** on median latency:
@@ -350,7 +350,7 @@ This 10% envelope absorbs transient thermal fluctuations while strictly catching
 
 ### Bench-Label Mapping
 
-Benchmark identifiers in `quality-contract.json` correspond directly to Criterion bench function labels in [`benches/regression_gate.rs`](../benches/regression_gate.rs). The mapping is enforced as an identity projection via `RT_BENCH_TABLE` in [`src/testing/qa/ids.rs`](../src/testing/qa/ids.rs) and validated by the `rt_table_contract_ids_match_committed_contract` regression test.
+Benchmark identifiers in `quality-contract_x86_zen3_laptop.json` correspond directly to Criterion bench function labels in [`benches/regression_gate.rs`](../benches/regression_gate.rs). The mapping is enforced as an identity projection via `RT_BENCH_TABLE` in [`src/testing/qa/ids.rs`](../src/testing/qa/ids.rs) and validated by the `rt_table_contract_ids_match_committed_contract` regression test.
 
 ---
 

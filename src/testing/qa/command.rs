@@ -124,7 +124,3 @@ fn kill_child_tree(child: &mut Child) {
     }
     let _ = child.kill();
 }
-
-#[cfg(test)]
-#[path = "command_test.rs"]
-mod tests;

@@ -474,6 +474,73 @@ fn test_prelu_slice_dispatch_smoke() {
     }
 }
 
+#[test]
+fn test_prelu_slice_simd_and_cyclic_tail_variants() {
+    // Single slope across multiple 16-lane vectors + scalar tail
+    let mut single_slope: Vec<f32> = (0..35)
+        .map(|i| if i % 2 == 0 { i as f32 } else { -(i as f32) })
+        .collect();
+    let expected_single: Vec<f32> = single_slope
+        .iter()
+        .map(|&x| if x < 0.0 { x * 0.25 } else { x })
+        .collect();
+    prelu_slice(&mut single_slope, &[0.25]);
+    for (idx, (&actual, &exp)) in single_slope.iter().zip(expected_single.iter()).enumerate() {
+        assert!(
+            (actual - exp).abs() < 1e-6,
+            "single slope idx {idx}: expected {exp}, got {actual}"
+        );
+    }
+
+    // Per-element slopes across multiple 16-lane vectors + scalar tail
+    let slopes_full: Vec<f32> = (0..35).map(|i| 0.1 + 0.02 * (i as f32)).collect();
+    let mut per_elem: Vec<f32> = (0..35)
+        .map(|i| if i % 3 == 0 { 1.5 } else { -2.0 })
+        .collect();
+    let expected_full: Vec<f32> = per_elem
+        .iter()
+        .enumerate()
+        .map(|(i, &x)| if x < 0.0 { x * slopes_full[i] } else { x })
+        .collect();
+    prelu_slice(&mut per_elem, &slopes_full);
+    for (idx, (&actual, &exp)) in per_elem.iter().zip(expected_full.iter()).enumerate() {
+        assert!(
+            (actual - exp).abs() < 1e-6,
+            "per-elem idx {idx}: expected {exp}, got {actual}"
+        );
+    }
+
+    // Cyclic multi-channel slopes over >= 16 elements (starts >= 0.0, mixed signs)
+    let cyclic_slopes = [0.1, 0.2, 0.3];
+    let mut cyclic: Vec<f32> = (0..35)
+        .map(|i| {
+            if i % 2 == 0 {
+                (i + 1) as f32
+            } else {
+                -((i + 1) as f32)
+            }
+        })
+        .collect();
+    let expected_cyclic: Vec<f32> = cyclic
+        .iter()
+        .enumerate()
+        .map(|(i, &x)| {
+            if x < 0.0 {
+                x * cyclic_slopes[i % cyclic_slopes.len()]
+            } else {
+                x
+            }
+        })
+        .collect();
+    prelu_slice(&mut cyclic, &cyclic_slopes);
+    for (idx, (&actual, &exp)) in cyclic.iter().zip(expected_cyclic.iter()).enumerate() {
+        assert!(
+            (actual - exp).abs() < 1e-6,
+            "cyclic idx {idx}: expected {exp}, got {actual}"
+        );
+    }
+}
+
 // ══════════════════════════════════════════════════════════════════════════════
 // Softsign
 // ══════════════════════════════════════════════════════════════════════════════

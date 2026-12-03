@@ -22,9 +22,10 @@
 //! and polyphase anti-aliasing oversampling.
 //!
 //! The engine is host-agnostic: its public API is decoupled from any plugin
-//! wrapper or audio server, and it guarantees strict zero heap allocation,
-//! zero mutex locks, and zero blocking system calls on the real-time audio
-//! thread.
+//! wrapper or audio server. Its real-time audio processing paths guarantee
+//! zero heap allocation, zero mutex locks, and zero blocking system calls,
+//! while model loading, construction, swap preparation, and disposal run off
+//! the real-time thread.
 //!
 //! ## Feature highlights
 //!
@@ -38,7 +39,7 @@
 //!   and compile-time monomorphized dispatch with no vtables or indirect calls.
 //! * **Dual-oracle numerical parity** — validated against canonical C++ NAMCore
 //!   and a double-precision `f64` oracle; per-model baselines are pinned in
-//!   [`docs/quality-contract.json`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/docs/quality-contract.json).
+//!   [`docs/quality-contract_x86_zen3_laptop.json`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/docs/quality-contract_x86_zen3_laptop.json).
 //! * **Complete native DSP stack** — polyphase FIR sinc resampler, UPOLS FFT
 //!   cabinet convolution, and multi-stage half-band anti-aliasing oversampling,
 //!   with no external audio crates.

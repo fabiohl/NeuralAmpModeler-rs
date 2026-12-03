@@ -81,6 +81,13 @@ mod budget_tests {
     }
 }
 
+// ── Shared RT jitter classification gate ──────────────────────────────
+#[cfg(test)]
+#[path = "rt_constraints/rt_jitter_classification_test.rs"]
+mod rt_jitter_classification_test;
+#[path = "rt_constraints/rt_jitter_gate.rs"]
+mod rt_jitter_gate;
+
 // ── Zero-Heap Allocation Audit Submodules ────────────────────────────────────
 #[path = "rt_constraints/a2_heap_audit.rs"]
 mod a2_heap_audit;

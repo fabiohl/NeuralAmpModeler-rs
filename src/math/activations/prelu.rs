@@ -106,11 +106,30 @@ pub unsafe fn prelu_slice_avx2(slice: &mut [f32], slopes: &[f32]) {
         }
     }
 
-    // Scalar fallback (also handles remainder for optimized cases and cycling)
-    for idx in i..len {
-        let x = slice[idx];
-        if x < 0.0 {
-            slice[idx] = x * slopes[idx % s_len];
+    if i < len {
+        prelu_slice_tail(slice, slopes, i);
+    }
+}
+
+/// Scalar fallback for PReLU activation over `slice[start..]` with cyclic slope indexing.
+///
+/// Kept `#[inline(never)]` outside SIMD `#[target_feature]` functions so LLVM
+/// never hoists cyclic `slopes[idx % s_len]` indexing into a masked AVX-512 gather.
+#[inline(never)]
+fn prelu_slice_tail(slice: &mut [f32], slopes: &[f32], start: usize) {
+    let s_len = slopes.len();
+    if s_len == 0 || start >= slice.len() {
+        return;
+    }
+    let mut s_idx = start % s_len;
+    for sample in &mut slice[start..] {
+        let slope = slopes[s_idx];
+        if *sample < 0.0 {
+            *sample *= slope;
+        }
+        s_idx += 1;
+        if s_idx == s_len {
+            s_idx = 0;
         }
     }
 }
@@ -156,11 +175,8 @@ pub unsafe fn prelu_slice_avx512(slice: &mut [f32], slopes: &[f32]) {
         }
     }
 
-    for idx in i..len {
-        let x = slice[idx];
-        if x < 0.0 {
-            slice[idx] = x * slopes[idx % s_len];
-        }
+    if i < len {
+        prelu_slice_tail(slice, slopes, i);
     }
 }
 
