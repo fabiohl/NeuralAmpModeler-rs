@@ -262,7 +262,7 @@ Disassembly of release builds (`--emit=asm -C opt-level=3 -C target-cpu=x86-64-v
 
 #### 2. Empirical Benchmark: Pure Intrinsics vs. Inline `asm!`
 
-An isolated Criterion benchmark (`dot_4x_bench`) evaluated four kernel implementations across vector sizes from 4 to 4096 elements:
+An isolated Criterion benchmark (`gemv_bench`, formerly `dot_4x_bench`) evaluated four kernel implementations across vector sizes from 4 to 4096 elements:
 
 1. `scalar`: Standard auto-vectorized loop.
 2. `avx2`: Production intrinsic implementation using `_mm_fmadd_ps` with 4-way unrolling.

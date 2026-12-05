@@ -23,15 +23,16 @@
 //! ## Model & DSP coverage
 //!
 //! ### Model Inference Core:
-//! - WaveNet: Standard (CH16), Feather (CH8), Lite (CH12), Nano (CH4), Dyn Free
-//! - A2: Full (CH8), Lite (CH3), Dyn Gated (CH8), Dyn Blended (CH3)
-//! - LSTM: 1x16, 2x8, Dyn 1x7
-//! - Linear: Direct (RF=4), FFT (RF=2048), ConvNet
+//! - WaveNet: Standard (CH16, Standard + Fast activation), Lite (CH12), Nano (CH4), Condition DSP, Dyn Free
+//! - A2: Full (CH8), Lite (CH3), FiLM Full (CH8), Dyn Gated (CH8), Dyn Blended (CH3), Max (CH4)
+//! - LSTM: 1x16, 2x24, Dyn 1x7
+//! - Linear & Feed-Forward: Direct (RF=4, batched), FFT (RF=2048), ConvNet
+//! - Composite: Container Slimmable A2, Sequential Chain (Linear + WaveNet)
 //!
 //! ### DSP Infrastructure:
-//! - Resampler: 44.1 kHz -> 48 kHz, 96 kHz -> 48 kHz (64-sample block)
-//! - CabSim: Medium IR (2048 taps, 64-sample block)
-//! - Pipeline: Canonical Base (No OS, 48 kHz, 64-sample block)
+//! - Resampler: 44.1 kHz -> 48 kHz, 96 kHz -> 48 kHz (64-sample block, batched)
+//! - CabSim: Medium IR (2048 taps, 64-sample block, batched)
+//! - Pipeline: Dual-Mono + Stereo CabSim (48 kHz, 64-sample block)
 //! - Pipeline: HQ 4xOS (4x oversampling, 48 kHz, 64-sample block)
 //! - Pipeline: Adaptive Dynamic (Conservative mode, 48 kHz, 64-sample block)
 
@@ -46,6 +47,7 @@ use criterion::{Criterion, criterion_group};
 use neural_amp_modeler_rs::common::params::AdaptiveComputeMode;
 use neural_amp_modeler_rs::common::spsc::RtStatusFlags;
 use neural_amp_modeler_rs::dsp::adaptive::{AdaptiveCompute, AdaptiveState};
+use neural_amp_modeler_rs::dsp::cabsim::adapter::{CabSimAdapter, CabSimPair};
 use neural_amp_modeler_rs::dsp::cabsim::conv::ConvEngine;
 use neural_amp_modeler_rs::dsp::gate::{DynamicHysteresis, GateParams};
 use neural_amp_modeler_rs::dsp::oversample::{OversampleEngine, OversampleFactor};
@@ -54,17 +56,21 @@ use neural_amp_modeler_rs::dsp::pipeline::{
     capture_dsp_pipeline,
 };
 use neural_amp_modeler_rs::dsp::resampler::NamResampler;
+use neural_amp_modeler_rs::math::activations::{
+    ActivationPrecision, set_thread_local_activation_precision,
+};
 use neural_amp_modeler_rs::models::NamModel;
 
 /// Runs the standard 64-sample block bench over an already-built model.
 ///
 /// `$model` must evaluate to a `StaticModel`; the output buffer is sized for
-/// the model's channel count (ConvNet may emit more than one channel).
+/// the model's channel count (ConvNet and Sequential may emit more than one channel).
 macro_rules! regression_bench_model {
     ($c:expr, $label:expr, $model:expr) => {
         let mut model = $model;
         let out_channels = match &model {
             neural_amp_modeler_rs::models::StaticModel::ConvNet(c) => c.out_channels(),
+            neural_amp_modeler_rs::models::StaticModel::Sequential(s) => s.out_channels(),
             _ => 1,
         };
         let input = common::generate_sine_440hz(64);
@@ -93,8 +99,9 @@ fn bench_wavenet_standard(c: &mut Criterion) {
     regression_bench!(c, "RT_WaveNet_Std_CH16", "BossWN-standard.nam");
 }
 
-fn bench_wavenet_feather(c: &mut Criterion) {
-    regression_bench!(c, "RT_WaveNet_Feather_CH8", "BossWN-feather.nam");
+fn bench_wavenet_standard_fast_act(c: &mut Criterion) {
+    let _prec = set_thread_local_activation_precision(Some(ActivationPrecision::Fast));
+    regression_bench!(c, "RT_WaveNet_Std_CH16_FastAct", "BossWN-standard.nam");
 }
 
 fn bench_wavenet_lite(c: &mut Criterion) {
@@ -113,16 +120,34 @@ fn bench_a2_lite(c: &mut Criterion) {
     regression_bench!(c, "RT_A2_Lite_CH3", "wavenet_a2_lite.nam");
 }
 
+fn bench_a2_film_full(c: &mut Criterion) {
+    regression_bench!(c, "RT_A2_FiLM_Full_CH8", "wavenet_a2_film_full.nam");
+}
+
 fn bench_lstm_1x16(c: &mut Criterion) {
     regression_bench!(c, "RT_LSTM_1x16", "BossLSTM-1x16.nam");
 }
 
-fn bench_lstm_2x8(c: &mut Criterion) {
-    regression_bench!(c, "RT_LSTM_2x8", "BossLSTM-2x8.nam");
+fn bench_lstm_2x24(c: &mut Criterion) {
+    regression_bench!(c, "RT_LSTM_2x24", "lstm_2x24.nam");
 }
 
+/// Batched by `DSP_MICRO_BATCH` because a single 64-sample RF=4 Direct pass
+/// takes ~25 ns (below `latency_floor_us = 0.05`).
 fn bench_linear_direct_rf4(c: &mut Criterion) {
-    regression_bench!(c, "RT_Linear_Direct_RF4", "linear_test.nam");
+    let mut model = common::load_and_prewarm_required("linear_test.nam");
+    let input = common::generate_sine_440hz(64);
+    let mut output = vec![0.0f32; 64];
+    c.bench_function("RT_Linear_Direct_RF4", |b| {
+        b.iter(|| {
+            for _ in 0..DSP_MICRO_BATCH {
+                model.process(
+                    std::hint::black_box(&input),
+                    std::hint::black_box(&mut output),
+                );
+            }
+        });
+    });
 }
 
 /// Synthetic RF=2048 Linear model: `LinearImplementation::Auto` resolves to
@@ -140,7 +165,11 @@ fn bench_convnet(c: &mut Criterion) {
     regression_bench!(c, "RT_ConvNet", "convnet_test.nam");
 }
 
-// ── Model Inference Core: Dynamic Models ─────────────────────────────────────
+fn bench_wavenet_condition_dsp(c: &mut Criterion) {
+    regression_bench!(c, "RT_WaveNet_ConditionDsp", "wavenet_condition_dsp.nam");
+}
+
+// ── Model Inference Core: Dynamic & Composite Models ─────────────────────────
 
 fn bench_wavenet_dyn_free(c: &mut Criterion) {
     regression_bench!(c, "RT_WaveNet_Dyn_Free", "wavenet_dyn_free.nam");
@@ -160,6 +189,14 @@ fn bench_a2_dyn_blended(c: &mut Criterion) {
 
 fn bench_a2_max(c: &mut Criterion) {
     regression_bench!(c, "RT_A2_Max_CH4", "wavenet_a2_max.nam");
+}
+
+fn bench_container_slimmable_a2(c: &mut Criterion) {
+    regression_bench!(c, "RT_Container_Slimmable_A2", "a2_example.nam");
+}
+
+fn bench_sequential_chain(c: &mut Criterion) {
+    regression_bench!(c, "RT_Sequential_Chain", "sequential_linear_wavenet.nam");
 }
 
 // ── DSP Infrastructure ───────────────────────────────────────────────────────
@@ -247,221 +284,145 @@ fn bench_dsp_cabsim_ir_medium(c: &mut Criterion) {
     });
 }
 
-fn bench_dsp_pipeline_helper(c: &mut Criterion, label: &str, os_factor: OversampleFactor) {
-    let block_size = 64;
-    let model = common::load_and_prewarm_required("BossWN-standard.nam");
-    let mut opt_model_l = Some(Box::new(model));
-    let mut opt_model_r = None;
+struct PipelineBenchHarness {
+    block_size: usize,
+    sample_rate: u32,
+    opt_model_l: Option<Box<neural_amp_modeler_rs::models::StaticModel>>,
+    opt_model_r: Option<Box<neural_amp_modeler_rs::models::StaticModel>>,
+    resampler: NamResampler,
+    os_engine_l: OversampleEngine,
+    os_engine_r: OversampleEngine,
+    rt_status: RtStatusFlags,
+    bridge: Box<DspBridge>,
+    cab_pair: Option<Box<CabSimPair>>,
+    resamp_mid_l: Vec<f32>,
+    resamp_mid_r: Vec<f32>,
+    resamp_out_l: Vec<f32>,
+    resamp_out_r: Vec<f32>,
+    model_out_l: Vec<f32>,
+    model_out_r: Vec<f32>,
+    gate_params: GateParams,
+    silence_hysteresis: DynamicHysteresis,
+    mono_hysteresis: DynamicHysteresis,
+    process_mono: bool,
+    adaptive: AdaptiveCompute,
+    os_buf: Vec<f32>,
+    template_in_l: Vec<f32>,
+    template_in_r: Vec<f32>,
+    samples_l: Vec<f32>,
+    samples_r: Vec<f32>,
+}
 
-    let mut resampler = NamResampler::new_simple(48000, 48000).expect("Resampler init failed");
-    let mut os_engine_l =
-        OversampleEngine::new(os_factor, MAX_RESAMP_BUF).expect("OS engine init failed");
-    let mut os_engine_r =
-        OversampleEngine::new(os_factor, MAX_RESAMP_BUF).expect("OS engine init failed");
+impl PipelineBenchHarness {
+    fn new(
+        os_factor: OversampleFactor,
+        adaptive_mode: AdaptiveComputeMode,
+        dual_mono: bool,
+        with_cabsim: bool,
+    ) -> Self {
+        let block_size = 64;
+        let sample_rate = 48_000;
+        let model_l = common::load_and_prewarm_required("BossWN-standard.nam");
+        let opt_model_l = Some(Box::new(model_l));
+        let opt_model_r =
+            dual_mono.then(|| Box::new(common::load_and_prewarm_required("BossWN-standard.nam")));
 
-    let rt_status = RtStatusFlags::default();
-    let mut bridge = DspBridge::new_boxed();
+        let cab_pair = with_cabsim.then(|| {
+            let ir = common::synth_ir(2048, 440.0, 10.0);
+            let make_adapter = || {
+                let mut engine =
+                    ConvEngine::new(&ir, block_size).expect("CabSim ConvEngine allocation failed");
+                let dummy_in = common::generate_sine_440hz(block_size);
+                let mut dummy_out = vec![0.0f32; block_size];
+                for _ in 0..engine.num_partitions().max(1) {
+                    engine.process(&dummy_in, &mut dummy_out, None);
+                }
+                CabSimAdapter::new(Box::new(engine)).expect("CabSimAdapter allocation failed")
+            };
+            Box::new(CabSimPair {
+                l: Box::new(make_adapter()),
+                r: Box::new(make_adapter()),
+                sample_rate,
+            })
+        });
 
-    let mut resamp_mid_l = vec![0.0f32; MAX_RESAMP_BUF];
-    let mut resamp_mid_r = vec![0.0f32; MAX_RESAMP_BUF];
-    let mut resamp_out_l = vec![0.0f32; MAX_RESAMP_BUF];
-    let mut resamp_out_r = vec![0.0f32; MAX_RESAMP_BUF];
-    let mut model_out_l = vec![0.0f32; MAX_RESAMP_BUF];
-    let mut model_out_r = vec![0.0f32; MAX_RESAMP_BUF];
-
-    let gate_params = GateParams::default();
-    let mut silence_hysteresis = DynamicHysteresis::new();
-    let mut mono_hysteresis = DynamicHysteresis::new();
-    let mut process_mono = true;
-    let mut adaptive = AdaptiveCompute::new(AdaptiveComputeMode::Off);
-
-    let mut os_buf: [f32; MAX_RESAMP_BUF * 6] = [0.0f32; MAX_RESAMP_BUF * 6];
-    let (os_in_l_slice, rest) = os_buf.split_at_mut(MAX_RESAMP_BUF);
-    let (os_in_r_slice, rest) = rest.split_at_mut(MAX_RESAMP_BUF);
-    let (os_model_l_slice, rest) = rest.split_at_mut(MAX_RESAMP_BUF);
-    let (os_model_r_slice, rest) = rest.split_at_mut(MAX_RESAMP_BUF);
-    let (crossfade_scratch_l, crossfade_scratch_r) = rest.split_at_mut(MAX_RESAMP_BUF);
-
-    let template_in_l = common::generate_sine_440hz(block_size);
-    let template_in_r = common::generate_sine_440hz(block_size);
-    let mut samples_l = template_in_l.clone();
-    let mut samples_r = template_in_r.clone();
-
-    // Warm up pipeline
-    for _ in 0..16 {
-        samples_l.copy_from_slice(&template_in_l);
-        samples_r.copy_from_slice(&template_in_r);
-        let ctx = DspPipelineContext {
-            resampler: &mut resampler,
-            os_l: &mut os_engine_l,
-            os_r: &mut os_engine_r,
-            active_model_l: &mut opt_model_l,
-            active_model_r: &mut opt_model_r,
-            input_gain_mult: 1.0,
-            output_gain_mult: 1.0,
-            gate_params: &gate_params,
-            silence_hysteresis: &mut silence_hysteresis,
-            mono_hysteresis: &mut mono_hysteresis,
-            threshold_open_sq: 0.0,
-            threshold_close_sq: 0.0,
-            process_mono: &mut process_mono,
-            rt_status: &rt_status,
-            adaptive: &mut adaptive,
-            bridge_writer: unsafe { Some(DspBridgeWriter::new(&raw mut *bridge)) },
-            conv: None,
-            conv_pair: None,
+        let template_in_l = common::generate_sine_440hz(block_size);
+        let template_in_r = if dual_mono {
+            template_in_l.iter().map(|&s| -s * 0.9).collect()
+        } else {
+            template_in_l.clone()
         };
-        let bufs = DspBuffers {
-            resamp_mid_l: &mut resamp_mid_l,
-            resamp_mid_r: &mut resamp_mid_r,
-            resamp_out_l: &mut resamp_out_l,
-            resamp_out_r: &mut resamp_out_r,
-            model_out_l: &mut model_out_l,
-            model_out_r: &mut model_out_r,
-            os_in_l: os_in_l_slice,
-            os_in_r: os_in_r_slice,
-            os_model_l: os_model_l_slice,
-            os_model_r: os_model_r_slice,
-            crossfade_scratch_l,
-            crossfade_scratch_r,
-        };
-        capture_dsp_pipeline(&mut samples_l, &mut samples_r, block_size, ctx, bufs, 48000);
+
+        Self {
+            block_size,
+            sample_rate,
+            opt_model_l,
+            opt_model_r,
+            resampler: NamResampler::new_simple(sample_rate, sample_rate)
+                .expect("Resampler init failed"),
+            os_engine_l: OversampleEngine::new(os_factor, MAX_RESAMP_BUF)
+                .expect("OS engine init failed"),
+            os_engine_r: OversampleEngine::new(os_factor, MAX_RESAMP_BUF)
+                .expect("OS engine init failed"),
+            rt_status: RtStatusFlags::default(),
+            bridge: DspBridge::new_boxed(),
+            cab_pair,
+            resamp_mid_l: vec![0.0f32; MAX_RESAMP_BUF],
+            resamp_mid_r: vec![0.0f32; MAX_RESAMP_BUF],
+            resamp_out_l: vec![0.0f32; MAX_RESAMP_BUF],
+            resamp_out_r: vec![0.0f32; MAX_RESAMP_BUF],
+            model_out_l: vec![0.0f32; MAX_RESAMP_BUF],
+            model_out_r: vec![0.0f32; MAX_RESAMP_BUF],
+            gate_params: GateParams::default(),
+            silence_hysteresis: DynamicHysteresis::new(),
+            mono_hysteresis: DynamicHysteresis::new(),
+            process_mono: !dual_mono,
+            adaptive: AdaptiveCompute::new(adaptive_mode),
+            os_buf: vec![0.0f32; MAX_RESAMP_BUF * 6],
+            samples_l: template_in_l.clone(),
+            samples_r: template_in_r.clone(),
+            template_in_l,
+            template_in_r,
+        }
     }
 
-    c.bench_function(label, |b| {
-        b.iter(|| {
-            samples_l.copy_from_slice(&template_in_l);
-            samples_r.copy_from_slice(&template_in_r);
-            let ctx = DspPipelineContext {
-                resampler: &mut resampler,
-                os_l: &mut os_engine_l,
-                os_r: &mut os_engine_r,
-                active_model_l: &mut opt_model_l,
-                active_model_r: &mut opt_model_r,
-                input_gain_mult: 1.0,
-                output_gain_mult: 1.0,
-                gate_params: &gate_params,
-                silence_hysteresis: &mut silence_hysteresis,
-                mono_hysteresis: &mut mono_hysteresis,
-                threshold_open_sq: 0.0,
-                threshold_close_sq: 0.0,
-                process_mono: &mut process_mono,
-                rt_status: &rt_status,
-                adaptive: &mut adaptive,
-                bridge_writer: unsafe { Some(DspBridgeWriter::new(&raw mut *bridge)) },
-                conv: None,
-                conv_pair: None,
-            };
-            let bufs = DspBuffers {
-                resamp_mid_l: &mut resamp_mid_l,
-                resamp_mid_r: &mut resamp_mid_r,
-                resamp_out_l: &mut resamp_out_l,
-                resamp_out_r: &mut resamp_out_r,
-                model_out_l: &mut model_out_l,
-                model_out_r: &mut model_out_r,
-                os_in_l: os_in_l_slice,
-                os_in_r: os_in_r_slice,
-                os_model_l: os_model_l_slice,
-                os_model_r: os_model_r_slice,
-                crossfade_scratch_l,
-                crossfade_scratch_r,
-            };
-            capture_dsp_pipeline(
-                std::hint::black_box(&mut samples_l),
-                std::hint::black_box(&mut samples_r),
-                block_size,
-                ctx,
-                bufs,
-                48000,
-            );
-        });
-    });
-}
+    #[inline(always)]
+    fn run_block(&mut self) {
+        self.samples_l.copy_from_slice(&self.template_in_l);
+        self.samples_r.copy_from_slice(&self.template_in_r);
+        let (os_in_l_slice, rest) = self.os_buf.split_at_mut(MAX_RESAMP_BUF);
+        let (os_in_r_slice, rest) = rest.split_at_mut(MAX_RESAMP_BUF);
+        let (os_model_l_slice, rest) = rest.split_at_mut(MAX_RESAMP_BUF);
+        let (os_model_r_slice, rest) = rest.split_at_mut(MAX_RESAMP_BUF);
+        let (crossfade_scratch_l, crossfade_scratch_r) = rest.split_at_mut(MAX_RESAMP_BUF);
 
-fn bench_dsp_pipeline_base_no_os(c: &mut Criterion) {
-    bench_dsp_pipeline_helper(c, "RT_DSP_Pipeline_Base_NoOS", OversampleFactor::Off);
-}
-
-fn bench_dsp_pipeline_hq_4x_os(c: &mut Criterion) {
-    bench_dsp_pipeline_helper(c, "RT_DSP_Pipeline_HQ_4xOS", OversampleFactor::X4);
-}
-
-fn bench_dsp_pipeline_adaptive_on(c: &mut Criterion) {
-    let block_size = 64;
-    let sample_rate = 48000;
-    let budget_us: u64 = 1333; // (64 samples / 48000 Hz) ≈ 1333 µs
-    let model = common::load_and_prewarm_required("BossWN-standard.nam");
-    let mut opt_model_l = Some(Box::new(model));
-    let mut opt_model_r = None;
-
-    let mut resampler =
-        NamResampler::new_simple(sample_rate, sample_rate).expect("Resampler init failed");
-    let mut os_engine_l = OversampleEngine::new(OversampleFactor::Off, MAX_RESAMP_BUF)
-        .expect("OS engine init failed");
-    let mut os_engine_r = OversampleEngine::new(OversampleFactor::Off, MAX_RESAMP_BUF)
-        .expect("OS engine init failed");
-
-    let rt_status = RtStatusFlags::default();
-    let mut bridge = DspBridge::new_boxed();
-
-    let mut resamp_mid_l = vec![0.0f32; MAX_RESAMP_BUF];
-    let mut resamp_mid_r = vec![0.0f32; MAX_RESAMP_BUF];
-    let mut resamp_out_l = vec![0.0f32; MAX_RESAMP_BUF];
-    let mut resamp_out_r = vec![0.0f32; MAX_RESAMP_BUF];
-    let mut model_out_l = vec![0.0f32; MAX_RESAMP_BUF];
-    let mut model_out_r = vec![0.0f32; MAX_RESAMP_BUF];
-
-    let gate_params = GateParams::default();
-    let mut silence_hysteresis = DynamicHysteresis::new();
-    let mut mono_hysteresis = DynamicHysteresis::new();
-    let mut process_mono = true;
-    let mut adaptive = AdaptiveCompute::new(AdaptiveComputeMode::Conservative);
-
-    let mut os_buf: [f32; MAX_RESAMP_BUF * 6] = [0.0f32; MAX_RESAMP_BUF * 6];
-    let (os_in_l_slice, rest) = os_buf.split_at_mut(MAX_RESAMP_BUF);
-    let (os_in_r_slice, rest) = rest.split_at_mut(MAX_RESAMP_BUF);
-    let (os_model_l_slice, rest) = rest.split_at_mut(MAX_RESAMP_BUF);
-    let (os_model_r_slice, rest) = rest.split_at_mut(MAX_RESAMP_BUF);
-    let (crossfade_scratch_l, crossfade_scratch_r) = rest.split_at_mut(MAX_RESAMP_BUF);
-
-    let template_in_l = common::generate_sine_440hz(block_size);
-    let template_in_r = common::generate_sine_440hz(block_size);
-    let mut samples_l = template_in_l.clone();
-    let mut samples_r = template_in_r.clone();
-
-    // Warm up pipeline across a full FSM degradation/recovery cycle and settle into
-    // steady-state `AdaptiveState::Reduced` (`Idle` crossfade) so the measured loop
-    // executes a deterministic path free of Criterion iteration-count phase-aliasing.
-    for i in 0..92 {
-        samples_l.copy_from_slice(&template_in_l);
-        samples_r.copy_from_slice(&template_in_r);
         let ctx = DspPipelineContext {
-            resampler: &mut resampler,
-            os_l: &mut os_engine_l,
-            os_r: &mut os_engine_r,
-            active_model_l: &mut opt_model_l,
-            active_model_r: &mut opt_model_r,
+            resampler: &mut self.resampler,
+            os_l: &mut self.os_engine_l,
+            os_r: &mut self.os_engine_r,
+            active_model_l: &mut self.opt_model_l,
+            active_model_r: &mut self.opt_model_r,
             input_gain_mult: 1.0,
             output_gain_mult: 1.0,
-            gate_params: &gate_params,
-            silence_hysteresis: &mut silence_hysteresis,
-            mono_hysteresis: &mut mono_hysteresis,
+            gate_params: &self.gate_params,
+            silence_hysteresis: &mut self.silence_hysteresis,
+            mono_hysteresis: &mut self.mono_hysteresis,
             threshold_open_sq: 0.0,
             threshold_close_sq: 0.0,
-            process_mono: &mut process_mono,
-            rt_status: &rt_status,
-            adaptive: &mut adaptive,
-            bridge_writer: unsafe { Some(DspBridgeWriter::new(&raw mut *bridge)) },
+            process_mono: &mut self.process_mono,
+            rt_status: &self.rt_status,
+            adaptive: &mut self.adaptive,
+            bridge_writer: unsafe { Some(DspBridgeWriter::new(&raw mut *self.bridge)) },
             conv: None,
-            conv_pair: None,
+            conv_pair: self.cab_pair.as_deref_mut(),
         };
         let bufs = DspBuffers {
-            resamp_mid_l: &mut resamp_mid_l,
-            resamp_mid_r: &mut resamp_mid_r,
-            resamp_out_l: &mut resamp_out_l,
-            resamp_out_r: &mut resamp_out_r,
-            model_out_l: &mut model_out_l,
-            model_out_r: &mut model_out_r,
+            resamp_mid_l: &mut self.resamp_mid_l,
+            resamp_mid_r: &mut self.resamp_mid_r,
+            resamp_out_l: &mut self.resamp_out_l,
+            resamp_out_r: &mut self.resamp_out_r,
+            model_out_l: &mut self.model_out_l,
+            model_out_r: &mut self.model_out_r,
             os_in_l: os_in_l_slice,
             os_in_r: os_in_r_slice,
             os_model_l: os_model_l_slice,
@@ -470,13 +431,56 @@ fn bench_dsp_pipeline_adaptive_on(c: &mut Criterion) {
             crossfade_scratch_r,
         };
         capture_dsp_pipeline(
-            &mut samples_l,
-            &mut samples_r,
-            block_size,
+            std::hint::black_box(&mut self.samples_l),
+            std::hint::black_box(&mut self.samples_r),
+            self.block_size,
             ctx,
             bufs,
-            sample_rate,
+            self.sample_rate,
         );
+    }
+}
+
+fn bench_dsp_pipeline_dual_mono_cabsim(c: &mut Criterion) {
+    let mut h =
+        PipelineBenchHarness::new(OversampleFactor::Off, AdaptiveComputeMode::Off, true, true);
+    for _ in 0..16 {
+        h.run_block();
+    }
+    assert!(
+        !h.process_mono,
+        "dual-mono pipeline benchmark must keep process_mono=false"
+    );
+    c.bench_function("RT_DSP_Pipeline_DualMono_CabSim", |b| {
+        b.iter(|| h.run_block());
+    });
+}
+
+fn bench_dsp_pipeline_hq_4x_os(c: &mut Criterion) {
+    let mut h =
+        PipelineBenchHarness::new(OversampleFactor::X4, AdaptiveComputeMode::Off, false, false);
+    for _ in 0..16 {
+        h.run_block();
+    }
+    c.bench_function("RT_DSP_Pipeline_HQ_4xOS", |b| {
+        b.iter(|| h.run_block());
+    });
+}
+
+fn bench_dsp_pipeline_adaptive_on(c: &mut Criterion) {
+    let budget_us: u64 = 1333; // (64 samples / 48000 Hz) ≈ 1333 µs
+    let mut h = PipelineBenchHarness::new(
+        OversampleFactor::Off,
+        AdaptiveComputeMode::Conservative,
+        false,
+        false,
+    );
+
+    // Warm up pipeline across a full FSM degradation/recovery cycle and settle into
+    // steady-state `AdaptiveState::Reduced` (`Idle` crossfade) so the measured loop
+    // executes a deterministic path free of Criterion iteration-count phase-aliasing.
+    for i in 0..92 {
+        h.run_block();
         let latency_us = match i {
             0..=2 => 1100,   // Full -> Reduced
             3..=27 => 700,   // Complete crossfade to Reduced
@@ -485,64 +489,21 @@ fn bench_dsp_pipeline_adaptive_on(c: &mut Criterion) {
             64..=66 => 1100, // Full -> Reduced
             _ => 700,        // Settle in steady-state Reduced (Idle)
         };
-        adaptive.update(latency_us, budget_us, sample_rate, &rt_status);
+        h.adaptive
+            .update(latency_us, budget_us, h.sample_rate, &h.rt_status);
     }
-    assert_eq!(adaptive.state(), AdaptiveState::Reduced);
-    assert!(!adaptive.is_crossfading());
+    assert_eq!(h.adaptive.state(), AdaptiveState::Reduced);
+    assert!(!h.adaptive.is_crossfading());
 
     c.bench_function("RT_DSP_Pipeline_AdaptiveOn", |b| {
         b.iter(|| {
-            samples_l.copy_from_slice(&template_in_l);
-            samples_r.copy_from_slice(&template_in_r);
-            let ctx = DspPipelineContext {
-                resampler: &mut resampler,
-                os_l: &mut os_engine_l,
-                os_r: &mut os_engine_r,
-                active_model_l: &mut opt_model_l,
-                active_model_r: &mut opt_model_r,
-                input_gain_mult: 1.0,
-                output_gain_mult: 1.0,
-                gate_params: &gate_params,
-                silence_hysteresis: &mut silence_hysteresis,
-                mono_hysteresis: &mut mono_hysteresis,
-                threshold_open_sq: 0.0,
-                threshold_close_sq: 0.0,
-                process_mono: &mut process_mono,
-                rt_status: &rt_status,
-                adaptive: &mut adaptive,
-                bridge_writer: unsafe { Some(DspBridgeWriter::new(&raw mut *bridge)) },
-                conv: None,
-                conv_pair: None,
-            };
-            let bufs = DspBuffers {
-                resamp_mid_l: &mut resamp_mid_l,
-                resamp_mid_r: &mut resamp_mid_r,
-                resamp_out_l: &mut resamp_out_l,
-                resamp_out_r: &mut resamp_out_r,
-                model_out_l: &mut model_out_l,
-                model_out_r: &mut model_out_r,
-                os_in_l: os_in_l_slice,
-                os_in_r: os_in_r_slice,
-                os_model_l: os_model_l_slice,
-                os_model_r: os_model_r_slice,
-                crossfade_scratch_l,
-                crossfade_scratch_r,
-            };
-            capture_dsp_pipeline(
-                std::hint::black_box(&mut samples_l),
-                std::hint::black_box(&mut samples_r),
-                block_size,
-                ctx,
-                bufs,
-                sample_rate,
-            );
-
+            h.run_block();
             // Deterministic steady-state telemetry update (within Reduced hysteresis band).
-            adaptive.update(
+            h.adaptive.update(
                 std::hint::black_box(700),
                 budget_us,
-                sample_rate,
-                &rt_status,
+                h.sample_rate,
+                &h.rt_status,
             );
         });
     });
@@ -557,25 +518,29 @@ criterion_group!(
         .noise_threshold(0.05);
     targets =
         bench_wavenet_standard,
-        bench_wavenet_feather,
+        bench_wavenet_standard_fast_act,
         bench_wavenet_lite,
         bench_wavenet_nano,
         bench_a2_full,
         bench_a2_lite,
+        bench_a2_film_full,
         bench_lstm_1x16,
-        bench_lstm_2x8,
+        bench_lstm_2x24,
         bench_linear_direct_rf4,
         bench_linear_fft_rf2048,
         bench_convnet,
+        bench_wavenet_condition_dsp,
         bench_wavenet_dyn_free,
         bench_lstm_dyn_1x7,
         bench_a2_dyn_gated,
         bench_a2_dyn_blended,
         bench_a2_max,
+        bench_container_slimmable_a2,
+        bench_sequential_chain,
         bench_dsp_resampler_44k1_to_48k,
         bench_dsp_resampler_96k_to_48k,
         bench_dsp_cabsim_ir_medium,
-        bench_dsp_pipeline_base_no_os,
+        bench_dsp_pipeline_dual_mono_cabsim,
         bench_dsp_pipeline_hq_4x_os,
         bench_dsp_pipeline_adaptive_on,
 );

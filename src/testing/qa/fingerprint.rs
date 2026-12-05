@@ -273,9 +273,14 @@ impl Fingerprint {
                 current: self.build_profile.clone(),
             });
         }
-        if self.frequency_governor != "performance" {
-            // Bash: a current governor != `performance` is incomparable
-            // regardless of the baseline value.
+        let vm_without_cpufreq =
+            self.frequency_governor == "unknown" && baseline.frequency_governor == "unknown";
+        if vm_without_cpufreq {
+            eprintln!(
+                "WARN: cpufreq scaling_governor unavailable ('unknown' on baseline and host — typical on cloud VMs); continuing comparability check"
+            );
+        } else if self.frequency_governor != "performance" {
+            // Bare-metal hosts with cpufreq must run under `performance`.
             return Err(FingerprintError::IncomparableEnvironment {
                 field: FIELD_FREQUENCY_GOVERNOR,
                 baseline: baseline.frequency_governor.clone(),

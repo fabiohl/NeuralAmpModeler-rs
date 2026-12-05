@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
 
-//! Benchmarks of auxiliary DSP blocks: `NamResampler`, `Gate FSM`, and telemetry
-//! (`LatencyHistogram`).
+//! Benchmarks of auxiliary DSP blocks: `NamResampler`, `Gate FSM`, telemetry
+//! (`LatencyHistogram`), `ParamSmoother`, `DcBlocker`, `OutputLimiter`,
+//! `GainLUT`/`db_to_linear_fast`, `OversampleEngine`, `RfftPlan`, and `DelayLine`.
 //!
 //! ## Running
 //!
@@ -10,7 +11,8 @@
 //! cargo bench --bench dsp_bench
 //! ```
 
-use criterion::{Criterion, criterion_group, criterion_main};
+use criterion::{BatchSize, Criterion, Throughput, criterion_group, criterion_main};
+use std::hint::black_box;
 
 /// Measures the resampler cost when converting from 44.1 kHz to 48 kHz.
 /// The resampler is one of the most sensitive components, as it involves FIR filtering.
@@ -393,6 +395,224 @@ fn bench_delay_line(c: &mut Criterion) {
     group.finish();
 }
 
+fn bench_param_smoother(c: &mut Criterion) {
+    use neural_amp_modeler_rs::dsp::smoother::ParamSmoother;
+
+    const BLOCK_SIZE: usize = 64;
+    const SAMPLE_RATE: u32 = 48_000;
+    let mut group = c.benchmark_group("ParamSmoother");
+    group.throughput(Throughput::Elements(BLOCK_SIZE as u64));
+
+    let steady = ParamSmoother::new(1.0, SAMPLE_RATE as f32, 20.0);
+    group.bench_function("tick64_steady", |b| {
+        b.iter_batched(
+            || steady,
+            |mut smoother| {
+                let mut sum = 0.0_f32;
+                for _ in 0..BLOCK_SIZE {
+                    sum += black_box(smoother.tick());
+                }
+                black_box(sum);
+            },
+            BatchSize::SmallInput,
+        );
+    });
+
+    let ramp = ParamSmoother::new(0.0, SAMPLE_RATE as f32, 20.0);
+    group.bench_function("tick64_ramp", |b| {
+        b.iter_batched(
+            || {
+                let mut smoother = ramp;
+                smoother.set_target(1.0);
+                smoother
+            },
+            |mut smoother| {
+                let mut sum = 0.0_f32;
+                for _ in 0..BLOCK_SIZE {
+                    sum += black_box(smoother.tick());
+                }
+                black_box(sum);
+            },
+            BatchSize::SmallInput,
+        );
+    });
+    group.finish();
+}
+
+fn bench_dc_blocker(c: &mut Criterion) {
+    use neural_amp_modeler_rs::dsp::dc_blocker::DcBlocker;
+
+    const BLOCK_SIZE: usize = 64;
+    let mut group = c.benchmark_group("DcBlocker");
+    let mut mono = DcBlocker::new();
+    group.throughput(Throughput::Elements(BLOCK_SIZE as u64));
+    group.bench_function("mono64", |b| {
+        b.iter_batched(
+            || [0.75_f32; BLOCK_SIZE],
+            |mut samples| {
+                mono.process_mono(&mut samples);
+                black_box(samples);
+            },
+            BatchSize::SmallInput,
+        );
+    });
+
+    let mut stereo = DcBlocker::new();
+    group.throughput(Throughput::Elements((BLOCK_SIZE * 2) as u64));
+    group.bench_function("stereo64", |b| {
+        b.iter_batched(
+            || ([0.75_f32; BLOCK_SIZE], [-0.5_f32; BLOCK_SIZE]),
+            |(mut left, mut right)| {
+                stereo.process_stereo(&mut left, &mut right);
+                black_box((left, right));
+            },
+            BatchSize::SmallInput,
+        );
+    });
+    group.finish();
+}
+
+fn bench_output_limiter(c: &mut Criterion) {
+    use neural_amp_modeler_rs::dsp::limiter::{OutputLimitPolicy, OutputLimiter};
+
+    const BLOCK_SIZE: usize = 64;
+    const SAMPLE_RATE: u32 = 48_000;
+    let mut group = c.benchmark_group("OutputLimiter");
+    group.throughput(Throughput::Elements(BLOCK_SIZE as u64));
+    for (name, policy) in [
+        ("mono64_off", OutputLimitPolicy::Off),
+        ("mono64_clamp", OutputLimitPolicy::Clamp),
+        ("mono64_soft_clip", OutputLimitPolicy::SoftClip),
+        ("mono64_true_peak", OutputLimitPolicy::TruePeak),
+    ] {
+        let mut limiter = OutputLimiter::with_policy(SAMPLE_RATE, policy);
+        group.bench_function(name, |b| {
+            b.iter_batched(
+                || [1.25_f32; BLOCK_SIZE],
+                |mut samples| {
+                    limiter.process_block_mono(&mut samples);
+                    black_box(samples);
+                },
+                BatchSize::SmallInput,
+            );
+        });
+    }
+
+    let mut mono_below = OutputLimiter::with_policy(SAMPLE_RATE, OutputLimitPolicy::SoftClip);
+    group.bench_function("mono64_soft_clip_below_minus_1_5_dbfs", |b| {
+        b.iter_batched(
+            || [0.75_f32; BLOCK_SIZE],
+            |mut samples| {
+                mono_below.process_block_mono(&mut samples);
+                black_box(samples);
+            },
+            BatchSize::SmallInput,
+        );
+    });
+
+    group.throughput(Throughput::Elements((BLOCK_SIZE * 2) as u64));
+    for (name, policy) in [
+        ("stereo64_soft_clip", OutputLimitPolicy::SoftClip),
+        ("stereo64_true_peak", OutputLimitPolicy::TruePeak),
+    ] {
+        let mut limiter = OutputLimiter::with_policy(SAMPLE_RATE, policy);
+        group.bench_function(name, |b| {
+            b.iter_batched(
+                || ([1.25_f32; BLOCK_SIZE], [-1.25_f32; BLOCK_SIZE]),
+                |(mut left, mut right)| {
+                    limiter.process_block_stereo(&mut left, &mut right);
+                    black_box((left, right));
+                },
+                BatchSize::SmallInput,
+            );
+        });
+    }
+
+    let mut stereo_below = OutputLimiter::with_policy(SAMPLE_RATE, OutputLimitPolicy::SoftClip);
+    group.bench_function("stereo64_soft_clip_below_minus_1_5_dbfs", |b| {
+        b.iter_batched(
+            || ([0.75_f32; BLOCK_SIZE], [-0.75_f32; BLOCK_SIZE]),
+            |(mut left, mut right)| {
+                stereo_below.process_block_stereo(&mut left, &mut right);
+                black_box((left, right));
+            },
+            BatchSize::SmallInput,
+        );
+    });
+    group.finish();
+}
+
+fn bench_dc_soft_clip(c: &mut Criterion) {
+    use neural_amp_modeler_rs::dsp::dc_blocker::DcBlocker;
+    use neural_amp_modeler_rs::dsp::limiter::{OutputLimitPolicy, OutputLimiter};
+
+    const BLOCK_SIZE: usize = 64;
+    const SAMPLE_RATE: u32 = 48_000;
+    let mut group = c.benchmark_group("DcPlusSoftClip");
+    let mut mono_dc = DcBlocker::new();
+    let mut mono_soft_clip = OutputLimiter::with_policy(SAMPLE_RATE, OutputLimitPolicy::SoftClip);
+    group.throughput(Throughput::Elements(BLOCK_SIZE as u64));
+    group.bench_function("mono64_below_minus_1_5_dbfs", |b| {
+        b.iter_batched(
+            || [0.75_f32; BLOCK_SIZE],
+            |mut samples| {
+                mono_dc.process_mono(&mut samples);
+                mono_soft_clip.process_block_mono(&mut samples);
+                black_box(samples);
+            },
+            BatchSize::SmallInput,
+        );
+    });
+
+    let mut stereo_dc = DcBlocker::new();
+    let mut stereo_soft_clip = OutputLimiter::with_policy(SAMPLE_RATE, OutputLimitPolicy::SoftClip);
+    group.throughput(Throughput::Elements((BLOCK_SIZE * 2) as u64));
+    group.bench_function("stereo64_below_minus_1_5_dbfs", |b| {
+        b.iter_batched(
+            || ([0.75_f32; BLOCK_SIZE], [-0.75_f32; BLOCK_SIZE]),
+            |(mut left, mut right)| {
+                stereo_dc.process_stereo(&mut left, &mut right);
+                stereo_soft_clip.process_block_stereo(&mut left, &mut right);
+                black_box((left, right));
+            },
+            BatchSize::SmallInput,
+        );
+    });
+    group.finish();
+}
+
+#[expect(deprecated)]
+fn bench_gain_conversion(c: &mut Criterion) {
+    use neural_amp_modeler_rs::math::dsp::gain_lut::{GainLUT, db_to_linear_fast};
+
+    const BLOCK_SIZE: usize = 64;
+    let mut group = c.benchmark_group("GainConversion");
+    group.throughput(Throughput::Elements(BLOCK_SIZE as u64));
+    let db_values: [f32; BLOCK_SIZE] =
+        std::array::from_fn(|i| -24.0 + i as f32 * (48.0 / (BLOCK_SIZE - 1) as f32));
+    let lut = GainLUT::new();
+
+    group.bench_function("db_to_linear_fast64", |b| {
+        b.iter(|| {
+            let mut sum = 0.0_f32;
+            for &db in &db_values {
+                sum += black_box(db_to_linear_fast(black_box(db)));
+            }
+            black_box(sum);
+        });
+    });
+    group.bench_function("gain_lut64", |b| {
+        b.iter(|| {
+            let mut sum = 0.0_f32;
+            for &db in &db_values {
+                sum += black_box(lut.db_to_linear(black_box(db)));
+            }
+            black_box(sum);
+        });
+    });
+    group.finish();
+}
+
 criterion_group! {
     name = dsp_benches;
     config = criterion::Criterion::default().sample_size(50).noise_threshold(0.05);
@@ -403,7 +623,12 @@ criterion_group! {
     bench_gate_fsm,
     bench_x2stage_isolated,
     bench_rfft_stages_by_size,
-    bench_delay_line
+    bench_delay_line,
+    bench_param_smoother,
+    bench_dc_blocker,
+    bench_output_limiter,
+    bench_dc_soft_clip,
+    bench_gain_conversion
 }
 
 criterion_main!(dsp_benches);

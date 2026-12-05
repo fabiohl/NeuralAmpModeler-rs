@@ -21,6 +21,7 @@ use super::ids::RT_BENCH_TABLE;
 
 /// Micro-benchmarks that process `DSP_MICRO_BATCH` blocks per Criterion sample.
 pub const MICRO_BATCH_BENCH_LABELS: &[&str] = &[
+    "RT_Linear_Direct_RF4",
     "RT_DSP_Resampler_44k1_to_48k",
     "RT_DSP_Resampler_96k_to_48k",
     "RT_DSP_CabSim_IR_Medium",
@@ -176,7 +177,11 @@ pub fn resolve_batch_factor(
         return Ok(bf);
     }
 
-    if MICRO_BATCH_BENCH_LABELS.contains(&bench_label) {
+    if RT_BENCH_TABLE
+        .iter()
+        .any(|e| e.bench_label == bench_label && e.is_micro_batch)
+        || MICRO_BATCH_BENCH_LABELS.contains(&bench_label)
+    {
         Ok(micro_batch)
     } else {
         Ok(1)

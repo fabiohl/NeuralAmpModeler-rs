@@ -124,16 +124,9 @@ name = "dsp_bench"
 harness = false
 
 [[bench]]
-name = "dot_4x_bench"
-harness = false
-
-[[bench]]
-name = "kahan_conv1d_bench"
-harness = false
-
-[[bench]]
 name = "fft_radix4_bench"
 harness = false
+required-features = ["fft-radix4-planner"]
 
 [[bench]]
 name = "math_bench"
@@ -166,23 +159,11 @@ name = "cabsim_bench"
 harness = false
 
 [[bench]]
-name = "head_gemv_bench"
-harness = false
-
-[[bench]]
 name = "spsc_swap_bench"
 harness = false
 
 [[bench]]
 name = "dsp_bridge_bench"
-harness = false
-
-[[bench]]
-name = "s8_bench"
-harness = false
-
-[[bench]]
-name = "sprint3_hotpath"
 harness = false
 
 [features]

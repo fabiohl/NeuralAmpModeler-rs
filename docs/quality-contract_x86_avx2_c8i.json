@@ -1,0 +1,499 @@
+{
+  "schema_version": 1,
+  "schema_notes": "Benchmarks with `batch_factor > 1` report total time for `batch_factor` blocks; the dashboard divides by `batch_factor` before comparing against threshold.",
+  "generated_at": "2026-12-04T21:51:47Z",
+  "provenance": {
+    "git_commit": "c71ff5467632c52c7eabf3f9edfb276825d6354e",
+    "git_dirty": false,
+    "run_id": "20261204T214833Z-15699",
+    "effective_isa": "x86-64-v3 (AVX2/FMA/F16C/BMI)",
+    "cpu_model": "Intel(R) Xeon(R) 6975P-C",
+    "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+    "cargo_profile": "release",
+    "hardware_class": "x86_avx512_server",
+    "engine_backend": "AVX2",
+    "avx512_feature_active": false
+  },
+  "envelopes": {
+    "esr_namcore": {
+      "noise_mult": 3.0,
+      "noise_floor_abs": 5e-14,
+      "safety_mult": 10.0,
+      "safety_floor_abs": 1e-12
+    },
+    "snr_db_drop": 6.0,
+    "mrstft_mult": 10.0,
+    "latency_mult": 1.1,
+    "latency_floor_us": 0.05
+  },
+  "fidelity": [
+    {
+      "id": "bosslstm-1x16@48000:live",
+      "label": "BossLSTM-1x16 @48000 Live",
+      "esr_namcore": 8.50923341127197e-12,
+      "esr_f64": 9.08459365272152e-13,
+      "snr_db": 110.701095633291,
+      "mrstft": 0.00002817016251134344,
+      "optional": false
+    },
+    {
+      "id": "bosslstm-2x8@48000:live",
+      "label": "BossLSTM-2x8 @48000 Live",
+      "esr_namcore": 9.995106992892204e-12,
+      "esr_f64": 5.779807826457361e-13,
+      "snr_db": 110.00212552603996,
+      "mrstft": 0.00001649726716211336,
+      "optional": false
+    },
+    {
+      "id": "bosswn-feather@48000:live",
+      "label": "BossWN-feather @48000 Live",
+      "esr_namcore": 4.7422065877897113e-14,
+      "esr_f64": 2.0037271756468075e-14,
+      "snr_db": 133.2401953049642,
+      "mrstft": 8.76902244832353e-6,
+      "optional": false
+    },
+    {
+      "id": "bosswn-nano@48000:live",
+      "label": "BossWN-nano @48000 Live",
+      "esr_namcore": 8.704951771237845e-14,
+      "esr_f64": 3.0489301558141656e-14,
+      "snr_db": 130.6023363069752,
+      "mrstft": 7.478213453465392e-6,
+      "optional": false
+    },
+    {
+      "id": "bosswn-standard@48000:live",
+      "label": "BossWN-standard @48000 Live",
+      "esr_namcore": 2.3110679039668523e-14,
+      "esr_f64": 9.052293168184158e-15,
+      "snr_db": 136.36187293861065,
+      "mrstft": 6.4649469452029805e-6,
+      "optional": false
+    },
+    {
+      "id": "convnet-test@48000:live",
+      "label": "ConvNet Test @48000 Live",
+      "esr_namcore": 7.651465232945621e-14,
+      "esr_f64": 7.631926007938228e-14,
+      "snr_db": 131.16255390774455,
+      "mrstft": 5.256701103323353e-6,
+      "optional": false
+    },
+    {
+      "id": "evh-5150-lite@48000:live",
+      "label": "EVH-5150-Lite @48000 Live",
+      "esr_namcore": 0.0,
+      "esr_f64": 0.0,
+      "snr_db": null,
+      "mrstft": 0.0,
+      "optional": true
+    },
+    {
+      "id": "lstm-dyn-1x7@48000:live",
+      "label": "LSTM-Dyn 1×7 (dynamic path) C++ cross-reference @48000 Live",
+      "esr_namcore": 3.668058819216597e-15,
+      "esr_f64": 3.0228157594195148e-15,
+      "snr_db": 144.35563708809983,
+      "mrstft": 1.4550753142332844e-6,
+      "optional": false
+    },
+    {
+      "id": "linear-fft-rf2048@48000",
+      "label": "Linear FFT RF=2048 (C++ golden) @48000",
+      "esr_namcore": 1.0827624568360728e-14,
+      "esr_f64": null,
+      "snr_db": 139.65466811150142,
+      "mrstft": 2.2667287072627063e-6,
+      "optional": false
+    },
+    {
+      "id": "linear-fft-rf8192@48000",
+      "label": "Linear FFT RF=8192 (C++ golden) @48000",
+      "esr_namcore": 2.849939020539769e-14,
+      "esr_f64": null,
+      "snr_db": 135.4516443238672,
+      "mrstft": 7.12213055572877e-6,
+      "optional": false
+    },
+    {
+      "id": "slim-a2-example@48000:live",
+      "label": "SlimmableContainer A2 Example (CH=3→6) C++ cross-reference @48000 Live",
+      "esr_namcore": 7.27794635819687e-14,
+      "esr_f64": 1.8207219178599823e-14,
+      "snr_db": 131.37991149687534,
+      "mrstft": 0.000017290106451725333,
+      "optional": false
+    },
+    {
+      "id": "wavenet-a2-dyn-blended@48000:live",
+      "label": "WaveNet A2 Dynamic Blended (CH=3, blended layers 2/23) C++ cross-reference @48000 Live",
+      "esr_namcore": 5.0959067167375915e-14,
+      "esr_f64": 2.964277352642187e-14,
+      "snr_db": 132.92778530589683,
+      "mrstft": 0.000010067162783474976,
+      "optional": false
+    },
+    {
+      "id": "wavenet-a2-dyn-gated@48000:live",
+      "label": "WaveNet A2 Dynamic Gated (CH=8, gated layers 3/23) C++ cross-reference @48000 Live",
+      "esr_namcore": 2.8064643634326524e-14,
+      "esr_f64": 1.836195430636802e-14,
+      "snr_db": 135.5184046809345,
+      "mrstft": 9.32944739667268e-6,
+      "optional": false
+    },
+    {
+      "id": "wavenet-a2-film-chaos@48000:live",
+      "label": "WaveNet A2-FiLM Chaos Stress (CH=3, FiLM active) C++ cross-reference @48000 Live",
+      "esr_namcore": 1.3816417677327466e-14,
+      "esr_f64": 8.329832533001017e-15,
+      "snr_db": 138.59604546299263,
+      "mrstft": 7.475490370264706e-6,
+      "optional": false
+    },
+    {
+      "id": "wavenet-a2-film-full@48000:live",
+      "label": "WaveNet A2-FiLM-Full (CH=8, FiLM active) C++ cross-reference @48000 Live",
+      "esr_namcore": 1.2005387448030927e-14,
+      "esr_f64": 7.2618943721019e-15,
+      "snr_db": 139.20623819461463,
+      "mrstft": 7.130065979136018e-6,
+      "optional": false
+    },
+    {
+      "id": "wavenet-a2-film-input-mixin-pre@48000:live",
+      "label": "WaveNet A2-FiLM-InputMixinPre (CH=3, input_mixin_pre_film) C++ cross-reference @48000 Live",
+      "esr_namcore": 3.2859340252119286e-14,
+      "esr_f64": 1.9719527392353574e-14,
+      "snr_db": 134.83341160552217,
+      "mrstft": 6.538548233860805e-6,
+      "optional": false
+    },
+    {
+      "id": "wavenet-a2-film-lite@48000:live",
+      "label": "WaveNet A2-FiLM-Lite (CH=3, FiLM active) C++ cross-reference @48000 Live",
+      "esr_namcore": 3.175899675799485e-13,
+      "esr_f64": 1.435790388995994e-13,
+      "snr_db": 124.98133225053144,
+      "mrstft": 0.00001086538922005986,
+      "optional": false
+    },
+    {
+      "id": "wavenet-a2-full@48000:live",
+      "label": "WaveNet A2-Full (CH=8) C++ cross-reference @48000 Live",
+      "esr_namcore": 1.4625149764989298e-13,
+      "esr_f64": 7.833105236947501e-14,
+      "snr_db": 128.34899677944898,
+      "mrstft": 0.00001676259475914248,
+      "optional": false
+    },
+    {
+      "id": "wavenet-a2-lite@48000:live",
+      "label": "WaveNet A2-Lite (CH=3) C++ cross-reference @48000 Live",
+      "esr_namcore": 8.35953798031876e-14,
+      "esr_f64": 1.8207219178599823e-14,
+      "snr_db": 130.77817724731185,
+      "mrstft": 9.536573366274957e-6,
+      "optional": false
+    },
+    {
+      "id": "wavenet-a2-max@48000:live",
+      "label": "WaveNet A2 Max (CH=4, cond=8, FiLM, head1x1) C++ cross-reference @48000 Live",
+      "esr_namcore": 2.4681211646154915e-14,
+      "esr_f64": 1.6436956633004498e-14,
+      "snr_db": 136.07633523799146,
+      "mrstft": 5.84874401492928e-6,
+      "optional": false
+    },
+    {
+      "id": "wavenet-condition-dsp@48000:live",
+      "label": "WaveNet Condition DSP (CH=3, cond=3, dynamic path) C++ cross-reference @48000 Live",
+      "esr_namcore": 1.1108434243199608e-14,
+      "esr_f64": 6.331225942900392e-15,
+      "snr_db": 139.54347151451557,
+      "mrstft": 3.5876419497844328e-6,
+      "optional": false
+    },
+    {
+      "id": "wavenet-official@48000:live",
+      "label": "WaveNet Official (CH=3, dynamic path) C++ cross-reference @48000 Live",
+      "esr_namcore": 9.027262984940689e-14,
+      "esr_f64": 6.13215970614479e-14,
+      "snr_db": 130.4444390535848,
+      "mrstft": 0.000016569092333288534,
+      "optional": false
+    },
+    {
+      "id": "wavenetdyn-free-shape@48000:live",
+      "label": "WaveNetDyn Free-Shape (CH=7→4, dynamic path) C++ cross-reference @48000 Live",
+      "esr_namcore": 4.110591416319034e-13,
+      "esr_f64": 1.0557463659388446e-12,
+      "snr_db": 123.86095688983843,
+      "mrstft": 0.00002579862264142409,
+      "optional": false
+    },
+    {
+      "id": "convnet-nobn@48000:live",
+      "label": "convnet_nobn @48000 Live",
+      "esr_namcore": 8.765409895832257e-14,
+      "esr_f64": null,
+      "snr_db": 130.57227770233533,
+      "mrstft": 9.26508834032235e-6,
+      "optional": false
+    },
+    {
+      "id": "convnet-relu@48000:live",
+      "label": "convnet_relu @48000 Live",
+      "esr_namcore": 9.325735568358728e-16,
+      "esr_f64": null,
+      "snr_db": 150.30316903146033,
+      "mrstft": 8.141056386540889e-7,
+      "optional": false
+    },
+    {
+      "id": "convnet-silu@48000:live",
+      "label": "convnet_silu @48000 Live",
+      "esr_namcore": 3.240825611632796e-13,
+      "esr_f64": null,
+      "snr_db": 124.8934433766363,
+      "mrstft": 0.000011016326227651664,
+      "optional": false
+    },
+    {
+      "id": "linear-nobias@48000:live",
+      "label": "linear_nobias @48000 Live",
+      "esr_namcore": 3.894974064851567e-15,
+      "esr_f64": null,
+      "snr_db": 144.0949542978329,
+      "mrstft": 1.636365204088436e-6,
+      "optional": false
+    },
+    {
+      "id": "lstm-official@48000:live",
+      "label": "lstm (Official) @48000 Live",
+      "esr_namcore": 7.863905388188417e-13,
+      "esr_f64": 2.709811455418265e-12,
+      "snr_db": 121.04361720205787,
+      "mrstft": 0.00003076731204529084,
+      "optional": false
+    },
+    {
+      "id": "lstm-1x10@48000:live",
+      "label": "lstm_1x10 @48000 Live",
+      "esr_namcore": 4.0817359558383216e-15,
+      "esr_f64": null,
+      "snr_db": 143.8915509286624,
+      "mrstft": 1.190094771091225e-6,
+      "optional": false
+    },
+    {
+      "id": "lstm-2x24@48000:live",
+      "label": "lstm_2x24 @48000 Live",
+      "esr_namcore": 2.8265884556708356e-14,
+      "esr_f64": null,
+      "snr_db": 135.4873741911643,
+      "mrstft": 3.703748857195752e-6,
+      "optional": false
+    },
+    {
+      "id": "lstm-3x8@48000:live",
+      "label": "lstm_3x8 @48000 Live",
+      "esr_namcore": 3.702753455812456e-15,
+      "esr_f64": null,
+      "snr_db": 144.3147520405771,
+      "mrstft": 5.794408223214036e-7,
+      "optional": false
+    },
+    {
+      "id": "wavenet-a1-standard@48000:live",
+      "label": "wavenet_a1_standard (Official) @48000 Live",
+      "esr_namcore": 1.202873685664681e-13,
+      "esr_f64": 1.0465184791652517e-13,
+      "snr_db": 129.1977997573499,
+      "mrstft": 2.255717009809006e-6,
+      "optional": false
+    },
+    {
+      "id": "quick-a2-full-v2@48000:live",
+      "label": "Quick A2-Full v2 @48000 Live",
+      "esr_namcore": 1.5703995472199953e-13,
+      "esr_f64": null,
+      "snr_db": 128.03989838624483,
+      "mrstft": 0.000027582906496620607,
+      "optional": false
+    },
+    {
+      "id": "quick-slim-a2-v2@48000:live",
+      "label": "Quick SlimmableContainer A2 Example v2 @48000 Live",
+      "esr_namcore": 8.25750951619028e-14,
+      "esr_f64": null,
+      "snr_db": 130.8315091714287,
+      "mrstft": 0.000158191251296343,
+      "optional": false
+    },
+    {
+      "id": "quick-wavenet-std-v2@48000:live",
+      "label": "Quick WaveNet Standard v2 @48000 Live",
+      "esr_namcore": 9.91646437257624e-14,
+      "esr_f64": null,
+      "snr_db": 130.03643144094082,
+      "mrstft": 0.0000431349656035536,
+      "optional": false
+    }
+  ],
+  "performance": [
+    {
+      "id": "RT_WaveNet_Std_CH16",
+      "label": "WaveNet Standard CH16",
+      "median_latency_us": 35.53
+    },
+    {
+      "id": "RT_WaveNet_Std_CH16_FastAct",
+      "label": "WaveNet Std CH16 (Fast Act)",
+      "median_latency_us": 32.68
+    },
+    {
+      "id": "RT_WaveNet_Lite_CH12",
+      "label": "WaveNet Lite CH12",
+      "median_latency_us": 43.91
+    },
+    {
+      "id": "RT_WaveNet_Nano_CH4",
+      "label": "WaveNet Nano CH4",
+      "median_latency_us": 10.03
+    },
+    {
+      "id": "RT_A2_Full_CH8",
+      "label": "A2 Full CH8",
+      "median_latency_us": 18.4
+    },
+    {
+      "id": "RT_A2_Lite_CH3",
+      "label": "A2 Lite CH3",
+      "median_latency_us": 9.97
+    },
+    {
+      "id": "RT_A2_FiLM_Full_CH8",
+      "label": "A2 FiLM Full CH8",
+      "median_latency_us": 141.32
+    },
+    {
+      "id": "RT_LSTM_1x16",
+      "label": "LSTM 1x16",
+      "median_latency_us": 6.09
+    },
+    {
+      "id": "RT_LSTM_2x24",
+      "label": "LSTM 2x24",
+      "median_latency_us": 20.31
+    },
+    {
+      "id": "RT_Linear_Direct_RF4",
+      "label": "Linear RF=4 Direct",
+      "median_latency_us": 0.03,
+      "batch_factor": 64,
+      "unit": "per_block_us"
+    },
+    {
+      "id": "RT_Linear_Fft_RF2048",
+      "label": "Linear FFT RF=2048",
+      "median_latency_us": 4.08
+    },
+    {
+      "id": "RT_ConvNet",
+      "label": "ConvNet",
+      "median_latency_us": 6.49
+    },
+    {
+      "id": "RT_WaveNet_ConditionDsp",
+      "label": "WaveNet Condition DSP",
+      "median_latency_us": 11.61
+    },
+    {
+      "id": "RT_WaveNet_Dyn_Free",
+      "label": "WaveNet Dyn Free",
+      "median_latency_us": 14.56
+    },
+    {
+      "id": "RT_LSTM_Dyn_1x7",
+      "label": "LSTM Dyn 1x7",
+      "median_latency_us": 8.27
+    },
+    {
+      "id": "RT_A2_Dyn_Gated_CH8",
+      "label": "A2 Dyn Gated CH8",
+      "median_latency_us": 30.25
+    },
+    {
+      "id": "RT_A2_Dyn_Blended_CH3",
+      "label": "A2 Dyn Blended CH3",
+      "median_latency_us": 16.9
+    },
+    {
+      "id": "RT_A2_Max_CH4",
+      "label": "A2 Max CH4",
+      "median_latency_us": 102.15
+    },
+    {
+      "id": "RT_Container_Slimmable_A2",
+      "label": "Container Slimmable A2",
+      "median_latency_us": 18.41
+    },
+    {
+      "id": "RT_Sequential_Chain",
+      "label": "Sequential Linear+WaveNet",
+      "median_latency_us": 6.8
+    },
+    {
+      "id": "RT_DSP_Resampler_44k1_to_48k",
+      "label": "DSP Resampler 44.1k->48k",
+      "median_latency_us": 1.16,
+      "batch_factor": 64,
+      "unit": "per_block_us"
+    },
+    {
+      "id": "RT_DSP_Resampler_96k_to_48k",
+      "label": "DSP Resampler 96k->48k",
+      "median_latency_us": 0.61,
+      "batch_factor": 64,
+      "unit": "per_block_us"
+    },
+    {
+      "id": "RT_DSP_CabSim_IR_Medium",
+      "label": "DSP CabSim IR Medium",
+      "median_latency_us": 1.12,
+      "batch_factor": 64,
+      "unit": "per_block_us"
+    },
+    {
+      "id": "RT_DSP_Pipeline_DualMono_CabSim",
+      "label": "DSP Pipeline DualMono+CabSim",
+      "median_latency_us": 75.05
+    },
+    {
+      "id": "RT_DSP_Pipeline_HQ_4xOS",
+      "label": "DSP Pipeline HQ (4x OS)",
+      "median_latency_us": 146.92
+    },
+    {
+      "id": "RT_DSP_Pipeline_AdaptiveOn",
+      "label": "DSP Pipeline (Adaptive On)",
+      "median_latency_us": 25.51
+    }
+  ],
+  "monitoring_alerts": {
+    "notes": "Trend-monitoring only — never a blocking gate. Alert when the next long-suite run exceeds alert_above.",
+    "worst_esr_parity": {
+      "measured": 9.995106992892204e-12,
+      "threshold": 1e-10,
+      "alert_above": 3e-11
+    },
+    "rt_p99_9_under_contention_us": {
+      "measured_us": 0,
+      "threshold_us": 1330,
+      "alert_above_us": 200
+    }
+  }
+}

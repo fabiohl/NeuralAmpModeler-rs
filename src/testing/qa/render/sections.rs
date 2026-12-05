@@ -3,6 +3,7 @@
 
 //! ANSI/Plain section renderers for the quality dashboard.
 
+use super::super::ids::RT_BENCH_TABLE;
 use super::super::metrics::{FidelityRecord, MetricValue};
 use super::super::phases;
 use super::super::verify::LatencyRecord;
@@ -261,24 +262,25 @@ const QUICK_REPS: &[(&str, &str, &[&str])] = &[
         &["wavenet_a1_standard", "A1 Standard"],
     ),
     (
-        "WaveNet Feather (CH8)",
-        "RT_WaveNet_Feather_CH8",
-        &["BossWN-feather", "WaveNet Feather"],
+        "WaveNet Nano (CH4)",
+        "RT_WaveNet_Nano_CH4",
+        &["BossWN-nano", "WaveNet Nano"],
     ),
     (
         "LSTM 1x16 (BossLSTM)",
         "RT_LSTM_1x16",
         &["BossLSTM-1x16", "LSTM 1x16"],
     ),
-    (
-        "LSTM 2x8 (BossLSTM)",
-        "RT_LSTM_2x8",
-        &["BossLSTM-2x8", "LSTM 2x8"],
-    ),
+    ("LSTM 2x24", "RT_LSTM_2x24", &["lstm_2x24", "LSTM 2x24"]),
     (
         "A2 Full (CH8)",
         "RT_A2_Full_CH8",
         &["WaveNet A2-Full", "A2-Full", "A2 Full"],
+    ),
+    (
+        "A2-FiLM Full (CH8)",
+        "RT_A2_FiLM_Full_CH8",
+        &["A2-FiLM-Full", "A2-FiLM Full"],
     ),
     (
         "A2 Lite (CH3)",
@@ -525,32 +527,6 @@ fn fidelity_row(record: &FidelityRecord, p: &Palette) -> String {
     )
 }
 
-/// Bench id → human display label (mirror of the bash `BENCH_MODEL_MAP`).
-const BENCH_DISPLAY: &[(&str, &str)] = &[
-    ("RT_WaveNet_Std_CH16", "WaveNet Standard CH16"),
-    ("RT_WaveNet_Feather_CH8", "WaveNet Feather CH8"),
-    ("RT_WaveNet_Lite_CH12", "WaveNet Lite CH12"),
-    ("RT_WaveNet_Nano_CH4", "WaveNet Nano CH4"),
-    ("RT_A2_Full_CH8", "A2 Full CH8"),
-    ("RT_A2_Lite_CH3", "A2 Lite CH3"),
-    ("RT_LSTM_1x16", "LSTM 1x16"),
-    ("RT_LSTM_2x8", "LSTM 2x8"),
-    ("RT_Linear_Direct_RF4", "Linear RF=4 Direct"),
-    ("RT_Linear_Fft_RF2048", "Linear FFT RF=2048"),
-    ("RT_ConvNet", "ConvNet"),
-    ("RT_WaveNet_Dyn_Free", "WaveNet Dyn Free"),
-    ("RT_LSTM_Dyn_1x7", "LSTM Dyn 1x7"),
-    ("RT_A2_Dyn_Gated_CH8", "A2 Dyn Gated CH8"),
-    ("RT_A2_Dyn_Blended_CH3", "A2 Dyn Blended CH3"),
-    ("RT_A2_Max_CH4", "A2 Max CH4"),
-    ("RT_DSP_Resampler_44k1_to_48k", "DSP Resampler 44.1k->48k"),
-    ("RT_DSP_Resampler_96k_to_48k", "DSP Resampler 96k->48k"),
-    ("RT_DSP_CabSim_IR_Medium", "DSP CabSim IR Medium"),
-    ("RT_DSP_Pipeline_Base_NoOS", "DSP Pipeline Base (No OS)"),
-    ("RT_DSP_Pipeline_HQ_4xOS", "DSP Pipeline HQ (4x OS)"),
-    ("RT_DSP_Pipeline_AdaptiveOn", "DSP Pipeline (Adaptive On)"),
-];
-
 /// Median latency (µs) for a bench id, if a matching latency record exists.
 fn latency_us(report: &QualityReport, bench_id: &str) -> Option<f64> {
     report
@@ -580,13 +556,13 @@ pub(super) fn render_performance(report: &QualityReport, p: &Palette) -> String 
 
     let mut model_rows: Vec<(&str, Option<f64>)> = Vec::new();
     let mut dsp_rows: Vec<(&str, Option<f64>)> = Vec::new();
-    for (bench_id, display) in BENCH_DISPLAY {
-        let is_dsp = display.starts_with("DSP ");
-        let lat = latency_us(report, bench_id);
+    for entry in RT_BENCH_TABLE {
+        let is_dsp = entry.display_label.starts_with("DSP ");
+        let lat = latency_us(report, entry.bench_label);
         if is_dsp {
-            dsp_rows.push((display, lat));
+            dsp_rows.push((entry.display_label, lat));
         } else {
-            model_rows.push((display, lat));
+            model_rows.push((entry.display_label, lat));
         }
     }
 

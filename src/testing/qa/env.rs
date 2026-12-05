@@ -209,6 +209,8 @@ pub fn parse_cpuinfo(text: &str) -> CpuInfo {
         return out;
     }
     let mut found_isa = false;
+    let mut arm_implementer = String::new();
+    let mut arm_part = String::new();
     for line in text.lines() {
         if (line.starts_with("model name")
             || line.starts_with("Model")
@@ -217,6 +219,14 @@ pub fn parse_cpuinfo(text: &str) -> CpuInfo {
         {
             if let Some((_, value)) = line.split_once(':') {
                 out.model_name = value.trim().to_string();
+            }
+        } else if line.starts_with("CPU implementer") && arm_implementer.is_empty() {
+            if let Some((_, value)) = line.split_once(':') {
+                arm_implementer = value.trim().to_ascii_lowercase();
+            }
+        } else if line.starts_with("CPU part") && arm_part.is_empty() {
+            if let Some((_, value)) = line.split_once(':') {
+                arm_part = value.trim().to_ascii_lowercase();
             }
         } else if line.starts_with("flags") {
             out.effective_isa = classify_isa(line);
@@ -231,7 +241,27 @@ pub fn parse_cpuinfo(text: &str) -> CpuInfo {
             out.physical_cores = field.parse::<u32>().unwrap_or(0);
         }
     }
+    if out.model_name.is_empty() && !arm_implementer.is_empty() && !arm_part.is_empty() {
+        out.model_name = classify_arm_cpu_model(&arm_implementer, &arm_part);
+    }
     out
+}
+
+/// Maps ARM `CPU implementer` and `CPU part` IDs from Linux `/proc/cpuinfo`
+/// (which omits `model name` on AArch64) to canonical CPU model names.
+pub fn classify_arm_cpu_model(implementer: &str, part: &str) -> String {
+    match (
+        implementer.to_ascii_lowercase().as_str(),
+        part.to_ascii_lowercase().as_str(),
+    ) {
+        ("0x41", "0xd0c") => "ARM Neoverse-N1".to_string(),
+        ("0x41", "0xd40") => "ARM Neoverse-V1".to_string(),
+        ("0x41", "0xd49") => "ARM Neoverse-N2".to_string(),
+        ("0x41", "0xd4e") => "ARM Neoverse-N3".to_string(),
+        ("0x41", "0xd4f") => "ARM Neoverse-V2".to_string(),
+        ("0x41", "0xd84") => "ARM Neoverse-V3".to_string(),
+        _ => format!("ARM64 ({implementer}:{part})"),
+    }
 }
 
 /// Classifies a cpuinfo ARM `Features` line.

@@ -318,7 +318,7 @@ The golden freshness manifest [`tests/fixtures/.golden_manifest.sha256`](../test
 
 ### 12.1 Observed Fidelity Drift
 
-To distinguish genuine algorithmic changes from benign compiler code-generation shifts (FMA contraction/reassociation) and upstream reference updates (NAMCore v0.6.0), Quality Dashboard ([`docs/quality-contract_x86_zen3_laptop.json`](quality-contract_x86_zen3_laptop.json)) baselines are audited across both reference axes (`NAMCore` and `f64` oracle). The committed contract enforces 52 model entries (with 96 NAMCore parity records emitted during full runs, including 44 uncontracted `(v2)` multi-rate and alias entries verified by `golden_vectors` and `quick_parity`). The matrix below preserves the forensic bisection record (`58e2d02` $\to$ `bfdb21e` / `829b3d3`); current active contract baselines (e.g., `wavenet-a2-dyn-gated` at `esr_namcore = 2.81e-14`, `esr_f64 = 1.84e-14`, `snr_db = 135.5 dB`, `mrstft = 9.33e-6`; `linear-fft-rf2048` at `1.08e-14`) are tracked in [`docs/quality-contract_x86_zen3_laptop.json`](quality-contract_x86_zen3_laptop.json).
+To distinguish genuine algorithmic changes from benign compiler code-generation shifts (FMA contraction/reassociation) and upstream reference updates (NAMCore v0.6.0), Quality Dashboard ([`docs/quality-contract_x86_zen3_laptop.json`](quality-contract_x86_zen3_laptop.json)) baselines are audited across both reference axes (`NAMCore` and `f64` oracle). The committed contract enforces 35 non-redundant model entries (uncontracted `(v2)` multi-rate and alias entries emitted during full runs remain verified by `golden_vectors` and `quick_parity`). The matrix below preserves the forensic bisection record (`58e2d02` $\to$ `bfdb21e` / `829b3d3`); current active contract baselines (e.g., `wavenet-a2-dyn-gated` at `esr_namcore = 2.81e-14`, `esr_f64 = 1.84e-14`, `snr_db = 135.5 dB`, `mrstft = 9.33e-6`; `linear-fft-rf2048` at `1.08e-14`) are tracked in [`docs/quality-contract_x86_zen3_laptop.json`](quality-contract_x86_zen3_laptop.json).
 
 #### Fidelity Drift Matrix (`model × commit × ESR_NAMCore × ESR_f64`)
 
@@ -379,5 +379,7 @@ To distinguish genuine algorithmic changes from benign compiler code-generation 
 - [`docs/fastmath-approximations.md`](fastmath-approximations.md) — Numerical error bounds and polynomial activation kernel specifications.
 - [`docs/perceptual_validation.md`](perceptual_validation.md) — Measurement methodology, ESR thresholds, and oracle calibration governance.
 - [`docs/architecture.md`](architecture.md) — Architectural overview, pipeline lifecycle, and memory layouts.
-- [`docs/quality-contract_x86_zen3_laptop.json`](quality-contract_x86_zen3_laptop.json) — Automated Quality Dashboard Baseline (JSON).
+- [`docs/quality-contract_x86_zen3_laptop.json`](quality-contract_x86_zen3_laptop.json) — Automated Quality Dashboard Baseline (Bare-metal `x86-64-v3` Zen 3).
+- [`docs/quality-contract_x86_avx2_c8i.json`](quality-contract_x86_avx2_c8i.json) — Cloud VM Quality Dashboard Baseline (AWS `c8i.4xlarge`, Xeon AVX2 without `avx512`; `worst_esr_parity = 9.995e-12`).
+- [`docs/quality-contract_aarch64_graviton4_c8g.json`](quality-contract_aarch64_graviton4_c8g.json) — Cloud VM Quality Dashboard Baseline (AWS `c8g.4xlarge`, Graviton4 NEON; `worst_esr_parity = 9.995e-12`).
 - [`docs/fixtures.md`](fixtures.md) — Golden vector test supply chain contract.

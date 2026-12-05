@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 /// engine is fail-closed on any other version.
 pub const SCHEMA_VERSION: u32 = 1;
 
-/// Root of the persisted quality contract (`docs/quality-contract_x86_zen3_laptop.json`).
+/// Root of the persisted quality contract (`docs/quality-contract_<hardware_class>.json`).
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct QualityContract {
@@ -70,6 +70,69 @@ impl QualityContract {
         }
         Ok(contract)
     }
+
+    /// Initializes a blank contract skeleton from [`ids::CANONICAL_FIDELITY_SPECS`]
+    /// and [`ids::RT_BENCH_TABLE`] for bootstrapping a new platform contract.
+    pub fn new_template() -> Self {
+        let fidelity = ids::CANONICAL_FIDELITY_SPECS
+            .iter()
+            .map(|spec| FidelityEntry {
+                id: spec.id.to_string(),
+                label: spec.label.to_string(),
+                esr_namcore: 0.0,
+                esr_f64: if spec.expects_f64_oracle {
+                    Some(0.0)
+                } else {
+                    None
+                },
+                snr_db: None,
+                mrstft: 0.0,
+                optional: spec.optional,
+            })
+            .collect();
+
+        let performance = ids::RT_BENCH_TABLE
+            .iter()
+            .map(|entry| PerformanceEntry::from_bench_entry(entry, 0.0))
+            .collect();
+
+        Self {
+            schema_version: SCHEMA_VERSION,
+            schema_notes: Some(
+                "Benchmarks with `batch_factor > 1` report total time for `batch_factor` blocks; the dashboard divides by `batch_factor` before comparing against threshold."
+                    .to_string(),
+            ),
+            generated_at: String::new(),
+            provenance: Provenance {
+                git_commit: String::new(),
+                git_dirty: false,
+                run_id: String::new(),
+                effective_isa: String::new(),
+                cpu_model: String::new(),
+                rustc: String::new(),
+                cargo_profile: "release".to_string(),
+                hardware_class: None,
+                engine_backend: None,
+                avx512_feature_active: None,
+            },
+            envelopes: Envelopes::policy_v1(),
+            fidelity,
+            performance,
+            monitoring_alerts: Some(MonitoringAlerts {
+                notes: "Trend-monitoring only — never a blocking gate. Alert when the next long-suite run exceeds alert_above.".to_string(),
+                worst_esr_parity: MonitoringAlertF64 {
+                    measured: 0.0,
+                    threshold: 1e-10,
+                    alert_above: 3e-11,
+                },
+                rt_p99_9_under_contention_us: MonitoringAlertUs {
+                    measured_us: 0,
+                    threshold_us: 1330,
+                    alert_above_us: 200,
+                },
+            }),
+        }
+    }
 }
 
 /// Machine/toolchain provenance of the measured snapshot.
@@ -93,6 +156,12 @@ pub struct Provenance {
     /// Hardware class for baseline comparability (R-12, R-23, S6-T03).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hardware_class: Option<String>,
+    /// Active SIMD math backend reported by `SIMD_MATH.name` (e.g. `AVX2`, `NEON (AVX2-compatible layer)`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engine_backend: Option<String>,
+    /// Whether the opt-in `avx512` Cargo feature was active at build time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avx512_feature_active: Option<bool>,
 }
 
 /// Numeric acceptance envelopes applied by the verify engine.
@@ -244,6 +313,21 @@ pub struct PerformanceEntry {
     /// Reporting unit of `median_latency_us` (e.g. `per_block_us`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unit: Option<String>,
+}
+
+impl PerformanceEntry {
+    /// Builds a [`PerformanceEntry`] from an [`ids::RtBenchEntry`] and measured latency (µs).
+    pub fn from_bench_entry(entry: &ids::RtBenchEntry, median_latency_us: f64) -> Self {
+        Self {
+            id: entry.contract_id.to_string(),
+            label: entry.display_label.to_string(),
+            median_latency_us,
+            batch_factor: entry
+                .is_micro_batch
+                .then_some(criterion::DEFAULT_DSP_MICRO_BATCH),
+            unit: entry.is_micro_batch.then(|| "per_block_us".to_string()),
+        }
+    }
 }
 
 /// Typed error for parsing/persisting a quality contract.

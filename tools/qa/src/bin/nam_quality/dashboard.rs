@@ -302,7 +302,13 @@ pub(crate) fn cmd_dashboard(args: &[String]) {
         );
     }
     if !existing_phases.contains_key("isa_parity_cross_isa") {
-        if host_has_full_avx512() {
+        // AVX-512 remains strictly opt-in research (`NAM_DASHBOARD_AVX512=1` or
+        // binary built with `--features avx512`). Hosts with AVX-512 silicon
+        // running the default AVX2 production build must NOT silently recompile
+        // with `--features avx512`.
+        let opt_in_avx512 =
+            SIMD_MATH.is_avx512 || env::var("NAM_DASHBOARD_AVX512").ok().as_deref() == Some("1");
+        if host_has_full_avx512() && opt_in_avx512 {
             let cross_log = log_dir.join("isa_parity_cross_isa.log");
             run_dashboard_phase(
                 "isa_parity_cross_isa",
@@ -330,13 +336,18 @@ pub(crate) fn cmd_dashboard(args: &[String]) {
                 10,
             );
         } else {
+            let reason = if host_has_full_avx512() {
+                "avx512_feature_disabled_by_policy"
+            } else {
+                neural_amp_modeler_rs::testing::qa::phases::CROSS_ISA_GAP_REASON
+            };
             let cross_rec = PhaseReceiptRecord {
                 phase_id: "isa_parity_cross_isa",
                 status: "SKIP_CAPABILITY",
                 exit_code: 0,
                 observed_records: 0,
                 expected_records: 0,
-                reason: neural_amp_modeler_rs::testing::qa::phases::CROSS_ISA_GAP_REASON,
+                reason,
                 run_id: &run_id,
             };
             let _ = append_line(
@@ -630,6 +641,7 @@ pub(crate) fn cmd_dashboard(args: &[String]) {
         None
     };
 
+    let ingest_contract = Path::new(contract_path).is_file().then_some(contract_path);
     if let Err(e) = run_ingest(
         &receipt_path_str,
         if metrics_path.is_file() {
@@ -640,7 +652,7 @@ pub(crate) fn cmd_dashboard(args: &[String]) {
         None,
         criterion_dir,
         bench_constants_env,
-        Some(contract_path),
+        ingest_contract,
         Some(&report_path_str),
     ) {
         run_error(format!("failed to ingest quality report: {e}"));

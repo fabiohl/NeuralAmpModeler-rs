@@ -29,7 +29,7 @@ This guide defines the manual functional verification procedures and the formal 
 | **Tier 2 (Manual)**     | 🎯 **Feature Verification:** Block-invariance, reset idempotency, DSP stage transitions                                                                                                    | ~10–15 min                                         | Milestone completion or major feature integration  |
 | **Tier 3 (Manual)**     | 🛡️ **Robustness & Stress:** Continuous soak, SPSC burst contention, rate modulation                                                                                                        | ~20–30 min                                         | Pre-release audits or major engine refactorings    |
 | **Agile Quick Runner**  | 🚀 **Agile First-Line QA:** Structural debug tests, float/C++ parity, parser fuzzing (2,479–2,508 tests)                                                                                   | ~16–137s (16–22s warm; 88–130s CI; budget ≤ 5 min) | Pre-commit check or local iterative validation     |
-| **Long Audit Runner**   | 🔬 **Exhaustive Pre-Release Audit:** Soak, full parity matrix, heap audit, RT deadline (2,830 hosted CI)                                                                                   | ~7–15 min (397s hosted CI)                         | Nightly builds and pre-release human certification |
+| **Long Audit Runner**   | 🔬 **Exhaustive Pre-Release Audit:** Soak, full parity matrix, heap audit, RT deadline (2,860 hosted CI)                                                                                   | ~7–15 min (498s hosted CI)                         | Nightly builds and pre-release human certification |
 
 ---
 

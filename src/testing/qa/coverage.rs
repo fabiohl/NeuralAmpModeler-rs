@@ -89,7 +89,7 @@ pub fn missing_baseline_coverage(
         .collect())
 }
 
-/// Canonical 22 benchmark ids defined in `RT_BENCH_TABLE` for `regression_gate`.
+/// Canonical benchmark ids defined in `RT_BENCH_TABLE` for `regression_gate`.
 pub fn canonical_regression_bench_ids() -> Vec<String> {
     let mut ids: Vec<String> = crate::testing::qa::ids::RT_BENCH_TABLE
         .iter()

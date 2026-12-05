@@ -482,7 +482,13 @@ fn assert_isa_self_consistency_with_precision(
     let mse = compute_mse(&output1, &output2);
     #[expect(deprecated)]
     let isa_name = match isa {
-        InstructionSet::Avx2 => "AVX2",
+        InstructionSet::Avx2 => {
+            if cfg!(target_arch = "aarch64") {
+                "NEON"
+            } else {
+                "AVX2"
+            }
+        }
         InstructionSet::Avx512 => "AVX-512",
         InstructionSet::Avx512VnniBf16 => "VNNI+BF16",
         _ => "UNKNOWN",

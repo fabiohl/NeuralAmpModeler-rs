@@ -114,127 +114,430 @@ pub fn resolve_fixture_by_label(label: &str) -> Option<&'static str> {
 pub struct RtBenchEntry {
     /// Criterion `bench_function` label of `benches/regression_gate.rs`.
     pub bench_label: &'static str,
-    /// Canonical performance id of `docs/quality-contract_x86_zen3_laptop.json` (identical to
+    /// Canonical performance id of `docs/quality-contract_*.json` (identical to
     /// the bench label since the legacy-id rename — the resolver remains the
     /// explicit registry consulted by the verify engine).
     pub contract_id: &'static str,
-    /// Model fixture file loaded by the bench (`None` for DSP benches).
+    /// Human-readable display label for contracts and dashboard tables.
+    pub display_label: &'static str,
+    /// Model fixture file loaded by the bench (`None` for synthetic/DSP-only benches).
     pub fixture: Option<&'static str>,
+    /// Whether the Criterion bench batches `DSP_MICRO_BATCH` blocks per sample.
+    pub is_micro_batch: bool,
 }
 
-/// Explicit `RT_*` table of `benches/regression_gate.rs` — the contract ids
-/// are the ones of the current `docs/quality-contract_x86_zen3_laptop.json` performance
-/// section, kept in sync by `rt_table_contract_ids_match_committed_contract`.
+/// Explicit `RT_*` table of `benches/regression_gate.rs` — the canonical
+/// source of truth for `nam_perf_gate`, Criterion latency extraction,
+/// contract initialization, and dashboard rendering.
 pub static RT_BENCH_TABLE: &[RtBenchEntry] = &[
     RtBenchEntry {
         bench_label: "RT_WaveNet_Std_CH16",
         contract_id: "RT_WaveNet_Std_CH16",
+        display_label: "WaveNet Standard CH16",
         fixture: Some("BossWN-standard.nam"),
+        is_micro_batch: false,
     },
     RtBenchEntry {
-        bench_label: "RT_WaveNet_Feather_CH8",
-        contract_id: "RT_WaveNet_Feather_CH8",
-        fixture: Some("BossWN-feather.nam"),
+        bench_label: "RT_WaveNet_Std_CH16_FastAct",
+        contract_id: "RT_WaveNet_Std_CH16_FastAct",
+        display_label: "WaveNet Std CH16 (Fast Act)",
+        fixture: Some("BossWN-standard.nam"),
+        is_micro_batch: false,
     },
     RtBenchEntry {
         bench_label: "RT_WaveNet_Lite_CH12",
         contract_id: "RT_WaveNet_Lite_CH12",
+        display_label: "WaveNet Lite CH12",
         fixture: Some("BossWN-lite.nam"),
+        is_micro_batch: false,
     },
     RtBenchEntry {
         bench_label: "RT_WaveNet_Nano_CH4",
         contract_id: "RT_WaveNet_Nano_CH4",
+        display_label: "WaveNet Nano CH4",
         fixture: Some("BossWN-nano.nam"),
+        is_micro_batch: false,
     },
     RtBenchEntry {
         bench_label: "RT_A2_Full_CH8",
         contract_id: "RT_A2_Full_CH8",
+        display_label: "A2 Full CH8",
         fixture: Some("wavenet_a2_full.nam"),
+        is_micro_batch: false,
     },
     RtBenchEntry {
         bench_label: "RT_A2_Lite_CH3",
         contract_id: "RT_A2_Lite_CH3",
+        display_label: "A2 Lite CH3",
         fixture: Some("wavenet_a2_lite.nam"),
+        is_micro_batch: false,
+    },
+    RtBenchEntry {
+        bench_label: "RT_A2_FiLM_Full_CH8",
+        contract_id: "RT_A2_FiLM_Full_CH8",
+        display_label: "A2 FiLM Full CH8",
+        fixture: Some("wavenet_a2_film_full.nam"),
+        is_micro_batch: false,
     },
     RtBenchEntry {
         bench_label: "RT_LSTM_1x16",
         contract_id: "RT_LSTM_1x16",
+        display_label: "LSTM 1x16",
         fixture: Some("BossLSTM-1x16.nam"),
+        is_micro_batch: false,
     },
     RtBenchEntry {
-        bench_label: "RT_LSTM_2x8",
-        contract_id: "RT_LSTM_2x8",
-        fixture: Some("BossLSTM-2x8.nam"),
+        bench_label: "RT_LSTM_2x24",
+        contract_id: "RT_LSTM_2x24",
+        display_label: "LSTM 2x24",
+        fixture: Some("lstm_2x24.nam"),
+        is_micro_batch: false,
     },
     RtBenchEntry {
         bench_label: "RT_Linear_Direct_RF4",
         contract_id: "RT_Linear_Direct_RF4",
+        display_label: "Linear RF=4 Direct",
         fixture: Some("linear_test.nam"),
+        is_micro_batch: true,
     },
     RtBenchEntry {
         bench_label: "RT_Linear_Fft_RF2048",
         contract_id: "RT_Linear_Fft_RF2048",
+        display_label: "Linear FFT RF=2048",
         fixture: None,
+        is_micro_batch: false,
     },
     RtBenchEntry {
         bench_label: "RT_ConvNet",
         contract_id: "RT_ConvNet",
+        display_label: "ConvNet",
         fixture: Some("convnet_test.nam"),
+        is_micro_batch: false,
+    },
+    RtBenchEntry {
+        bench_label: "RT_WaveNet_ConditionDsp",
+        contract_id: "RT_WaveNet_ConditionDsp",
+        display_label: "WaveNet Condition DSP",
+        fixture: Some("wavenet_condition_dsp.nam"),
+        is_micro_batch: false,
     },
     RtBenchEntry {
         bench_label: "RT_WaveNet_Dyn_Free",
         contract_id: "RT_WaveNet_Dyn_Free",
+        display_label: "WaveNet Dyn Free",
         fixture: Some("wavenet_dyn_free.nam"),
+        is_micro_batch: false,
     },
     RtBenchEntry {
         bench_label: "RT_LSTM_Dyn_1x7",
         contract_id: "RT_LSTM_Dyn_1x7",
+        display_label: "LSTM Dyn 1x7",
         fixture: Some("lstm_dyn_test.nam"),
+        is_micro_batch: false,
     },
     RtBenchEntry {
         bench_label: "RT_A2_Dyn_Gated_CH8",
         contract_id: "RT_A2_Dyn_Gated_CH8",
+        display_label: "A2 Dyn Gated CH8",
         fixture: Some("a2_dynamic_gated_ch8.nam"),
+        is_micro_batch: false,
     },
     RtBenchEntry {
         bench_label: "RT_A2_Dyn_Blended_CH3",
         contract_id: "RT_A2_Dyn_Blended_CH3",
+        display_label: "A2 Dyn Blended CH3",
         fixture: Some("a2_dynamic_blended_ch3.nam"),
+        is_micro_batch: false,
     },
     RtBenchEntry {
         bench_label: "RT_A2_Max_CH4",
         contract_id: "RT_A2_Max_CH4",
+        display_label: "A2 Max CH4",
         fixture: Some("wavenet_a2_max.nam"),
+        is_micro_batch: false,
+    },
+    RtBenchEntry {
+        bench_label: "RT_Container_Slimmable_A2",
+        contract_id: "RT_Container_Slimmable_A2",
+        display_label: "Container Slimmable A2",
+        fixture: Some("a2_example.nam"),
+        is_micro_batch: false,
+    },
+    RtBenchEntry {
+        bench_label: "RT_Sequential_Chain",
+        contract_id: "RT_Sequential_Chain",
+        display_label: "Sequential Linear+WaveNet",
+        fixture: Some("sequential_linear_wavenet.nam"),
+        is_micro_batch: false,
     },
     RtBenchEntry {
         bench_label: "RT_DSP_Resampler_44k1_to_48k",
         contract_id: "RT_DSP_Resampler_44k1_to_48k",
+        display_label: "DSP Resampler 44.1k->48k",
         fixture: None,
+        is_micro_batch: true,
     },
     RtBenchEntry {
         bench_label: "RT_DSP_Resampler_96k_to_48k",
         contract_id: "RT_DSP_Resampler_96k_to_48k",
+        display_label: "DSP Resampler 96k->48k",
         fixture: None,
+        is_micro_batch: true,
     },
     RtBenchEntry {
         bench_label: "RT_DSP_CabSim_IR_Medium",
         contract_id: "RT_DSP_CabSim_IR_Medium",
+        display_label: "DSP CabSim IR Medium",
         fixture: None,
+        is_micro_batch: true,
     },
     RtBenchEntry {
-        bench_label: "RT_DSP_Pipeline_Base_NoOS",
-        contract_id: "RT_DSP_Pipeline_Base_NoOS",
-        fixture: None,
+        bench_label: "RT_DSP_Pipeline_DualMono_CabSim",
+        contract_id: "RT_DSP_Pipeline_DualMono_CabSim",
+        display_label: "DSP Pipeline DualMono+CabSim",
+        fixture: Some("BossWN-standard.nam"),
+        is_micro_batch: false,
     },
     RtBenchEntry {
         bench_label: "RT_DSP_Pipeline_HQ_4xOS",
         contract_id: "RT_DSP_Pipeline_HQ_4xOS",
+        display_label: "DSP Pipeline HQ (4x OS)",
         fixture: None,
+        is_micro_batch: false,
     },
     RtBenchEntry {
         bench_label: "RT_DSP_Pipeline_AdaptiveOn",
         contract_id: "RT_DSP_Pipeline_AdaptiveOn",
+        display_label: "DSP Pipeline (Adaptive On)",
         fixture: Some("BossWN-standard.nam"),
+        is_micro_batch: false,
+    },
+];
+
+/// Canonical fidelity entry specification for initializing new quality contracts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CanonicalFidelitySpec {
+    /// Stable machine-readable contract id.
+    pub id: &'static str,
+    /// Human-readable metric label emitted by the test harness.
+    pub label: &'static str,
+    /// Whether absence is permitted (`optional` fixture).
+    pub optional: bool,
+    /// Whether an `esr_f64` baseline is expected (including proxy joins).
+    pub expects_f64_oracle: bool,
+}
+
+/// Non-redundant canonical fidelity roster shared across platform contracts.
+pub static CANONICAL_FIDELITY_SPECS: &[CanonicalFidelitySpec] = &[
+    CanonicalFidelitySpec {
+        id: "bosslstm-1x16@48000:live",
+        label: "BossLSTM-1x16 @48000 Live",
+        optional: false,
+        expects_f64_oracle: true,
+    },
+    CanonicalFidelitySpec {
+        id: "bosslstm-2x8@48000:live",
+        label: "BossLSTM-2x8 @48000 Live",
+        optional: false,
+        expects_f64_oracle: true,
+    },
+    CanonicalFidelitySpec {
+        id: "bosswn-feather@48000:live",
+        label: "BossWN-feather @48000 Live",
+        optional: false,
+        expects_f64_oracle: true,
+    },
+    CanonicalFidelitySpec {
+        id: "bosswn-nano@48000:live",
+        label: "BossWN-nano @48000 Live",
+        optional: false,
+        expects_f64_oracle: true,
+    },
+    CanonicalFidelitySpec {
+        id: "bosswn-standard@48000:live",
+        label: "BossWN-standard @48000 Live",
+        optional: false,
+        expects_f64_oracle: true,
+    },
+    CanonicalFidelitySpec {
+        id: "convnet-test@48000:live",
+        label: "ConvNet Test @48000 Live",
+        optional: false,
+        expects_f64_oracle: true,
+    },
+    CanonicalFidelitySpec {
+        id: "evh-5150-lite@48000:live",
+        label: "EVH-5150-Lite @48000 Live",
+        optional: true,
+        expects_f64_oracle: true,
+    },
+    CanonicalFidelitySpec {
+        id: "lstm-dyn-1x7@48000:live",
+        label: "LSTM-Dyn 1×7 (dynamic path) C++ cross-reference @48000 Live",
+        optional: false,
+        expects_f64_oracle: true,
+    },
+    CanonicalFidelitySpec {
+        id: "linear-fft-rf2048@48000",
+        label: "Linear FFT RF=2048 (C++ golden) @48000",
+        optional: false,
+        expects_f64_oracle: false,
+    },
+    CanonicalFidelitySpec {
+        id: "linear-fft-rf8192@48000",
+        label: "Linear FFT RF=8192 (C++ golden) @48000",
+        optional: false,
+        expects_f64_oracle: false,
+    },
+    CanonicalFidelitySpec {
+        id: "slim-a2-example@48000:live",
+        label: "SlimmableContainer A2 Example (CH=3→6) C++ cross-reference @48000 Live",
+        optional: false,
+        expects_f64_oracle: true,
+    },
+    CanonicalFidelitySpec {
+        id: "wavenet-a2-dyn-blended@48000:live",
+        label: "WaveNet A2 Dynamic Blended (CH=3, blended layers 2/23) C++ cross-reference @48000 Live",
+        optional: false,
+        expects_f64_oracle: true,
+    },
+    CanonicalFidelitySpec {
+        id: "wavenet-a2-dyn-gated@48000:live",
+        label: "WaveNet A2 Dynamic Gated (CH=8, gated layers 3/23) C++ cross-reference @48000 Live",
+        optional: false,
+        expects_f64_oracle: true,
+    },
+    CanonicalFidelitySpec {
+        id: "wavenet-a2-film-chaos@48000:live",
+        label: "WaveNet A2-FiLM Chaos Stress (CH=3, FiLM active) C++ cross-reference @48000 Live",
+        optional: false,
+        expects_f64_oracle: true,
+    },
+    CanonicalFidelitySpec {
+        id: "wavenet-a2-film-full@48000:live",
+        label: "WaveNet A2-FiLM-Full (CH=8, FiLM active) C++ cross-reference @48000 Live",
+        optional: false,
+        expects_f64_oracle: true,
+    },
+    CanonicalFidelitySpec {
+        id: "wavenet-a2-film-input-mixin-pre@48000:live",
+        label: "WaveNet A2-FiLM-InputMixinPre (CH=3, input_mixin_pre_film) C++ cross-reference @48000 Live",
+        optional: false,
+        expects_f64_oracle: true,
+    },
+    CanonicalFidelitySpec {
+        id: "wavenet-a2-film-lite@48000:live",
+        label: "WaveNet A2-FiLM-Lite (CH=3, FiLM active) C++ cross-reference @48000 Live",
+        optional: false,
+        expects_f64_oracle: true,
+    },
+    CanonicalFidelitySpec {
+        id: "wavenet-a2-full@48000:live",
+        label: "WaveNet A2-Full (CH=8) C++ cross-reference @48000 Live",
+        optional: false,
+        expects_f64_oracle: true,
+    },
+    CanonicalFidelitySpec {
+        id: "wavenet-a2-lite@48000:live",
+        label: "WaveNet A2-Lite (CH=3) C++ cross-reference @48000 Live",
+        optional: false,
+        expects_f64_oracle: true,
+    },
+    CanonicalFidelitySpec {
+        id: "wavenet-a2-max@48000:live",
+        label: "WaveNet A2 Max (CH=4, cond=8, FiLM, head1x1) C++ cross-reference @48000 Live",
+        optional: false,
+        expects_f64_oracle: true,
+    },
+    CanonicalFidelitySpec {
+        id: "wavenet-condition-dsp@48000:live",
+        label: "WaveNet Condition DSP (CH=3, cond=3, dynamic path) C++ cross-reference @48000 Live",
+        optional: false,
+        expects_f64_oracle: true,
+    },
+    CanonicalFidelitySpec {
+        id: "wavenet-official@48000:live",
+        label: "WaveNet Official (CH=3, dynamic path) C++ cross-reference @48000 Live",
+        optional: false,
+        expects_f64_oracle: true,
+    },
+    CanonicalFidelitySpec {
+        id: "wavenetdyn-free-shape@48000:live",
+        label: "WaveNetDyn Free-Shape (CH=7→4, dynamic path) C++ cross-reference @48000 Live",
+        optional: false,
+        expects_f64_oracle: true,
+    },
+    CanonicalFidelitySpec {
+        id: "convnet-nobn@48000:live",
+        label: "convnet_nobn @48000 Live",
+        optional: false,
+        expects_f64_oracle: false,
+    },
+    CanonicalFidelitySpec {
+        id: "convnet-relu@48000:live",
+        label: "convnet_relu @48000 Live",
+        optional: false,
+        expects_f64_oracle: false,
+    },
+    CanonicalFidelitySpec {
+        id: "convnet-silu@48000:live",
+        label: "convnet_silu @48000 Live",
+        optional: false,
+        expects_f64_oracle: false,
+    },
+    CanonicalFidelitySpec {
+        id: "linear-nobias@48000:live",
+        label: "linear_nobias @48000 Live",
+        optional: false,
+        expects_f64_oracle: false,
+    },
+    CanonicalFidelitySpec {
+        id: "lstm-official@48000:live",
+        label: "lstm (Official) @48000 Live",
+        optional: false,
+        expects_f64_oracle: true,
+    },
+    CanonicalFidelitySpec {
+        id: "lstm-1x10@48000:live",
+        label: "lstm_1x10 @48000 Live",
+        optional: false,
+        expects_f64_oracle: false,
+    },
+    CanonicalFidelitySpec {
+        id: "lstm-2x24@48000:live",
+        label: "lstm_2x24 @48000 Live",
+        optional: false,
+        expects_f64_oracle: false,
+    },
+    CanonicalFidelitySpec {
+        id: "lstm-3x8@48000:live",
+        label: "lstm_3x8 @48000 Live",
+        optional: false,
+        expects_f64_oracle: false,
+    },
+    CanonicalFidelitySpec {
+        id: "wavenet-a1-standard@48000:live",
+        label: "wavenet_a1_standard (Official) @48000 Live",
+        optional: false,
+        expects_f64_oracle: true,
+    },
+    CanonicalFidelitySpec {
+        id: "quick-a2-full-v2@48000:live",
+        label: "Quick A2-Full v2 @48000 Live",
+        optional: false,
+        expects_f64_oracle: false,
+    },
+    CanonicalFidelitySpec {
+        id: "quick-slim-a2-v2@48000:live",
+        label: "Quick SlimmableContainer A2 Example v2 @48000 Live",
+        optional: false,
+        expects_f64_oracle: false,
+    },
+    CanonicalFidelitySpec {
+        id: "quick-wavenet-std-v2@48000:live",
+        label: "Quick WaveNet Standard v2 @48000 Live",
+        optional: false,
+        expects_f64_oracle: false,
     },
 ];
 

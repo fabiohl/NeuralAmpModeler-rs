@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
 
-//! Micro-benchmarks for GEMV kernels.
+//! Micro-benchmarks for GEMV, head GEMV, and dot-product kernels (4x, 8x, 16x).
 //!
-//! Isolates measurement of `fused_add_gemv_avx2` (generic) vs fully-unrolled
-//! specialized prototypes for the dimensions listed below:
-//! 1×4, 4×4, 4×6, 8×4, 8×6, 8×8 (Out × In).
-//!
-//! All kernels operate on f16c-quantized weights and f32 inputs/outputs.
-//! The fused variant (`fused_add_gemv`) is used because it is the dominant
-//! hot-path call in WaveNet and LSTM inference.
+//! Isolates measurement of:
+//! - `fused_add_gemv_avx2` (generic) vs fully-unrolled specialized prototypes
+//!   (1×4, 4×4, 4×6, 8×4, 8×6, 8×8 Out × In)
+//! - `gemv_4gate` (LSTM 4-gate fused GEMV across AVX2, AVX-512, and scalar)
+//! - `gemv_no_bias_f32_avx2` batched head paths (`head_gemv_12x6_masked`,
+//!   `head_gemv_12x8_clean`, `gemv_out{1,4,12}_in64_batch64`)
+//! - `dot_product` interleaved & f32 kernels (4x, 8x, 16x)
 //!
 //! ## Running
 //!
@@ -18,12 +18,22 @@
 //! ```
 
 use criterion::{Criterion, criterion_group, criterion_main};
+use neural_amp_modeler_rs::math::common::half::f32_to_f16_bits;
+use neural_amp_modeler_rs::math::common::scalar_ref;
 use neural_amp_modeler_rs::math::common::scalar_ref::fused_add_gemv_fallback;
-use neural_amp_modeler_rs::math::gemm::gemv::fused_add_gemv_avx2;
+use neural_amp_modeler_rs::math::gemm::dot_4x;
+use neural_amp_modeler_rs::math::gemm::dot_product_8x_f32_avx2;
+use neural_amp_modeler_rs::math::gemm::dot_product_8x_f32_scalar;
+#[cfg(nam_avx512)]
+use neural_amp_modeler_rs::math::gemm::dot_product_16x_f32_avx512;
+use neural_amp_modeler_rs::math::gemm::dot_product_16x_f32_scalar;
+use neural_amp_modeler_rs::math::gemm::gemv::{fused_add_gemv_avx2, gemv_no_bias_f32_avx2};
 use neural_amp_modeler_rs::math::gemm::gemv_4gate::gemv_4gate_avx2;
 #[cfg(nam_avx512)]
 use neural_amp_modeler_rs::math::gemm::gemv_4gate::{gemv_4gate_avx512, gemv_4gate_avx512vl};
 
+#[path = "common.rs"]
+mod common;
 #[path = "gemv/kernels.rs"]
 mod kernels;
 
@@ -348,6 +358,207 @@ fn bench_gemv_4gate_65x64(c: &mut Criterion) {
     bench_4gate_dim!(c, "gemv_4gate_65x64", 65, 64);
 }
 
+// ── Head GEMV Benchmarks ───────────────────────────────────────────────────────
+
+fn batch_data(in_len: usize, out_len: usize, num_frames: usize) -> (Vec<f32>, Vec<f32>, Vec<f32>) {
+    let in_frames: Vec<f32> = (0..in_len * num_frames)
+        .map(|i| (i as f32 * 0.17).sin())
+        .collect();
+    let weights: Vec<f32> = (0..in_len * out_len)
+        .map(|i| (i as f32 * 0.13).sin() * 0.5)
+        .collect();
+    let out_frames = vec![0.0f32; out_len * num_frames];
+    (in_frames, weights, out_frames)
+}
+
+fn bench_head_gemv_12x6(c: &mut Criterion) {
+    let (in_frames, weights, mut out_frames) = common::make_f32_test_data(12, 6);
+    c.bench_function("head_gemv_12x6_masked", |b| {
+        b.iter(|| unsafe {
+            gemv_no_bias_f32_avx2(&in_frames, &weights, &mut out_frames, 1);
+        });
+    });
+}
+
+fn bench_head_gemv_12x8(c: &mut Criterion) {
+    let (in_frames, weights, mut out_frames) = common::make_f32_test_data(12, 8);
+    c.bench_function("head_gemv_12x8_clean", |b| {
+        b.iter(|| unsafe {
+            gemv_no_bias_f32_avx2(&in_frames, &weights, &mut out_frames, 1);
+        });
+    });
+}
+
+fn bench_gemv_out1_in64_batch64(c: &mut Criterion) {
+    let (in_frames, weights, mut out_frames) = batch_data(64, 1, 64);
+    c.bench_function("gemv_out1_in64_batch64", |b| {
+        b.iter(|| unsafe {
+            gemv_no_bias_f32_avx2(&in_frames, &weights, &mut out_frames, 64);
+        });
+    });
+}
+
+fn bench_gemv_out4_in64_batch64(c: &mut Criterion) {
+    let (in_frames, weights, mut out_frames) = batch_data(64, 4, 64);
+    c.bench_function("gemv_out4_in64_batch64", |b| {
+        b.iter(|| unsafe {
+            gemv_no_bias_f32_avx2(&in_frames, &weights, &mut out_frames, 64);
+        });
+    });
+}
+
+fn bench_gemv_out12_in64_batch64(c: &mut Criterion) {
+    let (in_frames, weights, mut out_frames) = batch_data(64, 12, 64);
+    c.bench_function("gemv_out12_in64_batch64", |b| {
+        b.iter(|| unsafe {
+            gemv_no_bias_f32_avx2(&in_frames, &weights, &mut out_frames, 64);
+        });
+    });
+}
+
+// ── Dot-Product Kernel Benchmarks ──────────────────────────────────────────────
+
+fn generate_dot_f16_data(len: usize) -> (Vec<[u16; 4]>, Vec<f32>, Vec<f32>) {
+    let weights: Vec<[u16; 4]> = (0..len)
+        .map(|i| {
+            let v = (i as f32 * 0.1).sin() * 0.5 + 0.5;
+            let bits = f32_to_f16_bits(v);
+            [bits; 4]
+        })
+        .collect();
+    let state_f0: Vec<f32> = (0..len).map(|i| (i as f32 * 0.07).sin()).collect();
+    let state_f1: Vec<f32> = (0..len).map(|i| (i as f32 * 0.07 + 1.0).sin()).collect();
+    (weights, state_f0, state_f1)
+}
+
+fn generate_dot_f32_data<const N: usize>(len: usize) -> (Vec<[f32; N]>, Vec<f32>) {
+    let weights: Vec<[f32; N]> = (0..len)
+        .map(|i| {
+            let v = (i as f32 * 0.1).sin() * 0.5 + 0.5;
+            [v; N]
+        })
+        .collect();
+    let state: Vec<f32> = (0..len).map(|i| (i as f32 * 0.07).sin()).collect();
+    (weights, state)
+}
+
+fn bench_dot_4x_interleaved(c: &mut Criterion) {
+    let sizes = [16, 64, 256, 1024, 4096];
+    let mut group = c.benchmark_group("dot_4x_interleaved_avx512");
+
+    for &size in &sizes {
+        let (weights, state, _) = generate_dot_f16_data(size);
+
+        group.bench_function(format!("fallback_{}", size), |b| {
+            b.iter(|| unsafe { scalar_ref::dot_product_4x_interleaved_fallback(&weights, &state) })
+        });
+
+        group.bench_function(format!("avx2_{}", size), |b| {
+            b.iter(|| unsafe { dot_4x::dot_product_4x_interleaved_avx2(&weights, &state) })
+        });
+
+        #[cfg(nam_avx512)]
+        if std::is_x86_feature_detected!("avx512f") {
+            group.bench_function(format!("avx512_{}", size), |b| {
+                b.iter(|| unsafe { dot_4x::dot_product_4x_interleaved_avx512(&weights, &state) })
+            });
+        }
+    }
+    group.finish();
+}
+
+fn bench_dot_4x_interleaved_dual_frame(c: &mut Criterion) {
+    let sizes = [16, 64, 256, 1024, 4096];
+    let mut group = c.benchmark_group("dot_4x_dual_frame_avx512");
+
+    for &size in &sizes {
+        let (weights, state_f0, state_f1) = generate_dot_f16_data(size);
+
+        group.bench_function(format!("fallback_{}", size), |b| {
+            b.iter(|| unsafe {
+                scalar_ref::dot_product_4x_interleaved_dual_frame_fallback(
+                    &weights, &state_f0, &state_f1,
+                )
+            })
+        });
+
+        group.bench_function(format!("avx2_{}", size), |b| {
+            b.iter(|| unsafe {
+                dot_4x::dot_product_4x_interleaved_dual_frame_avx2(&weights, &state_f0, &state_f1)
+            })
+        });
+
+        #[cfg(nam_avx512)]
+        if std::is_x86_feature_detected!("avx512f") {
+            group.bench_function(format!("avx512_{}", size), |b| {
+                b.iter(|| unsafe {
+                    dot_4x::dot_product_4x_interleaved_dual_frame_avx512(
+                        &weights, &state_f0, &state_f1,
+                    )
+                })
+            });
+        }
+    }
+    group.finish();
+}
+
+fn bench_dot_8x_f32_avx2(c: &mut Criterion) {
+    let sizes = [16, 64, 256, 1024, 4096];
+    let mut group = c.benchmark_group("dot_8x_f32");
+
+    for &size in &sizes {
+        let (weights, state) = generate_dot_f32_data::<8>(size);
+
+        group.bench_function(format!("scalar_{}", size), |b| {
+            b.iter(|| unsafe { dot_product_8x_f32_scalar(&weights, &state) })
+        });
+
+        group.bench_function(format!("avx2_{}", size), |b| {
+            b.iter(|| unsafe { dot_product_8x_f32_avx2(&weights, &state) })
+        });
+    }
+    group.finish();
+}
+
+fn bench_dot_16x_f32_avx512(c: &mut Criterion) {
+    let sizes = [16, 64, 256, 1024, 4096];
+    let mut group = c.benchmark_group("dot_16x_f32");
+
+    for &size in &sizes {
+        let (weights, state) = generate_dot_f32_data::<16>(size);
+
+        group.bench_function(format!("scalar_{}", size), |b| {
+            b.iter(|| unsafe { dot_product_16x_f32_scalar(&weights, &state) })
+        });
+
+        #[cfg(nam_avx512)]
+        if std::is_x86_feature_detected!("avx512f") {
+            group.bench_function(format!("avx512_{}", size), |b| {
+                b.iter(|| unsafe { dot_product_16x_f32_avx512(&weights, &state) })
+            });
+        }
+    }
+    group.finish();
+}
+
+fn bench_dot_4x_f32_avx2(c: &mut Criterion) {
+    let sizes = [4, 8, 16, 64, 256, 1024, 4096];
+    let mut group = c.benchmark_group("dot_4x_f32");
+
+    for &size in &sizes {
+        let (weights, state) = generate_dot_f32_data::<4>(size);
+
+        group.bench_function(format!("scalar_{}", size), |b| {
+            b.iter(|| unsafe { dot_4x::dot_product_4x_f32_scalar(&weights, &state) })
+        });
+
+        group.bench_function(format!("avx2_{}", size), |b| {
+            b.iter(|| unsafe { dot_4x::dot_product_4x_f32_avx2(&weights, &state) })
+        });
+    }
+    group.finish();
+}
+
 criterion_group!(
     gemv_benches,
     bench_gemv_1x4,
@@ -360,5 +571,15 @@ criterion_group!(
     bench_gemv_4gate_33x32,
     bench_gemv_4gate_49x48,
     bench_gemv_4gate_65x64,
+    bench_head_gemv_12x6,
+    bench_head_gemv_12x8,
+    bench_gemv_out1_in64_batch64,
+    bench_gemv_out4_in64_batch64,
+    bench_gemv_out12_in64_batch64,
+    bench_dot_4x_interleaved,
+    bench_dot_4x_interleaved_dual_frame,
+    bench_dot_4x_f32_avx2,
+    bench_dot_8x_f32_avx2,
+    bench_dot_16x_f32_avx512,
 );
 criterion_main!(gemv_benches);

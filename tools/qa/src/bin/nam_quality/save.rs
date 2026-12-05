@@ -11,13 +11,14 @@ use std::process::exit;
 
 use serde_json::Value;
 
-use neural_amp_modeler_rs::testing::qa::QualityContract;
+use neural_amp_modeler_rs::math::common::SIMD_MATH;
 use neural_amp_modeler_rs::testing::qa::env::EnvProbe;
 use neural_amp_modeler_rs::testing::qa::ids;
 use neural_amp_modeler_rs::testing::qa::metrics::{FidelityRecord, MetricValue};
 use neural_amp_modeler_rs::testing::qa::verify::{
     MANDATORY_FIDELITY_PHASES, PROVENANCE_PHASE, parse_verify_report_file,
 };
+use neural_amp_modeler_rs::testing::qa::{PerformanceEntry, QualityContract};
 
 use crate::cli::{HELP_REQUEST, parse_flags, required, run_error, usage_error};
 use crate::ingest::read_jsonl_lines;
@@ -190,12 +191,21 @@ pub(crate) fn save_dashboard_contract(
         run_error("contract NOT saved: performance regression_gate did not pass".to_string());
     }
 
-    let mut contract = match fs::read_to_string(contract_path)
-        .map_err(|e| format!("cannot read contract {contract_path}: {e}"))
-        .and_then(|s| QualityContract::from_json_str(&s).map_err(|e| e.to_string()))
-    {
-        Ok(c) => c,
-        Err(e) => run_error(e),
+    let mut contract = if Path::new(contract_path).is_file() {
+        match fs::read_to_string(contract_path)
+            .map_err(|e| format!("cannot read contract {contract_path}: {e}"))
+            .and_then(|s| QualityContract::from_json_str(&s).map_err(|e| e.to_string()))
+        {
+            Ok(c) => c,
+            Err(e) => run_error(e),
+        }
+    } else {
+        if fidelity_only {
+            run_error(format!(
+                "contract NOT saved: cannot initialize new contract {contract_path} with --fidelity-only (run full fidelity + performance)"
+            ));
+        }
+        QualityContract::new_template()
     };
     let report = match parse_verify_report_file(report_path) {
         Ok(r) => r,
@@ -213,6 +223,8 @@ pub(crate) fn save_dashboard_contract(
     contract.provenance.rustc = probe.rustc_version;
     contract.provenance.cargo_profile = "release".to_string();
     contract.provenance.hardware_class = Some(probe.hardware_class.as_str().to_string());
+    contract.provenance.engine_backend = Some(SIMD_MATH.name.to_string());
+    contract.provenance.avx512_feature_active = Some(SIMD_MATH.is_avx512);
 
     let mut report_by_label: HashMap<&str, &FidelityRecord> = HashMap::new();
     for record in &report.fidelity {
@@ -288,25 +300,28 @@ pub(crate) fn save_dashboard_contract(
     }
 
     if !fidelity_only {
-        for entry in &mut contract.performance {
+        let mut updated_perf = Vec::with_capacity(ids::RT_BENCH_TABLE.len());
+        for bench in ids::RT_BENCH_TABLE {
             let Some(lat) = report
                 .latency
                 .iter()
-                .find(|r| r.label == entry.id || r.label == entry.label)
+                .find(|r| r.label == bench.contract_id || r.label == bench.display_label)
             else {
                 run_error(format!(
                     "contract NOT saved: missing latency measurement for '{}'",
-                    entry.id
+                    bench.contract_id
                 ));
             };
             if !lat.median_latency_us.is_finite() || lat.median_latency_us < 0.0 {
                 run_error(format!(
                     "contract NOT saved: invalid latency {} for '{}'",
-                    lat.median_latency_us, entry.id
+                    lat.median_latency_us, bench.contract_id
                 ));
             }
-            entry.median_latency_us = (lat.median_latency_us * 100.0).round() / 100.0;
+            let rounded = (lat.median_latency_us * 100.0).round() / 100.0;
+            updated_perf.push(PerformanceEntry::from_bench_entry(bench, rounded));
         }
+        contract.performance = updated_perf;
     }
 
     if let Some(ref mut alerts) = contract.monitoring_alerts {
