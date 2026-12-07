@@ -11,12 +11,12 @@ deliberately separate from the cabinet stage and from recording.
 
 ## Policies
 
-| Policy | Processing | Latency | Use |
-| --- | --- | --- | --- |
-| `Off` | none | 0 | bit-exact reference playback |
-| `Clamp` | hard branchless clamp to `[-1, 1]`, `NaN → 0` | 0 | legacy hard-clamp compatibility |
-| `SoftClip` | residual ADAA soft clip (`-1.5 dBFS` threshold, `-0.1 dBFS` ceiling) with a Thiran all-pass linear path | 0 | default; transparent musical safety |
-| `TruePeak` | 4× oversampled look-ahead detector, `-0.5 dBTP` ceiling, 1.5 ms look-ahead, 80 ms release | `lookahead` | mastering-grade delivery |
+| Policy     | Processing                                                                                              | Latency     | Use                                 |
+| ---------- | ------------------------------------------------------------------------------------------------------- | ----------- | ----------------------------------- |
+| `Off`      | none                                                                                                    | 0           | bit-exact reference playback        |
+| `Clamp`    | hard branchless clamp to `[-1, 1]`, `NaN → 0`                                                           | 0           | legacy hard-clamp compatibility     |
+| `SoftClip` | residual ADAA soft clip (`-1.5 dBFS` threshold, `-0.1 dBFS` ceiling) with a Thiran all-pass linear path | 0           | default; transparent musical safety |
+| `TruePeak` | 4× oversampled look-ahead detector, `-0.5 dBTP` ceiling, 1.5 ms look-ahead, 80 ms release               | `lookahead` | mastering-grade delivery            |
 
 `SoftClip` and `TruePeak` are residual/ADAA designs: below the threshold the
 signal is untouched; above it, the residual is integrated so the transfer

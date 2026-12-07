@@ -31,7 +31,7 @@ body:
     attributes:
       label: Model Source / Origin
       description: Where was this model obtained or how was it trained?
-      placeholder: "e.g. Tonehunt link, official NAM Trainer (PyTorch v0.5.x), custom export script"
+      placeholder: "e.g. TONE3000 link, official NAM Trainer (PyTorch v0.5.x), custom export script"
     validations:
       required: true
 
@@ -56,9 +56,9 @@ body:
     id: error_details
     attributes:
       label: Error Message & Typed Error Code (NamErrorCode)
-      description: Provide the exact error message or `NamErrorCode` (e.g., E1004 NamJsonParseError, E1005 NamJsonWeightsExceedLimit, E1018 NambCrcMismatch, etc.).
+      description: Provide the exact error message or `NamErrorCode` (e.g., E1200 NamJsonParseError, E1206 NamJsonWeightsExceedLimit, E1201 NambCrc32Mismatch, etc.).
       placeholder: |
-        Error: NamErrorCode::NamJsonParseError (E1004): Failed to parse JSON weight array at line 142.
+        Error: NamErrorCode::NamJsonParseError (E1200): Failed to parse JSON weight array at line 142.
       render: shell
     validations:
       required: true
@@ -77,7 +77,7 @@ body:
     attributes:
       label: Model File Attachment / Download Link
       description: |
-        Attach the problematic model file by dragging and dropping it into this box (GitHub accepts `.zip`, `.nam`, `.namb`), or provide a public URL (Tonehunt link, GitHub Release, Google Drive, etc.).
+        Attach the problematic model file by dragging and dropping it into this box (GitHub accepts `.zip`, `.nam`, `.namb`), or provide a public URL (TONE3000 link, GitHub Release, Google Drive, etc.).
       placeholder: "Drag and drop .nam / .namb / .zip file here, or paste download URL..."
     validations:
       required: false

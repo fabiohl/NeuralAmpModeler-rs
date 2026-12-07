@@ -13,16 +13,16 @@ The upstream `.nam` and `.namb` specifications define only: network topology (Wa
 
 ## Quick Reference Summary
 
-| #     | Design Factor               | Spec? | Mandatory?                       | User Control       | Audio Fidelity & Latency Impact                                                                                             | Operational Status |
-|:-----:|:--------------------------- |:-----:|:--------------------------------:|:------------------:|:--------------------------------------------------------------------------------------------------------------------------- |:------------------:|
-| **1** | **Native f32 Weights**      | ❌    | ✅ Yes                           | ❌ No              | Unquantized FP32 matching NAMCore; eliminates quantization drift and L1 cache decompression penalty.                        | ✅ Active          |
-| **2** | **Activation Precision**    | ❌    | ✅ Default (Standard)            | ✅ Host / CLI      | Standard (exact polynomial): ~103–150 dB SNR; Fast (Padé): −53 dB error (WaveNet) / recurrent drift (LSTM).                 | ✅ Active          |
-| **3** | **LSTM State Precision**    | ❌    | ✅ Yes                           | ❌ No              | Interop ESR $\sim 10^{-11} \text{ to } 10^{-13}$ vs NAMCore; tracks f64 oracle to $\sim 10^{-12} \text{ to } 10^{-13}$.     | ✅ Active          |
-| **4** | **Polyphase Resampler**     | ❌    | ✅ When $f_s \neq 48\text{ kHz}$ | ❌ No              | 64-tap minimum-phase sinc FIR; passband ripple $< 0.05\text{ dB}$; stopband attenuation $\ge 105\text{ dB}$. 48 kHz bypass. | ✅ Active          |
-| **5** | **Neural Oversampling**     | ❌    | ❌ Off by default                | ✅ Host / CLI      | Multi-stage Kaiser half-band FIR; suppresses aliasing; adds 12/24 samples latency; recurrent time-constant shift in LSTMs.  | ✅ Active          |
-| **6** | **Denormal Prevention**     | ❌    | ✅ Yes                           | ❌ No              | Hardware MXCSR/FPCR FTZ/DAZ is reasserted per callback; no fixed DC dither enters the nonlinear model.                    | ✅ Active          |
-| **7** | **Adaptive Compute**        | ❌    | ✅ Default (Auto)                | ✅ `--slim` / Host | Graceful fallback FSM (Full → Reduced → Minimal) under CPU spikes to prevent xruns.                                         | ✅ Active          |
-| **8** | **CabSim UPOLS Partitions** | ❌    | ✅ Host policy                   | ✅ Host / CLI      | Uniform-partitioned overlap-save FIR; zero frequency distortion; trades latency ($P$ samples) vs FFT event rate ($f_s/P$).  | ✅ Active          |
+| #     | Design Factor               | Spec? | Mandatory?                       | User Control  | Audio Fidelity & Latency Impact                                                                                             | Operational Status |
+|:-----:|:--------------------------- |:-----:|:--------------------------------:|:-------------:|:--------------------------------------------------------------------------------------------------------------------------- |:------------------:|
+| **1** | **Native f32 Weights**      | ❌    | ✅ Yes                           | ❌ No         | Unquantized FP32 matching NAMCore; eliminates quantization drift and L1 cache decompression penalty.                        | ✅ Active          |
+| **2** | **Activation Precision**    | ❌    | ✅ Default (Standard)            | ✅ Host / API | Standard (exact polynomial): ~103–150 dB SNR; Fast (Padé): −53 dB error (WaveNet) / recurrent drift (LSTM).                 | ✅ Active          |
+| **3** | **LSTM State Precision**    | ❌    | ✅ Yes                           | ❌ No         | Interop ESR $\sim 10^{-11} \text{ to } 10^{-13}$ vs NAMCore; tracks f64 oracle to $\sim 10^{-12} \text{ to } 10^{-13}$.     | ✅ Active          |
+| **4** | **Polyphase Resampler**     | ❌    | ✅ When $f_s \neq 48\text{ kHz}$ | ❌ No         | 64-tap minimum-phase sinc FIR; passband ripple $< 0.05\text{ dB}$; stopband attenuation $\ge 105\text{ dB}$. 48 kHz bypass. | ✅ Active          |
+| **5** | **Neural Oversampling**     | ❌    | ❌ Off by default                | ✅ Host / API | Multi-stage Kaiser half-band FIR; suppresses aliasing; adds 12/18 samples latency; recurrent time-constant shift in LSTMs.  | ✅ Active          |
+| **6** | **Denormal Prevention**     | ❌    | ✅ Yes                           | ❌ No         | Hardware MXCSR/FPCR FTZ/DAZ is reasserted per callback; no fixed DC dither enters the nonlinear model.                      | ✅ Active          |
+| **7** | **Adaptive Compute**        | ❌    | ✅ Default (Auto)                | ✅ Host / API | Graceful fallback FSM (Full → Reduced → Minimal) under CPU spikes to prevent xruns.                                         | ✅ Active          |
+| **8** | **CabSim UPOLS Partitions** | ❌    | ✅ Host policy                   | ✅ Host / API | Uniform-partitioned overlap-save FIR; zero frequency distortion; trades latency ($P$ samples) vs FFT event rate ($f_s/P$).  | ✅ Active          |
 
 ---
 
@@ -64,7 +64,7 @@ In recurrent networks, hidden state vectors ($h_t$) accumulate activation approx
 | **LSTM 2×8**            | $24.1\text{ dB}$     | $114.0\text{ dB}$         | **$+89.9\text{ dB}$**    |
 | **Official lstm (H=3)** | $29.3\text{ dB}$     | $120.5\text{ dB}$         | **$+91.2\text{ dB}$**    |
 
-Because LSTM execution time is dominated by GEMV matrix multiplications rather than activation math, the $10\text{--}15\%$ activation compute saving under Fast mode is negligible compared to the fidelity loss ($+89.5\text{ dB}$ average SNR gain under Standard). The CLI emits an explicit warning when `--activation fast` is applied to an LSTM model.
+Because LSTM execution time is dominated by GEMV matrix multiplications rather than activation math, the $10\text{--}15\%$ activation compute saving under `ActivationPrecision::Fast` is negligible compared to the fidelity loss ($+89.5\text{ dB}$ average SNR gain under `Standard`). Recurrent models should therefore keep `ActivationPrecision::Standard` unless a low-power host explicitly opts into `Fast`.
 
 ### 2.2 Interaction with Oversampling
 
@@ -101,10 +101,10 @@ Standard exact activations and neural stage oversampling operate synergistically
 
 The following dynamic models and container architectures serve as permanent regression fixtures:
 
-| Model                     | Topology                                  | ESR vs NAMCore             | SNR vs NAMCore    | Protection Suite                                                                          |
-|:------------------------- |:----------------------------------------- |:--------------------------:|:-----------------:|:----------------------------------------------------------------------------------------- |
+| Model                     | Topology                                  | ESR vs NAMCore             | SNR vs NAMCore    | Protection Suite                                                                                                                                |
+|:------------------------- |:----------------------------------------- |:--------------------------:|:-----------------:|:----------------------------------------------------------------------------------------------------------------------------------------------- |
 | **wavenet_official**      | WaveNetDyn (CH=3, free geom, 2 arrays)    | **$9.03 \times 10^{-14}$** | $130.4\text{ dB}$ | [`tests/models/wavenet_clone_exact_test.rs`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tests/models/wavenet_clone_exact_test.rs) |
-| **wavenet_condition_dsp** | WaveNetDyn (CH=3, cond=3, FiLM)           | **$1.11 \times 10^{-14}$** | $139.6\text{ dB}$ | [`tests/models/golden_vectors.rs`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tests/models/golden_vectors.rs)                     |
+| **wavenet_condition_dsp** | WaveNetDyn (CH=3, cond=3, FiLM)           | **$1.11 \times 10^{-14}$** | $139.5\text{ dB}$ | [`tests/models/golden_vectors.rs`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tests/models/golden_vectors.rs)                     |
 | **slimmable_container**   | SlimmableContainer (LSTM+WaveNetDyn+Nano) | **$7.28 \times 10^{-14}$** | $131.4\text{ dB}$ | [`tests/models/container_slimmable.rs`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tests/models/container_slimmable.rs)           |
 
 ---
@@ -140,12 +140,12 @@ Upstream NAMCore v0.6.0 introduced impulse response tap resampling via cubic Her
 
 Every layer in the DSP pipeline is covered by structural invariance tests validating mathematical boundary conditions:
 
-| Domain               | Invariant                                         | Verified By                                                                         | Failure Mode Prevented                |
-|:-------------------- |:------------------------------------------------- |:----------------------------------------------------------------------------------- |:------------------------------------- |
+| Domain               | Invariant                                         | Verified By                                                                                                                               | Failure Mode Prevented                |
+|:-------------------- |:------------------------------------------------- |:----------------------------------------------------------------------------------------------------------------------------------------- |:------------------------------------- |
 | **Buffer Tracking**  | Block-size invariance (32+32 vs 64 bit-identical) | [`tests/models/block_invariance_test.rs`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tests/models/block_invariance_test.rs) | Receptive-field phase drift           |
 | **State Reset**      | Reset idempotency ($A = B$ on identical input)    | [`tests/models/reset_matrix_test.rs`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tests/models/reset_matrix_test.rs)         | Historical state contamination        |
 | **SPSC Hot-Swap**    | Seamless model swap during active audio           | [`tests/perf_soak.rs`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tests/perf_soak.rs)                                       | RT audio clicks / priority inversions |
-| **Denormal Armor**   | Zero subnormal execution penalty                  | [`src/math/common/ops.rs`](../src/math/common/ops.rs)                               | Microcode exception CPU stalls        |
+| **Denormal Armor**   | Zero subnormal execution penalty                  | [`src/math/common/ops.rs`](../src/math/common/ops.rs)                                                                                     | Microcode exception CPU stalls        |
 | **Allocation Guard** | Zero heap allocations on audio callback           | [`tests/rt_constraints.rs`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tests/rt_constraints.rs)                             | OS allocator lock RT deadline breach  |
 
 ---
@@ -157,10 +157,10 @@ Every layer in the DSP pipeline is covered by structural invariance tests valida
 - **Filter Design:** Multi-stage half-band Kaiser FIR filters (25 taps, $\beta = 12$, $>100\text{ dB}$ stopband attenuation). The half-band property zeros alternate coefficients, halving multiplication requirements.
 - **Pipeline:** `Upsample FIR stage(s) → Model Inference (at 2×/4× rate) → Downsample FIR stage(s)`.
 
-| Mode              | Stages | Added Latency                                | Relative CPU Cost           | Architectural Behavior                                                                |
-|:----------------- |:------:|:--------------------------------------------:|:---------------------------:|:------------------------------------------------------------------------------------- |
-| **Off** (Default) | 0      | 0 samples                                    | $1.0\times$                 | Native reference (all topologies)                                                     |
-| **2×**            | 1      | 12 samples @ native rate (~0.25 ms @ 48 kHz) | $\sim 2.0\times$ model cost | Anti-aliasing extension; sample-domain memory scaling; tonal shift in every nonlinear model under the legacy rate-shifting path |
+| Mode              | Stages | Added Latency                                 | Relative CPU Cost           | Architectural Behavior                                                                                                          |
+|:----------------- |:------:|:---------------------------------------------:|:---------------------------:|:------------------------------------------------------------------------------------------------------------------------------- |
+| **Off** (Default) | 0      | 0 samples                                     | $1.0\times$                 | Native reference (all topologies)                                                                                               |
+| **2×**            | 1      | 12 samples @ native rate (~0.25 ms @ 48 kHz)  | $\sim 2.0\times$ model cost | Anti-aliasing extension; sample-domain memory scaling; tonal shift in every nonlinear model under the legacy rate-shifting path |
 | **4×**            | 2      | 18 samples @ native rate (~0.375 ms @ 48 kHz) | $\sim 4.0\times$ model cost | Anti-aliasing extension; sample-domain memory scaling; tonal shift in every nonlinear model under the legacy rate-shifting path |
 
 Latency is reported dynamically to the host via `OversampleEngine::latency_samples()`.
@@ -186,8 +186,8 @@ zero added latency even when `X2`/`X4` is requested.
 
 Measured on the reference host with `BossWN-nano`:
 
-| Path (vs `SRI 4×` reference) | ESR     |
-|:---------------------------- |:-------:|
+| Path (vs `SRI 4×` reference) | ESR      |
+|:---------------------------- |:--------:|
 | `SRI 2×`                     | −52.9 dB |
 | Legacy naive `2×`            | +4.3 dB  |
 | Legacy naive `4×`            | +6.1 dB  |
@@ -216,7 +216,7 @@ ADAA requires analytical antiderivatives per activation function, conflicting wi
 1. **Hardware FTZ/DAZ (`MXCSR` / `FPCR` Registers):** Configures hardware subnormal flushing across supported target architectures:
    - **`x86_64` (`SSE2 MXCSR`):** Sets bits 6 (DAZ, Denormals-Are-Zero) and 15 (FTZ, Flush-To-Zero; `0x8040`) via `stmxcsr`/`ldmxcsr`.
    - **`aarch64` (`FPCR`):** Sets bit 24 (`FZ`, `1 << 24`) via `mrs`/`msr fpcr`.
-   Hardware flags are reasserted at the entry of every audio buffer callback ([`src/dsp/pipeline/capture.rs`](../src/dsp/pipeline/capture.rs)) to defend against host environments that reset floating-point control registers between callbacks.
+     Hardware flags are reasserted at the entry of every audio buffer callback ([`src/dsp/pipeline/capture.rs`](../src/dsp/pipeline/capture.rs)) to defend against host environments that reset floating-point control registers between callbacks.
 2. **Scalar Remainder Tails:** Scalar activation and math helpers invoke `flush_subnormal()` to clamp values with $|x| < \text{f32::MIN\_POSITIVE}$ to signed zero.
 3. **No Fixed DC Dither:** `DENORMAL_DITHER_OFFSET = 1.0e-11` remains public for API compatibility, but the pipeline no longer injects it before inference or subtracts it afterward. This avoids a DC perturbation because nonlinear models generally satisfy $f(x + d) - d \neq f(x)$.
 
@@ -230,7 +230,7 @@ ADAA requires analytical antiderivatives per activation function, conflicting wi
 
 - **WaveNet A1 Models:** Use double-pass inference during quality tier transitions to crossfade between sub-models smoothly without click artifacts.
 - **WaveNet A2 Models (A2-Full, A2-Lite, A2-Dyn):** Do not support layer-skip mechanisms. A2 models execute single-pass direct state transitions to preserve recurrent history integrity.
-- **Control:** CLI `--slim auto|full|lite`; host parameter exposes adaptive compute mode.
+- **Control:** Host applications expose [`AdaptiveComputeMode`](../src/common/params.rs) and [`SlimOverride`](../src/common/params.rs) through [`ProcessingParams`](../src/common/params.rs) / [`RtProcessingParams`](../src/common/params.rs).
 
 **Implementation:** [`src/dsp/adaptive.rs`](../src/dsp/adaptive.rs), [`src/models/static_model.rs`](../src/models/static_model.rs) (`supports_layer_skip`).
 
@@ -294,9 +294,9 @@ Partition sizing in UPOLS has **zero impact on audio fidelity**:
 
 All fidelity and performance thresholds are governed by the automated verification pipeline:
 
-| Governance Layer                    | Verification Mechanism                                                                                         | Test Suite & Gate                                                  |
-|:----------------------------------- |:-------------------------------------------------------------------------------------------------------------- |:------------------------------------------------------------------ |
-| **Layer 0 — Golden Generation**     | [`tests/fixtures/golden_gen_build.sh`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tests/fixtures/golden_gen_build.sh) + pinned reference (`v0.6.0`)    | Contract & fixture generation                                      |
+| Governance Layer                    | Verification Mechanism                                                                                                                                               | Test Suite & Gate                                                                                                        |
+|:----------------------------------- |:-------------------------------------------------------------------------------------------------------------------------------------------------------------------- |:------------------------------------------------------------------------------------------------------------------------ |
+| **Layer 0 — Golden Generation**     | [`tests/fixtures/golden_gen_build.sh`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tests/fixtures/golden_gen_build.sh) + pinned reference (`v0.6.0`)    | Contract & fixture generation                                                                                            |
 | **Layer 1 — Pre-committed Goldens** | [`tests/models/golden_vectors.rs`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tests/models/golden_vectors.rs) — validates Rust output vs `.golden.bin` | [`utils/tests-quick.sh`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/utils/tests-quick.sh) (`PHASE: tests`) |
 | **Layer 2 — Live Parity**           | [`tests/parity/cpp_parity.rs`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tests/parity/cpp_parity.rs) — cross-engine C++ execution                     | [`utils/tests-long.sh`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/utils/tests-long.sh)                    |
 

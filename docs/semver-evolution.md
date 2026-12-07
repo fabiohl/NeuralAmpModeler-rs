@@ -21,7 +21,7 @@ Consumer-neutral by construction: no downstream repository is named.
 - Tool: `cargo-semver-checks 0.51.0`, executed out-of-band for `4.1.0`.
   Executed with default feature heuristic (all features except unstable/nightly-like ones):
 
-```
+```text
 cargo semver-checks check-release --baseline-rev v4.0.0
 cargo semver-checks check-release --baseline-rev v4.0.0 --release-type minor   # enumeration aid
 ```
@@ -37,8 +37,8 @@ cargo semver-checks check-release --baseline-rev v4.0.0 --release-type minor   #
 
 ## 2. Mechanical Finding (the only failure)
 
-| Check | Item | Classification |
-|---|---|---|
+| Check                             | Item                                                                                             | Classification            |
+| --------------------------------- | ------------------------------------------------------------------------------------------------ | ------------------------- |
 | `constructible_struct_adds_field` | `testing::qa::RtBenchEntry` gained public fields `display_label` and `is_micro_batch` in `4.1.0` | **Breaking** (mechanical) |
 
 Mitigating facts:
@@ -86,18 +86,18 @@ let batched = entry.is_micro_batch();
 
 Legend — *Extensible in minor releases?* means "can gain variants/fields without a major bump".
 
-| Item | Kind | `#[non_exhaustive]` | Exhaustive downstream matches found | Classification |
-|---|---|---|---|---|
-| `OutputMode` (`dsp::calibration`) | enum, `#[repr(u32)]` | no | yes (host calibration logic, no wildcard) | **Frozen in 4.x** — no new variants until 5.0 (changelog policy; new variants are breaking) |
-| `ParamPayload` (`common::spsc`) | enum | no | yes — matched exhaustively **without** a wildcard arm by RT-side consumers; `ParamPayload::LoadModel { .. }` is constructed literally downstream | **Breaking to extend**; must stay stable until 5.0 |
-| `ParamPayload::LoadModel` | struct variant | n/a | literal construction downstream | New fields = breaking |
-| `GateParams` (`dsp::gate`) | pub-field struct | no | constructed by hosts (pub fields, `#[repr(align(128))]`) | New fields = breaking for literal construction; `GateParamsBuilder` is an ergonomic path but **does not** protect literal constructors — any new `pub` field breaks them. Extend only in 5.0 or via a new non-exhaustive API |
-| `RtBenchEntry` (`testing::qa::ids`) | pub-field struct | no | literal construction must keep compiling | v4.0.0 layout frozen; report metadata via `display_label()` / `is_micro_batch()` accessors (§2) |
-| `OversampleFactor` | enum | **yes** | safe | Extensible |
-| `SlimOverride` | enum | **yes** | safe | Extensible |
-| `LoadError` | enum | **yes** | safe | Extensible |
-| `NamErrorCode` | enum | **yes** | safe | Extensible |
-| `A2WeightUpdateError`, `A2LayerError`, `FiLMModulationError` | enums | **yes** | safe | Extensible |
+| Item                                                         | Kind                 | `#[non_exhaustive]` | Exhaustive downstream matches found                                                                                                              | Classification                                                                                                                                                                                                               |
+| ------------------------------------------------------------ | -------------------- | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `OutputMode` (`dsp::calibration`)                            | enum, `#[repr(u32)]` | no                  | yes (host calibration logic, no wildcard)                                                                                                        | **Frozen in 4.x** — no new variants until 5.0 (changelog policy; new variants are breaking)                                                                                                                                  |
+| `ParamPayload` (`common::spsc`)                              | enum                 | no                  | yes — matched exhaustively **without** a wildcard arm by RT-side consumers; `ParamPayload::LoadModel { .. }` is constructed literally downstream | **Breaking to extend**; must stay stable until 5.0                                                                                                                                                                           |
+| `ParamPayload::LoadModel`                                    | struct variant       | n/a                 | literal construction downstream                                                                                                                  | New fields = breaking                                                                                                                                                                                                        |
+| `GateParams` (`dsp::gate`)                                   | pub-field struct     | no                  | constructed by hosts (pub fields, `#[repr(align(128))]`)                                                                                         | New fields = breaking for literal construction; `GateParamsBuilder` is an ergonomic path but **does not** protect literal constructors — any new `pub` field breaks them. Extend only in 5.0 or via a new non-exhaustive API |
+| `RtBenchEntry` (`testing::qa::ids`)                          | pub-field struct     | no                  | literal construction must keep compiling                                                                                                         | v4.0.0 layout frozen; report metadata via `display_label()` / `is_micro_batch()` accessors (§2)                                                                                                                              |
+| `OversampleFactor`                                           | enum                 | **yes**             | safe                                                                                                                                             | Extensible                                                                                                                                                                                                                   |
+| `SlimOverride`                                               | enum                 | **yes**             | safe                                                                                                                                             | Extensible                                                                                                                                                                                                                   |
+| `LoadError`                                                  | enum                 | **yes**             | safe                                                                                                                                             | Extensible                                                                                                                                                                                                                   |
+| `NamErrorCode`                                               | enum                 | **yes**             | safe                                                                                                                                             | Extensible                                                                                                                                                                                                                   |
+| `A2WeightUpdateError`, `A2LayerError`, `FiLMModulationError` | enums                | **yes**             | safe                                                                                                                                             | Extensible                                                                                                                                                                                                                   |
 
 ### Downstream impact notes
 
@@ -174,7 +174,7 @@ match payload {
 
 - [x] `cargo-semver-checks` re-run against `v4.0.0` after the §2 fix: **202 passed, 58 skipped, 0 failed.** Repeat on the final tagged commit before publishing; if any failure resurfaces, the release owner decides explicitly (documented exception + changelog note, or deferral) — never silently.
 - [ ] `utils/docsrs-check.sh` still unexecuted for `4.1.0` (nightly rustdoc toolchain) — see
-      [testing.md](testing.md) §2.3.
+  [testing.md](testing.md) §2.3.
 - [ ] `cargo-semver-checks` not wired into any automated gate; runs remain manual per release.
 - [ ] Host-side compile of the matrix (hosts × engine `4.1.0`) to be re-verified at release time
-      against the published `4.1.0` crate, not the path dependency used in development.
+  against the published `4.1.0` crate, not the path dependency used in development.

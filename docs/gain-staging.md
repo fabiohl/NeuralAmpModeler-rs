@@ -33,11 +33,11 @@ Gain changes are never applied as a hard step. Hosts should use
 [`ParamSmoother`](../src/dsp/smoother.rs) (`dsp::smoother::ParamSmoother`,
 one-pole, `f64` accumulator, 20 Hz by default, snap below the click threshold) for:
 
-| Smoother | Target |
-| --- | --- |
-| input trim | user input gain |
-| output trim | user output gain |
-| input calibration | model `input_level_dbu` multiplier |
+| Smoother           | Target                                         |
+| ------------------ | ---------------------------------------------- |
+| input trim         | user input gain                                |
+| output trim        | user output gain                               |
+| input calibration  | model `input_level_dbu` multiplier             |
 | output calibration | `output_level_dbu` / loudness / raw multiplier |
 
 Hosts should ramp these four values per sample on the audio thread so
@@ -65,9 +65,9 @@ the model reference and the ADC reference so the resulting delta is explicit.
 
 Two host-facing contracts are common in practice:
 
-| Contract | Input trim | Output trim | Notes |
-| --- | --- | --- | --- |
-| Narrow UI | `[-24, +24] dB` | `[-48, +24] dB` | Ergonomic knob range; legacy project values outside it are soft-clamped on load. |
+| Contract       | Input trim      | Output trim     | Notes                                                                             |
+| -------------- | --------------- | --------------- | --------------------------------------------------------------------------------- |
+| Narrow UI      | `[-24, +24] dB` | `[-48, +24] dB` | Ergonomic knob range; legacy project values outside it are soft-clamped on load.  |
 | Wide scripting | `[-96, +30] dB` | `[-96, +30] dB` | Compatible with existing command-line scripts; per-sample smoothing avoids steps. |
 
 The DSP accepts the wider union; the narrower contract is a UX choice, not an

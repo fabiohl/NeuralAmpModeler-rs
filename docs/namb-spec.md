@@ -39,10 +39,10 @@ The canonical value is `0x4E414D42`: the ASCII letters `N A M B` read as a big-e
 
 ### 1.2 Versioning
 
-| Version | Description                                                                                                                                                                                                                                       |
-|:------- |:------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Version | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+|:------- |:------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `1`     | Legacy format. No `flags` field — the byte at offset 0x07 is part of `reserved_v2: [u8;5]`. `layout_type` was part of the reserved region, treated as `0` (Original). Under integrity policy, sentinel `crc32 == 0` is rejected (`CrcMissingV1`). The encoder refuses to write a v1 file with an optimized layout, since the v1 reader cannot represent it, and also refuses an empty weight stream (whose CRC32 is 0 by definition) or a non-empty stream whose CRC32 collides with the zero sentinel. |
-| `2`     | Pre-transposed format. Byte 0x07 is `flags: u8`, `reserved_v2` reduced to 4 bytes. `layout_type` active. `FLAG_HAS_CRC32` is mandatory.                                                                                                           |
+| `2`     | Pre-transposed format. Byte 0x07 is `flags: u8`, `reserved_v2` reduced to 4 bytes. `layout_type` active. `FLAG_HAS_CRC32` is mandatory.                                                                                                                                                                                                                                                                                                                                                                 |
 
 Values of `version` other than `1` and `2` are rejected with `NambError::InvalidVersion`.
 
@@ -385,24 +385,24 @@ Interleaved4WaveNet (Layout=2): [BLOCK][K][IN][LANE] = 48 f32
 
 NAMB parsing uses typed errors via `thiserror` for precise diagnostics. The `loader` module converts `NambError` into `LoadError::Namb` and maps it to the corresponding `NamErrorCode` via `LoadError::code()` (defined in [`src/loader/error.rs`](../src/loader/error.rs)), while `src/loader/build.rs` logs structured error diagnostics:
 
-| Variant                                         | Code (API / Log) | Mnemonic (API / Log)                           | Condition                                                                         |
-|:----------------------------------------------- |:---------------- |:---------------------------------------------- |:--------------------------------------------------------------------------------- |
-| `Truncated { got, need }`                       | E1204            | `NAMB_TRUNCATED`                               | File < 80 bytes or trailing bytes do not complete 4-byte float boundary           |
-| `InvalidMagic(u32)`                             | E1202            | `NAMB_INVALID_MAGIC`                           | Magic is not `0x4E414D42`                                                         |
-| `InvalidVersion(u16)`                           | E1203            | `NAMB_UNSUPPORTED_VERSION`                     | Version is not 1 or 2                                                             |
-| `WeightsOffsetOutOfBounds { offset, file_len }` | E1213            | `NAMB_INVALID_HEADER_FIELD`                    | `weights_offset` exceeds file size                                                |
-| `InvalidWeightsOffset { offset, header_size }`  | E1213            | `NAMB_INVALID_HEADER_FIELD`                    | `weights_offset` < 80 (less than header size)                                     |
-| `UnsupportedLayout { version, layout_type }`    | E1213            | `NAMB_INVALID_HEADER_FIELD`                    | v2 `layout_type` is not one of `0`, `1`, `2`                                      |
-| `LayoutArchitectureMismatch { layout, architecture }` | E1213     | `NAMB_INVALID_HEADER_FIELD`                    | Declared layout cannot describe the embedded architecture (e.g. LSTM layout on WaveNet) |
-| `LayoutGeometryMismatch { layout, reason }`     | E1213            | `NAMB_INVALID_HEADER_FIELD`                    | Declared layout cannot describe the geometry (Interleaved-4 with A2 `kernel_sizes`) |
-| `CrcMismatch { got, expected }`                 | E1201            | `NAMB_CRC32_MISMATCH`                          | Calculated CRC ≠ header CRC                                                       |
-| `CrcMissing { version }`                        | E1205            | `NAMB_CRC32_MISSING`                           | File v2+ without `FLAG_HAS_CRC32` set                                             |
-| `CrcMissingV1`                                  | E1205            | `NAMB_CRC32_MISSING`                           | Legacy v1 file with `crc32 == 0` sentinel rejected by integrity policy            |
-| `WeightsTooLarge { got, max }`                  | E1304            | `MODEL_TOO_LARGE`                              | Float count exceeds `MAX_FLOAT_COUNT` (`MAX_MODEL_BYTES / 4` = 67,108,864 floats) |
-| `NonFiniteWeight { index, value }`              | E1212            | `NAMB_NON_FINITE_WEIGHT`                       | Non-finite weight float (`NaN`, `+Inf`, `-Inf`) in binary weight section          |
-| `InvalidHeaderField { field, value, reason }`   | E1213            | `NAMB_INVALID_HEADER_FIELD`                    | Invalid `sample_rate` or non-finite level in the header (§1.4)                    |
-| `MetadataNotUtf8 { offset, len }`               | E1200            | `NAM_JSON_PARSE_ERROR`                         | Metadata section between header and weights is not valid UTF-8                    |
-| `MetadataJson(JsonError)`                       | E1200            | `NAM_JSON_PARSE_ERROR`                         | Metadata section failed to parse as valid `.nam` JSON model                       |
+| Variant                                               | Code (API / Log) | Mnemonic (API / Log)        | Condition                                                                               |
+|:----------------------------------------------------- |:---------------- |:--------------------------- |:--------------------------------------------------------------------------------------- |
+| `Truncated { got, need }`                             | E1204            | `NAMB_TRUNCATED`            | File < 80 bytes or trailing bytes do not complete 4-byte float boundary                 |
+| `InvalidMagic(u32)`                                   | E1202            | `NAMB_INVALID_MAGIC`        | Magic is not `0x4E414D42`                                                               |
+| `InvalidVersion(u16)`                                 | E1203            | `NAMB_UNSUPPORTED_VERSION`  | Version is not 1 or 2                                                                   |
+| `WeightsOffsetOutOfBounds { offset, file_len }`       | E1213            | `NAMB_INVALID_HEADER_FIELD` | `weights_offset` exceeds file size                                                      |
+| `InvalidWeightsOffset { offset, header_size }`        | E1213            | `NAMB_INVALID_HEADER_FIELD` | `weights_offset` < 80 (less than header size)                                           |
+| `UnsupportedLayout { version, layout_type }`          | E1213            | `NAMB_INVALID_HEADER_FIELD` | v2 `layout_type` is not one of `0`, `1`, `2`                                            |
+| `LayoutArchitectureMismatch { layout, architecture }` | E1213            | `NAMB_INVALID_HEADER_FIELD` | Declared layout cannot describe the embedded architecture (e.g. LSTM layout on WaveNet) |
+| `LayoutGeometryMismatch { layout, reason }`           | E1213            | `NAMB_INVALID_HEADER_FIELD` | Declared layout cannot describe the geometry (Interleaved-4 with A2 `kernel_sizes`)     |
+| `CrcMismatch { got, expected }`                       | E1201            | `NAMB_CRC32_MISMATCH`       | Calculated CRC ≠ header CRC                                                             |
+| `CrcMissing { version }`                              | E1205            | `NAMB_CRC32_MISSING`        | File v2+ without `FLAG_HAS_CRC32` set                                                   |
+| `CrcMissingV1`                                        | E1205            | `NAMB_CRC32_MISSING`        | Legacy v1 file with `crc32 == 0` sentinel rejected by integrity policy                  |
+| `WeightsTooLarge { got, max }`                        | E1304            | `MODEL_TOO_LARGE`           | Float count exceeds `MAX_FLOAT_COUNT` (`MAX_MODEL_BYTES / 4` = 67,108,864 floats)       |
+| `NonFiniteWeight { index, value }`                    | E1212            | `NAMB_NON_FINITE_WEIGHT`    | Non-finite weight float (`NaN`, `+Inf`, `-Inf`) in binary weight section                |
+| `InvalidHeaderField { field, value, reason }`         | E1213            | `NAMB_INVALID_HEADER_FIELD` | Invalid `sample_rate` or non-finite level in the header (§1.4)                          |
+| `MetadataNotUtf8 { offset, len }`                     | E1200            | `NAM_JSON_PARSE_ERROR`      | Metadata section between header and weights is not valid UTF-8                          |
+| `MetadataJson(JsonError)`                             | E1200            | `NAM_JSON_PARSE_ERROR`      | Metadata section failed to parse as valid `.nam` JSON model                             |
 
 The loader failure diagnostics in [`src/loader/build.rs`](../src/loader/build.rs) derive their `code=` field from the returned `LoadError::code()`, so the code recorded in the `LogBuffer`/`DiagnosticBundle` and the code exposed by the typed error always coincide. `E1210` in `error_codes.rs` is `NamJsonSubmodelsTooDeep`, not a NAMB code.
 

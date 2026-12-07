@@ -37,13 +37,13 @@ call; producing or replacing that storage is the caller's responsibility.
 Measured release cost of the complete validation + repack path on the reference
 host (`runtime_update_cost_probe`, AMD Ryzen 7 5700U, x86-64-v3):
 
-| Dense dynamic topology | Serialized weights | Cost per call |
-|:-----------------------|-------------------:|--------------:|
-| ch=3, bn=3, kernel=6   | 161                | 558 ns        |
-| ch=5, bn=7, kernel=2   | 421                | 427 ns        |
-| ch=4, bn=3, gated, k=7 | 381                | 406 ns        |
-| ch=9, bn=5, blended, k=1 | 778              | 784 ns        |
-| ch=8, bn=8, kernel=15  | 1562               | 1983 ns       |
+| Dense dynamic topology   | Serialized weights | Cost per call |
+|:------------------------ | ------------------:| -------------:|
+| ch=3, bn=3, kernel=6     | 161                | 558 ns        |
+| ch=5, bn=7, kernel=2     | 421                | 427 ns        |
+| ch=4, bn=3, gated, k=7   | 381                | 406 ns        |
+| ch=9, bn=5, blended, k=1 | 778                | 784 ns        |
+| ch=8, bn=8, kernel=15    | 1562               | 1983 ns       |
 
 These values are context, not a portable deadline guarantee: a real-time
 callback that must also process audio has a 1.33 ms budget at 48 kHz/64 frames,
@@ -58,6 +58,7 @@ This API is a first primitive for hypernetwork-produced weights, not a parametri
 model loader. Supported layouts are:
 
 - Canonical 23-layer static CH=3/8 models.
+
 - Dense dynamic arrays with mono or multichannel output with arbitrary loaded channel and bottleneck
   widths, input/condition widths, kernels, dilations and gating/blending modes.
   `runtime_weight_count()` returns the exact replacement-stream size cached

@@ -48,14 +48,14 @@ tick-conversion arithmetic lives in
 and system calls, so it is testable on any host. The Linux module and its
 public API stay unchanged. The macOS surface is:
 
-| Function | Contract |
-| :--------- | :--------- |
-| `set_ftz_daz()` | Enables denormal flushing on the calling thread (`FPCR.FZ` on aarch64). Same contract as the Linux helper. |
-| `mlock_region(addr, len)` | `unsafe` `mlock` for a host-owned model/scratch region; off-RT only. |
-| `set_user_interactive_qos()` | `pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0)`; off-RT or RT thread setup. |
+| Function                                                              | Contract                                                                                                                                                          |
+|:--------------------------------------------------------------------- |:----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `set_ftz_daz()`                                                       | Enables denormal flushing on the calling thread (`FPCR.FZ` on aarch64). Same contract as the Linux helper.                                                        |
+| `mlock_region(addr, len)`                                             | `unsafe` `mlock` for a host-owned model/scratch region; off-RT only.                                                                                              |
+| `set_user_interactive_qos()`                                          | `pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0)`; off-RT or RT thread setup.                                                                        |
 | `promote_time_constraint(buffer_frames, sample_rate, &RtStatusFlags)` | Applies DAZ/FTZ, interactive QoS and `THREAD_TIME_CONSTRAINT_POLICY`; publishes telemetry and returns the applied `ThreadTiming`. Off-RT or RT thread setup only. |
-| `compute_thread_timing(buffer_frames, sample_rate, numer, denom)` | Pure, testable tick conversion; no syscall. Re-exported from `timebase`. |
-| `join_audio_workgroup(workgroup)` | `unsafe` join of the calling thread to a host-supplied `os_workgroup_t`; returns an RAII guard that leaves on drop. |
+| `compute_thread_timing(buffer_frames, sample_rate, numer, denom)`     | Pure, testable tick conversion; no syscall. Re-exported from `timebase`.                                                                                          |
+| `join_audio_workgroup(workgroup)`                                     | `unsafe` join of the calling thread to a host-supplied `os_workgroup_t`; returns an RAII guard that leaves on drop.                                               |
 
 ### Timing policy
 

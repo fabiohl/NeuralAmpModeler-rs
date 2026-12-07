@@ -6,8 +6,8 @@ contact_links:
   - name: NeuralAmpModeler-rs Documentation & Architecture
     url: https://github.com/fabiohl/NeuralAmpModeler-rs/tree/main/docs
     about: Read architecture documents, quality contracts, perceptual validation maps, and benchmarking guides before reporting.
-  - name: Tonehunt Model Hub
-    url: https://tonehunt.org
+  - name: TONE3000 Model Hub
+    url: https://www.tone3000.com
     about: Download and explore pre-trained NAM models created by the community.
   - name: Upstream NeuralAmpModeler Project
     url: https://github.com/sdatkinson/neural-amp-modeler

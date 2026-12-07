@@ -112,8 +112,7 @@ NeuralAmpModeler-rs adheres to a deterministic, performance-first SIMD microarch
 
 - **Single-Precision Consistency:** All weights, intermediate activations, and delay rings operate in `f32` to guarantee parity with NAMCore.
 - **Kahan Summation:** Employed in scalar reference dot products (`src/math/common/scalar_ref/dot.rs`) to bound accumulation drift to $\mathcal{O}(\epsilon)$ instead of $\mathcal{O}(N \cdot \epsilon)$.
-- **Hardware Flush-to-Zero:** Each pipeline callback reasserts FTZ+DAZ on the audio thread via [`set_daz_ftz`](../src/math/common/ops.rs): MXCSR bits 15/6 on x86_64, FPCR.FZ (bit 24, which flushes both denormal inputs and outputs) on aarch64. On Win64 (`x86_64-pc-windows-msvc`), `XMM6`–`XMM15` are callee-saved in the Microsoft x64 ABI; keeping internal kernels `#[inline(always)]` ensures those registers are preserved at most once at the `process()` boundary rather than per layer.
-- **Deterministic Anti-Denormal Dither:** To prevent catastrophic CPU stalling from subnormal floats during silence, a calibrated `−220 dBFS` DC offset is injected at the input stage ([`apply_input_stage`](../src/dsp/pipeline/stages/input.rs)) and subtracted identically at the output stage ([`apply_output_stage`](../src/dsp/pipeline/stages/output.rs)). See [docs/audio_fidelity_map.md](audio_fidelity_map.md) §6.
+- **Hardware Flush-to-Zero:** Each pipeline callback reasserts FTZ+DAZ on the audio thread via [`set_daz_ftz`](../src/math/common/ops.rs): MXCSR bits 15/6 on x86_64, FPCR.FZ (bit 24, which flushes both denormal inputs and outputs) on aarch64. On Win64 (`x86_64-pc-windows-msvc`), `XMM6`–`XMM15` are callee-saved in the Microsoft x64 ABI; keeping internal kernels `#[inline(always)]` ensures those registers are preserved at most once at the `process()` boundary rather than per layer. Scalar remainder tails also invoke `flush_subnormal()`. (`DENORMAL_DITHER_OFFSET = 1.0e-11` remains public in [`src/dsp/pipeline/stages/input.rs`](../src/dsp/pipeline/stages/input.rs) only for API compatibility and is not injected or subtracted by the pipeline; see [docs/audio_fidelity_map.md](audio_fidelity_map.md) §7.)
 
 ---
 
@@ -484,16 +483,16 @@ graph TD
 
 ### Feature Flags
 
-| Feature                  | Default | Description                                                                                                                                                                            |
-|:------------------------ |:------- |:-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **`dual-mono`**          | **Yes** | Dual-model processing: runs independent model instances for left and right channels without crosstalk. Disabling (`--no-default-features`) switches to lean single-channel processing. |
+| Feature                  | Default | Description                                                                                                                                                                                                       |
+|:------------------------ |:------- |:----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`dual-mono`**          | **Yes** | Dual-model processing: runs independent model instances for left and right channels without crosstalk. Disabling (`--no-default-features`) switches to lean single-channel processing.                            |
 | **`testing`**            | No      | Exposes off-RT test utilities, signal generators, perceptual metrics, reference oracles and explicitly armed diagnostics. It does **not** change the production crash path, gate state or audio output by itself. |
-| **`heap-audit`**         | No      | Activates allocation-tracking hooks for automated zero-allocation hot-path validation.                                                                                                 |
-| **`pinned`**             | No      | Compiles the operator-only pinned long-test targets (`tests/rt_pinned.rs`, `tests/soak_pinned.rs`). Enabled only by `utils/tests-long.sh`/`utils/tests-quick.sh`, never a public production feature. |
-| **`fft-radix4-planner`** | No      | Exposes Radix-4 DIT FFT execution planning benchmark routines.                                                                                                                         |
-| **`avx512`**             | No      | Compiles research/benchmarking AVX-512 upward dispatch kernels (omitted from default binaries).                                                                                        |
-| **`rt-hardening`**       | No      | Enables real-time process hardening (Linux `mlockall`/`SCHED_FIFO`/core pinning/PM-QoS; macOS QoS/time constraint/`mlock_region`/Audio Workgroups).                                    |
-| **`on-demand`**          | No      | Developer-only fixture generation and profiling harnesses (never enabled by CI or QA runners).                                                                                         |
+| **`heap-audit`**         | No      | Activates allocation-tracking hooks for automated zero-allocation hot-path validation.                                                                                                                            |
+| **`pinned`**             | No      | Compiles the operator-only pinned long-test targets (`tests/rt_pinned.rs`, `tests/soak_pinned.rs`). Enabled only by `utils/tests-long.sh`/`utils/tests-quick.sh`, never a public production feature.              |
+| **`fft-radix4-planner`** | No      | Exposes Radix-4 DIT FFT execution planning benchmark routines.                                                                                                                                                    |
+| **`avx512`**             | No      | Compiles research/benchmarking AVX-512 upward dispatch kernels (omitted from default binaries).                                                                                                                   |
+| **`rt-hardening`**       | No      | Enables real-time process hardening (Linux `mlockall`/`SCHED_FIFO`/core pinning/PM-QoS; macOS QoS/time constraint/`mlock_region`/Audio Workgroups).                                                               |
+| **`on-demand`**          | No      | Developer-only fixture generation and profiling harnesses (never enabled by CI or QA runners).                                                                                                                    |
 
 #### Feature isolation contract
 
@@ -528,7 +527,7 @@ behaviour:
 Host Input Audio (Sample Rate: Nk Hz)
     │
     ▼ Gate FSM: Noise Gate Hysteresis + SIMD Linear Ramp
-    ▼ Input Gain Stage (SIMD) + Anti-Denormal Dither Injection
+    ▼ Input Gain Stage (SIMD) + Silence Bypass Fast-Path
     │
     ▼ Input Resampler: NamResampler (Nk Hz → 48 kHz)
     │
@@ -538,7 +537,7 @@ Host Input Audio (Sample Rate: Nk Hz)
     │
     ▼ Output Resampler: NamResampler (48 kHz → Nk Hz)
     │
-    ▼ Output Gain Stage (SIMD) + Dither Subtraction + Soft-Clip Protection
+    ▼ Output Gain Stage (SIMD) + Non-Finite Sanitization & Mono Mirroring
     │
     ▼ CabSim IR Convolution (UPOLS Frequency-Domain FIR, Optional Bypass)
     │
@@ -575,7 +574,7 @@ Amp model gain staging is modeled in [`src/dsp/calibration.rs`](../src/dsp/calib
 
 The engine exposes host-agnostic primitives that every consumer composes in the same order:
 
-```
+```text
 input → trim → calibration → gate → model → cabinet/IR → DC blocker
       → output calibration → output trim → output limiter
 ```
@@ -617,13 +616,13 @@ The cabsim stage convolves model output with speaker cabinet impulse responses (
 
 `dsp::cabsim::IrLevelPolicy` is evaluated per channel over the full IR kernel:
 
-| Policy | Gain law |
-| --- | --- |
+| Policy                         | Gain law                                                                                                          |
+| ------------------------------ | ----------------------------------------------------------------------------------------------------------------- |
 | `LoudnessNormalized` (default) | continuous K-weighted energy normalized to the reference bandwidth (`IR_LEVEL_REFERENCE_BANDWIDTH_HZ = 48_000.0`) |
-| `RmsNormalized` | flat RMS over the kernel |
-| `PeakNormalized` | absolute peak → 1.0 |
-| `Preserved` | 1:1 WAV amplitude |
-| `LegacyNamPlugin` | `10^(-18/20) * 48000 / fs` |
+| `RmsNormalized`                | flat RMS over the kernel                                                                                          |
+| `PeakNormalized`               | absolute peak → 1.0                                                                                               |
+| `Preserved`                    | 1:1 WAV amplitude                                                                                                 |
+| `LegacyNamPlugin`              | `10^(-18/20) * 48000 / fs`                                                                                        |
 
 `CabSimLoadedIr::load_from_path` preserves stereo WAV channels (`samples_l` / `samples_r`) and applies the selected policy independently to each channel. Hosts that rebuild IRs on rate change must resample each channel before applying the policy.
 
@@ -668,14 +667,14 @@ and is the single source of truth for all boundary code.
 - **Mono delivery contract.** When `process_mono` is active, the engine
   processes only the left channel but delivers a two-channel result: the output
   stage mirrors the *final* left samples into the right channel **after** output
-  gain, gate fading, dither subtraction, clipping detection and non-finite
+  gain, gate fading, clipping detection and non-finite
   sanitization. Consequently `resamp_out_l == resamp_out_r` for the returned
   frames, and every direct consumer of the working buffers (recording, visual
   meters) observes the same signal the monitoring bridge delivers; `R` is never
   a stale pre-gain, pre-gate, cab-only or previous-block copy. In stereo the
   channels stay independent. Covered by
   [`pipeline_mono_contract_test.rs`](../src/dsp/pipeline/pipeline_mono_contract_test.rs)
-  for normal and streaming entries, with and without cab-sim, gain, dither,
+  for normal and streaming entries, with and without cab-sim, gain,
   closed gate, sanitization and a stereo→mono transition. The monitoring bridge
   keeps its own L→R copy as part of its back-buffer publication protocol.
 
@@ -824,17 +823,17 @@ are `#[non_exhaustive]`, so adding variants is a minor change; changing an
 existing field, visibility, discriminant or wire name is breaking and requires
 an explicit major-version decision. The compatibility audit established:
 
-| Surface | Current contract | Decision |
-|:--|:--|:--|
-| `LoadError` legacy variants | `UnsupportedArchitecture(String)`, `ModelTooLarge`, `NonFiniteWeights`, `ModelBuildFailed(String)`, `Internal(String)` keep their meaning and `NamErrorCode` mapping. | **Kept.** Not removed or reshaped. |
-| `LoadError` JSON classification | Size/limit failures return `ModelTooLarge`; non-finite weights return `NonFiniteWeights`; topology/version failures return `UnsupportedArchitecture(String)`. These are the v4.0.0 variants and `Display` messages. | **Preserved.** Routing them through a new variant would change both match arms and `Display` for existing wildcard consumers. Structured `JsonError` causes remain reachable through the raw `parse_nam_json` API. |
-| `LoadError::Namb(NambError)` / `Json(JsonError)` / `Wav(WavError)` / `InvalidMetadata(MetadataError)` | Typed causes already wrapped and preserved. | **Kept.** |
-| Legacy `parse_namb` / `anyhow` | `parse_namb` still erases `NambError` into `anyhow::Error` with the typed error as innermost source; `parse_namb_typed` remains the inspectable API. | **Kept.** No removal of the `anyhow` path. |
-| A2 enums `GatingMode` and `ActivationType` | Exhaustive public enums with serde wire names; `WeightsLayout` is `repr(u8)` with discriminants `0..=2` and non-renamed variant names. | **Pinned by tests**, not changed; adding `#[non_exhaustive]` would be breaking for exhaustive matchers, so it is deferred to a major release. |
-| `LogBuffer::new(0)` | Panics by contract (`capacity must be > 0`); zero capacity has no sensible FIFO meaning and a `Result` constructor would change the signature. | **Kept as a documented panic**; not changed for convenience. |
-| Downstream error ranges | `E2xxx`–`E4xxx` are reserved for hosts; the core constructs only the documented DSP/SPSC constructor exceptions. | **Kept.** Codes are not remapped. |
-| Layout pins | `.namb` header is exactly 80 bytes (now a build-time assertion); `AlignedVec` is a 24-byte pointer/len/cap layout but that is an implementation detail, not a file or API contract. | **Pinned** the 80-byte file header; **not asserted** for `AlignedVec`. |
-| Effective sample-rate resolution failures | Collapsed into `ModelBuildFailed` (`E1303`), losing the typed cause. | **Reclassified (4.1.0).** They surface as `InvalidTopology { code, reason }` carrying the original `NamErrorCode` (e.g. `E1309 SequentialSampleRateMismatch`); `code()` and the logged code match. |
+| Surface                                                                                               | Current contract                                                                                                                                                                                                    | Decision                                                                                                                                                                                                           |
+|:----------------------------------------------------------------------------------------------------- |:------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |:------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `LoadError` legacy variants                                                                           | `UnsupportedArchitecture(String)`, `ModelTooLarge`, `NonFiniteWeights`, `ModelBuildFailed(String)`, `Internal(String)` keep their meaning and `NamErrorCode` mapping.                                               | **Kept.** Not removed or reshaped.                                                                                                                                                                                 |
+| `LoadError` JSON classification                                                                       | Size/limit failures return `ModelTooLarge`; non-finite weights return `NonFiniteWeights`; topology/version failures return `UnsupportedArchitecture(String)`. These are the v4.0.0 variants and `Display` messages. | **Preserved.** Routing them through a new variant would change both match arms and `Display` for existing wildcard consumers. Structured `JsonError` causes remain reachable through the raw `parse_nam_json` API. |
+| `LoadError::Namb(NambError)` / `Json(JsonError)` / `Wav(WavError)` / `InvalidMetadata(MetadataError)` | Typed causes already wrapped and preserved.                                                                                                                                                                         | **Kept.**                                                                                                                                                                                                          |
+| Legacy `parse_namb` / `anyhow`                                                                        | `parse_namb` still erases `NambError` into `anyhow::Error` with the typed error as innermost source; `parse_namb_typed` remains the inspectable API.                                                                | **Kept.** No removal of the `anyhow` path.                                                                                                                                                                         |
+| A2 enums `GatingMode` and `ActivationType`                                                            | Exhaustive public enums with serde wire names; `WeightsLayout` is `repr(u8)` with discriminants `0..=2` and non-renamed variant names.                                                                              | **Pinned by tests**, not changed; adding `#[non_exhaustive]` would be breaking for exhaustive matchers, so it is deferred to a major release.                                                                      |
+| `LogBuffer::new(0)`                                                                                   | Panics by contract (`capacity must be > 0`); zero capacity has no sensible FIFO meaning and a `Result` constructor would change the signature.                                                                      | **Kept as a documented panic**; not changed for convenience.                                                                                                                                                       |
+| Downstream error ranges                                                                               | `E2xxx`–`E4xxx` are reserved for hosts; the core constructs only the documented DSP/SPSC constructor exceptions.                                                                                                    | **Kept.** Codes are not remapped.                                                                                                                                                                                  |
+| Layout pins                                                                                           | `.namb` header is exactly 80 bytes (now a build-time assertion); `AlignedVec` is a 24-byte pointer/len/cap layout but that is an implementation detail, not a file or API contract.                                 | **Pinned** the 80-byte file header; **not asserted** for `AlignedVec`.                                                                                                                                             |
+| Effective sample-rate resolution failures                                                             | Collapsed into `ModelBuildFailed` (`E1303`), losing the typed cause.                                                                                                                                                | **Reclassified (4.1.0).** They surface as `InvalidTopology { code, reason }` carrying the original `NamErrorCode` (e.g. `E1309 SequentialSampleRateMismatch`); `code()` and the logged code match.                 |
 
 Compatibility is exercised by `tests/public_api_compat.rs` (enum discriminants,
 wire names, diagnostic codes, and the legacy `LoadError` match/`Display`

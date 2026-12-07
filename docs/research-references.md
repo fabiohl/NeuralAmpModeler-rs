@@ -366,7 +366,7 @@ and attack/hold/release timing used as the reference for `UnifiedNoiseGate`'s
 `ModernMusical` personality (`src/dsp/noise_gate.rs`).
 
 | Traceability | Reference |
-|:------------ |:--------- |
+| :------------ | :--------- |
 | Topic | Musical expander topology, soft-knee and timing |
 | Files | `src/dsp/noise_gate.rs`, `src/dsp/noise_gate_test.rs` |
 
@@ -383,7 +383,7 @@ path used by the residual-ADAA soft clipper to keep the below-threshold signal
 phase-aligned (`src/dsp/limiter.rs`).
 
 | Traceability | Reference |
-|:------------ |:--------- |
+| :------------ | :--------- |
 | Topic | Fractional delay / Thiran all-pass |
 | Files | `src/dsp/limiter.rs` |
 
@@ -400,7 +400,7 @@ nonlinearity approximations that motivates the residual-ADAA soft clip and the
 true-peak look-ahead choice (`src/dsp/limiter.rs`).
 
 | Traceability | Reference |
-|:------------ |:--------- |
+| :------------ | :--------- |
 | Topic | ADAA nonlinearities and virtual-analog output stages |
 | Files | `src/dsp/limiter.rs`, `docs/output-protection.md` |
 
