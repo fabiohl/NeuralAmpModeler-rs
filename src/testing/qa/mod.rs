@@ -320,12 +320,12 @@ impl PerformanceEntry {
     pub fn from_bench_entry(entry: &ids::RtBenchEntry, median_latency_us: f64) -> Self {
         Self {
             id: entry.contract_id.to_string(),
-            label: entry.display_label.to_string(),
+            label: entry.display_label().to_string(),
             median_latency_us,
             batch_factor: entry
-                .is_micro_batch
+                .is_micro_batch()
                 .then_some(criterion::DEFAULT_DSP_MICRO_BATCH),
-            unit: entry.is_micro_batch.then(|| "per_block_us".to_string()),
+            unit: entry.is_micro_batch().then(|| "per_block_us".to_string()),
         }
     }
 }

@@ -653,3 +653,52 @@ fn test_json_invalid_version_display_matches_v4_contract() {
     );
     assert_logged_code_matches(&log_snapshot(), &err);
 }
+
+/// A SlimmableContainer without its own rate whose children declare conflicting
+/// rates must return the typed `InvalidTopology` with `SequentialSampleRateMismatch`
+/// (E1309), and the `LogBuffer`/`DiagnosticBundle` must carry the same code —
+/// never a generic `ModelBuildFailed` (E1303).
+#[test]
+fn test_rate_conflict_invalid_topology_logs_matching_code() {
+    let _guard = LOG_TESTS_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
+    ensure_logger();
+
+    let linear = |rate: u32| {
+        format!(
+            r#"{{"version":"0.7.0","architecture":"Linear","sample_rate":{rate},"config":{{"receptive_field":1,"bias":false}},"weights":[1.0]}}"#
+        )
+    };
+    let json = format!(
+        r#"{{"version":"0.7.0","architecture":"SlimmableContainer","config":{{"submodels":[{{"max_value":1.0,"model":{}}},{{"max_value":1.0,"model":{}}}]}},"weights":[]}}"#,
+        linear(44100),
+        linear(48000)
+    );
+    let path = temp_path("rate_conflict_e1309", "nam");
+    write_temp(&path, json.as_bytes());
+
+    let sys = SystemSnapshot::capture();
+    let res = load_and_build_model(&path, &sys, false, LoadOptions::default());
+    std::fs::remove_file(&path).ok();
+
+    let err = res.expect_err("conflicting child rates must be rejected");
+    match &err {
+        LoadError::InvalidTopology { code, .. } => {
+            assert_eq!(
+                *code,
+                crate::common::diagnostics::NamErrorCode::SequentialSampleRateMismatch,
+                "expected E1309, got {err:?}"
+            );
+        }
+        other => panic!("expected LoadError::InvalidTopology, got: {other:?}"),
+    }
+
+    let snap = log_snapshot();
+    assert_logged_code_matches(&snap, &err);
+
+    let bundle = crate::common::diagnostics::DiagnosticBundle::capture();
+    let rendered = bundle.render();
+    assert!(
+        rendered.contains("SequentialSampleRateMismatch"),
+        "DiagnosticBundle::render() must surface the E1309 code from the recent log trace"
+    );
+}

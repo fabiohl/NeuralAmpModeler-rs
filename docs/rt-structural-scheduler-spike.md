@@ -375,10 +375,10 @@ Both components are verified by dedicated unit and integration test suites:
   - **Contract handling**: Verifies that `process_block` never raises the contract-violation flag.
   - **Tail flushing**: Validates that the ring-out terminates, matches the fixed-partition path, and is block-agnostic, without contract-violation flags.
 - **Integration & RT Hardening Verification**:
-  - **Heap audit**: [`tests/rt_constraints/cabsim_heap_audit.rs`](../tests/rt_constraints/cabsim_heap_audit.rs) validates zero dynamic heap allocations during steady-state convolution.
-  - **C++ Reference Parity**: [`tests/parity/cabsim_cpp_parity.rs`](../tests/parity/cabsim_cpp_parity.rs) compares the cab-sim output against the C++ reference implementation across short, medium, and long impulse responses, gated by an ESR threshold documented in the test header.
-  - **Golden Vectors**: [`tests/models/cabsim_golden.rs`](../tests/models/cabsim_golden.rs) verifies regression immunity against locked golden vectors.
-  - **Stereo Invariance**: [`tests/cabsim_stereo.rs`](../tests/cabsim_stereo.rs) validates channel isolation, zero crosstalk, and multi-rate host quantum support.
+  - **Heap audit**: [`tests/rt_constraints/cabsim_heap_audit.rs`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tests/rt_constraints/cabsim_heap_audit.rs) validates zero dynamic heap allocations during steady-state convolution.
+  - **C++ Reference Parity**: [`tests/parity/cabsim_cpp_parity.rs`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tests/parity/cabsim_cpp_parity.rs) compares the cab-sim output against the C++ reference implementation across short, medium, and long impulse responses, gated by an ESR threshold documented in the test header.
+  - **Golden Vectors**: [`tests/models/cabsim_golden.rs`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tests/models/cabsim_golden.rs) verifies regression immunity against locked golden vectors.
+  - **Stereo Invariance**: [`tests/cabsim_stereo.rs`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tests/cabsim_stereo.rs) validates channel isolation, zero crosstalk, and multi-rate host quantum support.
 
 ---
 

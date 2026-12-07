@@ -35,10 +35,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("  NeuralAmpModeler-rs — Off-RT Model Loader Demonstration  ");
     println!("============================================================");
 
-    // 1. Capture host CPU capabilities and SIMD feature snapshot (AVX2 production).
+    // 1. Capture host CPU capabilities and SIMD feature snapshot.
+    //    The baseline is fixed at compile time (x86-64-v3 on x86_64, NEON on
+    //    aarch64); it is a build property, not something detected at runtime.
+    //    `sys.features` lists features detected at runtime above that baseline
+    //    (e.g. AVX-512 subsets on x86_64, fp16/dotprod/i8mm on aarch64).
     let sys = SystemSnapshot::capture();
     println!("\n[System Info]");
-    println!("  CPU SIMD Features : AVX2/FMA baseline enabled");
+    #[cfg(target_arch = "x86_64")]
+    println!("  Compile baseline  : x86-64-v3 (AVX2/FMA/BMI2), enforced at compile time");
+    #[cfg(target_arch = "aarch64")]
+    println!("  Compile baseline  : aarch64 NEON, enforced at compile time");
+    #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+    println!("  Compile baseline  : unsupported target architecture");
+    println!(
+        "  Detected extras   : {}",
+        if sys.features.is_empty() {
+            "none above the compile-time baseline".to_string()
+        } else {
+            sys.features.join(", ")
+        }
+    );
     println!("  System Snapshot   : Captured hardware capability profile");
 
     // 2. Resolve model file path from CLI argument or search for common test fixtures.

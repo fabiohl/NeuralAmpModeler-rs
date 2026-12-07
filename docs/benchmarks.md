@@ -748,7 +748,7 @@ High-frequency latency monitoring in the audio callback requires zero locks, zer
    * Structure: 256 log-linear sub-bins (8 sub-bins per power-of-two octave), covering dynamic range up to $1.07\text{ s}$ ($2^{30}\text{ ns}$).
    * Relative Error Bound: $\le 12.5\%$ maximum relative error across all percentiles ($p50, p90, p99, p99.9$).
    * Micro-Benchmark Cost: Measured at **~15.9 ns per `record()` call** (64 calls in $1.019\ \mu\text{s}$ via `dsp_bench`). Zero dynamic allocations, lock-free relaxed atomic increments.
-   * Testing Deployment: Adopted in real-time constraint verification suites ([`tests/rt_constraints/rt_deadline.rs`](../tests/rt_constraints/rt_deadline.rs) and [`tests/rt_constraints/rt_jitter.rs`](../tests/rt_constraints/rt_jitter.rs)), eliminating power-of-two quantization artifacts and providing fine-grained tail latency visibility without bloating `RtStatusFlags` in production host pipelines.
+   * Testing Deployment: Adopted in real-time constraint verification suites ([`tests/rt_constraints/rt_deadline.rs`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tests/rt_constraints/rt_deadline.rs) and [`tests/rt_constraints/rt_jitter.rs`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tests/rt_constraints/rt_jitter.rs)), eliminating power-of-two quantization artifacts and providing fine-grained tail latency visibility without bloating `RtStatusFlags` in production host pipelines.
 
 ---
 

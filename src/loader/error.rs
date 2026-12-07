@@ -71,7 +71,7 @@ pub enum LoadError {
     },
 
     /// Model topology validation failed or requested unsupported feature topology.
-    #[error("Invalid model topology ({code:?}): {reason}")]
+    #[error("Invalid model topology ({code}): {reason}")]
     InvalidTopology {
         /// Diagnostic error code.
         code: crate::common::diagnostics::NamErrorCode,

@@ -3211,10 +3211,16 @@ fn test_sequential_fixture_dec01_parametrized() {
         );
         match (result, expect_load) {
             (Ok(_), true) => {}
-            (Err(crate::loader::LoadError::ModelBuildFailed(detail)), false) => {
+            (
+                Err(crate::loader::LoadError::InvalidTopology {
+                    code: crate::common::diagnostics::NamErrorCode::SequentialSampleRateMismatch,
+                    reason,
+                }),
+                false,
+            ) => {
                 assert!(
-                    detail.contains("E1309 SEQUENTIAL_SAMPLE_RATE_MISMATCH"),
-                    "{fixture} must report the resolved-rate rejection, got: {detail}"
+                    reason.contains("E1309 SEQUENTIAL_SAMPLE_RATE_MISMATCH"),
+                    "{fixture} must report the resolved-rate rejection, got: {reason}"
                 );
             }
             (Err(other), expect_load) => {

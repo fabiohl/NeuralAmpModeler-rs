@@ -531,7 +531,14 @@ fn build_model_pair_from_data(
                 }
                 .into()
             } else {
-                LoadError::ModelBuildFailed(e.to_string())
+                // Preserve the typed code (e.g. E1309 SequentialSampleRateMismatch)
+                // instead of collapsing it into a generic build failure.
+                LoadError::InvalidTopology {
+                    code: e,
+                    reason: format!(
+                        "effective sample rate resolution failed: {e}"
+                    ),
+                }
             }
         })?;
     let model_sample_rate = resolved_sample_rate.unwrap_or(DEFAULT_SAMPLE_RATE);
@@ -698,6 +705,7 @@ fn build_and_prewarm_channel(
                         | NamErrorCode::InvalidFeatureTopology
                         | NamErrorCode::NamJsonUnknownActivation
                         | NamErrorCode::NamJsonSampleRateMismatch
+                        | NamErrorCode::SequentialSampleRateMismatch
                 );
                 (code, is_topo)
             } else {

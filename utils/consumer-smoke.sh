@@ -3,7 +3,9 @@
 # Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
 # consumer-smoke.sh — Contrato de consumidor externo sobre .crate extraído. Classe D.
 # Uso: utils/consumer-smoke.sh
-# Orçamento: 80
+# Orçamento: 95
+# 2026-12 (S4/T4.1): +13 linhas para extrair e compilar os snippets no_run
+# (README.md e src/lib.rs) contra o .crate extraído, com e sem default features.
 set -x; PS4='+ ${BASH_SOURCE##*/}:${LINENO}: '
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -58,6 +60,14 @@ rc=0
   for f in "--no-default-features" "--features testing,fft-radix4-planner,rt-hardening" "--no-default-features --features testing,fft-radix4-planner,rt-hardening,heap-audit"; do
     # shellcheck disable=SC2086
     RUSTFLAGS="$host_f" cargo check --target "$host_t" $f || { echo "consumer $host_t ($f): FAIL" >&2; exit 1; }
+  done
+  mkdir -p src/bin
+  awk '/^```rust,no_run$/{f=1;next} f&&/^```$/{exit} f' "$crate_dir/README.md" > src/bin/readme_snippet.rs
+  awk '/^\/\/! ```no_run$/{f=1;next} f&&/^\/\/! ```$/{exit} f{sub(/^\/\/! ?/,"");print}' "$crate_dir/src/lib.rs" > src/bin/lib_snippet.rs
+  [ -s src/bin/readme_snippet.rs ] && [ -s src/bin/lib_snippet.rs ] || { echo "snippet extraction failed or empty" >&2; exit 1; }
+  for f in "" "--no-default-features"; do
+    # shellcheck disable=SC2086
+    RUSTFLAGS="$host_f" cargo check --bins --target "$host_t" $f || { echo "consumer snippets (${f:-default}): FAIL" >&2; exit 1; }
   done
   RUSTFLAGS="$host_f" cargo build --target "$host_t" || { echo "consumer link ($host_t): FAIL" >&2; exit 1; }
   cd "$crate_dir"

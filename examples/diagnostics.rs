@@ -43,7 +43,12 @@ fn main() {
     // 3. Emit representative off-RT logs across various DSP subsystem components.
     println!("\n[3/5] Emitting Simulated Off-RT Logs");
     info!("Engine initialized with target rate: 48000 Hz, block size: 64 samples");
-    debug!("AVX2 + FMA SIMD math kernels enabled unconditionally (x86-64-v3 baseline)");
+    #[cfg(target_arch = "x86_64")]
+    debug!("Simulated log: SIMD math kernels enabled (x86-64-v3 baseline, compile-time)");
+    #[cfg(target_arch = "aarch64")]
+    debug!("Simulated log: SIMD math kernels enabled (aarch64 NEON baseline, compile-time)");
+    #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+    debug!("Simulated log: SIMD math kernels enabled (baseline)");
     info!("Loading model from file: /home/user/models/vintage_cranked_amp.nam");
     info!("Parsed WaveNet model: 3 layers, 16 channels, receptive field = 63 samples");
     warn!(

@@ -11,7 +11,21 @@
 mod tests {
     use std::fs;
     use std::sync::atomic::Ordering;
+    use std::sync::{Mutex, MutexGuard};
     use std::time::Instant;
+
+    /// Serializes the RSS-measuring soak tests within this process. RSS is a
+    /// process-wide gauge: running `test_pipeline_soak_*` concurrently lets one
+    /// test's allocations inflate another's measured delta (and trips the
+    /// 10 MB limit spuriously). Holding this lock for the whole measurement
+    /// window makes the assertion deterministic.
+    static RSS_MEASUREMENT_LOCK: Mutex<()> = Mutex::new(());
+
+    fn rss_measurement_guard() -> MutexGuard<'static, ()> {
+        RSS_MEASUREMENT_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+    }
 
     use neural_amp_modeler_rs::common::params::AdaptiveComputeMode;
     use neural_amp_modeler_rs::common::spsc::RtStatusFlags;
@@ -70,6 +84,7 @@ mod tests {
         budget_mult: f64,
         label: &str,
     ) {
+        let _rss_guard = rss_measurement_guard();
         let path = model_path(model_file);
         if !path.exists() {
             neural_amp_modeler_rs::testing::report_skip(

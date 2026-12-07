@@ -46,8 +46,9 @@
 //!
 //! ## Quick start
 //!
-//! > **Pre-release:** `4.1.0` is not yet published to crates.io. Until it is,
-//! > depend on this repository by path or git revision.
+//! > **Which version?** Check the published crate on crates.io; this repository
+//! > may carry a version that is not published yet. If so, depend on the
+//! > repository by path or git revision instead of crates.io.
 //!
 //! Add the crate to `Cargo.toml`. The published package is
 //! `NeuralAmpModeler-rs`, but the imported library name is
@@ -117,7 +118,7 @@
 //! | `testing`            | Disabled    | Off-RT test utilities, signal generators, synthetic fixtures, and perceptual fidelity oracles.                                                            |
 //! | `fft-radix4-planner` | Disabled    | Radix-4 DIT FFT execution planning routines and benchmarks.                                                                                               |
 //! | `rt-hardening`       | Disabled    | Opt-in real-time host hardening (Linux: THP, `mlockall`, `SCHED_FIFO`, affinity; macOS: QoS, time constraint, `mlock_region`, Audio Workgroups; DAZ/FTZ; compile-time no-op on Windows). |
-//! | `avx512`             | Disabled    | Experimental AVX-512 kernels and dispatch for research and cross-ISA validation.                                                                          |
+//! | `avx512`             | Disabled    | **Experimental, opt-in, x86_64-only.** AVX-512 kernels and dispatch for research and cross-ISA validation; never part of the default build. On non-x86_64 targets (e.g. aarch64) the feature compiles to a no-op and `build.rs` never emits the `nam_avx512` cfg.                                                        |
 //!
 //! ## Module map
 //!

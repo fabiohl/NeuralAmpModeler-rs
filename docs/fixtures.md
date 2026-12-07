@@ -15,7 +15,7 @@ The original documentation and behavioral baseline of any neural architecture is
 
 - **Primary C++ Inference Reference:** [NeuralAmpModelerCore](https://github.com/sdatkinson/NeuralAmpModelerCore) (Steven Atkinson). Canonical engine that trains and exports `.nam` models. Its CLI `render` tool generates the baseline golden vector outputs.
 - **Upstream Impulse Response Reference:** [NeuralAmpModelerPlugin](https://github.com/sdatkinson/NeuralAmpModelerPlugin). Provides `dsp::ImpulseResponse` (from the `AudioDSPTools` submodule) for cabsim cross-validation.
-- **Pinned Upstream Versions:** Tracked in [`variables.env`](../variables.env) (`NAM_CORE_COMMIT`, `NAM_CORE_TAG`, `NAM_PLUGIN_COMMIT`, `NAM_PLUGIN_TAG`). Sourced by all setup and generation scripts.
+- **Pinned Upstream Versions:** Tracked in [`variables.env`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/variables.env) (`NAM_CORE_COMMIT`, `NAM_CORE_TAG`, `NAM_PLUGIN_COMMIT`, `NAM_PLUGIN_TAG`). Sourced by all setup and generation scripts.
 - **Repo-Local Vendor Mirrors:** Pinned mirrors live under the gitignored `third-party/` directory at the subproject root:
   - `third-party/NeuralAmpModelerCore/` (~143 MB): C++ render engine and reference models.
   - `third-party/NeuralAmpModelerPlugin/` (~164 MB): C++ cabsim impulse response engine.
@@ -56,7 +56,7 @@ NeuralAmpModeler-rs/
 
 ### Model Resolution Order
 
-Model resolution is strictly symmetric between the Rust test harness ([`src/testing/fixtures.rs::model_path()`](../src/testing/fixtures.rs)) and the shell generation pipeline (`resolve_nam_model()` in [`tests/fixtures/golden_gen_build.sh`](../tests/fixtures/golden_gen_build.sh)):
+Model resolution is strictly symmetric between the Rust test harness ([`src/testing/fixtures.rs::model_path()`](../src/testing/fixtures.rs)) and the shell generation pipeline (`resolve_nam_model()` in [`tests/fixtures/golden_gen_build.sh`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tests/fixtures/golden_gen_build.sh)):
 
 | Step  | Location                                   | Environment Variable  | Distribution Status           |
 |:----- |:------------------------------------------ |:--------------------- |:----------------------------- |
@@ -74,7 +74,7 @@ Consumer-facing contract:
 - **Examples (`load_model`, `offline_render`, `inspect_model`):** A model path must be supplied explicitly on the command line. With no path and no local checkout fixture, `load_model` and `offline_render` print usage and exit with code `1`; they never report success or invent a fallback path. The fixture-free examples (`synthetic_model`, `cabsim`, `math_activations`, `diagnostics`, `streaming_partial`) run without any file on disk.
 - **Benchmarks (`benches/common.rs`):** A repository checkout resolves models under `tests/fixtures/models*` and `third-party/community_models`. An external consumer must point the harness variables `NAM_MODELS_DIR` and/or `NAM_FIXTURES_DIR` at a fixture root; an absent file is reported on `stderr` and the benchmark skips instead of passing silently. `load_and_prewarm_required` panics with the searched path for regression gates that prohibit absence. `inference_bench` and `regression_gate` declare `required-features = ["testing"]` because they import the `testing` module; build them with `cargo bench --features testing --bench <name>`.
 - **Library test utilities ([`src/testing/fixtures.rs`](../src/testing/fixtures.rs), `testing` feature):** The consumer supplies `NAM_MODELS_DIR`, `NAM_THIRD_PARTY_DIR`, and, when needed, the read-only vendor overrides `NAM_CORE_DIR` and `NAM_PLUGIN_DIR`. Required fixtures fail with `MissingModelFixture`; optional ones emit a typed skip.
-- **Packaging verification:** Validated continuously by [`utils/consumer-smoke.sh`](../utils/consumer-smoke.sh) via `cargo package` and isolated `.crate` extraction into `${TMPDIR:-/tmp}` (consumer target/feature matrix, host link, and packaged examples).
+- **Packaging verification:** Validated continuously by [`utils/consumer-smoke.sh`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/utils/consumer-smoke.sh) via `cargo package` and isolated `.crate` extraction into `${TMPDIR:-/tmp}` (consumer target/feature matrix, host link, and packaged examples).
 
 ### Skip Semantics & Honest Gating
 
@@ -84,7 +84,7 @@ Consumer-facing contract:
 
 ### Model Inspection & Manifest Tooling
 
-The CLI tool [`utils/check-model.sh`](../utils/check-model.sh) (backed by [`examples/inspect_model.rs`](../examples/inspect_model.rs)) inspects model data, validates architectural topology, inspects input/output levels (dBu, loudness dB), and generates machine-readable catalogs:
+The CLI tool [`utils/check-model.sh`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/utils/check-model.sh) (backed by [`examples/inspect_model.rs`](../examples/inspect_model.rs)) inspects model data, validates architectural topology, inspects input/output levels (dBu, loudness dB), and generates machine-readable catalogs:
 
 ```bash
 # Inspect a model interactively:
@@ -207,7 +207,7 @@ Governed by [`src/testing/catalog/golden.rs::GOLDEN_GEN_CATALOG`](../src/testing
 | **`AllRates`**      | 44.1k, 48k, 88.2k, 96k, 192k | `wavenet_feather`, `wavenet_nano`, `wavenet_lite`, `wavenet_a1_standard`                                                                              | Models without fixed `sample_rate` JSON field; validate multi-rate resampling and inference across all supported host rates.                                                                  |
 | **`Exclude192k`**   | 44.1k, 48k, 88.2k, 96k       | `lstm_1x16`, `lstm_2x8`                                                                                                                               | At 192 kHz (960,000 samples), recursive LSTM evaluation exhibits cumulative drift across long sequences (unadjudicated cause). Formally capped at 96 kHz.                                     |
 | **`Sr48kOnly`**     | 48 kHz only                  | `wavenet_standard`, `lstm_official`, `wavenet_a2_full`, `wavenet_a2_lite`, `convnet_test`, `wavenet_official`, dynamic and non-distributable captures | Models declaring `"sample_rate": 48000` in their NAM JSON; C++ render tool enforces single-rate rendering for these files.                                                                    |
-| **`v2_scope=none`** | None (V1 only)               | FiLM models (`wavenet_a2_film_*`), Linear FFT (`linear_fft_rf*`), container models                                                                    | C++ `a2_fast` rejects FiLM, falling back to generic WaveNet; dynamic FiLM paths are validated via live C++ cross-validation in [`tests/parity/cpp_parity.rs`](../tests/parity/cpp_parity.rs). |
+| **`v2_scope=none`** | None (V1 only)               | FiLM models (`wavenet_a2_film_*`), Linear FFT (`linear_fft_rf*`), container models                                                                    | C++ `a2_fast` rejects FiLM, falling back to generic WaveNet; dynamic FiLM paths are validated via live C++ cross-validation in [`tests/parity/cpp_parity.rs`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tests/parity/cpp_parity.rs). |
 
 ---
 
@@ -218,10 +218,10 @@ Governed by [`src/testing/catalog/golden.rs::GOLDEN_GEN_CATALOG`](../src/testing
 The impulse response cabsim engine ([`src/dsp/cabsim/conv.rs`](../src/dsp/cabsim/conv.rs)) uses a dual-validation strategy:
 
 1. **Inline Mathematical Oracle (Direct Convolution):**
-   - UPOLS (Uniform Partitioned Overlap-Save) convolution is validated inline against an exact direct time-domain convolution ($O(N^2)$) reference in [`tests/models/cabsim_golden.rs`](../tests/models/cabsim_golden.rs).
+   - UPOLS (Uniform Partitioned Overlap-Save) convolution is validated inline against an exact direct time-domain convolution ($O(N^2)$) reference in [`tests/models/cabsim_golden.rs`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tests/models/cabsim_golden.rs).
    - Evaluates short (64), medium (512), long (8192), and stress (32768/65536) synthetic IRs generated with deterministic PCG random noise. Eliminates circular dependencies.
 2. **C++ Cross-Validation Goldens:**
-   - Generated from `dsp::ImpulseResponse` in `AudioDSPTools` using [`tests/fixtures/render_ir.cpp`](../tests/fixtures/render_ir.cpp).
+   - Generated from `dsp::ImpulseResponse` in `AudioDSPTools` using [`tests/fixtures/render_ir.cpp`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tests/fixtures/render_ir.cpp).
    - Committed vectors: `golden_cabsim_cpp_short.bin` (64), `golden_cabsim_cpp_medium.bin` (512), `golden_cabsim_cpp_long.bin` (8192).
    - *Engine Constraint:* C++ `dsp::ImpulseResponse` hard-caps IR length at 8192 samples (`mMaxLength`). Tests exceeding 8192 samples are evaluated exclusively against the inline direct convolution oracle.
 
@@ -234,7 +234,7 @@ The impulse response cabsim engine ([`src/dsp/cabsim/conv.rs`](../src/dsp/cabsim
 > and structural tests prohibit `.bin` references in Phase 1 modules.
 >
 > Reproduce at any time with `bash utils/render-a2-dumps.sh` (tracked
-> [`utils/namcore-a2-dumps.patch`](../utils/namcore-a2-dumps.patch) instruments
+> [`utils/namcore-a2-dumps.patch`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/utils/namcore-a2-dumps.patch) instruments
 > a disposable clone of the pinned C++ v0.6.0 in `target/vendor-a2-dumps/<sha>/`,
 > leaving `third-party/` untouched; it touches `NAM/dsp.cpp` and the split WaveNet
 > implementation `NAM/wavenet/model.cpp`; CMake `NAM_A2_DUMPS` gate defaults OFF; runtime capture
@@ -271,32 +271,32 @@ The impulse response cabsim engine ([`src/dsp/cabsim/conv.rs`](../src/dsp/cabsim
 
 ### f64 Reference Anchors (`tests/fixtures/f64_anchors/`)
 
-- Generated by [`tests/fixtures/scripts/validate_oracle_f64.py`](../tests/fixtures/scripts/validate_oracle_f64.py) using an independent 64-bit floating-point NumPy implementation.
+- Generated by [`tests/fixtures/scripts/validate_oracle_f64.py`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tests/fixtures/scripts/validate_oracle_f64.py) using an independent 64-bit floating-point NumPy implementation.
 - Evaluates 256-sample chirp inputs across WaveNet, A2, A2+FiLM, ConvNet, and LSTM architectures.
-- Consumed by [`tests/parity/reference_oracle_f64.rs`](../tests/parity/reference_oracle_f64.rs) to verify that the Rust `f64` oracle achieves $\text{ESR} < 10^{-12}$ against ground truth before decomposing `f32` numerical error budgets.
-- `post_stack_head_256_input.bin` plus `wavenet_post_head_{k13,single_k3,multistage}_256_f64.bin` are generated by [`tests/fixtures/generate_post_stack_head_fixtures.py`](../tests/fixtures/generate_post_stack_head_fixtures.py). They anchor the canonical post-stack head contract independently of the Rust parser and are consumed by [`tests/models/post_stack_head_parity_test.rs`](../tests/models/post_stack_head_parity_test.rs).
-- `wavenet_geometry_256_input.bin` plus `wavenet_per_layer_kernels_256_f64.bin` are generated by [`tests/fixtures/generate_wavenet_geometry_fixtures.py`](../tests/fixtures/generate_wavenet_geometry_fixtures.py). They anchor the per-layer `kernel_sizes` contract independently of the Rust parser and are consumed by [`tests/models/wavenet_geometry_parity_test.rs`](../tests/models/wavenet_geometry_parity_test.rs).
+- Consumed by [`tests/parity/reference_oracle_f64.rs`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tests/parity/reference_oracle_f64.rs) to verify that the Rust `f64` oracle achieves $\text{ESR} < 10^{-12}$ against ground truth before decomposing `f32` numerical error budgets.
+- `post_stack_head_256_input.bin` plus `wavenet_post_head_{k13,single_k3,multistage}_256_f64.bin` are generated by [`tests/fixtures/generate_post_stack_head_fixtures.py`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tests/fixtures/generate_post_stack_head_fixtures.py). They anchor the canonical post-stack head contract independently of the Rust parser and are consumed by [`tests/models/post_stack_head_parity_test.rs`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tests/models/post_stack_head_parity_test.rs).
+- `wavenet_geometry_256_input.bin` plus `wavenet_per_layer_kernels_256_f64.bin` are generated by [`tests/fixtures/generate_wavenet_geometry_fixtures.py`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tests/fixtures/generate_wavenet_geometry_fixtures.py). They anchor the per-layer `kernel_sizes` contract independently of the Rust parser and are consumed by [`tests/models/wavenet_geometry_parity_test.rs`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tests/models/wavenet_geometry_parity_test.rs).
 - **Residual floor is arithmetic, not a clamp.** The `.bin` payloads are genuine `f64` (`[u32 count][f64 × count]`); both the NumPy script and the Rust oracle load weights as `f32` and compute in `f64`, and `compute_esr_f64` has no clamp. The recurring `ESR ≈ 5.00e-16` (`-153 dB`) reported for `wavenet_official`, the A2 Lite/Blended/FiLM/Gated paths, and `condition_lstm` is a reproducible ~`1.6e-9` absolute rounding residual between the two independent `f64` implementations on those paths; the remaining topologies (`convnet` `5.23e-33`, `condition_dsp` `3.18e-32`, `a2_generic` `5.79e-32`, `lstm` `3.49e-30`) agree to the `f64` agreement floor, proving the harness can match near-exactly and the `5.00e-16` is path-specific. It is ≥3 orders of magnitude below the `< 1e-12` gate and is recorded per model as `// Measured:` in the consuming tests. Anchors are **not** regenerated: they are already `f64`, and regenerating without a C++ golden would be circular (regeneration policy in [`docs/cpp_parity_map.md`](cpp_parity_map.md) §4.5.1).
 
 ### Resampler Reference Vectors
 
-- Generated by [`tests/fixtures/generate_resampler_reference.py`](../tests/fixtures/generate_resampler_reference.py) using `libsoxr` via `ffmpeg` (33-bit precision, Chebyshev passband). Reference-engine fingerprint: ffmpeg 8.0.1-3ubuntu2 with libsoxr 0.1.3 (host package 0.1.3-4.1) — record the host fingerprint when regenerating.
+- Generated by [`tests/fixtures/generate_resampler_reference.py`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tests/fixtures/generate_resampler_reference.py) using `libsoxr` via `ffmpeg` (33-bit precision, Chebyshev passband). Reference-engine fingerprint: ffmpeg 8.0.1-3ubuntu2 with libsoxr 0.1.3 (host package 0.1.3-4.1) — record the host fingerprint when regenerating.
 - Files: `resampler_input_{rate}.f32` (10 log-spaced tones) and `resampler_ref_{from}_to_{to}.f32`.
-- Covers conversions across 44100 Hz, 48000 Hz, and 96000 Hz. Verified by Goertzel tone analysis in [`src/dsp/resampler_test.rs`](../src/dsp/resampler_test.rs) and by the cross-engine characterization in [`tests/resampler_cross_engine.rs`](../tests/resampler_cross_engine.rs) (see [`docs/benchmarks.md`](benchmarks.md) § 13).
+- Covers conversions across 44100 Hz, 48000 Hz, and 96000 Hz. Verified by Goertzel tone analysis in [`src/dsp/resampler_test.rs`](../src/dsp/resampler_test.rs) and by the cross-engine characterization in [`tests/resampler_cross_engine.rs`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tests/resampler_cross_engine.rs) (see [`docs/benchmarks.md`](benchmarks.md) § 13).
 
 ### EBU Tech 3341 / R 128 Compliance Sequences
 
-- Deterministic mono 48 kHz float32 WAV signals generated by [`tests/fixtures/generate_ebu_sequences.py`](../tests/fixtures/generate_ebu_sequences.py):
+- Deterministic mono 48 kHz float32 WAV signals generated by [`tests/fixtures/generate_ebu_sequences.py`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tests/fixtures/generate_ebu_sequences.py):
   - `ebu_3341_1_sine_m23.wav`: 1 kHz sine target at −23.0 LUFS (± 0.1 LU).
   - `ebu_3341_7_sine_m33.wav`: 1 kHz sine target at −33.0 LUFS (± 0.1 LU).
   - `ebu_3341_sine_m18.wav`: 1 kHz sine target at −18.0 LUFS (± 0.1 LU).
   - `ebu_3341_dyn_alternating.wav`: Alternating −20/−46 dBFS signal testing BS.1770-4 two-pass gating.
-- Verified exclusively by [`tests/models/ebu_lufs_compliance.rs`](../tests/models/ebu_lufs_compliance.rs).
+- Verified exclusively by [`tests/models/ebu_lufs_compliance.rs`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tests/models/ebu_lufs_compliance.rs).
 
 ### Multi-Resolution STFT & Spectral Fidelity Baseline
 
-- **`mrstft_golden.bin`:** Binary reference generated by [`tests/fixtures/scripts/gen_mrstft_golden.py`](../tests/fixtures/scripts/gen_mrstft_golden.py) to validate multi-resolution spectral loss computation in [`tests/parity/parity_primitives.rs`](../tests/parity/parity_primitives.rs).
-- **`spectral_fidelity_baseline.json`:** Multi-model baseline storing per-model spectral divergence limits for [`tests/models/spectral_fidelity.rs`](../tests/models/spectral_fidelity.rs).
+- **`mrstft_golden.bin`:** Binary reference generated by [`tests/fixtures/scripts/gen_mrstft_golden.py`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tests/fixtures/scripts/gen_mrstft_golden.py) to validate multi-resolution spectral loss computation in [`tests/parity/parity_primitives.rs`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tests/parity/parity_primitives.rs).
+- **`spectral_fidelity_baseline.json`:** Multi-model baseline storing per-model spectral divergence limits for [`tests/models/spectral_fidelity.rs`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tests/models/spectral_fidelity.rs).
 
 ---
 
@@ -338,7 +338,7 @@ To perform a clean, reproducible regeneration of all golden vectors from scratch
 
 ### Freshness Manifest & Provenance Attestation
 
-The freshness manifest [`tests/fixtures/.golden_manifest.sha256`](../tests/fixtures/.golden_manifest.sha256) records the SHA-256 digests and provenance metadata of the entire fixture supply chain across three structured sections:
+The freshness manifest [`tests/fixtures/.golden_manifest.sha256`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tests/fixtures/.golden_manifest.sha256) records the SHA-256 digests and provenance metadata of the entire fixture supply chain across three structured sections:
 
 1. **Catalog Section (`4`-column model + golden pairs):**
 
@@ -352,17 +352,17 @@ The freshness manifest [`tests/fixtures/.golden_manifest.sha256`](../tests/fixtu
 
 3. **`GENERATORS` Section (`2`-column generator digests):** Tracks all shell, C++, Python, and Rust generator sources listed in the table above.
 
-- **Automated Gate:** Enforced fail-closed in **Phase 1 (`freshness`)** of [`utils/tests-quick.sh`](../utils/tests-quick.sh) via `cargo run --quiet --locked -p nam-qa --bin nam_freshness -- artifacts-hard` (implemented in [`src/testing/freshness.rs`](../src/testing/freshness.rs) and [`tools/qa/src/bin/nam_freshness.rs`](../tools/qa/src/bin/nam_freshness.rs)).
-- **Audited Generator Attestation ([`tests/fixtures/.golden_attest`](../tests/fixtures/.golden_attest)):** When a generator script undergoes an audited non-behavioral edit (such as header standardization or comment updates) while all generated artifact digests remain unchanged, [`GoldenAttestation`](../src/testing/freshness.rs) records the `manifest_sha256 -> current_sha256` transition with a mandatory rationale, certifying `generator_provenance=ATTESTED` without requiring a redundant full C++ golden rebuild.
+- **Automated Gate:** Enforced fail-closed in **Phase 1 (`freshness`)** of [`utils/tests-quick.sh`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/utils/tests-quick.sh) via `cargo run --quiet --locked -p nam-qa --bin nam_freshness -- artifacts-hard` (implemented in [`src/testing/freshness.rs`](../src/testing/freshness.rs) and [`tools/qa/src/bin/nam_freshness.rs`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tools/qa/src/bin/nam_freshness.rs)).
+- **Audited Generator Attestation ([`tests/fixtures/.golden_attest`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tests/fixtures/.golden_attest)):** When a generator script undergoes an audited non-behavioral edit (such as header standardization or comment updates) while all generated artifact digests remain unchanged, [`GoldenAttestation`](../src/testing/freshness.rs) records the `manifest_sha256 -> current_sha256` transition with a mandatory rationale, certifying `generator_provenance=ATTESTED` without requiring a redundant full C++ golden rebuild.
 - **Anti-Staleness Guarantee:** Any unattested generator modification, orphaned `.nam` file, or model/golden SHA-256 mismatch fails the freshness gate immediately.
 
 ### Gate Calibration & Anti-Placebo Rules
 
 Numerical acceptance gates are defined exclusively in code:
 
-- **Single Source of Truth:** [`tests/common/validation.rs::get_calibrated_threshold()`](../tests/common/validation.rs).
+- **Single Source of Truth:** [`tests/common/validation.rs::get_calibrated_threshold()`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tests/common/validation.rs).
 - **Principle: "Every Golden Must Be Able to Fail":**
   1. No self-goldens (comparing output against itself).
   2. No neutralized thresholds (SNR ≤ 0 dB, ESR ≥ 1.0, or unbound MSE without rigid SNR/ESR compensation).
   3. No uncalibrated heuristic fallbacks.
-- **Continuous Enforcement:** Calibration invariant tests in [`tests/models/threshold_calibration.rs`](../tests/models/threshold_calibration.rs) (`test_all_golden_models_have_calibrated_thresholds`, `test_all_calibrated_entries_have_measurement_comments`, `test_all_thresholds_anti_placebo`) verify that every golden entry carries an empirical measurement comment (`// Measured: SNR=..., ESR=...`) and non-placebo threshold boundaries.
+- **Continuous Enforcement:** Calibration invariant tests in [`tests/models/threshold_calibration.rs`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tests/models/threshold_calibration.rs) (`test_all_golden_models_have_calibrated_thresholds`, `test_all_calibrated_entries_have_measurement_comments`, `test_all_thresholds_anti_placebo`) verify that every golden entry carries an empirical measurement comment (`// Measured: SNR=..., ESR=...`) and non-placebo threshold boundaries.

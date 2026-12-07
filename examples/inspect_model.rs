@@ -17,6 +17,8 @@
 //!
 //! # JSON output (machine-readable, for scripting):
 //! cargo run --example inspect_model -- model.nam --json
+//! # Note: the JSON report exposes `has_training_config` (presence only);
+//! # training payloads are never printed or exported.
 //!
 //! # Batch / manifest mode (multiple files → JSON array):
 //! cargo run --example inspect_model -- *.nam *.namb --manifest
@@ -267,7 +269,14 @@ fn human_report(path: &Path, pair: &LoadedModelPair, file_size: u64, load_ms: f6
         }
 
         if meta.training.is_some() {
-            field("Training Config", &dim("[present — use --json to inspect]"));
+            field(
+                "Training Config",
+                &dim(
+                    "[present — not shown; --json reports presence as `has_training_config` only]",
+                ),
+            );
+        } else {
+            field("Training Config", &dim("[absent]"));
         }
     } else {
         println!("   {}", dim("(no metadata block present in this file)"));

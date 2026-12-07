@@ -226,7 +226,7 @@ The output is informational only; `simd_probe` does not issue a compliance verdi
 
 ### Add Dependency
 
-> **Pre-release:** `4.1.0` is not yet published to crates.io and supersedes `2.0.0` directly via the `4.0` series (`3.0.0` was previously used and yanked on crates.io). Until publication, depend on this repository by path or git revision, and review the breaking changes and migration notes in [CHANGELOG.md](CHANGELOG.md) before upgrading from `2.0.0`.
+> **Which version?** Check the [crates.io page](https://crates.io/crates/NeuralAmpModeler-rs) for the latest published release; the in-development version in this repository may be newer than anything on crates.io. If the version in `Cargo.toml` is not published yet, depend on this repository by path or git revision, and review the breaking changes and migration notes in [CHANGELOG.md](CHANGELOG.md) before upgrading. The `2.0.0` release remains available on crates.io; `3.0.0` was yanked.
 
 Add `NeuralAmpModeler-rs` to your `Cargo.toml`:
 
@@ -323,6 +323,16 @@ The crate ships runnable examples in `examples/`. If you added `NeuralAmpModeler
 | [`diagnostics`](examples/diagnostics.rs)             | Diagnostic bundle (`DiagnosticBundle`) and log buffer (`LogBuffer`) export                     | `cargo run --example diagnostics`                                                 |
 | [`math_activations`](examples/math_activations.rs)   | Precision vs speed benchmarks for SIMD activations (`Standard` vs `Fast`)                      | `cargo run --example math_activations`                                            |
 | [`synthetic_model`](examples/synthetic_model.rs)     | In-memory `StaticModel` construction without external files                                    | `cargo run --example synthetic_model`                                             |
+
+**Running the examples from the packaged crate.** The `.crate` ships the `examples/` directory but not `tests/fixtures/` — no model files are distributed (they are community-owned assets; see the official Neural Amp Modeler site and TONE3000). After downloading or unpacking the published package, run the examples from the unpacked directory and pass your own `.nam`/`.namb`/IR paths, for example:
+
+```bash
+cd NeuralAmpModeler-rs-<version>
+cargo run --example load_model -- /path/to/your/model.nam
+cargo run --example cabsim -- /path/to/your/ir.wav   # omit the path to use a synthetic IR
+```
+
+`streaming_partial`, `diagnostics`, `math_activations`, and `synthetic_model` need no external files. The commands in the table above reference `tests/fixtures/models/BossWN-standard.nam`, which exists only in a repository checkout — replace the path with your own model file when working from the packaged crate. Compiling an example (or this crate as a dependency) does not imply that any particular model file is present or loadable on your machine; loading always requires a model file you supply.
 
 ---
 
@@ -437,15 +447,15 @@ The automation suite provides deterministic formatting, static analysis, parity 
 
 | Script / Tool                                              | Purpose & Scope                                                                                                                                                                                                                |
 |:---------------------------------------------------------- |:------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| [`utils/lints.sh`](utils/lints.sh)                         | **Static Analysis Gate:** Runs `cargo fmt`, `cargo check`, and strict `clippy` (four feature configs plus cross-target clippy), `cargo doc` (`-D warnings`), SPDX header verification, policy checks, and script line budgets. |
-| [`utils/tests-quick.sh`](utils/tests-quick.sh)             | **Agile QA Suite:** Multi-phase test run covering unit tests, C++ parity quick checks, and parser fuzzing.                                                                                                                     |
-| [`utils/quality-dashboard.sh`](utils/quality-dashboard.sh) | **Quality & Regression Gate:** Verifies benchmark timings and audio fidelity against `docs/quality-contract_x86_zen3_laptop.json`.                                                                                             |
+| [`utils/lints.sh`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/utils/lints.sh)                         | **Static Analysis Gate:** Runs `cargo fmt`, `cargo check`, and strict `clippy` (four feature configs plus cross-target clippy), `cargo doc` (`-D warnings`), SPDX header verification, policy checks, and script line budgets. |
+| [`utils/tests-quick.sh`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/utils/tests-quick.sh)             | **Agile QA Suite:** Multi-phase test run covering unit tests, C++ parity quick checks, and parser fuzzing.                                                                                                                     |
+| [`utils/quality-dashboard.sh`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/utils/quality-dashboard.sh) | **Quality & Regression Gate:** Verifies benchmark timings and audio fidelity against `docs/quality-contract_x86_zen3_laptop.json`.                                                                                             |
 | [`nam_perf_gate`](src/bin/nam_perf_gate.rs)                | **Performance Regression Gate:** Validates runtime execution headroom and detects latency regressions against calibrated baselines (`cargo run --features testing --bin nam_perf_gate`).                                       |
-| [`utils/check-model.sh`](utils/check-model.sh)             | **Model Inspector CLI:** Inspects `.nam` and `.namb` files, outputting detailed reports, JSON, or manifest arrays.                                                                                                             |
-| [`utils/tests-long.sh`](utils/tests-long.sh)               | **Pre-Release Audit:** Exhaustive suite including soak tests, full proptest/fuzzing, cross-ISA, and heap audits (run by maintainers).                                                                                          |
-| [`utils/miri-audit.sh`](utils/miri-audit.sh)               | **Memory Safety & Aliasing Audit:** Validates unsafe blocks, SPSC ring buffers, and delay lines under Miri.                                                                                                                    |
-| [`utils/setup-third-party.sh`](utils/setup-third-party.sh) | **Local Environment Bootstrap:** Clones and syncs pinned vendor mirrors into `third-party/`.                                                                                                                                   |
-| [`utils/mod-update.sh`](utils/mod-update.sh)               | **Dependency Maintenance:** Updates the Rust toolchain and dependencies via `cargo upgrade`.                                                                                                                                   |
+| [`utils/check-model.sh`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/utils/check-model.sh)             | **Model Inspector CLI:** Inspects `.nam` and `.namb` files, outputting detailed reports, JSON, or manifest arrays.                                                                                                             |
+| [`utils/tests-long.sh`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/utils/tests-long.sh)               | **Pre-Release Audit:** Exhaustive suite including soak tests, full proptest/fuzzing, cross-ISA, and heap audits (run by maintainers).                                                                                          |
+| [`utils/miri-audit.sh`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/utils/miri-audit.sh)               | **Memory Safety & Aliasing Audit:** Validates unsafe blocks, SPSC ring buffers, and delay lines under Miri.                                                                                                                    |
+| [`utils/setup-third-party.sh`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/utils/setup-third-party.sh) | **Local Environment Bootstrap:** Clones and syncs pinned vendor mirrors into `third-party/`.                                                                                                                                   |
+| [`utils/mod-update.sh`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/utils/mod-update.sh)               | **Dependency Maintenance:** Updates the Rust toolchain and dependencies via `cargo upgrade`.                                                                                                                                   |
 
 Standard verification workflow:
 
@@ -473,6 +483,7 @@ Comprehensive architectural specifications and engineering guides are available 
 | [`docs/perceptual_validation.md`](docs/perceptual_validation.md)                               | Perceptual audio metrics: ESR, MR-STFT, Spectral Convergence, and LUFS          |
 | [`docs/benchmarks.md`](docs/benchmarks.md)                                                     | Criterion benchmarks, throughput profiles, and performance regression gates     |
 | [`docs/testing.md`](docs/testing.md)                                                           | Test suite organization, oracle hierarchy, and verification policies            |
+| [`docs/feature-cfg-matrix.md`](docs/feature-cfg-matrix.md)                                          | Feature & `cfg` gates (incl. AVX-512 two-level gate), docs.rs badges, per-target doc evidence |
 | [`docs/fixtures.md`](docs/fixtures.md)                                                         | Golden vector formats, stress signal generation, and fixture discovery          |
 | [`docs/functional-tests.md`](docs/functional-tests.md)                                         | Functional test matrix, execution protocols, and certification checklists       |
 | [`docs/research-references.md`](docs/research-references.md)                                   | Scientific literature, DSP bibliography, and neural audio modeling research     |

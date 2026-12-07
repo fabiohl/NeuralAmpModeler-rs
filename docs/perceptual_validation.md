@@ -5,7 +5,7 @@ Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights 
 
 # Perceptual Validation & Measurement Framework
 
-This document specifies the measurement methodology, acoustic metrics, gate hierarchy, and calibration governance used to validate inference fidelity in `NeuralAmpModeler-rs`. The executable implementation resides in [`src/testing/`](../src/testing/) and [`tests/common/validation.rs`](../tests/common/validation.rs).
+This document specifies the measurement methodology, acoustic metrics, gate hierarchy, and calibration governance used to validate inference fidelity in `NeuralAmpModeler-rs`. The executable implementation resides in [`src/testing/`](../src/testing/) and [`tests/common/validation.rs`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tests/common/validation.rs).
 
 ---
 
@@ -27,7 +27,7 @@ NeuralAmpModeler-rs evaluates audio inference quality along two orthogonal refer
          • Enforced via golden vectors & live parity     • Ground-truth anchored against NumPy f64
 ```
 
-1. **Parity Reference — C++ `NeuralAmpModelerCore` (f32):** Measures implementation agreement against the upstream reference engine. Both engines run f32 arithmetic and exact-grade activations in their production defaults (`ActivationPrecision::Standard` in NeuralAmpModeler-rs; `using_fast_tanh = false` / libm `tanhf` in NAMCore). Parity ESR targets sit orders of magnitude below human auditory perception ($10^{-5}$ to $10^{-14}$), guaranteeing seamless interoperability with the market ecosystem of `.nam` models. See [`tests/parity/cpp_parity.rs`](../tests/parity/cpp_parity.rs) and [`tests/models/golden_vectors.rs`](../tests/models/golden_vectors.rs).
+1. **Parity Reference — C++ `NeuralAmpModelerCore` (f32):** Measures implementation agreement against the upstream reference engine. Both engines run f32 arithmetic and exact-grade activations in their production defaults (`ActivationPrecision::Standard` in NeuralAmpModeler-rs; `using_fast_tanh = false` / libm `tanhf` in NAMCore). Parity ESR targets sit orders of magnitude below human auditory perception ($10^{-5}$ to $10^{-14}$), guaranteeing seamless interoperability with the market ecosystem of `.nam` models. See [`tests/parity/cpp_parity.rs`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tests/parity/cpp_parity.rs) and [`tests/models/golden_vectors.rs`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tests/models/golden_vectors.rs).
 
 2. **Absolute Reference — f64 Oracle:** Measures the absolute precision floor of the production f32 pipeline against double-precision math with exact transcendental activations (`f64::tanh`, `f64::exp`) and compensated Kahan/Neumaier accumulation. It isolates and quantifies error budgets introduced by each approximation layer (weight representation, activation kernels, accumulation). See [`src/testing/reference_oracle/mod.rs`](../src/testing/reference_oracle/mod.rs).
 
@@ -39,7 +39,7 @@ NeuralAmpModeler-rs evaluates audio inference quality along two orthogonal refer
 
 ### 2.1 ESR — Error-to-Signal Ratio (Primary Parity Metric)
 
-**Files:** [`src/testing/perceptual/mod.rs`](../src/testing/perceptual/mod.rs) | [`tests/common/metrics.rs`](../tests/common/metrics.rs) | **f64 variant:** [`src/testing/reference_oracle/mod.rs`](../src/testing/reference_oracle/mod.rs)
+**Files:** [`src/testing/perceptual/mod.rs`](../src/testing/perceptual/mod.rs) | [`tests/common/metrics.rs`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tests/common/metrics.rs) | **f64 variant:** [`src/testing/reference_oracle/mod.rs`](../src/testing/reference_oracle/mod.rs)
 
 $$\text{ESR} = \frac{\sum_{i=0}^{N-1} (r_i - t_i)^2}{\sum_{i=0}^{N-1} r_i^2}, \quad \text{ESR}_{\text{dB}} = 10 \cdot \log_{10}(\text{ESR})$$
 
@@ -158,7 +158,7 @@ Validation thresholds dynamically adapt across model architectures, sequence len
 
 ### 3.1 Tier 1 — Per-Model Calibrated Thresholds
 
-Defined in [`tests/common/validation.rs`](../tests/common/validation.rs) (`get_calibrated_threshold`). Measured with 2048-sample v1 stress signal at 48 kHz.
+Defined in [`tests/common/validation.rs`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tests/common/validation.rs) (`get_calibrated_threshold`). Measured with 2048-sample v1 stress signal at 48 kHz.
 
 | Model / Architecture                         | Min SNR (dB) | Max ESR               | Max MR-STFT          | Verification Scope & Notes                                                                          |
 |:-------------------------------------------- |:------------:|:---------------------:|:--------------------:|:--------------------------------------------------------------------------------------------------- |
@@ -191,7 +191,7 @@ Defined in [`tests/common/validation.rs`](../tests/common/validation.rs) (`get_c
 | **Linear No Bias**                           | 125.0        | $1.0 \times 10^{-10}$ | 0.12                 | Zero-bias FIR ($144.1\text{ dB}$)                                                                   |
 | **Nondist Models (APP-EVH, BD-2, Marshall)** | 100.0        | $1.0 \times 10^{-10}$ | 0.05                 | External production captures                                                                        |
 
-**Uncalibrated Fallback Formulas (`topology_thresholds` & `live_parity_thresholds` in [`tests/common/validation.rs`](../tests/common/validation.rs)):**
+**Uncalibrated Fallback Formulas (`topology_thresholds` & `live_parity_thresholds` in [`tests/common/validation.rs`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tests/common/validation.rs)):**
 
 - **Shared Channel-Dependent WaveNet Fallback (`wavenet_thresholds`):**
   - $\text{CH} = 4$: $\text{SNR} = 95.0\text{ dB}, \text{ESR} = 3.0 \times 10^{-10}, \text{MR-STFT} = 0.05$.
@@ -212,7 +212,7 @@ Defined in [`tests/common/validation.rs`](../tests/common/validation.rs) (`get_c
 
 ### 3.2 Tier 2 — Stress Signal × Sample-Rate Relaxation
 
-Applied exclusively during multi-sample-rate v2 stress tests ([`tests/parity/cpp_parity.rs`](../tests/parity/cpp_parity.rs)) to compensate for error accumulation across 5.0-second signals ($100\times$ longer than v1) and higher sample rates:
+Applied exclusively during multi-sample-rate v2 stress tests ([`tests/parity/cpp_parity.rs`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tests/parity/cpp_parity.rs)) to compensate for error accumulation across 5.0-second signals ($100\times$ longer than v1) and higher sample rates:
 
 $$\text{sr\_ratio} = \frac{f_s}{48000}$$
 
@@ -232,7 +232,7 @@ $$\text{sr\_ratio} = \frac{f_s}{48000}$$
 
 ### 3.3 Tier 3 — Topology-Specific Absolute Sentinels
 
-After Tier 2 relaxation, hard sentinel ceilings prevent runaway threshold degradation ([`tests/parity/cpp_parity.rs`](../tests/parity/cpp_parity.rs)):
+After Tier 2 relaxation, hard sentinel ceilings prevent runaway threshold degradation ([`tests/parity/cpp_parity.rs`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tests/parity/cpp_parity.rs)):
 
 ```rust
 const ABSOLUTE_ESR_CAP_WAVENET_HF: f64     = 1.0e-10;
@@ -265,7 +265,7 @@ Build-to-build regression monitoring via `utils/quality-dashboard.sh --check doc
 
 ## 4. Oversampling Characterization: Anti-Aliasing vs. Recurrent Timbre Shift
 
-**File:** [`tests/models/oversampling_characterization.rs`](../tests/models/oversampling_characterization.rs)
+**File:** [`tests/models/oversampling_characterization.rs`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tests/models/oversampling_characterization.rs)
 
 While multi-stage Kaiser half-band FIR oversampling ($2\times / 4\times$) can wrap any model, its acoustic impact differs fundamentally across architectures:
 
@@ -349,7 +349,7 @@ The table below records empirical measurements across window lengths $N \in \{25
 
 #### 5.2.2 Correlation with Sequential Parity Positive Control
 
-This transient effect directly mirrors the positive control in [`tests/parity/sequential_cpp_parity.rs`](../tests/parity/sequential_cpp_parity.rs) (detailed in [`cpp_parity_map.md §6.6`](cpp_parity_map.md#66-sequential-namcore-v060)). When prewarming was deliberately omitted on a double-LSTM serial chain (`sequential_double_lstm.nam`), the un-warmed initial window exhibited a transient divergence of:
+This transient effect directly mirrors the positive control in [`tests/parity/sequential_cpp_parity.rs`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tests/parity/sequential_cpp_parity.rs) (detailed in [`cpp_parity_map.md §6.6`](cpp_parity_map.md#66-sequential-namcore-v060)). When prewarming was deliberately omitted on a double-LSTM serial chain (`sequential_double_lstm.nam`), the un-warmed initial window exhibited a transient divergence of:
 $$\text{max abs diff} = 2.291 \times 10^{-3} \quad (\text{positive defect control})$$
 which completely collapsed to zero abs diff ($\text{ESR} = 1.023 \times 10^{-14}$, $\text{SNR} = 139.9\text{ dB}$) once the 48,000-sample prewarm budget was applied.
 
@@ -409,7 +409,7 @@ Under `ActivationPrecision::Standard` (exact-grade polynomial exp activations, u
 
 The LSTM telemetry contains measurements that look contradictory unless the **oracle** and the **activation mode** of each test are read explicitly. The production `f32` engine defaults to `Standard` (exact-grade) activations; the decomposition tests deliberately force `Fast` (Padé [5,4]) to isolate the approximation cost; the C++ NAMCore reference shares the same approximation families as `Fast` when `Fast` is simulated.
 
-| Test ([`tests/parity/reference_oracle_f64.rs`](../tests/parity/reference_oracle_f64.rs)) | Model                          | Oracle activation                | Production activation | Prewarm        | Measurement window           | Measured ESR                                                                                     |
+| Test ([`tests/parity/reference_oracle_f64.rs`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tests/parity/reference_oracle_f64.rs)) | Model                          | Oracle activation                | Production activation | Prewarm        | Measurement window           | Measured ESR                                                                                     |
 |:---------------------------------------------------------------------------------------- |:------------------------------ |:-------------------------------- |:--------------------- |:-------------- |:---------------------------- |:------------------------------------------------------------------------------------------------ |
 | `test_oracle_lstm`                                                                       | LSTM Official (H=3)            | exact f64                        | `Standard` (exact)    | 24 000 + 256   | last 256                     | `2.71e-12` ($-115.7\text{ dB}$)                                                                  |
 | `test_oracle_warmup_paired_lstm`                                                         | LSTM Official (H=3)            | Padé (`combined`: F16C+Padé+F32) | `Standard` (exact)    | 24 000 + 256   | full 24 256 **and** last 256 | `2.63e-3` → `2.72e-3` (**REFUTED**: prewarm does not close it)                                   |
@@ -428,7 +428,7 @@ The LSTM telemetry contains measurements that look contradictory unless the **or
 
 #### 6.1 — Measured Audibility Cost of `Fast` (Padé) in LSTM
 
-`test_s4_lstm_pade_activation_cost` ([`tests/parity/reference_oracle_f64.rs`](../tests/parity/reference_oracle_f64.rs)) quantifies the isolated cost of forcing `ActivationPrecision::Fast` in recurrent models under the **canonical paired-prewarm protocol** (`24 000 + 256` @ 48 kHz) against the `f64` ideal oracle (exact activations, `f64` weights, Neumaier accumulation). Two stimuli are measured: `stress_v2` (the multi-segment guitar program: single note, power chord, palm mutes, harmonics, chord decay) and an analytic swept sine. **No external musical/real DI fixture exists in `tests/fixtures/`**, so `stress_v2` supplies the musical material; the swept sine is the analytic reference shared with the other paired-prewarm tests. ESR/SNR are measured on the trailing 256 samples; MR-STFT on the trailing 4 096-sample steady-state window. `Color`/`Verdict` mirror the dashboard legend (`esr_color_class` / `esr_verdict_short` in [`src/testing/qa/render/sections.rs`](../src/testing/qa/render/sections.rs)).
+`test_s4_lstm_pade_activation_cost` ([`tests/parity/reference_oracle_f64.rs`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tests/parity/reference_oracle_f64.rs)) quantifies the isolated cost of forcing `ActivationPrecision::Fast` in recurrent models under the **canonical paired-prewarm protocol** (`24 000 + 256` @ 48 kHz) against the `f64` ideal oracle (exact activations, `f64` weights, Neumaier accumulation). Two stimuli are measured: `stress_v2` (the multi-segment guitar program: single note, power chord, palm mutes, harmonics, chord decay) and an analytic swept sine. **No external musical/real DI fixture exists in `tests/fixtures/`**, so `stress_v2` supplies the musical material; the swept sine is the analytic reference shared with the other paired-prewarm tests. ESR/SNR are measured on the trailing 256 samples; MR-STFT on the trailing 4 096-sample steady-state window. `Color`/`Verdict` mirror the dashboard legend (`esr_color_class` / `esr_verdict_short` in [`src/testing/qa/render/sections.rs`](../src/testing/qa/render/sections.rs)).
 
 ```text
 // Measured: `cargo test --test models test_s4_lstm_pade_activation_cost`
@@ -461,7 +461,7 @@ The accept/opt-in policy confirms that `Standard` (exact-grade) remains the prod
 
 ## 7. Single-Pass Multi-Metric Fidelity Report
 
-**File:** [`tests/common/validation.rs`](../tests/common/validation.rs) (`report_dsp_fidelity`)
+**File:** [`tests/common/validation.rs`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tests/common/validation.rs) (`report_dsp_fidelity`)
 
 Computes all verification metrics simultaneously in a single pass under an atomic thread lock (`REPORT_LOCK`):
 
@@ -487,7 +487,7 @@ Metrics and auxiliary oracle records (`report_f64_table`, `report_f64_decomp`, `
 
 ## 8. Gate Calibration Governance Policy
 
-All thresholds in [`tests/models/threshold_calibration.rs`](../tests/models/threshold_calibration.rs) and [`tests/common/validation.rs`](../tests/common/validation.rs) adhere to seven strict rules:
+All thresholds in [`tests/models/threshold_calibration.rs`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tests/models/threshold_calibration.rs) and [`tests/common/validation.rs`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tests/common/validation.rs) adhere to seven strict rules:
 
 1. **Rule 1 — Independent Reference Derivation:** Thresholds must derive from an independently validated reference (NumPy f64 oracle or canonical C++ NAMCore). Self-referential baselines ("it passes current code") are prohibited.
 2. **Rule 2 — Anti-Placebo Boundary:** Gates must not exceed the placebo boundary: **$\text{ESR} < 1.0$, $\text{MR-STFT} < 0.50$**. Gates above these limits cannot detect signal divergence.
@@ -503,18 +503,18 @@ All thresholds in [`tests/models/threshold_calibration.rs`](../tests/models/thre
 
 | Metric / Tool         | Core Implementation                                                                                      | Verification Tests                                                                                                                                       |
 |:--------------------- |:-------------------------------------------------------------------------------------------------------- |:-------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **ESR (f32)**         | [`src/testing/perceptual/mod.rs`](../src/testing/perceptual/mod.rs)                                      | [`tests/common/metrics.rs`](../tests/common/metrics.rs)                                                                                                  |
-| **ESR (f64)**         | [`src/testing/reference_oracle/mod.rs`](../src/testing/reference_oracle/mod.rs)                          | [`tests/parity/reference_oracle_f64.rs`](../tests/parity/reference_oracle_f64.rs)                                                                        |
-| **MR-STFT**           | [`src/testing/perceptual/esr.rs`](../src/testing/perceptual/esr.rs)                                      | [`tests/common/validation.rs`](../tests/common/validation.rs), [`tests/parity/parity_primitives.rs`](../tests/parity/parity_primitives.rs)               |
-| **ASR**               | [`src/testing/aliasing.rs`](../src/testing/aliasing.rs)                                                  | [`src/testing/aliasing_test.rs`](../src/testing/aliasing_test.rs), [`tests/models/spectral_fidelity.rs`](../tests/models/spectral_fidelity.rs)           |
+| **ESR (f32)**         | [`src/testing/perceptual/mod.rs`](../src/testing/perceptual/mod.rs)                                      | [`tests/common/metrics.rs`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tests/common/metrics.rs)                                                                                                  |
+| **ESR (f64)**         | [`src/testing/reference_oracle/mod.rs`](../src/testing/reference_oracle/mod.rs)                          | [`tests/parity/reference_oracle_f64.rs`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tests/parity/reference_oracle_f64.rs)                                                                        |
+| **MR-STFT**           | [`src/testing/perceptual/esr.rs`](../src/testing/perceptual/esr.rs)                                      | [`tests/common/validation.rs`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tests/common/validation.rs), [`tests/parity/parity_primitives.rs`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tests/parity/parity_primitives.rs)               |
+| **ASR**               | [`src/testing/aliasing.rs`](../src/testing/aliasing.rs)                                                  | [`src/testing/aliasing_test.rs`](../src/testing/aliasing_test.rs), [`tests/models/spectral_fidelity.rs`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tests/models/spectral_fidelity.rs)           |
 | **Farina FR+THD**     | [`src/testing/spectral/farina.rs`](../src/testing/spectral/farina.rs)                                    | [`src/testing/spectral_test.rs`](../src/testing/spectral_test.rs)                                                                                        |
 | **THD+N / IMD**       | [`src/testing/spectral/thd.rs`](../src/testing/spectral/thd.rs)                                          | [`src/testing/spectral_test.rs`](../src/testing/spectral_test.rs)                                                                                        |
-| **LUFS / LRA / dBTP** | [`src/testing/perceptual/mod.rs`](../src/testing/perceptual/mod.rs)                                      | [`src/testing/perceptual_test.rs`](../src/testing/perceptual_test.rs), [`tests/models/ebu_lufs_compliance.rs`](../tests/models/ebu_lufs_compliance.rs)   |
-| **f64 Oracle**        | [`src/testing/reference_oracle/mod.rs`](../src/testing/reference_oracle/mod.rs)                          | [`tests/parity/reference_oracle_f64.rs`](../tests/parity/reference_oracle_f64.rs)                                                                        |
-| **Fidelity Report**   | [`tests/common/validation.rs`](../tests/common/validation.rs)                                            | [`tests/parity/cpp_parity.rs`](../tests/parity/cpp_parity.rs), [`tests/models/golden_vectors.rs`](../tests/models/golden_vectors.rs)                     |
-| **ISA Parity**        | [`src/math/common/dispatch/detect.rs`](../src/math/common/dispatch/detect.rs)                            | [`tests/parity/isa_parity.rs`](../tests/parity/isa_parity.rs)                                                                                            |
+| **LUFS / LRA / dBTP** | [`src/testing/perceptual/mod.rs`](../src/testing/perceptual/mod.rs)                                      | [`src/testing/perceptual_test.rs`](../src/testing/perceptual_test.rs), [`tests/models/ebu_lufs_compliance.rs`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tests/models/ebu_lufs_compliance.rs)   |
+| **f64 Oracle**        | [`src/testing/reference_oracle/mod.rs`](../src/testing/reference_oracle/mod.rs)                          | [`tests/parity/reference_oracle_f64.rs`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tests/parity/reference_oracle_f64.rs)                                                                        |
+| **Fidelity Report**   | [`tests/common/validation.rs`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tests/common/validation.rs)                                            | [`tests/parity/cpp_parity.rs`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tests/parity/cpp_parity.rs), [`tests/models/golden_vectors.rs`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tests/models/golden_vectors.rs)                     |
+| **ISA Parity**        | [`src/math/common/dispatch/detect.rs`](../src/math/common/dispatch/detect.rs)                            | [`tests/parity/isa_parity.rs`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tests/parity/isa_parity.rs)                                                                                            |
 | **Stress Signals**    | [`src/testing/stress.rs`](../src/testing/stress.rs)                                                      | [`src/testing/stress_test.rs`](../src/testing/stress_test.rs)                                                                                            |
-| **Observed Drift**    | [`docs/audio_fidelity_map.md §12`](audio_fidelity_map.md#12-fidelity-drift-analysis--contract-bisection) | [`tests/models/golden_vectors.rs`](../tests/models/golden_vectors.rs), [`tests/parity/reference_oracle_f64.rs`](../tests/parity/reference_oracle_f64.rs) |
+| **Observed Drift**    | [`docs/audio_fidelity_map.md §12`](audio_fidelity_map.md#12-fidelity-drift-analysis--contract-bisection) | [`tests/models/golden_vectors.rs`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tests/models/golden_vectors.rs), [`tests/parity/reference_oracle_f64.rs`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tests/parity/reference_oracle_f64.rs) |
 
 Fixture hashes and model version pins are catalogued in [`docs/fixtures.md`](fixtures.md).
 

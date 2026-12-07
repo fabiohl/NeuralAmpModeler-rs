@@ -557,12 +557,12 @@ pub(super) fn render_performance(report: &QualityReport, p: &Palette) -> String 
     let mut model_rows: Vec<(&str, Option<f64>)> = Vec::new();
     let mut dsp_rows: Vec<(&str, Option<f64>)> = Vec::new();
     for entry in RT_BENCH_TABLE {
-        let is_dsp = entry.display_label.starts_with("DSP ");
+        let is_dsp = entry.display_label().starts_with("DSP ");
         let lat = latency_us(report, entry.bench_label);
         if is_dsp {
-            dsp_rows.push((entry.display_label, lat));
+            dsp_rows.push((entry.display_label(), lat));
         } else {
-            model_rows.push((entry.display_label, lat));
+            model_rows.push((entry.display_label(), lat));
         }
     }
 

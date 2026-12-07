@@ -14,7 +14,7 @@ Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights 
 This guide defines the manual functional verification procedures and the formal human certification protocol for `NeuralAmpModeler-rs`. It establishes the operational protocols for:
 
 1. **Manual Functional Tests (Tiers 1–3):** Targeted verification during development, subsystem integration, and endurance sweeps.
-2. **Automated Runner Execution & Receipt Auditing:** Operating [utils/tests-quick.sh](../utils/tests-quick.sh) and [utils/tests-long.sh](../utils/tests-long.sh).
+2. **Automated Runner Execution & Receipt Auditing:** Operating [utils/tests-quick.sh](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/utils/tests-quick.sh) and [utils/tests-long.sh](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/utils/tests-long.sh).
 3. **Formal Release Certification:** Producing and verifying the 5 mandatory receipts required to sign off on a release commit.
 
 > [!NOTE]
@@ -53,17 +53,17 @@ Before executing manual stress scenarios, micro-benchmarks, or pre-release runne
 
 3. **CPU Affinity (`NAM_BENCH_CORE`):**
 
-   - For timing-sensitive phases, [`tests-long.sh`](../utils/tests-long.sh) and `nam_perf_gate run` pin execution to the core resolved by the `NAM_BENCH_CORE` precedence (see `benchmarks.md` §4).
+   - For timing-sensitive phases, [`tests-long.sh`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/utils/tests-long.sh) and `nam_perf_gate run` pin execution to the core resolved by the `NAM_BENCH_CORE` precedence (see `benchmarks.md` §4).
 
 4. **Upstream Vendor Mirrors:**
-   Ensure `third-party/NeuralAmpModelerCore/` is populated and matches the commit pinned in [`variables.env`](../variables.env):
+   Ensure `third-party/NeuralAmpModelerCore/` is populated and matches the commit pinned in [`variables.env`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/variables.env):
 
    ```bash
    ./utils/setup-third-party.sh
    ```
 
 5. **Toolchain & Dependency Supply Chain Maintenance:**
-   Keep the active Rust toolchain and dependencies synchronized using [`utils/mod-update.sh`](../utils/mod-update.sh):
+   Keep the active Rust toolchain and dependencies synchronized using [`utils/mod-update.sh`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/utils/mod-update.sh):
 
    ```bash
    ./utils/mod-update.sh

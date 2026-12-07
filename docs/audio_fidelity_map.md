@@ -103,9 +103,9 @@ The following dynamic models and container architectures serve as permanent regr
 
 | Model                     | Topology                                  | ESR vs NAMCore             | SNR vs NAMCore    | Protection Suite                                                                          |
 |:------------------------- |:----------------------------------------- |:--------------------------:|:-----------------:|:----------------------------------------------------------------------------------------- |
-| **wavenet_official**      | WaveNetDyn (CH=3, free geom, 2 arrays)    | **$9.03 \times 10^{-14}$** | $130.4\text{ dB}$ | [`tests/models/wavenet_clone_exact_test.rs`](../tests/models/wavenet_clone_exact_test.rs) |
-| **wavenet_condition_dsp** | WaveNetDyn (CH=3, cond=3, FiLM)           | **$1.11 \times 10^{-14}$** | $139.6\text{ dB}$ | [`tests/models/golden_vectors.rs`](../tests/models/golden_vectors.rs)                     |
-| **slimmable_container**   | SlimmableContainer (LSTM+WaveNetDyn+Nano) | **$7.28 \times 10^{-14}$** | $131.4\text{ dB}$ | [`tests/models/container_slimmable.rs`](../tests/models/container_slimmable.rs)           |
+| **wavenet_official**      | WaveNetDyn (CH=3, free geom, 2 arrays)    | **$9.03 \times 10^{-14}$** | $130.4\text{ dB}$ | [`tests/models/wavenet_clone_exact_test.rs`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tests/models/wavenet_clone_exact_test.rs) |
+| **wavenet_condition_dsp** | WaveNetDyn (CH=3, cond=3, FiLM)           | **$1.11 \times 10^{-14}$** | $139.6\text{ dB}$ | [`tests/models/golden_vectors.rs`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tests/models/golden_vectors.rs)                     |
+| **slimmable_container**   | SlimmableContainer (LSTM+WaveNetDyn+Nano) | **$7.28 \times 10^{-14}$** | $131.4\text{ dB}$ | [`tests/models/container_slimmable.rs`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tests/models/container_slimmable.rs)           |
 
 ---
 
@@ -142,11 +142,11 @@ Every layer in the DSP pipeline is covered by structural invariance tests valida
 
 | Domain               | Invariant                                         | Verified By                                                                         | Failure Mode Prevented                |
 |:-------------------- |:------------------------------------------------- |:----------------------------------------------------------------------------------- |:------------------------------------- |
-| **Buffer Tracking**  | Block-size invariance (32+32 vs 64 bit-identical) | [`tests/models/block_invariance_test.rs`](../tests/models/block_invariance_test.rs) | Receptive-field phase drift           |
-| **State Reset**      | Reset idempotency ($A = B$ on identical input)    | [`tests/models/reset_matrix_test.rs`](../tests/models/reset_matrix_test.rs)         | Historical state contamination        |
-| **SPSC Hot-Swap**    | Seamless model swap during active audio           | [`tests/perf_soak.rs`](../tests/perf_soak.rs)                                       | RT audio clicks / priority inversions |
+| **Buffer Tracking**  | Block-size invariance (32+32 vs 64 bit-identical) | [`tests/models/block_invariance_test.rs`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tests/models/block_invariance_test.rs) | Receptive-field phase drift           |
+| **State Reset**      | Reset idempotency ($A = B$ on identical input)    | [`tests/models/reset_matrix_test.rs`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tests/models/reset_matrix_test.rs)         | Historical state contamination        |
+| **SPSC Hot-Swap**    | Seamless model swap during active audio           | [`tests/perf_soak.rs`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tests/perf_soak.rs)                                       | RT audio clicks / priority inversions |
 | **Denormal Armor**   | Zero subnormal execution penalty                  | [`src/math/common/ops.rs`](../src/math/common/ops.rs)                               | Microcode exception CPU stalls        |
-| **Allocation Guard** | Zero heap allocations on audio callback           | [`tests/rt_constraints.rs`](../tests/rt_constraints.rs)                             | OS allocator lock RT deadline breach  |
+| **Allocation Guard** | Zero heap allocations on audio callback           | [`tests/rt_constraints.rs`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tests/rt_constraints.rs)                             | OS allocator lock RT deadline breach  |
 
 ---
 
@@ -296,11 +296,11 @@ All fidelity and performance thresholds are governed by the automated verificati
 
 | Governance Layer                    | Verification Mechanism                                                                                         | Test Suite & Gate                                                  |
 |:----------------------------------- |:-------------------------------------------------------------------------------------------------------------- |:------------------------------------------------------------------ |
-| **Layer 0 — Golden Generation**     | [`tests/fixtures/golden_gen_build.sh`](../tests/fixtures/golden_gen_build.sh) + pinned reference (`v0.6.0`)    | Contract & fixture generation                                      |
-| **Layer 1 — Pre-committed Goldens** | [`tests/models/golden_vectors.rs`](../tests/models/golden_vectors.rs) — validates Rust output vs `.golden.bin` | [`utils/tests-quick.sh`](../utils/tests-quick.sh) (`PHASE: tests`) |
-| **Layer 2 — Live Parity**           | [`tests/parity/cpp_parity.rs`](../tests/parity/cpp_parity.rs) — cross-engine C++ execution                     | [`utils/tests-long.sh`](../utils/tests-long.sh)                    |
+| **Layer 0 — Golden Generation**     | [`tests/fixtures/golden_gen_build.sh`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tests/fixtures/golden_gen_build.sh) + pinned reference (`v0.6.0`)    | Contract & fixture generation                                      |
+| **Layer 1 — Pre-committed Goldens** | [`tests/models/golden_vectors.rs`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tests/models/golden_vectors.rs) — validates Rust output vs `.golden.bin` | [`utils/tests-quick.sh`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/utils/tests-quick.sh) (`PHASE: tests`) |
+| **Layer 2 — Live Parity**           | [`tests/parity/cpp_parity.rs`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tests/parity/cpp_parity.rs) — cross-engine C++ execution                     | [`utils/tests-long.sh`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/utils/tests-long.sh)                    |
 
-The golden freshness manifest [`tests/fixtures/.golden_manifest.sha256`](../tests/fixtures/.golden_manifest.sha256) (along with audited generator attestations in [`tests/fixtures/.golden_attest`](../tests/fixtures/.golden_attest)) is enforced as a hard gate in Phase 1 (`PHASE: freshness`) of [`utils/tests-quick.sh`](../utils/tests-quick.sh) via `nam_freshness` ([`src/testing/freshness.rs`](../src/testing/freshness.rs)). Regression baselines are recorded in [`docs/quality-contract_x86_zen3_laptop.json`](quality-contract_x86_zen3_laptop.json).
+The golden freshness manifest [`tests/fixtures/.golden_manifest.sha256`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tests/fixtures/.golden_manifest.sha256) (along with audited generator attestations in [`tests/fixtures/.golden_attest`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tests/fixtures/.golden_attest)) is enforced as a hard gate in Phase 1 (`PHASE: freshness`) of [`utils/tests-quick.sh`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/utils/tests-quick.sh) via `nam_freshness` ([`src/testing/freshness.rs`](../src/testing/freshness.rs)). Regression baselines are recorded in [`docs/quality-contract_x86_zen3_laptop.json`](quality-contract_x86_zen3_laptop.json).
 
 ---
 

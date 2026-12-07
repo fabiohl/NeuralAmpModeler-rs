@@ -110,6 +110,13 @@ pub fn resolve_fixture_by_label(label: &str) -> Option<&'static str> {
 }
 
 /// One explicit benchmark entry of `benches/regression_gate.rs`.
+///
+/// The struct keeps the `4.0.0` public layout (`bench_label`, `contract_id`,
+/// `fixture`) so downstream literal construction keeps compiling; the
+/// report-only metadata added in `4.1.0` is exposed through the
+/// [`display_label`](Self::display_label) and [`is_micro_batch`](Self::is_micro_batch)
+/// accessor methods instead of new public fields, which would break struct
+/// literals in downstream crates.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RtBenchEntry {
     /// Criterion `bench_function` label of `benches/regression_gate.rs`.
@@ -118,13 +125,81 @@ pub struct RtBenchEntry {
     /// the bench label since the legacy-id rename — the resolver remains the
     /// explicit registry consulted by the verify engine).
     pub contract_id: &'static str,
-    /// Human-readable display label for contracts and dashboard tables.
-    pub display_label: &'static str,
     /// Model fixture file loaded by the bench (`None` for synthetic/DSP-only benches).
     pub fixture: Option<&'static str>,
-    /// Whether the Criterion bench batches `DSP_MICRO_BATCH` blocks per sample.
-    pub is_micro_batch: bool,
 }
+
+impl RtBenchEntry {
+    /// Human-readable display label for contracts and dashboard tables.
+    pub fn display_label(&self) -> &'static str {
+        RT_BENCH_METADATA
+            .iter()
+            .find(|(contract_id, _, _)| *contract_id == self.contract_id)
+            .map(|(_, display_label, _)| *display_label)
+            .unwrap_or(self.contract_id)
+    }
+
+    /// Whether the Criterion bench batches `DSP_MICRO_BATCH` blocks per sample.
+    pub fn is_micro_batch(&self) -> bool {
+        RT_BENCH_METADATA
+            .iter()
+            .find(|(contract_id, _, _)| *contract_id == self.contract_id)
+            .map(|(_, _, is_micro_batch)| *is_micro_batch)
+            .unwrap_or(false)
+    }
+}
+
+/// Report-only metadata for [`RT_BENCH_TABLE`], keyed by `contract_id`.
+/// Kept out of the public struct so adding/changing report metadata never
+/// breaks downstream struct literals.
+const RT_BENCH_METADATA: &[(&str, &str, bool)] = &[
+    ("RT_WaveNet_Std_CH16", "WaveNet Standard CH16", false),
+    (
+        "RT_WaveNet_Std_CH16_FastAct",
+        "WaveNet Std CH16 (Fast Act)",
+        false,
+    ),
+    ("RT_WaveNet_Lite_CH12", "WaveNet Lite CH12", false),
+    ("RT_WaveNet_Nano_CH4", "WaveNet Nano CH4", false),
+    ("RT_A2_Full_CH8", "A2 Full CH8", false),
+    ("RT_A2_Lite_CH3", "A2 Lite CH3", false),
+    ("RT_A2_FiLM_Full_CH8", "A2 FiLM Full CH8", false),
+    ("RT_LSTM_1x16", "LSTM 1x16", false),
+    ("RT_LSTM_2x24", "LSTM 2x24", false),
+    ("RT_Linear_Direct_RF4", "Linear RF=4 Direct", true),
+    ("RT_Linear_Fft_RF2048", "Linear FFT RF=2048", false),
+    ("RT_ConvNet", "ConvNet", false),
+    ("RT_WaveNet_ConditionDsp", "WaveNet Condition DSP", false),
+    ("RT_WaveNet_Dyn_Free", "WaveNet Dyn Free", false),
+    ("RT_LSTM_Dyn_1x7", "LSTM Dyn 1x7", false),
+    ("RT_A2_Dyn_Gated_CH8", "A2 Dyn Gated CH8", false),
+    ("RT_A2_Dyn_Blended_CH3", "A2 Dyn Blended CH3", false),
+    ("RT_A2_Max_CH4", "A2 Max CH4", false),
+    ("RT_Container_Slimmable_A2", "Container Slimmable A2", false),
+    ("RT_Sequential_Chain", "Sequential Linear+WaveNet", false),
+    (
+        "RT_DSP_Resampler_44k1_to_48k",
+        "DSP Resampler 44.1k->48k",
+        true,
+    ),
+    (
+        "RT_DSP_Resampler_96k_to_48k",
+        "DSP Resampler 96k->48k",
+        true,
+    ),
+    ("RT_DSP_CabSim_IR_Medium", "DSP CabSim IR Medium", true),
+    (
+        "RT_DSP_Pipeline_DualMono_CabSim",
+        "DSP Pipeline DualMono+CabSim",
+        false,
+    ),
+    ("RT_DSP_Pipeline_HQ_4xOS", "DSP Pipeline HQ (4x OS)", false),
+    (
+        "RT_DSP_Pipeline_AdaptiveOn",
+        "DSP Pipeline (Adaptive On)",
+        false,
+    ),
+];
 
 /// Explicit `RT_*` table of `benches/regression_gate.rs` — the canonical
 /// source of truth for `nam_perf_gate`, Criterion latency extraction,
@@ -133,184 +208,132 @@ pub static RT_BENCH_TABLE: &[RtBenchEntry] = &[
     RtBenchEntry {
         bench_label: "RT_WaveNet_Std_CH16",
         contract_id: "RT_WaveNet_Std_CH16",
-        display_label: "WaveNet Standard CH16",
         fixture: Some("BossWN-standard.nam"),
-        is_micro_batch: false,
     },
     RtBenchEntry {
         bench_label: "RT_WaveNet_Std_CH16_FastAct",
         contract_id: "RT_WaveNet_Std_CH16_FastAct",
-        display_label: "WaveNet Std CH16 (Fast Act)",
         fixture: Some("BossWN-standard.nam"),
-        is_micro_batch: false,
     },
     RtBenchEntry {
         bench_label: "RT_WaveNet_Lite_CH12",
         contract_id: "RT_WaveNet_Lite_CH12",
-        display_label: "WaveNet Lite CH12",
         fixture: Some("BossWN-lite.nam"),
-        is_micro_batch: false,
     },
     RtBenchEntry {
         bench_label: "RT_WaveNet_Nano_CH4",
         contract_id: "RT_WaveNet_Nano_CH4",
-        display_label: "WaveNet Nano CH4",
         fixture: Some("BossWN-nano.nam"),
-        is_micro_batch: false,
     },
     RtBenchEntry {
         bench_label: "RT_A2_Full_CH8",
         contract_id: "RT_A2_Full_CH8",
-        display_label: "A2 Full CH8",
         fixture: Some("wavenet_a2_full.nam"),
-        is_micro_batch: false,
     },
     RtBenchEntry {
         bench_label: "RT_A2_Lite_CH3",
         contract_id: "RT_A2_Lite_CH3",
-        display_label: "A2 Lite CH3",
         fixture: Some("wavenet_a2_lite.nam"),
-        is_micro_batch: false,
     },
     RtBenchEntry {
         bench_label: "RT_A2_FiLM_Full_CH8",
         contract_id: "RT_A2_FiLM_Full_CH8",
-        display_label: "A2 FiLM Full CH8",
         fixture: Some("wavenet_a2_film_full.nam"),
-        is_micro_batch: false,
     },
     RtBenchEntry {
         bench_label: "RT_LSTM_1x16",
         contract_id: "RT_LSTM_1x16",
-        display_label: "LSTM 1x16",
         fixture: Some("BossLSTM-1x16.nam"),
-        is_micro_batch: false,
     },
     RtBenchEntry {
         bench_label: "RT_LSTM_2x24",
         contract_id: "RT_LSTM_2x24",
-        display_label: "LSTM 2x24",
         fixture: Some("lstm_2x24.nam"),
-        is_micro_batch: false,
     },
     RtBenchEntry {
         bench_label: "RT_Linear_Direct_RF4",
         contract_id: "RT_Linear_Direct_RF4",
-        display_label: "Linear RF=4 Direct",
         fixture: Some("linear_test.nam"),
-        is_micro_batch: true,
     },
     RtBenchEntry {
         bench_label: "RT_Linear_Fft_RF2048",
         contract_id: "RT_Linear_Fft_RF2048",
-        display_label: "Linear FFT RF=2048",
         fixture: None,
-        is_micro_batch: false,
     },
     RtBenchEntry {
         bench_label: "RT_ConvNet",
         contract_id: "RT_ConvNet",
-        display_label: "ConvNet",
         fixture: Some("convnet_test.nam"),
-        is_micro_batch: false,
     },
     RtBenchEntry {
         bench_label: "RT_WaveNet_ConditionDsp",
         contract_id: "RT_WaveNet_ConditionDsp",
-        display_label: "WaveNet Condition DSP",
         fixture: Some("wavenet_condition_dsp.nam"),
-        is_micro_batch: false,
     },
     RtBenchEntry {
         bench_label: "RT_WaveNet_Dyn_Free",
         contract_id: "RT_WaveNet_Dyn_Free",
-        display_label: "WaveNet Dyn Free",
         fixture: Some("wavenet_dyn_free.nam"),
-        is_micro_batch: false,
     },
     RtBenchEntry {
         bench_label: "RT_LSTM_Dyn_1x7",
         contract_id: "RT_LSTM_Dyn_1x7",
-        display_label: "LSTM Dyn 1x7",
         fixture: Some("lstm_dyn_test.nam"),
-        is_micro_batch: false,
     },
     RtBenchEntry {
         bench_label: "RT_A2_Dyn_Gated_CH8",
         contract_id: "RT_A2_Dyn_Gated_CH8",
-        display_label: "A2 Dyn Gated CH8",
         fixture: Some("a2_dynamic_gated_ch8.nam"),
-        is_micro_batch: false,
     },
     RtBenchEntry {
         bench_label: "RT_A2_Dyn_Blended_CH3",
         contract_id: "RT_A2_Dyn_Blended_CH3",
-        display_label: "A2 Dyn Blended CH3",
         fixture: Some("a2_dynamic_blended_ch3.nam"),
-        is_micro_batch: false,
     },
     RtBenchEntry {
         bench_label: "RT_A2_Max_CH4",
         contract_id: "RT_A2_Max_CH4",
-        display_label: "A2 Max CH4",
         fixture: Some("wavenet_a2_max.nam"),
-        is_micro_batch: false,
     },
     RtBenchEntry {
         bench_label: "RT_Container_Slimmable_A2",
         contract_id: "RT_Container_Slimmable_A2",
-        display_label: "Container Slimmable A2",
         fixture: Some("a2_example.nam"),
-        is_micro_batch: false,
     },
     RtBenchEntry {
         bench_label: "RT_Sequential_Chain",
         contract_id: "RT_Sequential_Chain",
-        display_label: "Sequential Linear+WaveNet",
         fixture: Some("sequential_linear_wavenet.nam"),
-        is_micro_batch: false,
     },
     RtBenchEntry {
         bench_label: "RT_DSP_Resampler_44k1_to_48k",
         contract_id: "RT_DSP_Resampler_44k1_to_48k",
-        display_label: "DSP Resampler 44.1k->48k",
         fixture: None,
-        is_micro_batch: true,
     },
     RtBenchEntry {
         bench_label: "RT_DSP_Resampler_96k_to_48k",
         contract_id: "RT_DSP_Resampler_96k_to_48k",
-        display_label: "DSP Resampler 96k->48k",
         fixture: None,
-        is_micro_batch: true,
     },
     RtBenchEntry {
         bench_label: "RT_DSP_CabSim_IR_Medium",
         contract_id: "RT_DSP_CabSim_IR_Medium",
-        display_label: "DSP CabSim IR Medium",
         fixture: None,
-        is_micro_batch: true,
     },
     RtBenchEntry {
         bench_label: "RT_DSP_Pipeline_DualMono_CabSim",
         contract_id: "RT_DSP_Pipeline_DualMono_CabSim",
-        display_label: "DSP Pipeline DualMono+CabSim",
         fixture: Some("BossWN-standard.nam"),
-        is_micro_batch: false,
     },
     RtBenchEntry {
         bench_label: "RT_DSP_Pipeline_HQ_4xOS",
         contract_id: "RT_DSP_Pipeline_HQ_4xOS",
-        display_label: "DSP Pipeline HQ (4x OS)",
         fixture: None,
-        is_micro_batch: false,
     },
     RtBenchEntry {
         bench_label: "RT_DSP_Pipeline_AdaptiveOn",
         contract_id: "RT_DSP_Pipeline_AdaptiveOn",
-        display_label: "DSP Pipeline (Adaptive On)",
         fixture: Some("BossWN-standard.nam"),
-        is_micro_batch: false,
     },
 ];
 
@@ -702,4 +725,43 @@ pub fn resolve_rt_fixture(bench_label: &str) -> Option<&'static str> {
         .iter()
         .find(|entry| entry.bench_label == bench_label)
         .and_then(|entry| entry.fixture)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// v4.0.0 literal construction must keep compiling: the public
+    /// `RtBenchEntry` layout is frozen at `{ bench_label, contract_id, fixture }`.
+    #[test]
+    fn rt_bench_entry_v400_literal_layout_compiles() {
+        const ENTRY: RtBenchEntry = RtBenchEntry {
+            bench_label: "RT_Example",
+            contract_id: "RT_Example",
+            fixture: None,
+        };
+        assert_eq!(ENTRY.bench_label, "RT_Example");
+        assert_eq!(ENTRY.display_label(), "RT_Example");
+        assert!(!ENTRY.is_micro_batch());
+    }
+
+    /// Every table entry must have report metadata and vice versa.
+    #[test]
+    fn rt_bench_metadata_covers_table_exactly() {
+        for entry in RT_BENCH_TABLE {
+            assert!(
+                RT_BENCH_METADATA
+                    .iter()
+                    .any(|(id, _, _)| *id == entry.contract_id),
+                "missing metadata for {}",
+                entry.contract_id
+            );
+        }
+        for (id, _, _) in RT_BENCH_METADATA {
+            assert!(
+                RT_BENCH_TABLE.iter().any(|e| e.contract_id == *id),
+                "metadata for unknown contract_id {id}"
+            );
+        }
+    }
 }

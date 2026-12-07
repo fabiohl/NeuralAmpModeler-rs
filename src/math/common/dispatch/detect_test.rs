@@ -213,6 +213,10 @@ fn override_avx512_requires_full_capability() {
 #[test]
 #[serial]
 fn override_vnni_requires_bf16_and_vnni_on_top_of_full_avx512() {
+    // Read the hardware baseline before installing anything. On a host with the
+    // full F+VL+BW+DQ matrix but no bf16/VNNI the detected baseline is Avx512,
+    // not Avx2, so a rejected override must restore *that* baseline.
+    let baseline = detect_best_simd().instruction_set;
     #[expect(deprecated)]
     let result = set_test_isa_override(InstructionSet::Avx512VnniBf16);
     match result {
@@ -228,8 +232,8 @@ fn override_vnni_requires_bf16_and_vnni_on_top_of_full_avx512() {
         Err(_) => {
             assert_eq!(
                 effective_instruction_set(),
-                InstructionSet::Avx2,
-                "a rejected VNNI override must leave dispatch on AVX2"
+                baseline,
+                "a rejected VNNI override must leave dispatch on the detected baseline"
             );
         }
     }

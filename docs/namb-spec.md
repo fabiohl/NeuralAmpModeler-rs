@@ -456,5 +456,5 @@ CRC is checked before the metadata JSON. In v2 the CRC covers the JSON section, 
 - Error Definition: [`src/loader/namb/error.rs`](../src/loader/namb/error.rs) (`NambError`)
 - Error Mapping: [`src/loader/build.rs`](../src/loader/build.rs), [`src/loader/error.rs`](../src/loader/error.rs)
 - Error Codes: [`src/common/diagnostics/error_codes.rs`](../src/common/diagnostics/error_codes.rs) (`NamErrorCode`)
-- Round-trip Tests: [`tests/models/namb_v2_roundtrip.rs`](../tests/models/namb_v2_roundtrip.rs), [`tests/models/namb_v2_validation.rs`](../tests/models/namb_v2_validation.rs)
+- Round-trip Tests: [`tests/models/namb_v2_roundtrip.rs`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tests/models/namb_v2_roundtrip.rs), [`tests/models/namb_v2_validation.rs`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tests/models/namb_v2_validation.rs)
 - Architecture: [`docs/architecture.md`](architecture.md)

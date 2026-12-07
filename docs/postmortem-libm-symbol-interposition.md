@@ -46,7 +46,7 @@ explains the "CPU spin, zero syscalls" signature observed from the first
 diagnostic attempt.
 
 **Fix.** A linker version script
-([`.cargo/hide-libm-shadow.map`](../.cargo/hide-libm-shadow.map)), applied by
+([`.cargo/hide-libm-shadow.map`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/.cargo/hide-libm-shadow.map)), applied by
 [`build.rs`](../build.rs), forces every standard libm C symbol name to `local`
 binding in the final binary. A `local` symbol can never win `ld.so`'s global
 interposition, so calls to these names always fall through to the real dynamic
@@ -150,7 +150,7 @@ range instead of the target shared library's, symbol interposition is confirmed.
 
 ## 4. What Is in Place to Prevent Recurrence
 
-- **[`.cargo/hide-libm-shadow.map`](../.cargo/hide-libm-shadow.map)**: a linker
+- **[`.cargo/hide-libm-shadow.map`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/.cargo/hide-libm-shadow.map)**: a linker
   version script listing the standard libm C symbol surface (`f32`/`f64`: trig,
   exp/log family, `hypot`/`erf`/`tgamma`/`ldexp`/`fmod`, and others) as `local`.
   Any of these names that ends up defined in the binary again, from any
@@ -164,7 +164,7 @@ range instead of the target shared library's, symbol interposition is confirmed.
   `.cargo/config.toml`: such a flag also reaches every dependency's build-script
   helper binaries, which resolve the version script's relative path from a
   different working directory and fail to find it.
-- **[`tests/libm_export_guard.rs`](../tests/libm_export_guard.rs)**: the
+- **[`tests/libm_export_guard.rs`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tests/libm_export_guard.rs)**: the
   canonical, fail-closed ELF surface gate. It runs `nm`/`llvm-nm` (always under
   `LC_ALL=C`) over the *linked* test binary (`current_exe`) and fails on any
   global or weak definition (`T`/`W`) of a representative libm sample
@@ -177,7 +177,7 @@ range instead of the target shared library's, symbol interposition is confirmed.
   `utils/debug/verify_no_libm_exports.sh` was removed: it scanned `.rlib`
   archives, the wrong surface (object archives still carry `T` exports before
   the version script applies), and exited 0 when the artifact was missing.
-- **[`utils/debug/repro_oversample_hang.sh`](../utils/debug/repro_oversample_hang.sh)**:
+- **[`utils/debug/repro_oversample_hang.sh`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/utils/debug/repro_oversample_hang.sh)**:
   a general-purpose safety wrapper for reproducing any suspected hang. It applies
   a cgroup-scoped `RuntimeMaxSec` (kills the whole process tree, not just the
   direct child), keeps the wrapped command and the status capture free of pipes

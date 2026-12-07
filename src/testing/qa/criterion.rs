@@ -179,7 +179,7 @@ pub fn resolve_batch_factor(
 
     if RT_BENCH_TABLE
         .iter()
-        .any(|e| e.bench_label == bench_label && e.is_micro_batch)
+        .any(|e| e.bench_label == bench_label && e.is_micro_batch())
         || MICRO_BATCH_BENCH_LABELS.contains(&bench_label)
     {
         Ok(micro_batch)

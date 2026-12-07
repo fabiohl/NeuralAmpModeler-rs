@@ -13,6 +13,17 @@
 //! 3. A zero-progress callback stops the call immediately and is surfaced via
 //!    `underflow`; the caller must stop instead of spinning.
 //!
+//! ## Output handling
+//!
+//! This example does **not** render or persist audio: every output block is
+//! written into reusable buffers and discarded. It demonstrates the partial-
+//! progress API contract, not a player. Counters are reported with the API
+//! semantics of [`StreamingResampleBuffer::process`]: `written` is the number
+//! of samples delivered to the output buffers, `real` the non-primed ones,
+//! and `padded` the zero-filled ones (`real + padded == written`). `padded`
+//! samples are priming/underflow fabrication, not captured audio, and are
+//! never counted as real output.
+//!
 //! ## Usage
 //!
 //! ```bash
@@ -47,6 +58,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // A deterministic resampler warm-up (priming) is part of the first output.
     let mut warmup_l = vec![0.0f32; MAX_BLOCK];
     let mut warmup_r = vec![0.0f32; MAX_BLOCK];
+    let mut discarded_real = 0usize;
+    let mut discarded_padded = 0usize;
     let warm = stream.process(
         &[0.0f32; MAX_BLOCK],
         &[0.0f32; MAX_BLOCK],
@@ -54,6 +67,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         &mut warmup_r,
         passthrough,
     );
+    discarded_real += warm.real;
+    discarded_padded += warm.padded;
     println!(
         "warm-up: consumed={} written={} real={} padded={}",
         warm.consumed, warm.written, warm.real, warm.padded
@@ -80,6 +95,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     assert!(first.consumed < input.len());
     assert!(first.consumed <= first.written);
 
+    discarded_real += first.real;
+    discarded_padded += first.padded;
     let mut accepted = first.consumed;
 
     // Phase 2: only the unaccepted suffix is presented again, in order.
@@ -99,6 +116,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "suffix: offered={} consumed={} written={} real={} padded={}",
             n, result.consumed, result.written, result.real, result.padded
         );
+        discarded_real += result.real;
+        discarded_padded += result.padded;
         if result.consumed == 0 {
             // Zero progress: stop and keep the suffix for the caller. The
             // accepted prefix is never re-sent.
@@ -115,6 +134,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut flushed = 0usize;
     while stream.output_pending() > 0 || stream.model_pending() > 0 {
         let pull = stream.pull_output(&mut chunk_l, &mut chunk_r, 16);
+        discarded_real += pull.real;
+        discarded_padded += pull.padded;
         flushed += pull.written;
         if pull.written == 0 {
             break;
@@ -143,11 +164,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     assert!(stalled.underflow);
     assert_eq!(stalled.written, 8);
 
+    discarded_real += stalled.real;
+    discarded_padded += stalled.padded;
     println!(
         "done: input_total={} real_total={} padded_total={}",
         stream.input_total(),
         stream.output_real_total(),
         stream.output_padded_total()
+    );
+    println!(
+        "outputs were discarded (not rendered): real={} padded={} (padded is priming/underflow, not captured audio)",
+        discarded_real, discarded_padded
     );
     Ok(())
 }

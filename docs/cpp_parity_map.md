@@ -22,7 +22,7 @@ For an operational triage of active boundaries, known bugs, and accepted tradeof
 
 ### 0.1 Architectural Scope & C++ Mirror Exclusions
 
-The audit tracks the canonical C++ reference at tag **`v0.6.0`** (commit `0b3d3c97b0859a3a8c92a8628c4dd89a25eb5842`, pinned in [`variables.env`](../variables.env)).
+The audit tracks the canonical C++ reference at tag **`v0.6.0`** (commit `0b3d3c97b0859a3a8c92a8628c4dd89a25eb5842`, pinned in [`variables.env`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/variables.env)).
 
 1. **Headers Audited via Observable Behavior:**
 
@@ -42,7 +42,7 @@ The audit tracks the canonical C++ reference at tag **`v0.6.0`** (commit `0b3d3c
    - `NAM/registry.h`: C++ dynamic dispatch registry (Rust uses static enum and compile-time monomorphization).
    - `NAM/util.h` / `util.cpp`: Host utility and string formatting routines.
    - `NAM/compiler.h`: C++ compiler macros (`NAM_FORCE_INLINE`).
-   - `NAM/version.h`: C++ version declaration header (intentionally bypassed in favor of [`variables.env`](../variables.env) commit pinning).
+   - `NAM/version.h`: C++ version declaration header (intentionally bypassed in favor of [`variables.env`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/variables.env) commit pinning).
    - `Dependencies/AudioDSPTools/dsp/*` and `ResamplingContainer/*`: Auxiliary tools in upstream repositories not included by `NAM/` core headers and not part of neural inference.
 
 ### 0.1.1 Conditioning Blocks Outside the C++ Mirror
@@ -871,7 +871,7 @@ zero existing local fixture/example/community models used a config-level
 post-stack head, so enabling the canonical contract changed no previously
 accepted model's semantics.
 
-End-to-end WaveNet parsing and validation gaps previously noted here are now resolved: secondary activations, `PReLU` bare/scalar/vector forms and channel-dimension validation (`src/loader/nam_json/activation_parser.rs`, `src/models/a2/model/dynamic/mod.rs`), gating precedence (`gating_mode > gated`), FiLM `{}`/`false`/type validation (`src/models/a2/model/set_weights.rs`), and `condition_dsp` parent/output channel validation (`src/loader/dispatcher/wavenet/dynamic.rs`, `src/loader/dispatcher/wavenet/static_factory.rs`) enforce fail-closed semantics with live C++ `namcore_render` and `f64` oracle parity verified in [`tests/models/wavenet_parsing_parity_test.rs`](../tests/models/wavenet_parsing_parity_test.rs). No thresholds, pins or golden data were changed.
+End-to-end WaveNet parsing and validation gaps previously noted here are now resolved: secondary activations, `PReLU` bare/scalar/vector forms and channel-dimension validation (`src/loader/nam_json/activation_parser.rs`, `src/models/a2/model/dynamic/mod.rs`), gating precedence (`gating_mode > gated`), FiLM `{}`/`false`/type validation (`src/models/a2/model/set_weights.rs`), and `condition_dsp` parent/output channel validation (`src/loader/dispatcher/wavenet/dynamic.rs`, `src/loader/dispatcher/wavenet/static_factory.rs`) enforce fail-closed semantics with live C++ `namcore_render` and `f64` oracle parity verified in [`tests/models/wavenet_parsing_parity_test.rs`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tests/models/wavenet_parsing_parity_test.rs). No thresholds, pins or golden data were changed.
 
 ### WaveNet general geometry
 

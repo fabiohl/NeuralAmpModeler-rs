@@ -85,6 +85,12 @@ fn extract_src_path_refs(text: &str) -> HashSet<String> {
                 start -= 1;
             }
             let mut repo_prefix = &clean[start..i];
+            if repo_prefix.starts_with("//") {
+                // Part of an absolute URL (the walk-back stops at ':' of the scheme):
+                // external reference, not an in-repo path.
+                i += 4;
+                continue;
+            }
             while let Some(rest) = repo_prefix.strip_prefix("../") {
                 repo_prefix = rest;
             }

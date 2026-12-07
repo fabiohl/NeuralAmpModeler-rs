@@ -305,7 +305,7 @@ pub(crate) fn save_dashboard_contract(
             let Some(lat) = report
                 .latency
                 .iter()
-                .find(|r| r.label == bench.contract_id || r.label == bench.display_label)
+                .find(|r| r.label == bench.contract_id || r.label == bench.display_label())
             else {
                 run_error(format!(
                     "contract NOT saved: missing latency measurement for '{}'",

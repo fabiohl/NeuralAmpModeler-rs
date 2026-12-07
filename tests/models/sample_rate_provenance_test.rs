@@ -211,3 +211,125 @@ fn condition_dsp_mismatch_carries_e1315() {
         "expected E1315, got: {err}"
     );
 }
+
+fn container2_json(sample_rate: Option<f32>, submodels: &[String]) -> String {
+    let sr = sample_rate
+        .map(|s| format!("\"sample_rate\": {s},"))
+        .unwrap_or_default();
+    let entries: Vec<String> = submodels
+        .iter()
+        .map(|m| format!(r#"{{"max_value":1.0,"model":{m}}}"#))
+        .collect();
+    format!(
+        r#"{{"version":"0.7.0","architecture":"SlimmableContainer",{sr}"config":{{"submodels":[{}]}},"weights":[]}}"#,
+        entries.join(",")
+    )
+}
+
+/// The public byte-loading path must surface the typed rate-conflict code
+/// (E1309), not collapse it into a generic build failure.
+#[test]
+fn container_conflicting_child_rates_reports_e1309_via_public_api() {
+    let root = container2_json(
+        None,
+        &[linear_json(Some(44100.0)), linear_json(Some(48000.0))],
+    );
+    let err =
+        load_and_build_model_from_bytes(root.as_bytes(), &sys(), false, LoadOptions::default())
+            .expect_err("container with conflicting child rates must be rejected");
+    assert_eq!(
+        err.code(),
+        NamErrorCode::SequentialSampleRateMismatch,
+        "expected E1309, got {err:?}"
+    );
+}
+
+/// Same contract for a rate-less Sequential root whose children disagree.
+#[test]
+fn sequential_conflicting_child_rates_reports_e1309_via_public_api() {
+    let root = sequential_json(
+        None,
+        &[linear_json(Some(44100.0)), linear_json(Some(48000.0))],
+    );
+    let err =
+        load_and_build_model_from_bytes(root.as_bytes(), &sys(), false, LoadOptions::default())
+            .expect_err("sequential with conflicting child rates must be rejected");
+    assert_eq!(
+        err.code(),
+        NamErrorCode::SequentialSampleRateMismatch,
+        "expected E1309, got {err:?}"
+    );
+}
+
+/// Writes `json` to a unique temporary `.nam` file, loads it through the
+/// public file-path API, and returns the resulting error. The temporary file
+/// is removed before returning.
+fn load_file_from_temp(json: &str, tag: &str) -> neural_amp_modeler_rs::loader::LoadError {
+    use neural_amp_modeler_rs::loader::load_and_build_model;
+
+    let path = std::env::temp_dir().join(format!(
+        "nam_e1309_{tag}_{}_{}.nam",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    ));
+    std::fs::write(&path, json).expect("temp .nam file must be writable");
+    let result = load_and_build_model(&path, &sys(), false, LoadOptions::default());
+    let _ = std::fs::remove_file(&path);
+    result.expect_err("conflicting child rates must be rejected")
+}
+
+/// Asserts the full E1309 contract on an error produced by the public API:
+/// typed `LoadError::InvalidTopology` carrying `SequentialSampleRateMismatch`,
+/// a documented `Display` rendering the typed code, and the documented
+/// `NamErrorCode` Display string.
+fn assert_e1309_contract(err: &neural_amp_modeler_rs::loader::LoadError) {
+    use neural_amp_modeler_rs::loader::LoadError;
+
+    assert_eq!(
+        err.code(),
+        NamErrorCode::SequentialSampleRateMismatch,
+        "expected typed E1309, got {err:?}"
+    );
+    match err {
+        LoadError::InvalidTopology { code, .. } => {
+            assert_eq!(*code, NamErrorCode::SequentialSampleRateMismatch)
+        }
+        other => panic!("expected LoadError::InvalidTopology, got {other:?}"),
+    }
+    let rendered = err.to_string();
+    assert!(
+        rendered.contains("[E1309 SEQUENTIAL_SAMPLE_RATE_MISMATCH]"),
+        "Display must carry the documented code, got: {rendered}"
+    );
+    assert_eq!(
+        NamErrorCode::SequentialSampleRateMismatch.to_string(),
+        "[E1309 SEQUENTIAL_SAMPLE_RATE_MISMATCH] Sequential child models have conflicting sample rates"
+    );
+}
+
+/// File-path public API: a rate-less Sequential whose children disagree must
+/// be rejected with the typed E1309 diagnostic.
+#[test]
+fn sequential_conflicting_child_rates_reports_e1309_via_public_file_api() {
+    let root = sequential_json(
+        None,
+        &[linear_json(Some(44100.0)), linear_json(Some(48000.0))],
+    );
+    let err = load_file_from_temp(&root, "sequential");
+    assert_e1309_contract(&err);
+}
+
+/// File-path public API: a rate-less SlimmableContainer whose submodels
+/// disagree must be rejected with the typed E1309 diagnostic.
+#[test]
+fn container_conflicting_child_rates_reports_e1309_via_public_file_api() {
+    let root = container2_json(
+        None,
+        &[linear_json(Some(44100.0)), linear_json(Some(48000.0))],
+    );
+    let err = load_file_from_temp(&root, "container");
+    assert_e1309_contract(&err);
+}
