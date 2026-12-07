@@ -4,8 +4,7 @@
 # consumer-smoke.sh — Contrato de consumidor externo sobre .crate extraído. Classe D.
 # Uso: utils/consumer-smoke.sh
 # Orçamento: 95
-# 2026-12 (S4/T4.1): +13 linhas para extrair e compilar os snippets no_run
-# (README.md e src/lib.rs) contra o .crate extraído, com e sem default features.
+# Extrai e compila os snippets no_run de README.md e src/lib.rs contra o .crate extraído, com e sem default features.
 set -x; PS4='+ ${BASH_SOURCE##*/}:${LINENO}: '
 set -euo pipefail
 cd "$(dirname "$0")/.."

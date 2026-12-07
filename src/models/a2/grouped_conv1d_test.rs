@@ -1319,7 +1319,7 @@ fn new_rejects_geometry_arithmetic_overflow() {
 }
 
 // =============================================================================
-// T05.1 — Frozen bit-exact goldens (recorded before the SoA repack)
+// Frozen bit-exact goldens (recorded before the SoA repack)
 // =============================================================================
 
 fn run_frozen_case(
@@ -1357,7 +1357,7 @@ fn run_frozen_case(
 
 #[test]
 fn test_grouped_conv1d_frozen_golden_bits() {
-    // Configurations absent from the pre-T05.1 matrix: out_per_group % 4 != 0,
+    // Configurations outside the legacy matrix: out_per_group % 4 != 0,
     // in_per_group > 4, kernel == 1, depthwise remainder `ch % 8 != 0`, and
     // depthwise multi-vector `ch > 8` with an odd kernel.
     let general_odd = run_frozen_case(6, 9, 4, 3, 3, 2026, 300, true);
@@ -1365,7 +1365,7 @@ fn test_grouped_conv1d_frozen_golden_bits() {
     let depthwise_tail = run_frozen_case(6, 6, 2, 1, 6, 2027, 64, true);
     let depthwise_wide = run_frozen_case(16, 16, 5, 2, 16, 2029, 64, true);
 
-    // Measured on the pre-SoA SIMD kernel (2026-10-28). These bit patterns are
+    // Measured on the pre-SoA SIMD kernel. These bit patterns are
     // the byte-for-byte contract the tap-major repack must reproduce.
     assert_eq!(
         general_odd,
@@ -1397,7 +1397,7 @@ fn test_grouped_conv1d_frozen_golden_bits() {
 }
 
 // =============================================================================
-// T05.2/T05.3 — Bit-exact production dispatch after the tap-major repack
+// Bit-exact production dispatch after the tap-major repack
 // =============================================================================
 
 fn old_general_tree(

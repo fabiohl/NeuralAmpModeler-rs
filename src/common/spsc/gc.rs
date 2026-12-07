@@ -194,7 +194,7 @@ define_gc_item! {
     Test(std::sync::Arc<std::sync::atomic::AtomicU32>) = 255,
     #[cfg(test)]
     TestDrop(TestDropGuard) = 252,
-    // Loom-model-checking payloads (long suite phase 6, `--cfg loom`): these
+    // Loom-model-checking payloads (long suite phase 7, `--cfg loom`): these
     // are never compiled into any normal build. `LoomProbe` wraps a loom
     // `UnsafeCell` so the permutation engine can detect a payload data race
     // (producer write vs. consumer read) across the overflow-buffer AcqRel

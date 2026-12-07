@@ -3,8 +3,11 @@
 
 //! Abstract interfaces and traits for SIMD, GEMM, vector reduction, and DSP math operations.
 
+/// GEMM, GEMV, and dot-product trait bounds.
 pub mod gemm;
+/// Vector reduction, energy, and norm trait bounds.
 pub mod reduce;
+/// Core SIMD register and arithmetic trait bounds.
 pub mod simd;
 
 pub use gemm::*;

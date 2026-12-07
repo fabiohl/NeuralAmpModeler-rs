@@ -171,6 +171,7 @@ pub fn slimmable_per_array_breakpoints(per_array: &[Vec<usize>]) -> Box<[f64]> {
     bps.into_boxed_slice()
 }
 
+/// Channel-slicing routines for slimmable WaveNet submodels.
 #[path = "slicing.rs"]
 pub mod slicing;
 pub use slicing::*;

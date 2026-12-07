@@ -80,6 +80,7 @@ pub fn get_lstm_topology(data: &NamModelData) -> Result<Option<LstmTopology>, To
         });
     }
 
+    // Reject zero I/O dimensions and enforce channel ceilings before layer checks.
     if in_channels == 0 {
         return Err(TopologyError {
             code: NamErrorCode::InvalidFeatureTopology,
@@ -116,6 +117,7 @@ pub fn get_lstm_topology(data: &NamModelData) -> Result<Option<LstmTopology>, To
             reason: format!("input_size={input_size} exceeds maximum {MAX_LSTM_IO_CHANNELS}"),
         });
     }
+    // Enforce non-zero layer/hidden counts within OOM/DoS bounds.
     if num_layers == 0 {
         return Err(TopologyError {
             code: NamErrorCode::InvalidModelTopology,

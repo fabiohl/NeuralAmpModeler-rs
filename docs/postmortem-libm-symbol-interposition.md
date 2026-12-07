@@ -173,8 +173,8 @@ range instead of the target shared library's, symbol interposition is confirmed.
   import as proof that `nm -D` actually read `.dynsym`, and it panics rather
   than skipping when no `nm` is available. It runs in the tests phase of
   `utils/tests-quick.sh` and in the `catch-all` phase of `utils/tests-long.sh`
-  (see [testing.md](testing.md)). The former standalone wrapper
-  `utils/debug/verify_no_libm_exports.sh` was removed: it scanned `.rlib`
+  (see [testing.md](testing.md)). Its former standalone wrapper
+  (`verify_no_libm_exports.sh`) was removed: it scanned `.rlib`
   archives, the wrong surface (object archives still carry `T` exports before
   the version script applies), and exited 0 when the artifact was missing.
 - **[`utils/debug/repro_oversample_hang.sh`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/utils/debug/repro_oversample_hang.sh)**:

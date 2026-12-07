@@ -817,17 +817,17 @@ Typed error codes are defined in [`src/common/diagnostics/error_codes.rs`](../sr
 - **E4xxx (Runtime):** `E4100` INVALID_GAIN_VALUE, `E4101` UNKNOWN_COMMAND, `E4102` CTRL_C_HANDLER_FAILED, `E4103` IR_LOAD_FAILED.
 - **E5xxx (System):** `E5000` OUT_OF_MEMORY; `E5001` UNSUPPORTED_CPU_ARCHITECTURE reserved and discontinued (x86-64-v3 is a compile-time guarantee, `src/lib.rs`).
 
-### Public API & SemVer Decisions (S5)
+### Public API & SemVer Decisions
 
 The engine follows additive-first evolution. `LoadError` and `NamErrorCode`
 are `#[non_exhaustive]`, so adding variants is a minor change; changing an
 existing field, visibility, discriminant or wire name is breaking and requires
-an explicit major-version decision. The S5 audit recorded:
+an explicit major-version decision. The compatibility audit established:
 
-| Surface | Current contract | S5 decision |
+| Surface | Current contract | Decision |
 |:--|:--|:--|
 | `LoadError` legacy variants | `UnsupportedArchitecture(String)`, `ModelTooLarge`, `NonFiniteWeights`, `ModelBuildFailed(String)`, `Internal(String)` keep their meaning and `NamErrorCode` mapping. | **Kept.** Not removed or reshaped. |
-| `LoadError` JSON classification | Size/limit failures return `ModelTooLarge`; non-finite weights return `NonFiniteWeights`; topology/version failures return `UnsupportedArchitecture(String)`. These are the v4.0.0 variants and `Display` messages. | **Restored (R1.8).** An earlier S5 candidate routed them through a new `JsonClassified { .. }` variant; that changed both match arms and `Display` for existing wildcard consumers, so it was reverted before release. Structured `JsonError` causes remain reachable through the raw `parse_nam_json` API. |
+| `LoadError` JSON classification | Size/limit failures return `ModelTooLarge`; non-finite weights return `NonFiniteWeights`; topology/version failures return `UnsupportedArchitecture(String)`. These are the v4.0.0 variants and `Display` messages. | **Preserved.** Routing them through a new variant would change both match arms and `Display` for existing wildcard consumers. Structured `JsonError` causes remain reachable through the raw `parse_nam_json` API. |
 | `LoadError::Namb(NambError)` / `Json(JsonError)` / `Wav(WavError)` / `InvalidMetadata(MetadataError)` | Typed causes already wrapped and preserved. | **Kept.** |
 | Legacy `parse_namb` / `anyhow` | `parse_namb` still erases `NambError` into `anyhow::Error` with the typed error as innermost source; `parse_namb_typed` remains the inspectable API. | **Kept.** No removal of the `anyhow` path. |
 | A2 enums `GatingMode` and `ActivationType` | Exhaustive public enums with serde wire names; `WeightsLayout` is `repr(u8)` with discriminants `0..=2` and non-renamed variant names. | **Pinned by tests**, not changed; adding `#[non_exhaustive]` would be breaking for exhaustive matchers, so it is deferred to a major release. |

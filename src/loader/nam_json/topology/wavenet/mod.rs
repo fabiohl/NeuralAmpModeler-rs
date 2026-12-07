@@ -3,10 +3,15 @@
 
 //! Detection of WaveNet topologies from model data.
 
+/// WaveNet A2 topology shape and layer validation.
 pub mod a2_validation;
+/// Aggregate state-buffer memory budget checks for WaveNet topologies.
 pub mod budget;
+/// Fail-closed guardrails rejecting A2-only features inside A1 geometries.
 pub mod guardrail;
+/// Catalog SKU matching for canonical WaveNet A1 profiles.
 pub mod sku;
+/// Slimmable WaveNet channel-breakpoint metadata validation.
 pub mod slimmable;
 
 pub use a2_validation::{A2TopologyVectors, validate_a2_layer_topology};

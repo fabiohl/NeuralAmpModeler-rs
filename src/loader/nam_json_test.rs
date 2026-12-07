@@ -3462,7 +3462,7 @@ fn test_slimmable_rejects_head_kernel_size_or_groups_non_one() {
 fn test_slimmable_rejects_invalid_groups_and_bottleneck() {
     use crate::common::diagnostics::NamErrorCode;
 
-    // T5.4-2: a present-but-unparseable `groups` (negative or non-numeric) must
+    // A present-but-unparseable `groups` (negative or non-numeric) must
     // be rejected with E1316, never silently defaulted to 1.
     for bad_groups in [r#"-1"#, r#""1""#, r#"1.5"#, r#"null"#] {
         let layer = format!(
@@ -3489,7 +3489,7 @@ fn test_slimmable_rejects_invalid_groups_and_bottleneck() {
         }
     }
 
-    // T5.4-3: slimmable with bottleneck != channels is not representable in the
+    // Slimmable with bottleneck != channels is not representable in the
     // Rust slicer and must be rejected fail-closed (E1316).
     let layer_bad_bottleneck = r#"[
         {
@@ -3530,7 +3530,7 @@ fn test_slimmable_rejects_invalid_groups_and_bottleneck() {
 fn test_a1_rejects_malformed_layer1x1() {
     use crate::common::diagnostics::NamErrorCode;
 
-    // T5.4-1: a present `layer1x1` block must be a well-formed object with a
+    // A present `layer1x1` block must be a well-formed object with a
     // boolean `active` and an integer `groups` (C++ model.cpp:948-954 reads
     // both keys unconditionally). A malformed block is rejected with E1305.
     for bad in [

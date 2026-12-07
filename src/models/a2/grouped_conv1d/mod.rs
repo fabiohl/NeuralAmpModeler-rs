@@ -32,7 +32,9 @@ use crate::common::diagnostics::NamErrorCode;
 use crate::math::common::AlignedVec;
 use crate::models::wavenet::common::MAX_KERNEL;
 
+/// Scalar reference grouped/depthwise 1D convolution kernels.
 pub mod reference;
+/// AVX2 SIMD grouped and depthwise 1D convolution kernels.
 pub mod simd;
 
 pub use reference::{grouped_conv1d_block_ref, grouped_conv1d_single_frame_ref};

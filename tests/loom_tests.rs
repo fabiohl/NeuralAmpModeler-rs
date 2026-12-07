@@ -11,7 +11,7 @@
 //! handshake.
 //!
 //! The production atomics are routed through `src/common/atomics.rs` so that, under
-//! `--cfg loom` (see `utils/tests-long.sh` phase 6), they resolve to loom's
+//! `--cfg loom` (see `utils/tests-long.sh` phase 7), they resolve to loom's
 //! instrumented wrappers — a divergence in production memory orderings now fails
 //! this suite immediately instead of hiding behind mirrored mocks (G-01).
 

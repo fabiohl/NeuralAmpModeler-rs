@@ -72,9 +72,8 @@ pub(crate) fn model_process_stereo_with_os(
 
 /// Enforces the downsample cardinality contract at the native boundary.
 ///
-/// With the half-band warm-up gate removed (T3.4), an X2/X4 stage emits exactly
-/// `input.len() / factor` samples, so a well-formed host block yields
-/// `written == n_native`. If a stage ever under-produces, the tail is
+/// An X2/X4 stage emits exactly `input.len() / factor` samples, so a well-formed
+/// host block yields `written == n_native`. If a stage ever under-produces, the tail is
 /// zero-filled (never stale samples from a previous block) and
 /// `RT_STATUS_HOST_CONTRACT_VIOLATION` is latched — fail-closed and RT-safe.
 #[inline(always)]

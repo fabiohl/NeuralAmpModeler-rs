@@ -63,10 +63,17 @@ fn sha256_hex(path: &Path) -> String {
 
 // ─── ANSI colour helpers ──────────────────────────────────────────────────────
 
+fn env_flag_enabled(name: &str) -> bool {
+    std::env::var(name).is_ok_and(|v| {
+        let v = v.trim();
+        v == "1" || v.eq_ignore_ascii_case("true")
+    })
+}
+
 fn use_color() -> bool {
     use std::io::IsTerminal;
     std::io::stdout().is_terminal()
-        && std::env::var("NO_COLOR").is_err()
+        && !env_flag_enabled("NO_COLOR")
         && std::env::var("TERM").as_deref() != Ok("dumb")
 }
 

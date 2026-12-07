@@ -15,7 +15,7 @@
 //  counting facility itself in every feature configuration.
 //
 //  Marked `#[ignore]` per the testing rules — runs exclusively in
-//  `utils/tests-long.sh` phase 3 (`--release --features heap-audit -- --ignored`).
+//  `utils/tests-long.sh` phase 4 (`--release --features heap-audit -- --ignored`).
 
 #[cfg(feature = "heap-audit")]
 mod audit_tests {

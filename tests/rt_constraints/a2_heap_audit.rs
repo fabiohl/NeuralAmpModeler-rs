@@ -37,6 +37,7 @@ mod audit_tests {
         use neural_amp_modeler_rs::models::a2::{
             ActivationType, GatingMode, WaveNetA2Cascade, WaveNetA2Dyn,
         };
+        // Build a two-stage A2 cascade with distinct channel widths (1 -> 3 -> 1) and load weights.
         let mut first = WaveNetA2Dyn::new(
             1,
             3,
@@ -81,6 +82,7 @@ mod audit_tests {
         invalid[382] = f32::INFINITY;
         let input = [0.1; 128];
         let mut output = [0.0; 128];
+        // Exercise valid updates, rejected updates (non-finite / empty), and live processing under TrackingGuard.
         let (allocs, reallocs, deallocs) = {
             let _guard = TrackingGuard::new();
             for _ in 0..100 {
@@ -131,6 +133,7 @@ mod audit_tests {
         invalid[79] = f32::INFINITY;
         let input = [0.1; 128];
         let mut output = [0.0; 128];
+        // Exercise valid updates, rejected updates (non-finite / empty), and live processing under TrackingGuard.
         let (allocs, reallocs, deallocs) = {
             let _guard = TrackingGuard::new();
             for block in 0..100 {
@@ -165,6 +168,7 @@ mod audit_tests {
         assert!(load_allocs > 0 && load_deallocs > 0);
         let mut unloaded = WaveNetA2::<CH>::new().expect("create unloaded A2");
         let mut unsupported = WaveNetA2::<4>::new().expect("create unsupported A2");
+        // Exercise valid updates, rejected updates (non-finite / empty), and live processing under TrackingGuard.
         let (allocs, reallocs, deallocs) = {
             let _guard = TrackingGuard::new();
             for _ in 0..100 {
@@ -266,6 +270,7 @@ mod audit_tests {
 
         // Audit — must have zero allocations, reallocations, and deallocations on hot-path
         let iters = if cfg!(debug_assertions) { 50 } else { 1000 };
+        // Exercise valid updates, rejected updates (non-finite / empty), and live processing under TrackingGuard.
         let (allocs, reallocs, deallocs) = {
             let _guard = TrackingGuard::new();
             for _ in 0..iters {
@@ -333,6 +338,7 @@ mod audit_tests {
 
         // Audit — must have zero allocations, reallocations, and deallocations on hot-path
         let iters = if cfg!(debug_assertions) { 50 } else { 1000 };
+        // Exercise valid updates, rejected updates (non-finite / empty), and live processing under TrackingGuard.
         let (allocs, reallocs, deallocs) = {
             let _guard = TrackingGuard::new();
             for _ in 0..iters {

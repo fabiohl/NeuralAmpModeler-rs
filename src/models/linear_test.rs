@@ -1318,7 +1318,7 @@ fn test_multichannel_channel_mismatch_yields_defined_silence() {
     assert!(output.iter().all(|&s| s == 0.0));
 }
 
-// ── Direct multichannel constructor boundary (A2 / T1.1) ──
+// ── Direct multichannel constructor boundary ──
 
 fn multichannel_topo(
     in_channels: usize,

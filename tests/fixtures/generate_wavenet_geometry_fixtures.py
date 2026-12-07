@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
 #
-"""Deterministic WaveNet A1 geometry fixtures (S10 / P17).
+"""Deterministic WaveNet A1 geometry fixtures.
 
 Generates models accepted by NeuralAmpModelerCore that exercise the canonical
 per-layer `kernel_sizes` array contract (`NAM/wavenet/model.cpp:1003-1032`):

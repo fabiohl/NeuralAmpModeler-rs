@@ -7,10 +7,13 @@
 //! two `__m256` loads (lo/hi) cover the 16 weights per row. In AVX-512F,
 //! a single `__m512` register covers all 16 weights.
 
+/// AVX2 16x dot-product kernels using native `f32` weights.
 pub mod dot_f32_avx2;
+/// AVX-512 16x dot-product kernels using native `f32` weights.
 #[cfg(nam_avx512)]
 #[cfg_attr(docsrs, doc(cfg(feature = "avx512")))]
 pub mod dot_f32_avx512;
+/// Scalar reference 16x dot-product kernels.
 pub mod scalar;
 
 pub use dot_f32_avx2::*;

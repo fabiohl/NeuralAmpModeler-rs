@@ -23,9 +23,13 @@
 //! | `model_dyn`       | Runtime-dimensional model (`WaveNetModelDyn`)                           |
 //! | `post_stack_head` | Post-stack head sub-object (Conv1D + activation)                        |
 
+/// Fundamental constants and shared state types (`WaveNetLayerState`, `WavenetProcessContext`).
 pub mod common;
+/// Static causal dilated 1D convolution (`Conv1d`).
 pub mod conv1d;
+/// Dual-frame temporal-tiling kernel for static `Conv1d`.
 pub mod conv1d_dual;
+/// Runtime-dimensional causal dilated 1D convolution (`Conv1dDyn`).
 pub mod conv1d_dyn;
 /// Dual-frame kernel for Conv1dDyn (Temporal-Tiling dual-frame processing).
 pub mod conv1d_dyn_dual;

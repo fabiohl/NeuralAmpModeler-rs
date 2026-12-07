@@ -243,6 +243,7 @@ pub fn parse_namb_typed(data: &[u8]) -> std::result::Result<NamModelData, NambEr
             reason: "must be > 0.0",
         });
     }
+    // Enforce u32 representability for sample_rate and finiteness for calibration dBu levels.
     if !crate::loader::sample_rate::rate_is_representable_u32(sample_rate_header) {
         log::warn!(
             "[Loader] Invalid field rejected: field='sample_rate', value={:?}, offset_bytes={}",
@@ -267,6 +268,7 @@ pub fn parse_namb_typed(data: &[u8]) -> std::result::Result<NamModelData, NambEr
             reason: "must be finite",
         });
     }
+    // Reject non-finite output calibration levels before merging into metadata.
     if !output_level_header.is_finite() {
         log::warn!(
             "[Loader] Invalid field rejected: field='output_level_dbu', value={:?}, offset_bytes={}",

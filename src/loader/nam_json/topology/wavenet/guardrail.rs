@@ -76,6 +76,8 @@ pub fn validate_a1_guardrail(layers: &[NamLayerConfig]) -> Result<(), String> {
             }
         }
         for &(key, _) in FILM_KEYS {
+            // Reject active FiLM blocks (either `active` omitted/true or malformed types);
+            // `false` or `active: false` are treated as inert/disabled.
             match raw.get(key) {
                 None | Some(serde_json::Value::Bool(false)) => {}
                 Some(serde_json::Value::Object(obj)) => {
@@ -100,6 +102,7 @@ pub fn validate_a1_guardrail(layers: &[NamLayerConfig]) -> Result<(), String> {
                 }
             }
         }
+        // Reject A2 gating or non-trivial secondary activations in A1 topologies.
         if layer.gated.unwrap_or(false) {
             return Err(format!(
                 "Layer {i} has gated=true — A2 feature not supported in WaveNet A1."

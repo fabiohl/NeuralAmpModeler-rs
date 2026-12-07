@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
 
-//! Validation suite for LSTM Multi-I/O (T4.2).
+//! Validation suite for LSTM Multi-I/O.
 //!
 //! Covers:
 //! 1. LSTM 2->2 H=1 mathematical parity against an f64 oracle.

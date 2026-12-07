@@ -168,6 +168,7 @@ pub unsafe fn gemv_with_bias_f32_avx512(
                     let cb5 = _mm256_permute2f128_ps(sb1, sb5, 0x31);
                     let cb6 = _mm256_permute2f128_ps(sb2, sb6, 0x31);
                     let cb7 = _mm256_permute2f128_ps(sb3, sb7, 0x31);
+                    // Combine the two 8x8 transposed YMM halves into 16-frame ZMM vectors and accumulate.
                     let v_in0 = _mm512_insertf32x8(_mm512_castps256_ps512(ca0), cb0, 1);
                     let v_in1 = _mm512_insertf32x8(_mm512_castps256_ps512(ca1), cb1, 1);
                     let v_in2 = _mm512_insertf32x8(_mm512_castps256_ps512(ca2), cb2, 1);
@@ -186,6 +187,7 @@ pub unsafe fn gemv_with_bias_f32_avx512(
                     acc7 = _mm512_fmadd_ps(v_in7, v_w7, acc7);
                     ic += 8;
                 }
+                // Pairwise tree reduction of the 8 accumulators, then process tail channels.
                 acc0 = _mm512_add_ps(acc0, acc1);
                 acc2 = _mm512_add_ps(acc2, acc3);
                 acc4 = _mm512_add_ps(acc4, acc5);
@@ -509,6 +511,7 @@ pub unsafe fn gemv_no_bias_f32_avx512(
                     let cb5 = _mm256_permute2f128_ps(sb1, sb5, 0x31);
                     let cb6 = _mm256_permute2f128_ps(sb2, sb6, 0x31);
                     let cb7 = _mm256_permute2f128_ps(sb3, sb7, 0x31);
+                    // Combine the two 8x8 transposed YMM halves into 16-frame ZMM vectors and accumulate.
                     let v_in0 = _mm512_insertf32x8(_mm512_castps256_ps512(ca0), cb0, 1);
                     let v_in1 = _mm512_insertf32x8(_mm512_castps256_ps512(ca1), cb1, 1);
                     let v_in2 = _mm512_insertf32x8(_mm512_castps256_ps512(ca2), cb2, 1);
@@ -527,6 +530,7 @@ pub unsafe fn gemv_no_bias_f32_avx512(
                     acc7 = _mm512_fmadd_ps(v_in7, v_w7, acc7);
                     ic += 8;
                 }
+                // Pairwise tree reduction of the 8 accumulators, then process tail channels.
                 acc0 = _mm512_add_ps(acc0, acc1);
                 acc2 = _mm512_add_ps(acc2, acc3);
                 acc4 = _mm512_add_ps(acc4, acc5);

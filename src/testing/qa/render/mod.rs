@@ -25,8 +25,12 @@
 //!   green > 50 %, yellow > 25 %, red otherwise).
 //! - The f64-decomposition cold-start note is emitted in English.
 
+mod fidelity;
+mod isa_oracle;
+mod palette;
 mod parse;
-mod sections;
+mod performance;
+mod summary;
 mod types;
 
 pub use parse::{parse_quality_report, parse_quality_report_file};
@@ -35,11 +39,11 @@ pub use types::{
     ReportError, ReportHeader, TestCounts,
 };
 
-use sections::{
-    Palette, render_activation_precision, render_coverage_matrix, render_f64_decomposition,
-    render_fidelity_details, render_footer, render_header, render_isa_parity, render_performance,
-    render_quick_summary, render_spectral_summary,
-};
+use fidelity::{render_fidelity_details, render_quick_summary};
+use isa_oracle::{render_activation_precision, render_f64_decomposition, render_isa_parity};
+use palette::Palette;
+use performance::render_performance;
+use summary::{render_coverage_matrix, render_footer, render_header, render_spectral_summary};
 
 // ── Top-level render ────────────────────────────────────────────────────────
 

@@ -679,7 +679,7 @@ fn odd_inter_chunk_junk_between_fmt_and_data_is_padded_and_parsed() {
     assert!((samples[1] + 0.5).abs() < 1e-4);
 }
 
-// — F05 / T5.4: every read is restricted to the declared RIFF container ——
+// — Every RIFF read is restricted to the declared RIFF container ───────────
 
 fn patch_riff_size(wav: &mut [u8], riff_size: u32) {
     wav[4..8].copy_from_slice(&riff_size.to_le_bytes());

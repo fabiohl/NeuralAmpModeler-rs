@@ -435,7 +435,7 @@ fn test_try_parse_activation_leaky_hard_tanh_custom_params() {
     );
 }
 
-// — F06 / T5.6: dimensions validated before any per-layer replication ————
+// — Dimensions validated before any per-layer replication ──────────────────
 
 #[test]
 fn test_activation_helpers_accept_supported_layer_boundaries() {

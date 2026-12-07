@@ -288,7 +288,7 @@ fn split_equiv_a2_container_fresh_vs_reset_window() {
     }
 }
 
-/// T5.4-4 [R]: a split reset after a **dirty** run must converge to the same
+/// A split reset after a **dirty** run must converge to the same
 /// state as the integral `reset`, including the cascade-level scratch and the
 /// nested `condition_dsp` temporal state. Those are *not* zeroed by the
 /// per-subarray `set_max_buffer_size` (a no-op when the size is unchanged), so

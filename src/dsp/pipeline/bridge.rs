@@ -42,7 +42,7 @@ pub struct BridgeBuffer {
     /// produced this buffer. `0` means "unknown" (silence placeholder or a
     /// writer that did not publish a stamp). Travels with the generation so the
     /// playback thread can compute capture→playback latency for the *delivered*
-    /// generation instead of the last global capture timestamp (F8 / T5.2).
+    /// generation instead of the last global capture timestamp.
     pub capture_tsc: u64,
 }
 

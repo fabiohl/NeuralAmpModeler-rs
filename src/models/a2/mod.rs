@@ -14,19 +14,33 @@
 //! `head1x1`, `bottleneck ≠ channels`, and heterogeneous activation fields
 //! are reserved for the future general A2 engine.
 
+/// A2 activation function dispatch and `ActivationType` enum.
 pub mod activations;
+/// Direct/grouped 1D causal convolution structures for A2 layers.
 pub mod conv1d;
+/// Channel-specialized A2 convolution kernel dispatch traits.
 pub mod conv1d_ch;
+/// Specialized 3-channel (`CH=3`) WaveNet A2 kernels (scalar & SIMD).
 pub mod conv1d_ch3;
+/// Specialized 8-channel (`CH=8`) WaveNet A2 kernels (scalar & SIMD).
 pub mod conv1d_ch8;
+/// Generic scalar/fallback convolution paths for arbitrary A2 widths.
 pub mod conv1d_fallback;
+/// Feature-wise Linear Modulation (FiLM) layers and precomputed overrides.
 pub mod film;
+/// Gated and blended activation modes (`GatingMode`) for A2 layers.
 pub mod gating;
+/// Grouped 1D convolution kernels (depthwise and multi-group) for A2.
 pub mod grouped_conv1d;
+/// A2 post-stack head convolution (`A2HeadConv`) and specialized kernels.
 pub mod head;
+/// Single WaveNet A2 layer execution (`A2Layer`) and preconditions.
 pub mod layer;
+/// WaveNet A2 model variants (`WaveNetA2`, `WaveNetA2Dyn`, `WaveNetA2Cascade`).
 pub mod model;
+/// Canonical WaveNet A2 constants, dilations, and layer parameter structs.
 pub mod params;
+/// Weight transposition and layout packing helpers for A2 models.
 pub mod weights_layout;
 /// Public re-exports for easy access.
 pub use activations::{ActivationFn, ActivationType};

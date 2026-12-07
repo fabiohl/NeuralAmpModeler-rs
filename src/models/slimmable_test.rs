@@ -511,7 +511,7 @@ fn test_slice_wavenet_model_exceeds_min_array_ch_returns_err() {
 }
 
 // =====================================================================
-// T4.1c: F-20 reproduction & heterogeneous per-array slicing tests
+// Heterogeneous per-array slicing tests & multi-array head matching
 // =====================================================================
 
 /// (a) F-20 reproduction & verification:
@@ -804,7 +804,7 @@ fn test_slimmable_tier_index_monotonic_and_bounded() {
     }
 }
 
-/// T5.4-8: `f64` ratio preserves C++ `ratio_to_channels` parity at tier
+/// `f64` ratio preserves C++ `ratio_to_channels` parity at tier
 /// boundaries that `f32` rounding corrupts. With `num_tiers = 10`, the exact
 /// `0.7f64 * 10 = 7.0` selects tier 7, whereas the `f32`-rounded `0.7` widens
 /// to `6.999…` and would select tier 6 (one below C++).

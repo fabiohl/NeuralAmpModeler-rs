@@ -248,7 +248,7 @@ fn latency_matches_impulse_peak() {
 
 /// With the warm-up gate removed, `downsample` must emit exactly
 /// `os_input.len() / factor` samples from the very first block, with no stale
-/// tail retained in the caller's buffer (T3.4 cardinality contract).
+/// tail retained in the caller's buffer (cardinality contract).
 #[test]
 fn downsample_cardinality_every_block_size() {
     let cases = [1usize, 7, 8, 64, 513];
@@ -326,7 +326,7 @@ fn downsample_odd_input_release_clamps_without_panic() {
     );
 }
 
-/// T5.4-7 boundary: an X4 block whose length is not a multiple of the factor
+/// Boundary contract: an X4 block whose length is not a multiple of the factor
 /// (so its half-rate intermediate would be odd) is aligned down and flagged,
 /// never panicking the decimation stages.
 #[test]
@@ -340,7 +340,7 @@ fn x4_downsample_aligns_non_multiple_of_four_and_flags() {
     assert!(rt.check_flag(RT_STATUS_HOST_CONTRACT_VIOLATION));
 }
 
-/// T5.4-7 boundary: an X2 block of odd length is aligned down and flagged.
+/// Boundary contract: an X2 block of odd length is aligned down and flagged.
 #[test]
 fn x2_downsample_aligns_odd_input_and_flags() {
     let mut engine = OversampleEngine::new(OversampleFactor::X2, 256).unwrap();
@@ -723,7 +723,7 @@ fn test_x2_stage_phase_batched_reference_parity() {
     }
 
     // ── Downsample parity across even block sizes 2..=36 ──
-    // `downsample` requires an even per-call length (T5.4-7); the production
+    // `downsample` requires an even per-call length; the production
     // pipeline always feeds it `upsample` output (`2 * native`), so the odd
     // leftover-tail sweep is intentionally restricted to even blocks.
     for block in (2..=36usize).step_by(2) {

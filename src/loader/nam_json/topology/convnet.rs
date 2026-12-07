@@ -225,6 +225,7 @@ pub fn get_convnet_topology(data: &NamModelData) -> Result<Option<ConvNetTopolog
         data.config.conv_dilations.as_deref(),
         data.config.conv_batchnorm,
     ) {
+        // Guard against zero, non-divisible, or DoS-sized channel/dilation geometry.
         if ch == 0 {
             return Err(TopologyError {
                 code: NamErrorCode::InvalidModelTopology,
@@ -262,6 +263,7 @@ pub fn get_convnet_topology(data: &NamModelData) -> Result<Option<ConvNetTopolog
                 ),
             });
         }
+        // Validate each dilation factor in the flat array before synthesizing blocks.
         for (j, &d) in dils.iter().enumerate() {
             if d == 0 {
                 return Err(TopologyError {
@@ -324,6 +326,7 @@ pub fn get_convnet_topology(data: &NamModelData) -> Result<Option<ConvNetTopolog
     let mut dilations = Vec::with_capacity(layers.len());
 
     for (i, layer) in layers.iter().enumerate() {
+        // Enforce non-zero channels within ceiling and evenly divisible by `groups`.
         let ch = match layer.channels {
             Some(c) if c > 0 => {
                 if c > MAX_CONVNET_CHANNELS {
@@ -352,6 +355,7 @@ pub fn get_convnet_topology(data: &NamModelData) -> Result<Option<ConvNetTopolog
                 });
             }
         };
+        // Enforce kernel size bounds (1..=MAX_CONVNET_KERNEL_SIZE).
         let k = match layer.kernel_size {
             Some(k) if k > 0 => {
                 if k > MAX_CONVNET_KERNEL_SIZE {
@@ -372,6 +376,7 @@ pub fn get_convnet_topology(data: &NamModelData) -> Result<Option<ConvNetTopolog
                 });
             }
         };
+        // Per-layer ConvNet format requires exactly one dilation value per block.
         let d = match layer.dilations.as_deref() {
             Some(d) if d.len() == 1 => {
                 let dil = d[0];

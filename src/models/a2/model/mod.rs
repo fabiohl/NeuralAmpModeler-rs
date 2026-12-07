@@ -75,13 +75,16 @@ pub(crate) fn a2_prewarm_common(
     *head_write_pos = receptive_field_size;
 }
 
+/// Const-generic WaveNet A2 model (`WaveNetA2<CH>`).
 #[path = "static/mod.rs"]
 pub mod static_mod;
 pub use static_mod::WaveNetA2;
 mod weight_updates;
 pub use weight_updates::A2WeightUpdateError;
 
+/// Multi-array cascaded WaveNet A2 model (`WaveNetA2Cascade`).
 pub mod cascade;
+/// Runtime-dimensioned WaveNet A2 model (`WaveNetA2Dyn`).
 pub mod dynamic;
 mod modulation;
 mod set_weights;

@@ -6,8 +6,11 @@
 //! Layers: Conv1D → BatchNorm → Activation, chained sequentially
 //! with an optional post-stack head.
 
+/// 1D Batch Normalization layer (`BatchNorm1D`).
 pub mod batch_norm;
+/// Single ConvNet block (Conv1D + BatchNorm + activation).
 pub mod block;
+/// Complete ConvNet feed-forward model (`ConvNetModel`) and linear head.
 pub mod model;
 
 pub use batch_norm::BatchNorm1D;

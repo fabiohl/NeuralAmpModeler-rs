@@ -9,16 +9,16 @@ Living document for the `NeuralAmpModeler-rs` public API contract. It records th
 mechanical baseline check, the manual inventory of evolutive types, and the
 migration path for changes that cannot happen without a breaking release.
 
-Last updated: 2026-12-06 (v4.1.0 development cycle; **not** a release document).
+Baseline target: `4.x` public surface relative to git tag `v4.0.0`.
 Consumer-neutral by construction: no downstream repository is named.
 
 ## 1. Baseline and Method
 
 - Baseline for comparison: git tag `v4.0.0` (verified with `git tag`).
-- crates.io state on 2026-12-06 (verified via `https://crates.io/api/v1/crates/NeuralAmpModeler-rs`):
+- crates.io baseline state (verified via `https://crates.io/api/v1/crates/NeuralAmpModeler-rs`):
   `default_version = 4.0.0` (published 2026-11-23, not yanked), `3.0.0` yanked, `2.0.0` available.
   The registry is mutable: **re-verify immediately before any release**.
-- Tool: `cargo-semver-checks 0.51.0`, authorized explicitly by the product owner for `4.1.0`.
+- Tool: `cargo-semver-checks 0.51.0`, executed out-of-band for `4.1.0`.
   Executed with default feature heuristic (all features except unstable/nightly-like ones):
 
 ```
@@ -26,14 +26,14 @@ cargo semver-checks check-release --baseline-rev v4.0.0
 cargo semver-checks check-release --baseline-rev v4.0.0 --release-type minor   # enumeration aid
 ```
 
-  Result (2026-12-06, initial run): **201 checks passed, 58 skipped, 1 failed** (`constructible_struct_adds_field` on `testing::qa::RtBenchEntry`).
-  Result (2026-12-06, after the §2 compatibility fix): **202 checks passed, 58 skipped, 0 failed**
+  Initial run result: **201 checks passed, 58 skipped, 1 failed** (`constructible_struct_adds_field` on `testing::qa::RtBenchEntry`).
+  Post-fix result (after the §2 compatibility fix): **202 checks passed, 58 skipped, 0 failed**
   (`cargo semver-checks check-release --baseline-rev v4.0.0`, nightly, run on the release-candidate commit).
 
 - The `cargo-semver-checks` run is *not* part of `utils/lints.sh` or CI. It requires a
   nightly rustdoc toolchain and is kept out-of-band by design (see
-  [testing.md](testing.md) §2.4). The PO authorization covers `4.1.0` analysis; future
-  releases must record their own authorization/runs here.
+  [testing.md](testing.md) §2.4). Future releases must re-run `cargo-semver-checks`
+  and record their baseline verification results here.
 
 ## 2. Mechanical Finding (the only failure)
 
@@ -41,7 +41,7 @@ cargo semver-checks check-release --baseline-rev v4.0.0 --release-type minor   #
 |---|---|---|
 | `constructible_struct_adds_field` | `testing::qa::RtBenchEntry` gained public fields `display_label` and `is_micro_batch` in `4.1.0` | **Breaking** (mechanical) |
 
-Mitigating facts (verified 2026-12-06):
+Mitigating facts:
 
 - `testing` is **not** a default feature; `testing::qa` is `#[cfg(feature = "testing")]`.
 - No in-tree literal construction outside `src/testing/qa/ids.rs` itself; the only consumer is
@@ -51,7 +51,7 @@ Mitigating facts (verified 2026-12-06):
 - The fields are read-only report metadata (display label, µ-batch flag); they carry no
   behavioral "breaking" semantics.
 
-Resolution implemented (2026-12-06): the v4.0.0 public layout is preserved. `RtBenchEntry`
+Resolution implemented: the v4.0.0 public layout is preserved. `RtBenchEntry`
 keeps exactly the `4.0.0` fields (`bench_label`, `contract_id`, `fixture`); the `4.1.0`
 report metadata (`display_label`, `is_micro_batch`) is exposed through the `display_label()`
 and `is_micro_batch()` accessor methods backed by a private lookup table keyed by
@@ -172,8 +172,8 @@ match payload {
 
 ## 5. Open Items / GAPs
 
-- [x] `cargo-semver-checks` re-run against `v4.0.0` on 2026-12-06 after the §2 fix: **202 passed, 58 skipped, 0 failed.** Repeat on the final tagged commit before publishing; if any failure resurfaces, the owner decides explicitly (documented exception + changelog note, or deferral) — never silently.
-- [ ] `utils/docsrs-check.sh` still unexecuted for `4.1.0` (nightly; PO-authorized separately) — see
+- [x] `cargo-semver-checks` re-run against `v4.0.0` after the §2 fix: **202 passed, 58 skipped, 0 failed.** Repeat on the final tagged commit before publishing; if any failure resurfaces, the release owner decides explicitly (documented exception + changelog note, or deferral) — never silently.
+- [ ] `utils/docsrs-check.sh` still unexecuted for `4.1.0` (nightly rustdoc toolchain) — see
       [testing.md](testing.md) §2.3.
 - [ ] `cargo-semver-checks` not wired into any automated gate; runs remain manual per release.
 - [ ] Host-side compile of the matrix (hosts × engine `4.1.0`) to be re-verified at release time

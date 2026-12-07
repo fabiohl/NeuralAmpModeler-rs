@@ -271,15 +271,7 @@ impl AdaptiveCompute {
     pub fn set_mode(&mut self, mode: AdaptiveComputeMode, rt_status: &RtStatusFlags) {
         self.mode = mode;
         if mode == AdaptiveComputeMode::Off {
-            self.state = AdaptiveState::Full;
-            self.prev_state = AdaptiveState::Full;
-            self.overload_counter = 0;
-            self.recovery_counter = 0;
-            self.crossfade = CrossfadePhase::Idle;
-            self.crossfade_total = 0;
-            self.crossfade_elapsed = 0;
-            rt_status.clear_flag(crate::common::spsc::RT_STATUS_DEGRADE_REDUCED);
-            rt_status.clear_flag(crate::common::spsc::RT_STATUS_DEGRADE_MINIMAL);
+            self.reset(rt_status);
         }
     }
 
@@ -308,6 +300,15 @@ impl AdaptiveCompute {
         }
     }
 
+    #[inline(always)]
+    fn active_progress(&self) -> f32 {
+        if self.crossfade_total == 0 {
+            1.0
+        } else {
+            (self.crossfade_elapsed as f32 / self.crossfade_total as f32).min(1.0)
+        }
+    }
+
     /// Returns the crossfade gain (`crossfade_elapsed / total`).
     ///
     /// Note: The `_sample_rate` parameter is currently unused because crossfade
@@ -328,11 +329,7 @@ impl AdaptiveCompute {
             }
             CrossfadePhase::Active => {
                 let total = self.crossfade_total;
-                let progress = if total == 0 {
-                    1.0
-                } else {
-                    (self.crossfade_elapsed as f32 / total as f32).min(1.0)
-                };
+                let progress = self.active_progress();
 
                 if self.crossfade_elapsed + frame_advance >= total {
                     self.crossfade = CrossfadePhase::Idle;
@@ -451,9 +448,7 @@ impl AdaptiveCompute {
         }
 
         let current_progress = match self.crossfade {
-            CrossfadePhase::Active if self.crossfade_total > 0 => {
-                (self.crossfade_elapsed as f32 / self.crossfade_total as f32).min(1.0)
-            }
+            CrossfadePhase::Active if self.crossfade_total > 0 => self.active_progress(),
             _ => 0.0,
         };
 
@@ -493,18 +488,13 @@ impl AdaptiveCompute {
 
     /// Fraction of WaveNet layers to skip: 0.0 (Full), 0.25 (Reduced), 0.50 (Minimal).
     pub fn wavenet_skip_fraction(&self) -> f32 {
-        match self.state() {
-            AdaptiveState::Full => 0.0,
-            AdaptiveState::Reduced => 0.25,
-            AdaptiveState::Minimal => 0.50,
-        }
+        self.wavenet_skip_fraction_for_state(self.state())
     }
 
     /// Effective number of WaveNet layers after reduction.
     #[inline(always)]
     pub fn wavenet_effective_layers(&self, total_layers: usize) -> usize {
-        let skip = (total_layers as f32 * self.wavenet_skip_fraction()).round() as usize;
-        total_layers.saturating_sub(skip).max(1)
+        self.wavenet_effective_layers_for_state(self.state, total_layers)
     }
 
     /// Effective LSTM layers: 2 (Full), 1 (Reduced), 0 = passthrough (Minimal).
@@ -966,14 +956,7 @@ impl AdaptiveCompute {
                     1.0
                 }
             }
-            CrossfadePhase::Active => {
-                let total = self.crossfade_total;
-                if total == 0 {
-                    1.0
-                } else {
-                    (self.crossfade_elapsed as f32 / total as f32).min(1.0)
-                }
-            }
+            CrossfadePhase::Active => self.active_progress(),
         }
     }
 

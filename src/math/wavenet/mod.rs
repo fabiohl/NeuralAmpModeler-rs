@@ -12,6 +12,7 @@
 //! - **Dilated Conv Fetches**: Data fetch optimization for delay lines.
 //!
 
+/// Fused activation and skip-connection accumulation kernels for WaveNet.
 pub mod accumulate;
 
 pub use accumulate::*;

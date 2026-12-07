@@ -14,10 +14,17 @@
 //! - `dsp`: Audio processing (gain, stereo, conversion).
 //! - `lstm` & `wavenet`: Specialized kernels for each model architecture.
 
+/// SIMD-accelerated neural activation kernels and precision dispatch.
 pub mod activations;
+/// Architecture-abstracted math traits, ISA detection, and allocator helpers.
 pub mod common;
+/// Mathematical and polynomial approximation constants.
 pub mod constants;
+/// Low-level DSP math primitives (gain LUT, stereo utilities, FFT Radix-4).
 pub mod dsp;
+/// Matrix-vector, matrix-matrix, and multi-channel dot-product kernels.
 pub mod gemm;
+/// Fused LSTM cell gate update kernels.
 pub mod lstm;
+/// WaveNet dilated convolution accumulation helpers.
 pub mod wavenet;

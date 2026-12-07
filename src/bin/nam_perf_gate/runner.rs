@@ -5,10 +5,11 @@
 
 use std::env;
 use std::fs::{self, OpenOptions};
-use std::io::{self, BufRead, BufReader, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio, exit};
 use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use neural_amp_modeler_rs::testing::qa::baseline_store::{
@@ -25,10 +26,147 @@ use neural_amp_modeler_rs::testing::qa::verdict::{
 };
 
 use crate::cli::{
-    DEFAULT_BASELINE_DIR, DEFAULT_RECEIPT, HELP_REQUEST, default_criterion_root, parse_f64,
+    DEFAULT_BASELINE_DIR, DEFAULT_RECEIPT, Flags, HELP_REQUEST, default_criterion_root, parse_f64,
     parse_flags_full, run_error, usage_error,
 };
 use crate::receipt::append_phase_receipt;
+
+struct RunCtx {
+    baseline_dir: String,
+    baseline: String,
+    fingerprint_path: String,
+    criterion_root: String,
+    suite: String,
+    manifest: Option<String>,
+    receipt_path: String,
+    log_path: String,
+    run_id: String,
+    cooldown_secs: u64,
+    resolved_core: Option<u32>,
+    is_strict: bool,
+    noise: f64,
+    abs_noise_floor_ns: Option<f64>,
+    check_stability: bool,
+    strict_stability: bool,
+}
+
+impl RunCtx {
+    fn from_flags(flags: &Flags) -> Self {
+        let baseline_dir = flags
+            .get("baseline-dir")
+            .unwrap_or(DEFAULT_BASELINE_DIR)
+            .to_string();
+        let baseline = flags
+            .get("baseline")
+            .map(str::to_string)
+            .unwrap_or_else(|| {
+                env::var("NAM_BASELINE_NAME").unwrap_or_else(|_| DEFAULT_BASELINE_NAME.to_string())
+            });
+        let criterion_root = flags
+            .get("criterion-root")
+            .map(str::to_string)
+            .unwrap_or_else(default_criterion_root);
+        let suite = flags.get("suite").unwrap_or("regression_gate").to_string();
+        let manifest = flags.get("manifest").map(str::to_string);
+        let receipt_path = flags.get("receipt").unwrap_or(DEFAULT_RECEIPT).to_string();
+        let log_path = flags
+            .get("log")
+            .unwrap_or("target/logs/regression-check.log")
+            .to_string();
+        let run_id = flags.get("run-id").map(str::to_string).unwrap_or_else(|| {
+            env::var("NAM_RUN_ID").unwrap_or_else(|_| {
+                let now = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_secs();
+                format!("{}-{}", now, std::process::id())
+            })
+        });
+        let cooldown_secs = parse_cooldown(flags.get("cooldown"));
+        let is_strict = flags.get_bool("strict");
+        let explicit_flag = flags.get("bench-core");
+        let env_core = env::var("NAM_BENCH_CORE").ok();
+        let explicit_str = explicit_flag.or(env_core.as_deref());
+        let sysfs = flags.get("sysfs").map(Path::new);
+        let resolved_core = resolve_bench_core(explicit_str, sysfs);
+
+        if is_strict && resolved_core.is_none() {
+            eprintln!("run: strict mode enabled and no bench core available (GAP)");
+            exit(1);
+        }
+
+        let fingerprint_path = flags
+            .get("fingerprint")
+            .map(String::from)
+            .unwrap_or_else(|| format!("{baseline_dir}/baseline-fingerprint.json"));
+        let noise = parse_f64(flags, "noise", "run").unwrap_or(DEFAULT_NOISE_THRESHOLD);
+        let abs_noise_floor_ns = parse_f64(flags, "abs-noise-floor-ns", "run");
+        let strict_stability = flags.get_bool("strict-stability");
+        let check_stability = flags.get_bool("check-stability") || strict_stability;
+
+        Self {
+            baseline_dir,
+            baseline,
+            fingerprint_path,
+            criterion_root,
+            suite,
+            manifest,
+            receipt_path,
+            log_path,
+            run_id,
+            cooldown_secs,
+            resolved_core,
+            is_strict,
+            noise,
+            abs_noise_floor_ns,
+            check_stability,
+            strict_stability,
+        }
+    }
+
+    fn fail_check(&self, exit_code: i32, reason: &str) -> ! {
+        fail_check_with_receipt(
+            &self.receipt_path,
+            "regression_check",
+            exit_code,
+            0,
+            1,
+            reason,
+            &self.run_id,
+        );
+    }
+
+    fn fail_missing_baseline(&self, print_gap_marker: bool) -> ! {
+        println!(
+            "MISSING_BASELINE no baseline fingerprint at {}",
+            self.fingerprint_path
+        );
+        println!("Re-bootstrap the baseline with `--bootstrap-baseline` (human operation).");
+        if self.is_strict {
+            self.fail_check(4, "MISSING_BASELINE");
+        }
+        if print_gap_marker {
+            println!("GAP perf-baseline-missing (non-strict mode)");
+        }
+        exit(3);
+    }
+}
+
+fn parse_cooldown(flag_val: Option<&str>) -> u64 {
+    match flag_val {
+        Some(v) => v.parse::<u64>().unwrap_or_else(|_| {
+            eprintln!("\n[WARN] Invalid --cooldown='{v}', defaulting to 0s");
+            0
+        }),
+        None => match env::var("NAM_THERMAL_COOLDOWN_S") {
+            Ok(v) => v.parse::<u64>().unwrap_or_else(|_| {
+                eprintln!("\n[WARN] Invalid NAM_THERMAL_COOLDOWN_S='{v}', defaulting to 0s");
+                0
+            }),
+            Err(_) => 0,
+        },
+    }
+}
 
 fn format_duration_ms(ms: u64) -> String {
     if ms < 1000 {
@@ -66,79 +204,8 @@ fn prebuild_benchmark(suite_name: &str) -> io::Result<Option<PathBuf>> {
         )));
     }
 
-    // Parse Cargo's JSON stream to locate the compiled benchmark artifact path.
-    let mut candidate_exe: Option<PathBuf> = None;
-    for line in String::from_utf8_lossy(&output.stdout).lines() {
-        if let Ok(val) = serde_json::from_str::<serde_json::Value>(line) {
-            let reason = val.get("reason").and_then(|v| v.as_str());
-            let target_name = val
-                .get("target")
-                .and_then(|t| t.get("name"))
-                .and_then(|v| v.as_str());
-            let is_bench = val
-                .get("target")
-                .and_then(|t| t.get("kind"))
-                .and_then(|v| v.as_array())
-                .map(|kinds| kinds.iter().any(|k| k.as_str() == Some("bench")))
-                .unwrap_or(false);
-
-            if reason == Some("compiler-artifact")
-                && target_name == Some(suite_name)
-                && is_bench
-                && let Some(exe) = val.get("executable").and_then(|v| v.as_str())
-            {
-                candidate_exe = Some(PathBuf::from(exe));
-            }
-        }
-    }
-
-    // Fallback scan of `target/release/deps` when Cargo omits the JSON executable field.
-    if candidate_exe.is_none() {
-        let deps_dir = Path::new("target/release/deps");
-        if deps_dir.is_dir() {
-            let prefix = format!("{suite_name}-");
-            if let Ok(entries) = fs::read_dir(deps_dir) {
-                let mut matches: Vec<(SystemTime, PathBuf)> = Vec::new();
-                for entry in entries.flatten() {
-                    let path = entry.path();
-                    let file_name = path.file_name().and_then(|s| s.to_str());
-                    let is_match = file_name
-                        .map(|name| {
-                            let stem = if cfg!(windows) {
-                                match name.strip_suffix(".exe") {
-                                    Some(s) => s,
-                                    None => return false,
-                                }
-                            } else {
-                                name
-                            };
-                            stem.starts_with(&prefix) && !stem.contains('.')
-                        })
-                        .unwrap_or(false);
-
-                    if is_match && let Ok(meta) = entry.metadata() {
-                        #[cfg(unix)]
-                        {
-                            use std::os::unix::fs::PermissionsExt;
-                            if meta.permissions().mode() & 0o111 != 0 {
-                                let mtime = meta.modified().unwrap_or(UNIX_EPOCH);
-                                matches.push((mtime, path));
-                            }
-                        }
-                        #[cfg(not(unix))]
-                        {
-                            let mtime = meta.modified().unwrap_or(UNIX_EPOCH);
-                            matches.push((mtime, path));
-                        }
-                    }
-                }
-                matches.sort_by_key(|(mtime, _)| *mtime);
-                if let Some((_, newest)) = matches.pop() {
-                    candidate_exe = Some(newest);
-                }
-            }
-        }
-    }
+    let mut candidate_exe = parse_cargo_bench_artifact(&output.stdout, suite_name)
+        .or_else(|| scan_release_deps_bench(suite_name));
 
     // Sanity-check that the resolved binary responds to Criterion's `--bench --list`.
     if let Some(ref exe) = candidate_exe {
@@ -146,7 +213,7 @@ fn prebuild_benchmark(suite_name: &str) -> io::Result<Option<PathBuf>> {
         match test_out {
             Ok(out) if out.status.success() && !out.stdout.is_empty() => {
                 eprintln!("  ✓ Benchmark executable ready: {}", exe.display());
-                Ok(Some(exe.clone()))
+                Ok(candidate_exe.take())
             }
             _ => {
                 eprintln!(
@@ -162,6 +229,81 @@ fn prebuild_benchmark(suite_name: &str) -> io::Result<Option<PathBuf>> {
         );
         Ok(None)
     }
+}
+
+/// Parses Cargo's JSON stream to locate the compiled benchmark artifact path.
+fn parse_cargo_bench_artifact(stdout: &[u8], suite_name: &str) -> Option<PathBuf> {
+    let mut candidate_exe: Option<PathBuf> = None;
+    for line in String::from_utf8_lossy(stdout).lines() {
+        let Ok(val) = serde_json::from_str::<serde_json::Value>(line) else {
+            continue;
+        };
+        let reason = val.get("reason").and_then(|v| v.as_str());
+        let target_name = val
+            .get("target")
+            .and_then(|t| t.get("name"))
+            .and_then(|v| v.as_str());
+        let is_bench = val
+            .get("target")
+            .and_then(|t| t.get("kind"))
+            .and_then(|v| v.as_array())
+            .is_some_and(|kinds| kinds.iter().any(|k| k.as_str() == Some("bench")));
+
+        if reason == Some("compiler-artifact")
+            && target_name == Some(suite_name)
+            && is_bench
+            && let Some(exe) = val.get("executable").and_then(|v| v.as_str())
+        {
+            candidate_exe = Some(PathBuf::from(exe));
+        }
+    }
+    candidate_exe
+}
+
+/// Fallback scan of `target/release/deps` when Cargo omits the JSON executable field.
+fn scan_release_deps_bench(suite_name: &str) -> Option<PathBuf> {
+    let deps_dir = Path::new("target/release/deps");
+    if !deps_dir.is_dir() {
+        return None;
+    }
+    let prefix = format!("{suite_name}-");
+    let entries = fs::read_dir(deps_dir).ok()?;
+    let mut matches: Vec<(SystemTime, PathBuf)> = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let is_match = path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .is_some_and(|name| {
+                let stem = if cfg!(windows) {
+                    match name.strip_suffix(".exe") {
+                        Some(s) => s,
+                        None => return false,
+                    }
+                } else {
+                    name
+                };
+                stem.starts_with(&prefix) && !stem.contains('.')
+            });
+
+        if is_match && let Ok(meta) = entry.metadata() {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                if meta.permissions().mode() & 0o111 != 0 {
+                    let mtime = meta.modified().unwrap_or(UNIX_EPOCH);
+                    matches.push((mtime, path));
+                }
+            }
+            #[cfg(not(unix))]
+            {
+                let mtime = meta.modified().unwrap_or(UNIX_EPOCH);
+                matches.push((mtime, path));
+            }
+        }
+    }
+    matches.sort_by_key(|(mtime, _)| *mtime);
+    matches.pop().map(|(_, newest)| newest)
 }
 
 fn apply_thermal_cooldown(cooldown: u64) {
@@ -232,6 +374,26 @@ fn fail_check_with_receipt(
     exit(exit_code);
 }
 
+fn spawn_log_tee<R: Read + Send + 'static>(
+    reader: R,
+    log: Arc<Mutex<fs::File>>,
+    to_stderr: bool,
+) -> JoinHandle<()> {
+    std::thread::spawn(move || {
+        let reader = BufReader::new(reader);
+        for line in reader.lines().map_while(Result::ok) {
+            if to_stderr {
+                eprintln!("{line}");
+            } else {
+                println!("{line}");
+            }
+            if let Ok(mut f) = log.lock() {
+                let _ = writeln!(f, "{line}");
+            }
+        }
+    })
+}
+
 /// Spawns the benchmark binary (optionally pinned with `taskset`) and tees stdout/stderr to `log_path`.
 fn run_benchmark_process(
     bench_exe: Option<&Path>,
@@ -286,27 +448,8 @@ fn run_benchmark_process(
             .open(log_path)?,
     ));
 
-    let log_out = Arc::clone(&log_file);
-    let t_out = std::thread::spawn(move || {
-        let reader = BufReader::new(stdout);
-        for line in reader.lines().map_while(Result::ok) {
-            println!("{line}");
-            if let Ok(mut f) = log_out.lock() {
-                let _ = writeln!(f, "{line}");
-            }
-        }
-    });
-
-    let log_err = Arc::clone(&log_file);
-    let t_err = std::thread::spawn(move || {
-        let reader = BufReader::new(stderr);
-        for line in reader.lines().map_while(Result::ok) {
-            eprintln!("{line}");
-            if let Ok(mut f) = log_err.lock() {
-                let _ = writeln!(f, "{line}");
-            }
-        }
-    });
+    let t_out = spawn_log_tee(stdout, Arc::clone(&log_file), false);
+    let t_err = spawn_log_tee(stderr, log_file, true);
 
     let _ = t_out.join();
     let _ = t_err.join();
@@ -361,89 +504,15 @@ pub(crate) fn cmd_run(args: &[String]) {
             "cannot specify both --check and --bootstrap-baseline",
         );
     }
-    let mode_bootstrap = is_bootstrap;
 
-    let baseline_dir = flags
-        .get("baseline-dir")
-        .unwrap_or(DEFAULT_BASELINE_DIR)
-        .to_string();
-    let baseline = flags
-        .get("baseline")
-        .map(str::to_string)
-        .unwrap_or_else(|| {
-            env::var("NAM_BASELINE_NAME").unwrap_or_else(|_| DEFAULT_BASELINE_NAME.to_string())
-        });
-    let criterion_root = flags
-        .get("criterion-root")
-        .map(str::to_string)
-        .unwrap_or_else(default_criterion_root);
-    let suite = flags.get("suite").unwrap_or("regression_gate").to_string();
-    let manifest = flags.get("manifest").map(str::to_string);
-    let receipt_path = flags.get("receipt").unwrap_or(DEFAULT_RECEIPT).to_string();
-    let log_path = flags
-        .get("log")
-        .unwrap_or("target/logs/regression-check.log")
-        .to_string();
-    let run_id = flags.get("run-id").map(str::to_string).unwrap_or_else(|| {
-        env::var("NAM_RUN_ID").unwrap_or_else(|_| {
-            let now = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_secs();
-            format!("{}-{}", now, std::process::id())
-        })
-    });
-    let cooldown_secs = match flags.get("cooldown") {
-        Some(v) => v.parse::<u64>().unwrap_or_else(|_| {
-            eprintln!("\n[WARN] Invalid --cooldown='{v}', defaulting to 0s");
-            0
-        }),
-        None => match env::var("NAM_THERMAL_COOLDOWN_S") {
-            Ok(v) => v.parse::<u64>().unwrap_or_else(|_| {
-                eprintln!("\n[WARN] Invalid NAM_THERMAL_COOLDOWN_S='{v}', defaulting to 0s");
-                0
-            }),
-            Err(_) => 0,
-        },
-    };
-
-    let is_strict = flags.get_bool("strict");
-    let explicit_flag = flags.get("bench-core");
-    let env_core = env::var("NAM_BENCH_CORE").ok();
-    let explicit_str = explicit_flag.or(env_core.as_deref());
-    let sysfs = flags.get("sysfs").map(Path::new);
-    let resolved_core = resolve_bench_core(explicit_str, sysfs);
-
-    if is_strict && resolved_core.is_none() {
-        eprintln!("run: strict mode enabled and no bench core available (GAP)");
-        exit(1);
-    }
-
-    let fingerprint_path = flags
-        .get("fingerprint")
-        .map(String::from)
-        .unwrap_or_else(|| format!("{baseline_dir}/baseline-fingerprint.json"));
+    let ctx = RunCtx::from_flags(&flags);
 
     // Baseline presence is a state decision (A2): decide it here, before the
     // benchmark pre-compilation (L-06). A missing baseline is a GAP in
     // non-strict mode (exit 3) and a typed FAIL in strict mode (exit 4),
     // never a performance regression.
-    if !mode_bootstrap && !Path::new(&fingerprint_path).is_file() {
-        println!("MISSING_BASELINE no baseline fingerprint at {fingerprint_path}");
-        println!("Re-bootstrap the baseline with `--bootstrap-baseline` (human operation).");
-        if is_strict {
-            fail_check_with_receipt(
-                &receipt_path,
-                "regression_check",
-                4,
-                0,
-                1,
-                "MISSING_BASELINE",
-                &run_id,
-            );
-        }
-        println!("GAP perf-baseline-missing (non-strict mode)");
-        exit(3);
+    if !is_bootstrap && !Path::new(&ctx.fingerprint_path).is_file() {
+        ctx.fail_missing_baseline(true);
     }
 
     let bench_exe: Option<PathBuf> = if let Some(exe) = flags.get("bench-exe") {
@@ -456,142 +525,127 @@ pub(crate) fn cmd_run(args: &[String]) {
         }
         Some(p)
     } else {
-        match prebuild_benchmark(&suite) {
+        match prebuild_benchmark(&ctx.suite) {
             Ok(exe) => exe,
             Err(e) => {
-                eprintln!("Pre-compilation of benchmark '{suite}' failed: {e}");
-                if !mode_bootstrap {
-                    let _ = append_phase_receipt(
-                        &receipt_path,
-                        "regression_check",
-                        "FAIL",
-                        1,
-                        0,
-                        1,
-                        "BENCHMARK_PREBUILD_FAILED",
-                        &run_id,
-                    );
+                eprintln!("Pre-compilation of benchmark '{}' failed: {e}", ctx.suite);
+                if !is_bootstrap {
+                    ctx.fail_check(1, "BENCHMARK_PREBUILD_FAILED");
                 }
                 exit(1);
             }
         }
     };
 
-    // ── Bootstrap mode: human-only baseline creation ─────────────────────────
-    if mode_bootstrap {
-        println!("\n[BOOTSTRAP] Creating new performance baseline...");
-        println!("  ⚠ This operation must be performed by a human operator.");
-        println!("  ⚠ Automated/CI/agent-driven execution is prohibited.\n");
+    if is_bootstrap {
+        run_bootstrap(&ctx, bench_exe.as_deref());
+    } else {
+        run_check(&ctx, bench_exe.as_deref());
+    }
+}
 
-        apply_thermal_cooldown(cooldown_secs);
+/// Bootstrap mode: human-only baseline creation.
+fn run_bootstrap(ctx: &RunCtx, bench_exe: Option<&Path>) -> ! {
+    println!("\n[BOOTSTRAP] Creating new performance baseline...");
+    println!("  ⚠ This operation must be performed by a human operator.");
+    println!("  ⚠ Automated/CI/agent-driven execution is prohibited.\n");
 
-        let t0 = Instant::now();
-        let extra = ["--save-baseline", &baseline];
-        let bench_rc = match run_benchmark_process(
-            bench_exe.as_deref(),
-            &suite,
-            resolved_core,
-            &extra,
-            &log_path,
-            &baseline,
-            &run_id,
-        ) {
-            Ok(rc) => rc,
-            Err(e) => run_error(format!("Failed to execute benchmark: {e}")),
-        };
-        if bench_rc != 0 {
-            run_error(format!(
-                "Benchmark execution failed during baseline bootstrap (rc={bench_rc})"
-            ));
+    apply_thermal_cooldown(ctx.cooldown_secs);
+
+    let t0 = Instant::now();
+    let extra = ["--save-baseline", &ctx.baseline];
+    let bench_rc = match run_benchmark_process(
+        bench_exe,
+        &ctx.suite,
+        ctx.resolved_core,
+        &extra,
+        &ctx.log_path,
+        &ctx.baseline,
+        &ctx.run_id,
+    ) {
+        Ok(rc) => rc,
+        Err(e) => run_error(format!("Failed to execute benchmark: {e}")),
+    };
+    if bench_rc != 0 {
+        run_error(format!(
+            "Benchmark execution failed during baseline bootstrap (rc={bench_rc})"
+        ));
+    }
+    let dur_str = format_duration_ms(t0.elapsed().as_millis() as u64);
+
+    // Fail closed if Criterion produced zero series under the target baseline name.
+    match persist_baseline(
+        Path::new(&ctx.baseline_dir),
+        Path::new(&ctx.criterion_root),
+        &ctx.baseline,
+    ) {
+        Ok(0) => run_error(format!(
+            "no '{}' baseline series found under {} — nothing persisted (fail-closed)",
+            ctx.baseline, ctx.criterion_root
+        )),
+        Ok(count) => {
+            eprintln!(
+                "  ✓ Persisted {count} baseline series to {}",
+                ctx.baseline_dir
+            );
         }
-        let dur_ms = t0.elapsed().as_millis() as u64;
-        let dur_str = format_duration_ms(dur_ms);
-
-        // Fail closed if Criterion produced zero series under the target baseline name.
-        match persist_baseline(
-            Path::new(&baseline_dir),
-            Path::new(&criterion_root),
-            &baseline,
-        ) {
-            Ok(0) => run_error(format!(
-                "no '{baseline}' baseline series found under {criterion_root} — nothing persisted (fail-closed)"
-            )),
-            Ok(count) => {
-                eprintln!("  ✓ Persisted {count} baseline series to {baseline_dir}");
-            }
-            Err(e) => run_error(format!("cannot persist baseline: {e}")),
-        }
-
-        let core_str = resolved_core.map(|c| c.to_string()).unwrap_or_default();
-        let fingerprint = Fingerprint::probe(&core_str);
-        if let Err(e) = fingerprint.write_to_path(Path::new(&fingerprint_path)) {
-            run_error(format!(
-                "cannot write fingerprint to {fingerprint_path}: {e}"
-            ));
-        }
-
-        if let Err(e) = append_phase_receipt(
-            &receipt_path,
-            "regression_baseline_created",
-            "PASS",
-            0,
-            1,
-            1,
-            "",
-            &run_id,
-        ) {
-            run_error(format!("cannot append receipt to {receipt_path}: {e}"));
-        }
-
-        eprintln!("  ✓ Baseline '{baseline}' created and persisted in {dur_str}.");
-        println!(
-            "\n================================================================================"
-        );
-        println!("  Performance Bootstrap Artifacts saved:");
-        println!("    - Fingerprint:   {fingerprint_path}");
-        println!("    - Baseline Data: {baseline_dir}");
-        println!("    - Receipt:       {receipt_path}");
-        println!(
-            "================================================================================\n"
-        );
-        exit(0);
+        Err(e) => run_error(format!("cannot persist baseline: {e}")),
     }
 
-    // ── Check mode ───────────────────────────────────────────────────────────
+    let core_str = ctx.resolved_core.map(|c| c.to_string()).unwrap_or_default();
+    let fingerprint = Fingerprint::probe(&core_str);
+    if let Err(e) = fingerprint.write_to_path(Path::new(&ctx.fingerprint_path)) {
+        run_error(format!(
+            "cannot write fingerprint to {}: {e}",
+            ctx.fingerprint_path
+        ));
+    }
+
+    if let Err(e) = append_phase_receipt(
+        &ctx.receipt_path,
+        "regression_baseline_created",
+        "PASS",
+        0,
+        1,
+        1,
+        "",
+        &ctx.run_id,
+    ) {
+        run_error(format!(
+            "cannot append receipt to {}: {e}",
+            ctx.receipt_path
+        ));
+    }
+
+    eprintln!(
+        "  ✓ Baseline '{}' created and persisted in {dur_str}.",
+        ctx.baseline
+    );
+    println!("\n================================================================================");
+    println!("  Performance Bootstrap Artifacts saved:");
+    println!("    - Fingerprint:   {}", ctx.fingerprint_path);
+    println!("    - Baseline Data: {}", ctx.baseline_dir);
+    println!("    - Receipt:       {}", ctx.receipt_path);
+    println!("================================================================================\n");
+    exit(0);
+}
+
+/// Check mode: compares current run against persisted CI baseline.
+fn run_check(ctx: &RunCtx, bench_exe: Option<&Path>) -> ! {
     println!("\n[CHECK] Comparing against CI baseline...");
 
-    let core_str = resolved_core.map(|c| c.to_string()).unwrap_or_default();
+    let core_str = ctx.resolved_core.map(|c| c.to_string()).unwrap_or_default();
     let current_fingerprint = Fingerprint::probe(&core_str);
 
-    let baseline_fingerprint = match Fingerprint::read_from_path(Path::new(&fingerprint_path)) {
+    let baseline_fingerprint = match Fingerprint::read_from_path(Path::new(&ctx.fingerprint_path)) {
         Ok(b) => b,
-        Err(FingerprintError::MissingBaseline) => {
-            println!("MISSING_BASELINE no baseline fingerprint at {fingerprint_path}");
-            println!("Re-bootstrap the baseline with `--bootstrap-baseline` (human operation).");
-            if is_strict {
-                fail_check_with_receipt(
-                    &receipt_path,
-                    "regression_check",
-                    4,
-                    0,
-                    1,
-                    "MISSING_BASELINE",
-                    &run_id,
-                );
-            }
-            exit(3);
-        }
+        Err(FingerprintError::MissingBaseline) => ctx.fail_missing_baseline(false),
         Err(e) => {
-            eprintln!("cannot read baseline fingerprint {fingerprint_path}: {e}");
-            fail_check_with_receipt(
-                &receipt_path,
-                "regression_check",
-                1,
-                0,
-                1,
-                "FINGERPRINT_ERROR",
-                &run_id,
+            eprintln!(
+                "cannot read baseline fingerprint {}: {e}",
+                ctx.fingerprint_path
             );
+            ctx.fail_check(1, "FINGERPRINT_ERROR");
         }
     };
 
@@ -599,187 +653,90 @@ pub(crate) fn cmd_run(args: &[String]) {
     if let Err(e) = current_fingerprint.compare(&baseline_fingerprint) {
         println!("{e}");
         println!("Performance comparison aborted: environment incompatible with baseline.");
-        fail_check_with_receipt(
-            &receipt_path,
-            "regression_check",
-            1,
-            0,
-            1,
-            "INCOMPARABLE_ENVIRONMENT",
-            &run_id,
-        );
+        ctx.fail_check(1, "INCOMPARABLE_ENVIRONMENT");
     }
 
     // Copy persisted baseline series into `target/criterion/` so Criterion compares against them.
     if let Err(e) = restore_baseline(
-        Path::new(&baseline_dir),
-        Path::new(&criterion_root),
-        &baseline,
+        Path::new(&ctx.baseline_dir),
+        Path::new(&ctx.criterion_root),
+        &ctx.baseline,
     ) {
         eprintln!("cannot restore baseline: {e}");
-        fail_check_with_receipt(
-            &receipt_path,
-            "regression_check",
-            1,
-            0,
-            1,
-            "BASELINE_RESTORE_FAILED",
-            &run_id,
-        );
+        ctx.fail_check(1, "BASELINE_RESTORE_FAILED");
     }
 
-    apply_thermal_cooldown(cooldown_secs);
+    apply_thermal_cooldown(ctx.cooldown_secs);
 
     let t0 = Instant::now();
-    let extra = ["--baseline", &baseline];
+    let extra = ["--baseline", &ctx.baseline];
     let bench_rc = match run_benchmark_process(
-        bench_exe.as_deref(),
-        &suite,
-        resolved_core,
+        bench_exe,
+        &ctx.suite,
+        ctx.resolved_core,
         &extra,
-        &log_path,
-        &baseline,
-        &run_id,
+        &ctx.log_path,
+        &ctx.baseline,
+        &ctx.run_id,
     ) {
         Ok(rc) => rc,
         Err(e) => run_error(format!("Failed to execute benchmark: {e}")),
     };
-    let dur_ms = t0.elapsed().as_millis() as u64;
-    let dur_str = format_duration_ms(dur_ms);
+    let dur_str = format_duration_ms(t0.elapsed().as_millis() as u64);
 
     if bench_rc != 0 {
         eprintln!("\n❌ Benchmark run failed (status={bench_rc})");
-        fail_check_with_receipt(
-            &receipt_path,
-            "regression_check",
-            1,
-            0,
-            1,
-            "Benchmark run failed",
-            &run_id,
-        );
+        ctx.fail_check(1, "Benchmark run failed");
     }
 
-    // Reconcile executed benchmarks against the expected manifest and saved baseline series.
-    let log_text = fs::read_to_string(&log_path).unwrap_or_default();
+    verify_coverage_and_verdict(ctx, &dur_str);
+}
 
-    let manifest_p = manifest.as_deref().map(Path::new);
-    let expected_ids = match expected_bench_ids_for_suite(&suite, manifest_p) {
+fn verify_coverage_and_verdict(ctx: &RunCtx, dur_str: &str) -> ! {
+    // Reconcile executed benchmarks against the expected manifest and saved baseline series.
+    let log_text = fs::read_to_string(&ctx.log_path).unwrap_or_default();
+
+    let manifest_p = ctx.manifest.as_deref().map(Path::new);
+    let expected_ids = match expected_bench_ids_for_suite(&ctx.suite, manifest_p) {
         Ok(ids) => ids,
         Err(e) => {
             eprintln!("\n❌ {e}");
-            fail_check_with_receipt(
-                &receipt_path,
-                "regression_check",
-                1,
-                0,
-                1,
-                "EXPECTED_IDS_ERROR",
-                &run_id,
-            );
+            ctx.fail_check(1, "EXPECTED_IDS_ERROR");
         }
     };
 
-    match missing_expected_benchmarks(&log_text, &expected_ids) {
-        Err(BaselineCoverageGap) => {
-            eprintln!(
-                "\n❌ BASELINE_COVERAGE_GAP: no executed benchmark could be parsed from {log_path}"
-            );
-            fail_check_with_receipt(
-                &receipt_path,
-                "regression_check",
-                1,
-                0,
-                1,
-                "BASELINE_COVERAGE_GAP",
-                &run_id,
-            );
-        }
-        Ok(missing) if !missing.is_empty() => {
-            eprintln!(
-                "\n❌ BASELINE_COVERAGE_GAP: expected benchmark(s) were not executed in {log_path}:"
-            );
-            for id in &missing {
-                eprintln!("  {id}");
-            }
-            fail_check_with_receipt(
-                &receipt_path,
-                "regression_check",
-                1,
-                0,
-                1,
-                "BASELINE_COVERAGE_GAP",
-                &run_id,
-            );
-        }
-        Ok(_) => {}
-    }
+    check_coverage_result(
+        missing_expected_benchmarks(&log_text, &expected_ids),
+        ctx,
+        "expected benchmark(s) were not executed in",
+    );
+    check_coverage_result(
+        missing_baseline_coverage(&log_text, Path::new(&ctx.criterion_root), &ctx.baseline),
+        ctx,
+        &format!(
+            "executed benchmark(s) without a saved baseline series under {}/<id>/{}/:",
+            ctx.criterion_root, ctx.baseline
+        ),
+    );
 
-    match missing_baseline_coverage(&log_text, Path::new(&criterion_root), &baseline) {
-        Err(BaselineCoverageGap) => {
-            eprintln!(
-                "\n❌ BASELINE_COVERAGE_GAP: no executed benchmark could be parsed from {log_path}"
-            );
-            fail_check_with_receipt(
-                &receipt_path,
-                "regression_check",
-                1,
-                0,
-                1,
-                "BASELINE_COVERAGE_GAP",
-                &run_id,
-            );
-        }
-        Ok(missing) if !missing.is_empty() => {
-            eprintln!(
-                "\n❌ BASELINE_COVERAGE_GAP: executed benchmark(s) without a saved baseline series under {criterion_root}/<id>/{baseline}/:"
-            );
-            for id in &missing {
-                eprintln!("  {id}");
-            }
-            fail_check_with_receipt(
-                &receipt_path,
-                "regression_check",
-                1,
-                0,
-                1,
-                "BASELINE_COVERAGE_GAP",
-                &run_id,
-            );
-        }
-        Ok(_) => {}
-    }
-
-    let noise = parse_f64(&flags, "noise", "run").unwrap_or(DEFAULT_NOISE_THRESHOLD);
-    let abs_noise_floor_ns = parse_f64(&flags, "abs-noise-floor-ns", "run");
-    let check_stability = flags.get_bool("check-stability") || flags.get_bool("strict-stability");
-    let strict_stability = flags.get_bool("strict-stability");
     let opts = VerdictOptions {
-        noise,
+        noise: ctx.noise,
         expected_ids: Some(expected_ids.clone()),
-        check_stability,
-        abs_noise_floor_ns,
+        check_stability: ctx.check_stability,
+        abs_noise_floor_ns: ctx.abs_noise_floor_ns,
     };
 
     // Evaluate statistical CI bounds from Criterion's `change/estimates.json` artifacts.
     let outcome = match regression_verdict_with_options(
         &log_text,
-        Path::new(&criterion_root),
+        Path::new(&ctx.criterion_root),
         &opts,
     ) {
         Err(VerdictBlind) => {
             eprintln!(
                 "\n❌ REGRESSION VERDICT BLIND — Criterion comparison artifacts missing/unreadable"
             );
-            fail_check_with_receipt(
-                &receipt_path,
-                "regression_check",
-                1,
-                0,
-                1,
-                "REGRESSION_BLIND",
-                &run_id,
-            );
+            ctx.fail_check(1, "REGRESSION_BLIND");
         }
         Ok(out) => out,
     };
@@ -790,47 +747,22 @@ pub(crate) fn cmd_run(args: &[String]) {
             eprintln!("  ❌ Regression: {:?}", f);
         }
         eprintln!("\n❌ PERFORMANCE REGRESSION DETECTED");
-        fail_check_with_receipt(
-            &receipt_path,
-            "regression_check",
-            1,
-            0,
-            1,
-            "REGRESSION_DETECTED",
-            &run_id,
-        );
+        ctx.fail_check(1, "REGRESSION_DETECTED");
     }
 
     let unstable: Vec<_> = outcome.unstable_baselines().collect();
-    if strict_stability && !unstable.is_empty() {
+    if ctx.strict_stability && !unstable.is_empty() {
         for f in &unstable {
             eprintln!("  ⚠️ Unstable baseline: {:?}", f);
         }
         eprintln!("\n❌ BILATERAL BASELINE INSTABILITY DETECTED (--strict-stability)");
-        fail_check_with_receipt(
-            &receipt_path,
-            "regression_check",
-            1,
-            0,
-            1,
-            "UNSTABLE_BASELINE",
-            &run_id,
-        );
+        ctx.fail_check(1, "UNSTABLE_BASELINE");
     }
 
-    let executed = executed_bench_ids(&log_text);
-    let executed_count = executed.len();
+    let executed_count = executed_bench_ids(&log_text).len();
     if executed_count < 1 {
         eprintln!("\n❌ NO BENCHMARK EXECUTED — refusing to certify observed==expected");
-        fail_check_with_receipt(
-            &receipt_path,
-            "regression_check",
-            1,
-            0,
-            1,
-            "NO_BENCHMARK_EXECUTED",
-            &run_id,
-        );
+        ctx.fail_check(1, "NO_BENCHMARK_EXECUTED");
     }
 
     let expected_count = expected_ids.len();
@@ -838,28 +770,26 @@ pub(crate) fn cmd_run(args: &[String]) {
         eprintln!(
             "\n❌ BENCHMARK COVERAGE MISMATCH — observed {executed_count} != expected {expected_count}"
         );
-        let _ = append_phase_receipt(
-            &receipt_path,
+        fail_check_with_receipt(
+            &ctx.receipt_path,
             "regression_baseline_coverage",
-            "FAIL",
             1,
             executed_count as u32,
             expected_count as u32,
             "EXPECTED_BENCHMARK_MISSING",
-            &run_id,
+            &ctx.run_id,
         );
-        exit(1);
     }
 
     let _ = append_phase_receipt(
-        &receipt_path,
+        &ctx.receipt_path,
         "regression_baseline_coverage",
         "PASS",
         0,
         executed_count as u32,
         expected_count as u32,
         "",
-        &run_id,
+        &ctx.run_id,
     );
 
     eprintln!(
@@ -868,23 +798,54 @@ pub(crate) fn cmd_run(args: &[String]) {
     eprintln!("  ✓ No performance regression detected in {dur_str} (machine verdict).");
 
     let _ = append_phase_receipt(
-        &receipt_path,
+        &ctx.receipt_path,
         "regression_check",
         "PASS",
         0,
         1,
         1,
         "",
-        &run_id,
+        &ctx.run_id,
     );
 
     println!("\n================================================================================");
     println!("  Performance Gate Artifacts saved:");
-    println!("    - Benchmark Log: {log_path}");
-    println!("    - Receipt:       {receipt_path}");
+    println!("    - Benchmark Log: {}", ctx.log_path);
+    println!("    - Receipt:       {}", ctx.receipt_path);
     println!("================================================================================\n");
 
     exit(0);
+}
+
+fn check_coverage_result(
+    res: Result<Vec<String>, BaselineCoverageGap>,
+    ctx: &RunCtx,
+    detail_prefix: &str,
+) {
+    match res {
+        Err(BaselineCoverageGap) => {
+            eprintln!(
+                "\n❌ BASELINE_COVERAGE_GAP: no executed benchmark could be parsed from {}",
+                ctx.log_path
+            );
+            ctx.fail_check(1, "BASELINE_COVERAGE_GAP");
+        }
+        Ok(missing) if !missing.is_empty() => {
+            if detail_prefix.ends_with("in") {
+                eprintln!(
+                    "\n❌ BASELINE_COVERAGE_GAP: {detail_prefix} {}:",
+                    ctx.log_path
+                );
+            } else {
+                eprintln!("\n❌ BASELINE_COVERAGE_GAP: {detail_prefix}");
+            }
+            for id in &missing {
+                eprintln!("  {id}");
+            }
+            ctx.fail_check(1, "BASELINE_COVERAGE_GAP");
+        }
+        Ok(_) => {}
+    }
 }
 
 fn print_run_help() {

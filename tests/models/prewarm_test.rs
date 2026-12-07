@@ -316,7 +316,7 @@ fn test_container_load_skip_propagation() {
     }
 }
 
-/// T5.4-5: loading a container with `prewarm: Some(false)` must skip the
+/// Loading a container with `prewarm: Some(false)` must skip the
 /// construction-time stabilization pass. The container's sole (hence active)
 /// submodel is an LSTM whose recurrent state is charged by that pass, so its
 /// output diverges from a freshly built (cleared) LSTM on an excited probe.

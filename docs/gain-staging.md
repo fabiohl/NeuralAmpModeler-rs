@@ -1,3 +1,8 @@
+<!--
+SPDX-License-Identifier: Apache-2.0
+Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
+-->
+
 # Gain staging and signal conditioning
 
 This document is the reference for the engine's level contract shared by every
@@ -24,9 +29,9 @@ Two rules are invariant across hosts:
 
 ## Runtime smoothing
 
-Gain changes are never applied as a hard step. Both hosts use
-`dsp::smoother::ParamSmoother` (one-pole, `f64` accumulator, 20 Hz by default,
-snap below the click threshold) for:
+Gain changes are never applied as a hard step. Hosts should use
+[`ParamSmoother`](../src/dsp/smoother.rs) (`dsp::smoother::ParamSmoother`,
+one-pole, `f64` accumulator, 20 Hz by default, snap below the click threshold) for:
 
 | Smoother | Target |
 | --- | --- |
@@ -42,16 +47,16 @@ is `Copy` and needs no allocation.
 
 ## Calibration
 
-`dsp::calibration::compute_calibration_gains` resolves the multipliers from
-model metadata:
+[`compute_calibration_gains`](../src/dsp/calibration.rs) resolves the multipliers
+from model metadata:
 
-- **Input:** `adc_dbu - input_level_dbu` when `--calibrate-input on` (or the
-  plugin's *Calibrate Input* parameter). Missing metadata is non-fatal by
-  default and falls back to unity; `--strict-calibration` turns that into an
-  error (exit 3).
-- **Output:** `raw` (unity), `normalized` (targets `-18 LUFS` using the model's
-  `loudness`) or `calibrated` (uses `output_level_dbu`). Missing metadata
-  follows the same resilient/strict policy.
+- **Input:** `adc_dbu - input_level_dbu` when input calibration is enabled by
+  the host. Missing metadata falls back to unity (`1.0`) unless the host treats
+  absent calibration metadata as a strict configuration error.
+- **Output:** `OutputMode::Raw` (unity), `OutputMode::Normalized` (targets
+  `-18 LUFS` using the model's `loudness`), or `OutputMode::Calibrated` (uses
+  `output_level_dbu`). Missing metadata follows the same resilient or strict
+  host policy.
 
 The engine never fabricates a dBu value. A readout should therefore show both
 the model reference and the ADC reference so the resulting delta is explicit.

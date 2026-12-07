@@ -12,6 +12,7 @@
 //! - **State Persistence**: Optimized management of `cell_state` and `hidden_state`.
 //! - **Parallelism**: Simultaneous processing of 8 (AVX2) or 16 (AVX-512) cells at once.
 
+/// Fused 4-gate LSTM cell update kernels across ISAs.
 pub mod gates;
 
 pub use gates::*;

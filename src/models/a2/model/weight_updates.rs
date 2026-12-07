@@ -66,6 +66,7 @@ pub(super) fn layer_weight_count(layer: &A2Layer, shape: LayerShape) -> Option<u
     let A2Conv1d::Standard(conv) = &layer.conv else {
         return None;
     };
+    // Compute serialized and 4-wide SIMD-padded element counts with overflow checks.
     let raw_conv = conv_out.checked_mul(channels)?.checked_mul(kernel)?;
     let padded = conv_out
         .div_ceil(4)
@@ -74,12 +75,14 @@ pub(super) fn layer_weight_count(layer: &A2Layer, shape: LayerShape) -> Option<u
         .checked_mul(kernel)?;
     let mixin = conv_out.checked_mul(condition)?;
     let residual = channels.checked_mul(bottleneck)?;
+    // Verify specialized CH=3/CH=8 fast-path buffers match the requested shape.
     let specialized = match &layer.conv_ch {
         None => true,
         Some(A2ConvCh::Ch3(c)) if channels == 3 && conv_out == 3 => ch_valid(c, kernel, dilation),
         Some(A2ConvCh::Ch8(c)) if channels == 8 && conv_out == 8 => ch_valid(c, kernel, dilation),
         _ => false,
     };
+    // Ensure runtime weights only target dense, ungrouped layers without FiLM or head1x1.
     let valid = conv.in_ch == channels
         && conv.out_ch == conv_out
         && conv.kernel == kernel

@@ -4,12 +4,15 @@
 //! Scalar reference 4-gate LSTM GEMV kernel.
 
 /// BF16 version for the 4 LSTM gates.
-/// Weights are f32; input is u16 BF16 (converted in-place from state).
+///
+/// Weights are `f32`; input is `u16` BF16 (converted in-place from state).
+///
+/// # Safety
+/// Preconditions (alignment, bounds, and slice sizes) must be upheld by the caller.
 #[expect(
     clippy::too_many_arguments,
     reason = "Scalar reference LSTM implementation requiring many matrix dimension parameters for correct reference computation"
 )]
-// SAFETY: Preconditions (alignment, bounds, size) are guaranteed by caller of this SIMD/unsafe function.
 #[inline]
 pub unsafe fn gemv_4gate_bf16_fallback(
     in_frame: &[u16],

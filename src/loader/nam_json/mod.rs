@@ -5,11 +5,17 @@
 //!
 //! Loads tensors and metadata outside the RT path.
 
+/// Layer activation and gating-mode parsing helpers.
 pub mod activation_parser;
+/// Serde data structures for `.nam` JSON payloads.
 pub mod data;
+/// Typed JSON parsing and schema-validation errors.
 pub mod error;
+/// Model configuration, layer config, and head structs.
 pub mod model;
+/// `.nam` JSON deserialization and finite-weight validation.
 pub mod parse;
+/// Architecture-specific topology detection and dimension bounds.
 pub mod topology;
 pub(crate) mod validation;
 

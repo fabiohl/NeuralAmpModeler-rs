@@ -1,15 +1,20 @@
+<!--
+SPDX-License-Identifier: Apache-2.0
+Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
+-->
+
 # Output protection
 
-`dsp::limiter::OutputLimiter` is the single output-safety implementation used by
-the plugin and the standalone host. It is deliberately separate from the
-cabinet stage and from recording.
+[`OutputLimiter`](../src/dsp/limiter.rs) (`dsp::limiter::OutputLimiter`) is the
+engine's output-safety primitive for audio hosts and offline renderers. It is
+deliberately separate from the cabinet stage and from recording.
 
 ## Policies
 
 | Policy | Processing | Latency | Use |
 | --- | --- | --- | --- |
 | `Off` | none | 0 | bit-exact reference playback |
-| `Clamp` | hard branchless clamp to `[-1, 1]`, `NaN → 0` | 0 | compatibility with the legacy `--output-limit clamp` |
+| `Clamp` | hard branchless clamp to `[-1, 1]`, `NaN → 0` | 0 | legacy hard-clamp compatibility |
 | `SoftClip` | residual ADAA soft clip (`-1.5 dBFS` threshold, `-0.1 dBFS` ceiling) with a Thiran all-pass linear path | 0 | default; transparent musical safety |
 | `TruePeak` | 4× oversampled look-ahead detector, `-0.5 dBTP` ceiling, 1.5 ms look-ahead, 80 ms release | `lookahead` | mastering-grade delivery |
 
@@ -34,10 +39,13 @@ no limiter state or policy may be moved upstream of the recording tap.
 
 ## Defaults
 
-Both common host profiles default to a conservative, zero-latency policy:
+`OutputLimitPolicy` defaults to `OutputLimitPolicy::Off` (`#[default]`) for
+bit-exact reference playback. Hosts select their own runtime default according to
+their use case:
 
-- Plugin/project surface: `Off` (explicit user opt-in).
-- Standalone/scripted surface: `SoftClip`.
+- **Reference / DAW-style hosts:** `Off` (explicit user opt-in).
+- **Live monitoring / standalone hosts:** `SoftClip` (zero-latency transparent
+  clipping protection).
 
 ## DC blocking
 

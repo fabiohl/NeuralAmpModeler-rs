@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
 
-//! Independent f64 streaming-resampling oracle (T5.4 / F9).
+//! Independent f64 streaming-resampling oracle.
 //!
 //! This test never calls [`NamResampler`] or [`StreamingResampleBuffer`] inside
 //! the oracle: it re-derives the conversion from the *mathematical
@@ -54,7 +54,7 @@ const PHASE_UNIT: u64 = 1 << 40;
 const ONE: u64 = NUM_PHASES as u64 * PHASE_UNIT;
 
 /// Gate for the production-vs-oracle energy signal-to-error ratio.
-// `// Measured (2026-11-17, debug `test` profile, 48 000 host samples + 4 096
+// `// Measured (debug `test` profile, 48 000 host samples + 4 096
 // tail, L/R-distinct sweep+multitone, f32 production bank vs f64 oracle):
 //   ESR 3.44e-14/3.50e-14 (48->44.1), 4.61e-14/4.58e-14 (44.1->48),
 //       5.86e-15/5.80e-15 (48->96), 1.11e-14/1.11e-14 (96->48)
@@ -65,7 +65,7 @@ const ESR_GATE: f64 = 1.0e-12;
 /// Gate for the production-vs-oracle SNR (dB).
 const SNR_GATE_DB: f64 = 100.0;
 
-/// `(host_rate, model_rate)` cells required by T5.4.
+/// `(host_rate, model_rate)` pairs covered by the streaming oracle.
 const RATE_PAIRS: [(u32, u32); 4] = [
     (48_000, 44_100),
     (44_100, 48_000),

@@ -20,6 +20,7 @@ pub mod high_fidelity;
 #[cfg(nam_avx512)]
 #[cfg_attr(docsrs, doc(cfg(feature = "avx512")))]
 pub mod high_fidelity_avx512;
+/// Production degree-17 minimax sigmoid kernels.
 pub mod production;
 
 pub use high_fidelity::*;

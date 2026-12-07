@@ -222,8 +222,8 @@ pub struct RtStatusFlags {
     /// Total count of DSP cycle durations discarded as implausible
     /// (> 1 s, see `MAX_PLAUSIBLE_ELAPSED_NS`). Monotonic telemetry counter —
     /// never reset, and *separate* from `dsp_overloads`: a discarded sample is
-    /// a clock-anomaly diagnostic, not a real overload. Accompanies the
-    /// defense-in-depth discard in the plugin telemetry path (F8 / T5.1).
+    /// a clock-anomaly diagnostic, not a real overload. Accompanies
+    /// defense-in-depth duration guards in host telemetry consumers.
     pub elapsed_discarded_total: AtomicU32,
     /// Padding to isolate RT-hot fields to their own 64-byte cache line.
     _pad_rt_hot: [u8; 16],

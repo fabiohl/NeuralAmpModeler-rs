@@ -13,6 +13,7 @@ mod avx512vl;
 #[cfg(test)]
 mod gated_test;
 mod kernel_macro;
+/// Scalar reference implementations for WaveNet activation and accumulation.
 #[cfg(test)]
 pub mod scalar;
 

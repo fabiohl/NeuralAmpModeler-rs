@@ -158,7 +158,7 @@ impl CabSimIr {
     }
 }
 
-/// A WAV IR loaded with the physical resampling and level policy of Sprint 2.
+/// A WAV IR loaded with physical sample-rate resampling and level normalization.
 ///
 /// Unlike the legacy [`CabSimIr`], this struct supports stereo IRs, applies
 /// [`IrLevelPolicy`] and reports the exact scalar gain. All operations are

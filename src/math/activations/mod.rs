@@ -26,17 +26,29 @@
 //! - **Zero-Alloc**: Operations strictly safe for use in real-time threads.
 //! - **AMX/AVX10.2-ready**: Branchless approach compatible with future extensions.
 
+/// Rational FastTanh activation kernels.
 pub mod fast_tanh;
+/// Fused activation-plus-head-accumulation kernels.
 pub mod fused;
+/// Piecewise HardSwish activation kernels.
 pub mod hard_swish;
+/// Clamped HardTanh activation kernels.
 pub mod hard_tanh;
+/// Macros generating SIMD activation loops.
 pub mod kernel_macro;
+/// Piecewise LeakyHardTanh activation kernels.
 pub mod leaky_hard_tanh;
+/// Parametric ReLU (PReLU) activation kernels.
 pub mod prelu;
+/// Rectified Linear Unit (ReLU) activation kernels.
 pub mod relu;
+/// Sigmoid activation kernels (minimax and polynomial paths).
 pub mod sigmoid;
+/// SiLU (Swish) activation kernels.
 pub mod silu;
+/// Softsign activation kernels.
 pub mod softsign;
+/// Hyperbolic tangent (Tanh) activation kernels.
 pub mod tanh;
 
 #[cfg(test)]

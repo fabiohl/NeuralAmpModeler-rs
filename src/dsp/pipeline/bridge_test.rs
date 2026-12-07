@@ -535,7 +535,7 @@ fn test_bridge_spsc_interleaved_tear_free_soak() {
     assert_eq!(torn_reads, 0);
 }
 
-/// T5.2 / F8: the capture-side timestamp travels with the published
+/// The capture-side timestamp travels with the published
 /// generation, so the playback thread can compute capture→playback latency for
 /// the *delivered* generation (never the last global capture timestamp).
 #[test]

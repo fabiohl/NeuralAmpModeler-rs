@@ -361,6 +361,7 @@ fn build_wavenet_a2_dynamic(data: &NamModelData) -> anyhow::Result<Box<StaticMod
                 MAX_A2_DYN_CHANNELS
             );
         }
+        // Guard head, bottleneck, and condition dimensions against OOM/DoS ceilings.
         let head_sz = layer_cfg.head_size.unwrap_or(1);
         if head_sz == 0 || head_sz > MAX_HEAD_SIZE {
             bail!(
@@ -403,6 +404,7 @@ fn build_wavenet_a2_dynamic(data: &NamModelData) -> anyhow::Result<Box<StaticMod
                 MAX_A2_HEAD_CHANNELS
             );
         }
+        // Validate per-layer kernel/dilation arrays before allocating any array state.
         resolved_topos.push(
             crate::loader::nam_json::validate_a2_layer_topology(layer_cfg).map_err(|reason| {
                 anyhow::Error::new(TopologyError {

@@ -37,9 +37,13 @@
 //! ascending order ($ch = 0, 1, \dots, N-1$). This matches C++ NAMCore `linear.cpp:328-342`
 //! bit-identically.
 
+/// N-to-N shared-kernel multichannel linear FIR engine.
 pub mod many_to_many;
+/// N-to-1 summed multichannel linear FIR engine.
 pub mod many_to_one;
+/// Multichannel routing mode classification (`MultichannelMode`).
 pub mod mode;
+/// 1-to-N fanned-out multichannel linear FIR engine.
 pub mod one_to_many;
 
 pub use many_to_many::LinearManyToManyShared;

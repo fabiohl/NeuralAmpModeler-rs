@@ -4,7 +4,7 @@
 
 """Generate mrstft_golden.bin for parity testing against Rust compute_mr_stft.
 
-Mirrors the Rust implementation in src/testing/perceptual.rs:
+Mirrors the Rust implementation in src/testing/perceptual/esr.rs:
     - Multi-resolution STFT with windows [256, 1024, 4096] @ hop=window/4
     - Weights [0.1, 0.3, 0.5]
     - Per-frame relative floor at -80 dB below spectral peak (eps_abs=1e-8 fallback)

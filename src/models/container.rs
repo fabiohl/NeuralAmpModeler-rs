@@ -205,7 +205,7 @@ impl ContainerModel {
     /// Typed-error constructor that honours the loader's `LoadOptions.prewarm`
     /// decision: when `prewarm` is `false` the construction-time stabilization
     /// pass is skipped, so a subsequent host reset (or the loader's
-    /// `Some(false)` path) observes the raw cleared state (T5.4-5).
+    /// `Some(false)` path) observes the raw cleared state.
     pub(crate) fn new_with_prewarm(
         mut submodels: Vec<(f32, Box<StaticModel>)>,
         sample_rate: u32,
@@ -285,7 +285,7 @@ impl ContainerModel {
                 .set_max_buffer_size(default_buf)
                 .map_err(|_| NamErrorCode::OutOfMemory)?;
         }
-        // T5.4-5: the construction-time stabilization pass is governed by the
+        // The construction-time stabilization pass is governed by the
         // loader's `LoadOptions.prewarm` (threaded through
         // `ContainerModel::new_with_prewarm`, `build.rs`). `new`/`new_typed`
         // keep the historical prewarm for direct builders and C++ golden

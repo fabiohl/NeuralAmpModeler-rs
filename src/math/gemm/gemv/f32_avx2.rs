@@ -73,6 +73,7 @@ unsafe fn gemv_tail_f32<const WITH_BIAS: bool, const BROADCAST: bool>(
         return;
     }
 
+    // Process a 4-lane SSE tail with 8-way FMA unrolling before falling back to scalar lanes.
     let mut lane = 0;
     if rem >= 4 {
         let mut acc0 = if WITH_BIAS {
@@ -128,6 +129,7 @@ unsafe fn gemv_tail_f32<const WITH_BIAS: bool, const BROADCAST: bool>(
             );
             ic += 8;
         }
+        // Reduce the 8 parallel FMA chains pairwise, then process remaining input channels.
         acc0 = _mm_add_ps(acc0, acc1);
         acc2 = _mm_add_ps(acc2, acc3);
         acc4 = _mm_add_ps(acc4, acc5);

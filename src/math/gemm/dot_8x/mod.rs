@@ -6,7 +6,9 @@
 //! Processes 8 output channels per invocation, reducing outer loop iteration
 //! count and maximizing register reuse.
 
+/// AVX2 8x dot-product kernels using native `f32` weights.
 pub mod dot_f32_avx2;
+/// Scalar reference 8x dot-product kernels.
 pub mod scalar;
 
 pub use dot_f32_avx2::*;

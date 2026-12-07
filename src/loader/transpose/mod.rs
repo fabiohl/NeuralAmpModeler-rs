@@ -8,5 +8,7 @@
 //! The output layout must remain in lock-step with the decoder in
 //! `dispatcher/lstm.rs` and `dispatcher/wavenet/`.
 
+/// Gate-major LSTM weight transposition helpers.
 pub mod lstm;
+/// Interleaved-4 WaveNet weight transposition helpers.
 pub mod wavenet;

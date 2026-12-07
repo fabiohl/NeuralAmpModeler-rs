@@ -6,7 +6,7 @@
 //!
 //! Previously `RT_DEADLINE_US` and `BLOCK_SIZE` were independently
 //! redeclared in `rt_deadline.rs` and `rt_jitter.rs`, allowing silent skew
-//! between the deadline gate (phase 4) and the jitter telemetry (phase 5).
+//! between the deadline gate (phase 5) and the jitter telemetry (phase 6).
 //! Both suites now import from here.
 //!
 //! ## Budget formula (previously implicit)

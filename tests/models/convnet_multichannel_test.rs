@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
 
-//! Integration tests for multi-channel ConvNet and grouped convolution (T4.3).
+//! Integration tests for multi-channel ConvNet and grouped convolution.
 //!
 //! Validates:
 //! 1. Rejection of invalid feature topologies (`in_channels % groups != 0` or

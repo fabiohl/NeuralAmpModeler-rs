@@ -14,12 +14,19 @@
 //! non-RT threads (CLI, host main loop). The `process()` callback
 //! continues using atomic flags (`RtStatusFlags`) for silent signaling.
 
+/// Diagnostic bundle assembly and rendering for support reports.
 pub mod bundle;
+/// Structured diagnostic error record (`NamDiagnostic`).
 pub mod diagnostic;
+/// Typed diagnostic error code catalog (`Exxxx`).
 pub mod error_codes;
+/// Portable path redaction and diagnostic formatting helpers.
 pub mod format;
+/// Off-RT ring-buffer logger facade (`NamLogger`, `LogBuffer`).
 pub mod logger;
+/// Thread-safe runtime telemetry and active model snapshots.
 pub mod snapshot;
+/// Host hardware, OS, and SIMD capability snapshot (`SystemSnapshot`).
 pub mod system_info;
 
 pub use bundle::{DiagnosticBundle, ErrorContext};

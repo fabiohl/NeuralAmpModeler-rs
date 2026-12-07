@@ -478,7 +478,7 @@ fn test_loader_rejects_invalid_envelope_logs_to_buffer() {
     );
 }
 
-// ── Single source for logged vs returned codes (S1/T1.3) ─────────────────
+// ── Single source for logged vs returned codes ───────────────────────────
 
 /// Asserts that some `[Loader] Model build failed` record carries exactly the
 /// code exposed by the returned `LoadError`.

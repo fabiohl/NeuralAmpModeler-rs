@@ -130,7 +130,7 @@ fn test_zero_alloc_process_wavenet_dynamic() {
 
 /// Zero-Allocation Verification Test for `NamModel::clear_state()`.
 ///
-/// T3.1's state-clearing phase must be allocation-free: it only zero-fills the
+/// The state-clearing phase must be allocation-free: it only zero-fills the
 /// pre-allocated ring/delay-line storage and restores cursors, so it can run on
 /// the hard-deadline reset path. Checked across the families that override it
 /// (static WaveNet, dynamic WaveNet via A2, LSTM recurrent zeroing).
@@ -160,7 +160,7 @@ fn test_zero_alloc_clear_state() {
         };
         assert_eq!(
             count, 0,
-            "clear_state() allocated for {name}: count={count} — the T3.1 reset \
+            "clear_state() allocated for {name}: count={count} — the reset \
              clearing phase must be zero-allocation"
         );
     }

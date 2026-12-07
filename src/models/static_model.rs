@@ -1,12 +1,101 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
 
-//! [`NamModel`] trait implementation and dispatch methods for [`StaticModel`].
+//! [`StaticModel`] enum definition, dispatch helpers, and [`NamModel`] trait forwarding.
 
 use super::slimmable::SlimmableModel;
-use super::{NamModel, StaticModel};
+use super::{NamModel, a2, container, convnet, linear, lstm, sealed, sequential, wavenet};
 use crate::common::diagnostics::NamErrorCode;
 use std::sync::Arc;
+
+// ── API Return Type Policy ────────────────────────────────────────────────────
+// Methods returning collections of model configuration (not audio samples) use:
+//   • Box<[T]>  when the set is fixed-size and immutable after model load.
+//   • Vec<T>    only when the set is dynamic and caller-growable (justify inline).
+// All collection-returning methods are off-RT only; document this in their
+// doc-comments with the "# Allocation note" section.
+
+/// Wrapper enum for trained model variants.
+/// Enables static dispatch of DSP calls to the concrete variant, avoiding vtable overhead.
+///
+/// Contains optimized static variants with compile-time fixed geometries (enabling
+/// auto-vectorization and loop unrolling), alongside zero-allocation dynamic fallback variants
+/// (`WavenetDyn`, `WavenetA2Dyn`, `WavenetA2Cascade`, `LstmDyn`) for arbitrary architectures.
+///
+/// # Examples
+///
+/// ```no_run
+/// use std::path::Path;
+/// use neural_amp_modeler_rs::prelude::*;
+///
+/// let sys = SystemSnapshot::capture();
+/// let pair = load_and_build_model(
+///     Path::new("models/amp.nam"),
+///     &sys,
+///     false, // dual_mono: left-channel only
+///     LoadOptions::default(),
+/// ).expect("failed to load model");
+///
+/// if let Some(mut model) = pair.model_l {
+///     let input = [0.0f32; 64];
+///     let mut output = [0.0f32; 64];
+///     model.process(&input, &mut output);
+/// }
+/// ```
+#[non_exhaustive]
+pub enum StaticModel {
+    /// WaveNet Standard (16 channels, kernel 3, dilation 8).
+    WavenetStandard(Box<wavenet::WaveNetModel<16, 3, 8>>),
+    /// WaveNet Lite (12 channels, kernel 3, dilation 6).
+    WavenetLite(Box<wavenet::WaveNetModel<12, 3, 6>>),
+    /// WaveNet Feather (8 channels, kernel 3, dilation 4).
+    WavenetFeather(Box<wavenet::WaveNetModel<8, 3, 4>>),
+    /// WaveNet Nano (4 channels, kernel 3, dilation 2).
+    WavenetNano(Box<wavenet::WaveNetModel<4, 3, 2>>),
+    /// WaveNet A2 Full (8 channels, real inference).
+    WavenetA2Full(Box<a2::WaveNetA2<8>>),
+    /// WaveNet A2 Lite (3 channels, real inference).
+    WavenetA2Lite(Box<a2::WaveNetA2<3>>),
+    /// WaveNet A2 Dynamic (runtime-dimensioned, full topology spectrum).
+    WavenetA2Dyn(Box<a2::WaveNetA2Dyn>),
+    /// WaveNet A2 Cascade (multi-array chain of Dynamic engines).
+    WavenetA2Cascade(Box<a2::WaveNetA2Cascade>),
+    /// WaveNet Dynamic (runtime-dimensioned, free geometry).
+    WavenetDyn(Box<wavenet::WaveNetModelDyn>),
+    /// LSTM 1 Layer × 3 hidden units.
+    Lstm1x3(Box<lstm::Lstm1x3>),
+    /// LSTM 1 Layer × 8 hidden units.
+    Lstm1x8(Box<lstm::Lstm1x8>),
+    /// LSTM 1 Layer × 12 hidden units.
+    Lstm1x12(Box<lstm::Lstm1x12>),
+    /// LSTM 1 Layer × 16 hidden units.
+    Lstm1x16(Box<lstm::Lstm1x16>),
+    /// LSTM 1 Layer × 24 hidden units.
+    Lstm1x24(Box<lstm::Lstm1x24>),
+    /// LSTM 2 Layers × 8 hidden units.
+    Lstm2x8(Box<lstm::Lstm2x8>),
+    /// LSTM 2 Layers × 12 hidden units.
+    Lstm2x12(Box<lstm::Lstm2x12>),
+    /// LSTM 2 Layers × 16 hidden units.
+    Lstm2x16(Box<lstm::Lstm2x16>),
+    /// LSTM 1 Layer × 40 hidden units.
+    Lstm1x40(Box<lstm::Lstm1x40>),
+    /// LSTM 2 Layers × 24 hidden units.
+    Lstm2x24(Box<lstm::Lstm2x24>),
+    /// LSTM Dynamic — runtime-dimensioned, free geometry (F7 fallback).
+    LstmDyn(Box<lstm::LstmModelDyn>),
+    /// SlimmableContainer — bundle of submodels selected by quality threshold.
+    Container(Box<container::ContainerModel>),
+    /// Linear — FIR-based model (dot product of input history with weights + bias).
+    Linear(Box<linear::LinearModel>),
+    /// ConvNet feed-forward model (F4).
+    ConvNet(Box<convnet::ConvNetModel>),
+    /// Sequential — serial chain of independent DSP stages (validated
+    /// channel links, resolved expected sample rate, single-pass chain stabilization).
+    Sequential(Box<sequential::SequentialModel>),
+}
+
+impl sealed::Sealed for StaticModel {}
 
 impl StaticModel {
     /// Injects `RtStatusFlags` into the model so it can signal its state

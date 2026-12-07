@@ -395,9 +395,8 @@ impl OversampleEngine {
         // F-05: `output` must hold `n_in / multiplier` samples; clamp the
         // processed input so the decimation stages never write past `output`.
         n_in = n_in.min(output.len().saturating_mul(multiplier));
-        // T5.4-7 boundary: the decimation stages require an input length that is
-        // a multiple of the oversampling factor (`X2Stage::downsample` needs an
-        // even length; the X4 path additionally needs its half-rate intermediate
+        // The decimation stages require an input length that is a multiple of
+        // the oversampling factor (`X2Stage::downsample` needs an even length; the X4 path additionally needs its half-rate intermediate
         // to stay even, i.e. the input to be a multiple of 4). Real hosts always
         // feed `multiplier * native`, so this only fires on a contract violation;
         // align down and flag it rather than letting a stage trip its

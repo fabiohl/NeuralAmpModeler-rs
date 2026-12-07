@@ -247,6 +247,23 @@ pub fn load_and_build_model_from_bytes(
     load_and_build_model_from_bytes_named(bytes, "<memory>", sys, dual_mono, options)
 }
 
+fn validate_bytes_size(bytes: &[u8], source_label: &str) -> Result<(), LoadError> {
+    if bytes.len() as u64 > MAX_MODEL_BYTES {
+        error!(
+            "[Loader] Model build failed: file='{}', size={} bytes, code={:?} — \
+             model file is too large ({} bytes, max is {} bytes). Please check the file \
+             size and ensure it is a valid NAM model.",
+            source_label,
+            bytes.len(),
+            NamErrorCode::ModelTooLarge,
+            bytes.len(),
+            MAX_MODEL_BYTES
+        );
+        return Err(LoadError::ModelTooLarge);
+    }
+    Ok(())
+}
+
 /// Loads and builds a model pair from an in-memory byte slice with a descriptive source label.
 ///
 /// Similar to [`load_and_build_model_from_bytes`], but allows attaching an explicit
@@ -290,19 +307,7 @@ pub fn load_and_build_model_from_bytes_named(
     );
     debug!("[Loader] System snapshot: {:?}", sys);
 
-    if bytes.len() as u64 > MAX_MODEL_BYTES {
-        error!(
-            "[Loader] Model build failed: file='{}', size={} bytes, code={:?} — \
-             model file is too large ({} bytes, max is {} bytes). Please check the file \
-             size and ensure it is a valid NAM model.",
-            source_label,
-            bytes.len(),
-            NamErrorCode::ModelTooLarge,
-            bytes.len(),
-            MAX_MODEL_BYTES
-        );
-        return Err(LoadError::ModelTooLarge);
-    }
+    validate_bytes_size(bytes, source_label)?;
 
     let lower_label = source_label.to_lowercase();
     let is_wav = lower_label.ends_with(".wav")
@@ -383,19 +388,7 @@ pub fn load_and_build_wav_ir_from_bytes_named(
     );
     debug!("[Loader] System snapshot: {:?}", sys);
 
-    if bytes.len() as u64 > MAX_MODEL_BYTES {
-        error!(
-            "[Loader] Model build failed: file='{}', size={} bytes, code={:?} — \
-             model file is too large ({} bytes, max is {} bytes). Please check the file \
-             size and ensure it is a valid NAM model.",
-            source_label,
-            bytes.len(),
-            NamErrorCode::ModelTooLarge,
-            bytes.len(),
-            MAX_MODEL_BYTES
-        );
-        return Err(LoadError::ModelTooLarge);
-    }
+    validate_bytes_size(bytes, source_label)?;
 
     let model_data = parse_model_bytes(Cow::Borrowed(bytes), source_label, ModelFormat::Wav)?;
     build_model_pair_from_data(model_data, bytes.len(), source_label, dual_mono, options)
@@ -785,8 +778,6 @@ fn format_model_topology(model_data: &NamModelData, architecture: &str) -> Strin
                         nam_json::A2TopologyResult::KnownFastPath(_) => "A2-Unknown".to_string(),
                         nam_json::A2TopologyResult::Dynamic => "A2-Dynamic".to_string(),
                     }
-                } else if architecture == "SlimmableContainer" {
-                    "Container".to_string()
                 } else {
                     "Custom".to_string()
                 }

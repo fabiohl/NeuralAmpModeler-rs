@@ -88,7 +88,7 @@ The script exports `DOCS_RS=1` and `RUSTDOCFLAGS="--cfg docsrs -D warnings"`, de
 
 ### 2.4 SemVer Baseline Check (Opt-in, Pre-release)
 
-The SemVer baseline for the `4.1.0` series is tag **`v4.0.0`** (verified via `git tag --list v4.0.0`; as of 2026-12-06 the crates.io API reports `4.0.0` as `default_version`, published 2026-11-23 and not yanked; `3.0.0` was yanked and `2.0.0` remains available; re-verify via `https://crates.io/api/v1/crates/NeuralAmpModeler-rs` before any release, since the registry can change). Before publishing `4.1.0`, compare the current API surface against `v4.0.0` with [`cargo-semver-checks`](https://github.com/obi1kenobi/cargo-semver-checks):
+The SemVer baseline for the `4.1.0` series is tag **`v4.0.0`** (verified via `git tag --list v4.0.0`; on crates.io, `4.0.0` is `default_version`, published 2026-11-23 and not yanked; `3.0.0` was yanked and `2.0.0` remains available; re-verify via `https://crates.io/api/v1/crates/NeuralAmpModeler-rs` before any release, since the registry can change). Before publishing `4.1.0`, compare the current API surface against `v4.0.0` with [`cargo-semver-checks`](https://github.com/obi1kenobi/cargo-semver-checks):
 
 ```bash
 # Release gate: compare 4.1.0 against the v4.0.0 tag baseline.
@@ -100,7 +100,7 @@ cargo semver-checks check-release --baseline-rev v4.0.0 --release-type minor
 
 `--baseline-rev` resolves the baseline from the local `vX.Y.Z` git tag, avoiding a crates.io round-trip. The tool requires an isolated nightly rustdoc toolchain and is an **opt-in, out-of-band** check: it is never part of the stable `utils/lints.sh` gate.
 
-> **Status (D5 — 4.1.0):** `cargo-semver-checks` was executed on 2026-12-06 with explicit product-owner authorization, against the `v4.0.0` baseline (default feature heuristic): 201 checks passed, 58 skipped, **1 failed** — `constructible_struct_adds_field` on `testing::qa::RtBenchEntry` (new pub fields `display_label`, `is_micro_batch`; the `testing` feature is not in `default`). See [`semver-evolution.md`](semver-evolution.md) for the inventory, classification, and the migration plan the failure feeds. `utils/docsrs-check.sh` remains unexecuted for `4.1.0` and stays an explicit `GAP` to be run before publication. The check remains out of the stable `lints.sh` gate by design.
+> **Status (`4.1.0`):** `cargo-semver-checks` against the `v4.0.0` baseline (default feature heuristic) initially flagged `constructible_struct_adds_field` on `testing::qa::RtBenchEntry` (resolved by exposing `display_label()` and `is_micro_batch()` accessors while keeping the `4.0.0` struct layout) and now passes with **202 checks passed, 58 skipped, 0 failed**. See [`semver-evolution.md`](semver-evolution.md) for the inventory, compatibility fix, and migration plan. `utils/docsrs-check.sh` stays an explicit `GAP` to be run before publication. Both checks remain out of the stable `lints.sh` gate by design.
 
 Exit `0` from the release-gate form means the declared version bump covers every detected change. The `--release-type` form only selects which checks run; its exit code still reflects the declared version delta, so read the printed `Summary` line (not the exit code) when enumerating breaks. Reports are archived as PR/packaging evidence and are not committed as tool artifacts.
 
@@ -141,12 +141,12 @@ The quick suite executes in ~16–102 seconds (measured: 16–22 s with a warm i
 Golden vectors validate inference determinism against pre-rendered reference outputs:
 
 - **Freshness Manifest:** [tests/fixtures/golden_gen_build.sh](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tests/fixtures/golden_gen_build.sh) maintains the versioned `.golden_manifest.sha256` digest manifest. The quick `freshness` phase and the long `preflight-freshness` gate verify this integrity using `src/testing/freshness.rs` (`nam_freshness`). Any model modification without golden regeneration triggers a hard failure.
-- **Model Resolution Order:** Models are resolved hierarchically: (1) `$NAM_MODELS_DIR`, (2) `third-party/community_models/`, (3) `tests/fixtures/models-nondist/`, (4) `tests/fixtures/models/`. Details are documented in [fixtures.md](fixtures.md).
+- **Model Resolution Order:** Models are resolved hierarchically: (1) `$NAM_MODELS_DIR`, (2) `third-party/community_models/`, (3) optional local `models-nondist/` directory under `tests/fixtures/`, (4) `tests/fixtures/models/`. Details are documented in [fixtures.md](fixtures.md).
 
 ### 3.3 Binary Defense & Compile-Time Segregation
 
 - **Libm Export Guard:** [tests/libm_export_guard.rs](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tests/libm_export_guard.rs) is a fail-closed ELF symbol gate executed on the linked binary artifact in the `tests-quick.sh` tests phase and the `tests-long.sh` `catch-all` phase. It ensures internal `libm` mathematical symbols are hidden and cannot interpose over system C library symbols. `nm`/`llvm-nm` always run with `LC_ALL=C`/`LANG=C` in the child process, so localized messages never change the verdict. The dynamic table (`nm -D`) is the canonical surface for interposition and must contain a `__libc_start_main` import as proof that `.dynsym` was read; the static table is scanned only when present (a stripped release binary legitimately has none). Missing tools, a failing `nm`, or an absent dynamic witness fail closed.
-- **AVX-512 Segregation Contract:** AVX-512 code is strictly segregated at compile time: the experimental, opt-in `avx512` Cargo feature is honored only on `x86_64` targets, where `build.rs` emits the `nam_avx512` cfg consumed by `#[cfg(nam_avx512)]` gates (on aarch64 the feature is a no-op and the modules are absent). Default builds monomorphize only `Avx2Math`. The evidence for the absence of EVEX/ZMM code in default release artifacts is a compile-time guarantee (the AVX-512 modules are not compiled without the feature), not binary inspection of `.text`. Runtime hardware capabilities and effective dispatch status are inspected using [`src/bin/simd_probe.rs`](../src/bin/simd_probe.rs) (`cargo run --quiet --bin simd_probe`). Contractual compliance is enforced at compile time and runtime by `tests/isa_contract.rs` (`contract_default_build_never_dispatches_avx512`). **GAP `binary_inspection_evex_zmm_absent`:** no fail-closed `.text` inspection (`nm`/`objdump`) runs on the default release artifact; the historical tool (`utils/verify_no_avx512_release.sh`) was retired in commit `75b0f50ff0`. Closing this gap requires a new fail-closed scanner, which is not part of the current contract.
+- **AVX-512 Segregation Contract:** AVX-512 code is strictly segregated at compile time: the experimental, opt-in `avx512` Cargo feature is honored only on `x86_64` targets, where `build.rs` emits the `nam_avx512` cfg consumed by `#[cfg(nam_avx512)]` gates (on aarch64 the feature is a no-op and the modules are absent). Default builds monomorphize only `Avx2Math`. The evidence for the absence of EVEX/ZMM code in default release artifacts is a compile-time guarantee (the AVX-512 modules are not compiled without the feature), not binary inspection of `.text`. Runtime hardware capabilities and effective dispatch status are inspected using [`src/bin/simd_probe.rs`](../src/bin/simd_probe.rs) (`cargo run --quiet --bin simd_probe`). Contractual compliance is enforced at compile time and runtime by `tests/isa_contract.rs` (`contract_default_build_never_dispatches_avx512`). **GAP `binary_inspection_evex_zmm_absent`:** no fail-closed `.text` inspection (`nm`/`objdump`) runs on the default release artifact; the historical scanner (`verify_no_avx512_release.sh`) was retired in commit `75b0f50ff0`. Closing this gap requires a new fail-closed scanner, which is not part of the current contract.
 
 ### 3.4 Continuous Integration Workflow (`.github/workflows/ci.yml`)
 
@@ -205,7 +205,7 @@ To ensure that latency regression benchmarks and performance baselines are ancho
 | `aarch64_generic`         | Linux AArch64                     | Standard AArch64 Linux host with NEON.                                                                  |
 | `unknown`                 | Unclassified / VM / Windows       | Unverified or non-reference host (fails closed; all `windows` host triples deterministically map here). |
 
-**Comparability Invariant:** Both the performance gate ([`src/bin/nam_perf_gate.rs`](../src/bin/nam_perf_gate.rs)) and the contract verification engine ([`src/testing/qa/verify.rs`](../src/testing/qa/verify.rs)) enforce strict hardware class matching. When a benchmark run or verify report belongs to a different hardware class than the baseline provenance, the performance domain evaluates to `NOT_VERIFIED` (`PerformanceVerdict::NotVerified` / `RegressionOutcome::NotVerified`), preventing false performance rejections or unverified passes.
+**Comparability Invariant:** Both the performance gate ([`src/bin/nam_perf_gate.rs`](../src/bin/nam_perf_gate.rs)) and the contract verification engine ([`src/testing/qa/verify/mod.rs`](../src/testing/qa/verify/mod.rs)) enforce strict hardware class matching. When a benchmark run or verify report belongs to a different hardware class than the baseline provenance, the performance domain evaluates to `NOT_VERIFIED` (`PerformanceVerdict::NotVerified` / `RegressionOutcome::NotVerified`), preventing false performance rejections or unverified passes.
 
 ### 3.7 Continuous Perceptual Metrics vs. Strict Bitwise Parity
 
@@ -263,7 +263,7 @@ All `DiagnosticBundle` exports and crash logs automatically redact `USERPROFILE`
 
 ---
 
-### 3.11 RT Stack, A2 Transition and Clock Boundaries (S4)
+### 3.11 RT Stack, A2 Transition and Clock Boundaries
 
 The quick suite covers the non-ignored regressions for the real-time boundaries:
 
@@ -917,23 +917,19 @@ Execution times measured on standard development hardware (16-core, SSD):
 
 #### QA Footprint
 
-Method: `wc -l` over the shell scripts of the `utils/` directory (shell), the Python
-and awk support files of that directory (support glue) and the QA Rust surface
-(engine `tools/qa/src/bin/*` (`nam-qa`, `publish = false`) + `src/bin/*` + `src/testing/qa` + `src/testing/receipt`; Plug/Pipe `src/bin/*`).
-This is deliberately broader than the v2 estimate (≈20k), which excluded benchmark bins.
+Measured line counts (`wc -l`) across the shell scripts in `utils/` and the QA
+Rust surface (`tools/qa/src/bin/*` (`nam-qa`, `publish = false`) + `src/bin/*` +
+`src/testing/qa` + `src/testing/receipt`):
 
-| Repository / Component             | Shell     | Py/awk    | Rust QA                             | Total      |
-|:---------------------------------- | ---------:| ---------:| -----------------------------------:| ----------:|
-| NeuralAmpModeler-rs (Engine)       | 1.170     | 0         | 12.959 (bins 5.856 + testing 7.103) | 14.129     |
-| Plugin consumer reference          | 1.257     | 670       | 3.024                               | 4.951      |
-| Standalone host consumer reference | 1.502     | 362       | 6.024                               | 7.888      |
-| **Total**                          | **3.929** | **1.032** | **22.007**                          | **26.968** |
+| Scope                                  | Shell | Rust QA                                | Total  |
+|:-------------------------------------- | -----:| --------------------------------------:| ------:|
+| `NeuralAmpModeler-rs` (workspace QA)   | 1,170 | 12,959 (bins 5,856 + testing 7,103)    | 14,129 |
 
-Compared with v2: shell ≈4.7k → **3.9k** (−16%); the broad Rust QA count is
-22.0k because it includes all bins (the v2 ≈20k excluded bench bins). The
-published engine QA surface fell from 13.036 to **9.413 lines** (−27.8%): only
-`nam_perf_gate` and `simd_probe` remain packaged, while `src/testing/*` stays
-because the `testing` feature is a downstream dev-dependency.
+Only `nam_perf_gate` and `simd_probe` remain packaged in the published crate
+(`src/bin/*`), bringing the published QA surface to **9,413 lines**;
+`src/testing/*` remains available under the opt-in `testing` feature for
+downstream dev-dependencies, while maintainer tools live in `tools/qa/`
+(`publish = false`).
 
 ---
 
@@ -994,16 +990,36 @@ Empirical benchmarking was conducted to assess whether setting `[profile.test] o
 
 ---
 
-## 17. Matriz de Cobertura (Higiene da Suíte — S8)
+## 17. Test Suite Coverage Matrix
 
-Seguindo o critério *"sem testes para testes"*, a suíte de `NeuralAmpModeler-rs` mantém apenas testes de produto, DSP, oráculos, metrologia, fixtures e CLIs públicas (contagem quick: `2,521 passed, 0 failed, 327 ignored` em `x86_64` Linux):
+Following the principle of testing product behavior rather than internal test
+infrastructure, the `NeuralAmpModeler-rs` suite retains only product, DSP,
+oracle, metrology, fixture, and public-CLI tests (quick suite: `2,521 passed,
+0 failed, 327 ignored` on `x86_64` Linux):
 
-- **Removidos (QA/receipts internos, 8 arquivos / 34 testes):** módulos de teste unitário de `testing::qa` (`command`, `env`, `fingerprint`, `ids`, `pick_core`, `render`, `verify`) e `testing::receipt::log_parser`.
-- **Protegidos (mantidos):** DSP e inferência, loaders/containers, oráculos C++ e `f64`, metrologia (`metrics_test.rs`, `perceptual_test.rs`, `spectral_test.rs`, `aliasing_test.rs`, `mushra.rs`, `esr_test.rs`), protocolo/catálogo/fixtures (`fixtures_test.rs`, `catalog_test.rs`, `vector_protocol_test.rs`), ABI/ISA (`libm_export_guard.rs`, `isa_guard_test.rs`, `target_features_compliance_test.rs`, `simd_probe.rs`), probes de host (`src/testing/host/host_test.rs`) e estresse (`stress_test.rs`).
+- **Excluded internal QA self-tests:** Unit test modules targeting internal QA
+  helpers (`testing::qa::{command, env, fingerprint, ids, pick_core, render,
+  verify}` and `testing::receipt::log_parser`) and their orphaned QA fixture
+  files (`report.jsonl`, `report_gate_not_verified.jsonl`, `render_plain.golden`,
+  and `cpuinfo_*.txt`) are not kept in the test suite.
+- **Protected product & metrology coverage:** DSP and inference kernels,
+  loaders/containers, C++ NAMCore and `f64` oracles, metrology
+  (`metrics_test.rs`, `perceptual_test.rs`, `spectral_test.rs`,
+  `aliasing_test.rs`, `mushra.rs`, `esr_test.rs`), fixture/protocol tests
+  (`fixtures_test.rs`, `catalog_test.rs`, `vector_protocol_test.rs`), ABI/ISA
+  gates (`libm_export_guard.rs`, `isa_guard_test.rs`,
+  `target_features_compliance_test.rs`, `simd_probe.rs`), host probes
+  (`src/testing/host/host_test.rs`), and stress tests (`stress_test.rs`).
 
-### 17.1 Exceções de QA
+### 17.1 Internal QA Verification Scope
 
-Seguindo a política de não manter testes permanentes cujo alvo seja a própria infraestrutura de QA ou recibos, a verificação comportamental dos componentes removidos foi validada por harnesses temporários datados e os fixtures órfãos de `tests/fixtures/qa/` foram removidos:
+Core invariants of the internal QA pipeline (`src/testing/qa/verify/mod.rs` and
+`nam_quality` `{verify, save, dashboard}`) are enforced directly by Rust type
+boundaries and fail-closed checks:
 
-- **Verificador e promoção (`src/testing/qa/verify.rs`, `nam_quality` `{verify,save,dashboard}` — validado em `2026-12-02`):** harness temporário fora do repositório comprovou rejeição como `MetricOutcome::Malformed` para valores não finitos e negativos em ESR (`"nan"`, `"-inf"`, `"inf"`, `"1e400"`, `"-1e-9"`), preservação de `snr_db: null` apenas quando `esr == 0.0`, exigência de proveniência `freshness == PASS` em `VerifyOutcome::{exit_code,fidelity_exit_code}` e `validate_receipt_for_save` (recusa confirmada em cópia temporária sem `freshness`), e execução de `--check` antes de `--save` em `dashboard`.
-- **Fixtures órfãos retirados:** `report.jsonl`, `report_gate_not_verified.jsonl`, `render_plain.golden` e `cpuinfo_*.txt` não possuem consumidor após a remoção dos módulos de teste de `testing::qa`.
+- Non-finite and negative ESR values (`"nan"`, `"-inf"`, `"inf"`, `"1e400"`,
+  `"-1e-9"`) map to `MetricOutcome::Malformed`.
+- `snr_db: null` is preserved only when `esr == 0.0`.
+- `VerifyOutcome::{exit_code, fidelity_exit_code}` and `validate_receipt_for_save`
+  require `freshness == PASS`, and `dashboard --save` runs `--check` before
+  persisting any contract update.

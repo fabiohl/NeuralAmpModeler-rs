@@ -667,11 +667,11 @@ The cabinet simulator uses Uniform-Partitioned Overlap-Save (UPOLS) convolution:
 * `ConvEngine::process()` executes with **zero heap allocations**, operating entirely on pre-allocated aligned buffers.
 * Median processing latency for a 2048-tap impulse response (32 partitions of 64 samples) is **~1.22 µs per block** (~0.09% of RT budget).
 
-### Mono and Cab-Sim Data Traffic (S8)
+### Mono and Cab-Sim Data Traffic
 
 Measured on the reference host (Ryzen 7 5700U, Zen2, AVX2+FMA, isolated core 8,
-`performance` governor, Rust 1.100.1, 64-sample blocks unless stated) with
-`cargo bench --bench s8_bench` *(historical S8 bench, since retired after decision closure)*. Values are Criterion medians; two consecutive
+`performance` governor, Rust 1.100.1, 64-sample blocks unless stated) with a
+dedicated data-traffic benchmark *(since retired after decision closure)*. Values are Criterion medians; two consecutive
 runs of the mono pipeline are reported to expose the ~3–5% thermal run-to-run
 drift documented in §4.
 
@@ -694,14 +694,14 @@ about 1.25 KiB of linear copies (accumulate 256 B, engine input 256 B,
 overlap-save shift 256 B, inverse-FFT output 256 B, delivery 256 B) plus the
 frequency-domain working set. The measured bridge and adapter deltas are at or
 below timer resolution relative to the model cost, so the proposed
-mono-header/ownership protocol changes (M-PERF-05) are **rejected**: they would
+mono-header/ownership protocol changes are **rejected**: they would
 change the bridge contract or move the overlap-save ring into `ConvEngine` for
 no measurable gain. The in-situ cab cost (~3.3 µs) is ~2.4× the isolated
 `ConvEngine::process` median because the full chain evicts the 16 KiB
 frequency-domain working set between blocks; this is a cache effect, not a copy
 pathology, and no copy removal addresses it.
 
-#### S8 micro-optimisation audit (T8.2)
+#### Micro-optimization audit
 
 | Candidate                         | Measurement                                             | Decision |
 |:--------------------------------- |:------------------------------------------------------- |:-------- |
@@ -711,9 +711,9 @@ pathology, and no copy removal addresses it.
 | LSTM dynamic `_mm_prefetch`       | Removing the state prefetch: +1.0% (slower, within noise) on `lstm_dyn_test.nam`. | Retained. |
 | LSTM `is_hf` per-sample branch    | The branch exists only in the scalar reference fallback; production dispatches to the AVX2 fused-gate kernel. | Not a production hot-path candidate. |
 | LSTM head Kahan4 → SIMD pairwise  | Head dot 10.1 ns (H=16) / 19.3 ns (H=32), ~10% of the per-frame `RT_LSTM_1x16` cost. Pairwise reduction changes accumulation order. | Deferred: needs long-horizon/adversarial f64 evidence; gain limited to the LSTM SKU. |
-| `ParamSmoother` closed form       | 68.5 ns per 64 ticks (~1.07 ns/tick) in the engine crate; the engine pipeline does not call it (hosts do). | Deferred to X-04/S9: closed form changes f32 rounding and requires host integration. |
+| `ParamSmoother` closed form       | 68.5 ns per 64 ticks (~1.07 ns/tick) in the engine crate; the engine pipeline does not call it (hosts do). | Deferred: closed form changes f32 rounding and requires host integration. |
 
-No product code was changed by S8. GAPs: no native AVX-512 host, no hardware
+These measurements resulted in no product code changes. Current environmental GAPs: no native AVX-512 host, no hardware
 performance counters (`perf_event_paranoid=4`), and `tests-long.sh` remains
 operator-only.
 

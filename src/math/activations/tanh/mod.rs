@@ -22,6 +22,7 @@ pub mod high_fidelity;
 #[cfg(nam_avx512)]
 #[cfg_attr(docsrs, doc(cfg(feature = "avx512")))]
 pub mod high_fidelity_avx512;
+/// Production Padé \[5,4\] rational tanh kernels.
 pub mod production;
 
 /// Experimental / reference Padé NR2 variants retained for benchmarking.

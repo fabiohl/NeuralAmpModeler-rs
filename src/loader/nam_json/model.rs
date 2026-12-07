@@ -715,6 +715,7 @@ impl NamConfig {
                 "head declares both kernel_size and kernel_sizes — ambiguous post-stack head contract",
             ));
         }
+        // Validate post-stack head channel widths against OOM/DoS limits.
         if channels > MAX_HEAD_CHANNELS {
             log::warn!(
                 "head.channels ({channels}) exceeds maximum {MAX_HEAD_CHANNELS} — OOM/DoS protection (hostile JSON rejection)"
@@ -731,6 +732,7 @@ impl NamConfig {
                 "head.out_channels ({out_channels}) exceeds maximum {MAX_HEAD_OUT_CHANNELS} — OOM/DoS protection (hostile JSON rejection)"
             )));
         }
+        // Validate either multi-stage `kernel_sizes` or legacy scalar `kernel_size`.
         if let Some(ref kernels) = head.kernel_sizes {
             if kernels.is_empty() {
                 return Err(serde::de::Error::custom(

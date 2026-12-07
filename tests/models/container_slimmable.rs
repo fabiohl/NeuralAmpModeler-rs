@@ -211,7 +211,7 @@ fn test_breakpoints_a2_fixture() {
 /// Tier-selection boundaries for the channel-sliced SlimmableWaveNet.
 ///
 /// `slimmable_wavenet.nam` exposes `allowed_channels = [1, 2, 3]`. The tier
-/// mapping is `idx = min(floor(ratio * num_tiers), num_tiers - 1)` (T3.3), so
+/// mapping is `idx = min(floor(ratio * num_tiers), num_tiers - 1)`, so
 /// `0.30` selects the lowest tier `CH=1`; the previous
 /// `round(ratio * (num_tiers - 1))` rule wrongly selected `CH=2` there.
 #[test]
@@ -246,10 +246,9 @@ fn test_slimmable_wavenet_tier_boundaries() {
     assert_eq!(pending(&model), Some(vec![3]), "ratio 1.0 -> CH=3");
 }
 
-/// Integration test for T4.1d:
-/// "set_slimmable_size -> rebuild off-RT -> process" with finite output and correct dimensions.
+/// Integration test for "set_slimmable_size -> rebuild off-RT -> process" with finite output and correct dimensions.
 ///
-/// T5.6 transactional contract: a failed rebuild returns `false` and keeps
+/// Transactional contract: a failed rebuild returns `false` and keeps
 /// `pending_slim_channel` intact so the next call retries (no silent drop).
 #[test]
 fn test_slimmable_rebuild_failure_is_transactional_pending_preserved() {
@@ -308,8 +307,7 @@ fn test_slimmable_rebuild_failure_is_transactional_pending_preserved() {
     }
 }
 
-/// Integration test for T4.1d:
-/// "set_slimmable_size -> rebuild off-RT -> process" with finite output and correct dimensions.
+/// Integration test for "set_slimmable_size -> rebuild off-RT -> process" with finite output and correct dimensions.
 #[test]
 fn test_slimmable_wavenet_set_slimmable_size_rebuild_from_pending_and_process() {
     use neural_amp_modeler_rs::models::slimmable::try_slimmable_rebuild_from_pending;
@@ -325,7 +323,7 @@ fn test_slimmable_wavenet_set_slimmable_size_rebuild_from_pending_and_process() 
 
     // Pure query: ratio 0.34 corresponds to tier 1 (channels = 2)
     assert_eq!(model.slimmable_targets(0.34), Some(vec![2]));
-    // T5.4-8: the f32 convenience wrapper preserves the historical signature.
+    // The f32 convenience wrapper preserves the historical signature.
     assert_eq!(model.slimmable_targets_f32(0.34), Some(vec![2]));
 
     // Stage pending channel rebuild target via set_slimmable_size

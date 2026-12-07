@@ -3,7 +3,7 @@
 # Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
 # ensure_namcore_render.sh — compila o renderizador C++ de referência. Classe D: stdout é apenas o caminho do binário; RESULT: vai para stderr (docs/testing.md §11.1).
 # Uso: utils/ensure_namcore_render.sh [flags canônicas]
-# Orçamento: 32          # +5: lib_init/finish com RESULT em stderr (S3-T4)
+# Orçamento: 32          # +5: lib_init/finish com RESULT em stderr
 set -x; PS4='+ ${BASH_SOURCE##*/}:${LINENO}: '
 set -euo pipefail
 cd "$(dirname "$0")/.."

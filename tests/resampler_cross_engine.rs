@@ -109,12 +109,14 @@ fn read_wav_mono(path: &Path) -> Result<(u32, Vec<f32>), String> {
         .map_err(|e| e.to_string())?
         .read_to_end(&mut bytes)
         .map_err(|e| e.to_string())?;
+    // Validate the outer RIFF/WAVE header before walking chunks.
     if bytes.len() < 44 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
         return Err("not a RIFF/WAVE file".into());
     }
     let mut pos = 12usize;
     let mut fmt = None;
     let mut data = None;
+    // Walk RIFF sub-chunks (word-aligned) to capture the `fmt ` header and `data` payload.
     while pos + 8 <= bytes.len() {
         let id = &bytes[pos..pos + 4];
         let size = u32::from_le_bytes([
@@ -145,6 +147,7 @@ fn read_wav_mono(path: &Path) -> Result<(u32, Vec<f32>), String> {
         ));
     }
     let data = data.ok_or("missing data chunk")?;
+    // Decode little-endian PCM integer samples into normalized `[-1.0, 1.0)` f32 values.
     let samples: Vec<f32> = match bits {
         16 => data
             .chunks_exact(2)

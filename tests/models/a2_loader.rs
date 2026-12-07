@@ -1307,7 +1307,7 @@ fn test_a2_dynamic_synthetic_model_with_head_kernel_size_16_builds() {
 }
 
 // =============================================================================
-// 7. condition_dsp in A2 fast-path candidate (T5.2)
+// 7. condition_dsp in A2 fast-path candidate
 // =============================================================================
 
 fn find_namcore_render_bin() -> Option<PathBuf> {

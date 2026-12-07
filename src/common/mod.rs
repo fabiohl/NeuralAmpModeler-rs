@@ -6,7 +6,7 @@
 /// Loom-compatible atomic type aliases for lock-free production structures.
 ///
 /// All atomics inside concurrency protocols must be routed through this module
-/// so a `--cfg loom` build (long suite phase 6) instruments them for
+/// so a `--cfg loom` build (long suite phase 7) instruments them for
 /// model-checking. See the module docs for the full rationale.
 pub mod atomics;
 

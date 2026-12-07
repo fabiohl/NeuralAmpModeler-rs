@@ -494,7 +494,7 @@ impl StaticModel {
     /// LSTM `reset` zeroes its recurrent state (hidden/cell/error/gates via
     /// `reset_states`) while preserving the input delay slots, so a
     /// reset-without-prewarm is not bit-equivalent to a freshly built model
-    /// (tracked by DEC-03 / T3.2). Reset-contract tests use
+    /// (`DEC-03`). Reset-contract tests use
     /// this predicate to exempt LSTM from the within-scope matrix.
     pub fn is_lstm_family(&self) -> bool {
         match self {

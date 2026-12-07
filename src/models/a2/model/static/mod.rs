@@ -40,7 +40,9 @@ use crate::models::wavenet::common::WAVENET_MAX_NUM_FRAMES;
 use serde_json::Value;
 use std::sync::Arc;
 
+/// Deferred and one-shot stabilization pass helpers for `WaveNetA2`.
 pub mod prewarm;
+/// Audio-block inference routines for `WaveNetA2`.
 pub mod process;
 
 /// Complete WaveNet A2 Model.

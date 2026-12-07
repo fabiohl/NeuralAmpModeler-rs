@@ -28,8 +28,8 @@ pub fn build_model(data: &NamModelData) -> anyhow::Result<Box<StaticModel>> {
 /// `LoadOptions.prewarm` decision to the architecture builders that apply a
 /// construction-time stabilization pass (`SlimmableContainer`). All other
 /// builders ignore the flag (their construction does not prewarm). Used by the
-/// loader so `LoadOptions::Some(false)` skips the container's initial prewarm
-/// (T5.4-5); the public [`build_model`] keeps the historical prewarm-on-build.
+/// loader so `LoadOptions::Some(false)` skips the container's initial prewarm;
+/// the public [`build_model`] keeps the historical prewarm-on-build.
 pub(crate) fn build_model_with_prewarm(
     data: &NamModelData,
     prewarm: bool,

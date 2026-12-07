@@ -779,7 +779,7 @@ fn test_streaming_parser_preserves_invalid_envelope_classification() {
     }
 }
 
-// — F04 / T5.2: aggregate `metadata.training` budget across the whole tree ——
+// — Aggregate `metadata.training` budget across the whole tree ──────────────
 
 /// Documents and pins D-02's historical metric: an object with two
 /// string/string pairs costs exactly `N + M + 20` (brace pair, two key charges

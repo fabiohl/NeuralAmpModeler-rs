@@ -3,7 +3,7 @@
 
 //! Public API compatibility pins.
 //!
-//! These tests record decisions from Sprint S5 (T5.2): enum discriminants,
+//! These tests record public API compatibility contracts: enum discriminants,
 //! wire names and diagnostic codes that downstream hosts may persist,
 //! serialize or match against must not drift silently. Additive changes are
 //! allowed; changing an existing pin is a SemVer decision, not a refactor.

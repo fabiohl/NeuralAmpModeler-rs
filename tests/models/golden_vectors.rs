@@ -1846,7 +1846,7 @@ fn test_slimmable_wavenet_inference_and_breakpoints() {
             "quality 0.0 should select lowest tier CH=1"
         );
 
-        // Tier boundary (T3.3): `floor(ratio * num_tiers)` keeps 0.30 in the
+        // Tier boundary: `floor(ratio * num_tiers)` keeps 0.30 in the
         // lowest tier; the old `round(ratio * (num_tiers - 1))` rule would have
         // selected CH=2 here.
         w.set_slimmable_size(0.30, None);
@@ -3274,7 +3274,7 @@ fn test_golden_vectors_wavenet_a2_max() {
 
 /// Computes raw ESR, DC-free ESR, reference mean, and reference standard deviation.
 ///
-/// Diagnostic helper (F-03, T1.3.1): reveals the AC-only error floor when a golden
+/// Diagnostic helper: reveals the AC-only error floor when a golden
 /// vector contains a dominant DC offset (e.g. golden_wavenet_a2_max has mean ≈ 8.19).
 fn compute_esr_dc_free(reference: &[f32], test: &[f32]) -> (f64, f64, f64, f64) {
     assert_eq!(
@@ -3334,13 +3334,9 @@ fn compute_esr_dc_free(reference: &[f32], test: &[f32]) -> (f64, f64, f64, f64) 
     (esr_raw, esr_dc_free, mean_ref, std_ref)
 }
 
-/// A2 Max SNR/ESR vs C++ golden (n=2048, block=64, prewarm=2048) — active CI gate (Fase 3).
+/// A2 Max SNR/ESR vs C++ golden (n=2048, block=64, prewarm=2048) — active CI gate.
 ///
-/// Provenance:
-/// - Pre-R3 audit (TR2.5): SNR ≈ **1.35 dB**, ESR ≈ 7.4e-1
-/// - H1-only (TR3.1): SNR ≈ **2.31 dB**
-/// - H1+H2 tree (re-audit 2026-08-09): SNR ≈ **0.23 dB**, ESR ≈ 9.49e-1
-/// - Fase 2 (2026-10-07): SNR **135.90 dB**, ESR 2.57e-14 ← parity verified
+/// Measured parity: SNR **135.90 dB**, ESR 2.57e-14.
 #[test]
 fn test_measure_a2_max_snr_vs_golden() {
     measure_a2_max_snr_vs_golden("golden_wavenet_a2_max.bin");
@@ -3386,13 +3382,9 @@ fn measure_a2_max_snr_vs_golden(golden_filename: &str) {
         f64::INFINITY
     };
 
-    // Measured history (f32 production vs C++ NAMcore golden_wavenet_a2_max.bin,
+    // Measured (f32 production vs C++ NAMcore golden_wavenet_a2_max.bin,
     // n=2048, block=64, prewarm=2048, 48 kHz):
-    //   TR2.5 pre-R3:      SNR ≈ 1.35 dB, ESR ≈ 7.4e-1
-    //   TR3.1 H1-only:     SNR ≈ 2.31 dB
-    //   HEAD H1+H2 tree:   SNR ≈ 0.23 dB, ESR ≈ 9.49e-1  (re-audit 2026-08-09)
-    //   Structural audit:  SNR ≈ 1.69 dB, ESR ≈ 6.78e-1 (measured 2026-09-07)
-    //   Fase 2 (2026-10-07): SNR 135.90 dB, ESR 2.57e-14 (V1) / SNR 135.97 dB, ESR 2.53e-14 (V2)
+    //   SNR 135.90 dB, ESR 2.57e-14 (V1) / SNR 135.97 dB, ESR 2.53e-14 (V2)
     println!(
         "// Measured: SNR = {snr_db:.2} dB, ESR (raw) = {esr_raw:.2e}, ESR (dc-free) = {esr_dc_free:.2e} | \
          mean = {mean_ref:.2}, std = {std_ref:.2} | \
@@ -3415,7 +3407,7 @@ fn measure_a2_max_snr_vs_golden(golden_filename: &str) {
     );
 }
 
-/// Triple decomposition harness (H0) — Case A closed (T2.1.1, 2026-10-08).
+/// Triple decomposition harness (H0) — Case A closed.
 ///
 /// Processes the same deterministic golden input (n=2048) three ways:
 ///   1. prod f32 (unlock) — with diagnostic dumps of condition_dsp, head_accum, output
@@ -3434,8 +3426,8 @@ fn measure_a2_max_snr_vs_golden(golden_filename: &str) {
 /// - One `#[ignore]`'d command reproduces the full table.
 /// - Numbers annotated with `// Measured:` for machine-readable consumption.
 /// - No production code change; only measurement + documentation.
-/// - Case A gate: all three legs ≥ 90 dB (T2.1.1 acceptance).
-// on-demand: KB-A2-MAX H0 triple-decomposition harness (TR2b.1); not a nightly gate
+/// - Case A gate: all three legs ≥ 90 dB.
+// on-demand: KB-A2-MAX H0 triple-decomposition harness; not a nightly gate
 #[test]
 #[cfg(feature = "on-demand")]
 #[ignore = "on-demand: KB-A2-MAX H0 triple-decomposition harness"]
@@ -3525,7 +3517,7 @@ fn test_h0_triple_decomposition() {
     // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
     // Production prewarms with zeros (receptive-field silence); the oracle
     // replays the same zero feed so both start from the identical steady
-    // state — otherwise the cold-start transient dominates the ESR (T2.1.1d).
+    // state — otherwise the cold-start transient dominates the ESR.
     let input_f64: Vec<f64> = input.iter().map(|&x| x as f64).collect();
     let oracle_cfg = PrecisionConfig::default();
     let prewarm_len = 2048usize;
@@ -3580,7 +3572,7 @@ fn test_h0_triple_decomposition() {
         (true, true, false) => "prod≈f64≈C++ pair (prod≈f64 ∧ prod≈C++ but f64≉C++)",
         (true, false, true) => "prod≈f64≈C++ pair (prod≈f64 ∧ f64≈C++ but prod≉C++)",
         (false, true, true) => "prod≈C++≈f64 pair (prod≈C++ ∧ f64≈C++ but prod≉f64)",
-        (true, true, true) => "Case A (T2.1.1): all three legs agree — triple parity closed",
+        (true, true, true) => "Case A: all three legs agree — triple parity closed",
     };
 
     // ── Print table ─────────────────────────────────────────────────────────
@@ -3591,7 +3583,7 @@ fn test_h0_triple_decomposition() {
     println!(
         "Oracle: PrecisionConfig::default() (F64Exact weights, Exact activations, Neumaier acc),"
     );
-    println!("        prewarm-paired: 2048 zeros fed before the 2048-frame window (T2.1.1d)");
+    println!("        prewarm-paired: 2048 zeros fed before the 2048-frame window");
     println!();
     println!(
         "{:<20} {:<18} {:<18} {:<18}",

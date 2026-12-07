@@ -147,7 +147,7 @@ fn test_validate_v2_catalog_ok_on_committed_fixtures() {
 
 #[test]
 fn test_validate_v2_catalog_entries_synthetic() {
-    // T2.3: Synthetic catalog with 3 entries:
+    // Synthetic catalog with 3 entries:
     // 1 normal (model and goldens present)
     // 1 missing optional model (OptionalExternal)
     // 1 known-gap (skip_reason set)

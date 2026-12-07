@@ -6,7 +6,7 @@
 //! Every atomic used in a production concurrency protocol must be routed
 //! through these aliases so the Loom model-checking engine can instrument it.
 //!
-//! Under a Loom build (`--cfg loom`, see `utils/tests-long.sh` phase 6) the
+//! Under a Loom build (`--cfg loom`, see `utils/tests-long.sh` phase 7) the
 //! aliases resolve to `loom::sync::atomic` wrappers: Loom's permutation engine
 //! then explores every thread interleaving and fails the test if an ordering
 //! violation or data race exists. Outside Loom builds they resolve to the

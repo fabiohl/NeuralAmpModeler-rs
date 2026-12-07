@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
 #
-"""Deterministic post-stack head fixtures (S09 / P14).
+"""Deterministic post-stack head fixtures.
 
 Generates WaveNet A1 models accepted by NeuralAmpModelerCore with a canonical
 post-stack `config.head` (`kernel_sizes` array), exercising:

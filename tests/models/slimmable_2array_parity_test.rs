@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
 
-//! T4.1e — Heterogeneous 2-array Slimmable WaveNet tests and parity validation.
+//! Heterogeneous 2-array Slimmable WaveNet tests and parity validation.
 //!
 //! Validates:
 //! 1. Breakpoint union `{1/3, 1/2, 2/3}` and target table mapping across `[0.0, 1.0]`.

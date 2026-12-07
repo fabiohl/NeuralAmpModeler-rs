@@ -14,11 +14,10 @@
 //! applies one parametric test to each. New families added to the catalog are
 //! covered automatically — the matrix cannot silently miss a topology.
 //!
-//! Hardening rules enforced here (`a evidência falta = falha`):
+//! Hardening rules enforced here (missing evidence = failure):
 //! * The oracle is the literal `reset(polluted) == fresh` comparison against a
-//!   cold-built model (`prewarm: Some(false)`); the previous
-//!   `reset(fresh)` fallback is gone (T5.4-5 made cold container construction
-//!   prewarm-free).
+//!   cold-built model (`prewarm: Some(false)`); no `reset(fresh)` fallback is
+//!   needed because cold container construction is prewarm-free.
 //! * The number of exercised distributed fixtures is checked **exactly**.
 //! * A missing *distributed* fixture, or a build/reset failure of any present
 //!   supported fixture, is a failure — never a silent skip.
@@ -92,9 +91,8 @@ fn run(model: &mut neural_amp_modeler_rs::models::StaticModel, input: &[f32]) ->
 /// Bit-exact history-independence check for one fixture.
 ///
 /// The oracle is the literal `reset(polluted) == fresh`, where `fresh` is a
-/// model built with `prewarm: Some(false)`. Since T5.4-5 the container loader
-/// honours `prewarm: false`, so no family needs the old `reset(fresh)`
-/// fallback.
+/// model built with `prewarm: Some(false)`. The container loader
+/// honours `prewarm: false`, so no family needs a `reset(fresh)` fallback.
 ///
 /// Returns `Ok(true)` when the fixture was exercised, `Ok(false)` when the
 /// model is LSTM-governed (top-level, or nested inside a Container/Sequential)
@@ -104,7 +102,7 @@ fn assert_reset_is_fresh(path: &Path, label: &str) -> Result<bool, ()> {
     // A: build cold, pollute the state, reset without prewarm, probe silence.
     let mut polluted = load_skip_prewarm(path).ok_or(())?;
     if polluted.is_lstm_family() {
-        // LSTM reset does not clear its input history (DEC-03 / T3.2): the
+        // LSTM reset does not clear its input history (DEC-03): the
         // matrix excludes it rather than asserting an oracle we do not own yet.
         // `is_lstm_family` recurses through Containers and Sequential chains.
         return Ok(false);
@@ -172,8 +170,8 @@ fn reset_clears_history_for_all_catalog_families() {
         // distributed; their absence is an explicit, justified exclusion.
         let distributed = !entry.canonical_path.starts_with("third-party/");
 
-        // LSTM is excluded from the T3.1 matrix while DEC-03 stands: its reset
-        // contract (and the Rust↔C++ divergence recorded under T3.2) is tracked
+        // LSTM is excluded from this matrix while DEC-03 stands: its reset
+        // contract (and the Rust↔C++ divergence) is tracked
         // separately, so requiring it to be bit-fresh here would encode the
         // wrong oracle. Nested LSTM is caught at runtime via `is_lstm_family`.
         if entry.architecture.contains("LSTM") {

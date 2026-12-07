@@ -16,8 +16,7 @@ the build scripts.
 `x86-64-v3` enforcement), and the `cfg`/`cfg_attr` attributes in `src/`. If this
 document and the source disagree, the source wins — file an issue.
 
-**Snapshot:** written against commit `b771d4a` (2026-12-04, rustc 1.100.1). Counts
-refer to that commit.
+**Snapshot:** audited against commit `b771d4a` (`rustc 1.100.1`). Counts reflect that baseline.
 
 ## 1. Build-time gates at a glance
 
@@ -163,7 +162,7 @@ selects lean single-inference (mono model applied L→R) at runtime.
 - `cargo clippy` and CI do **not** run rustdoc; doc coverage is limited to the local
   `lints.sh` x86_64 run plus this matrix's verification below.
 
-## 5. Verification status (2026-12-06, commit `b771d4a`)
+## 5. Verification status (commit `b771d4a`)
 
 Local stable `cargo doc --locked --lib --no-deps --all-features` succeeded for all
 five docs.rs targets: `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`,
@@ -188,8 +187,6 @@ docs.rs publication evidence is unavailable until the next crates.io release.
 - **GAP-cfg-1:** AVX-512 absence on aarch64 is guaranteed by construction
   (`nam_avx512` never emitted) and by local doc builds; no cross-run binary inspection
   (`nm`/`objdump`) is performed by any gate on default artifacts.
-- **GAP-cfg-2:** CI for this exact commit (`b771d4a`) has not run; latest green CI on
-  `dev` is `399bb12` (2026-12-04). Treat as pending until the branch is pushed.
 
 ## 6. Rules for new gated public items
 
