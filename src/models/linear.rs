@@ -448,16 +448,43 @@ impl NamModel for LinearModel {
     fn prewarm_step(&mut self, samples: usize) -> usize {
         let n = samples.min(self.prewarm_pending);
         if n > 0 {
-            const CHUNK: usize = 512;
-            let zeros = [0.0f32; CHUNK];
-            let mut sink = [0.0f32; CHUNK];
-            let mut fed = 0usize;
-            while fed < n {
-                let take = (n - fed).min(CHUNK);
-                // SAFETY: weights are 64-byte aligned (AlignedVec), same
-                // precondition as the `process` trait entry above.
-                unsafe { self.process(&zeros[..take], &mut sink[..take]) };
-                fed += take;
+            if self.in_channels == 1 && self.out_channels == 1 {
+                const CHUNK: usize = 512;
+                let zeros = [0.0f32; CHUNK];
+                let mut sink = [0.0f32; CHUNK];
+                let mut fed = 0usize;
+                while fed < n {
+                    let take = (n - fed).min(CHUNK);
+                    // SAFETY: weights are 64-byte aligned (AlignedVec), same
+                    // precondition as the `process` trait entry above.
+                    unsafe { self.process(&zeros[..take], &mut sink[..take]) };
+                    fed += take;
+                }
+            } else if self.in_channels <= 16 && self.out_channels <= 16 {
+                const STACK_CH: usize = 16;
+                const CHUNK: usize = 32;
+                let zeros = [0.0f32; CHUNK];
+                let mut sink_lanes = [[0.0f32; CHUNK]; STACK_CH];
+                let in_ptrs = [zeros.as_ptr(); STACK_CH];
+                let mut out_ptrs = [core::ptr::null_mut::<f32>(); STACK_CH];
+                for (dst, lane) in out_ptrs
+                    .iter_mut()
+                    .zip(sink_lanes.iter_mut())
+                    .take(self.out_channels)
+                {
+                    *dst = lane.as_mut_ptr();
+                }
+                let mut fed = 0usize;
+                while fed < n {
+                    let take = (n - fed).min(CHUNK);
+                    // SAFETY: `in_ptrs` holds `in_channels` valid pointers to `zeros` (>= take)
+                    // and `out_ptrs` holds `out_channels` disjoint writable pointers (>= take).
+                    unsafe { self.process_raw(in_ptrs.as_ptr(), out_ptrs.as_ptr(), take) };
+                    fed += take;
+                }
+            } else {
+                // Zero-feed on an all-zero history preserves zero state without heap tables.
+                self.prewarm(0);
             }
             self.prewarm_pending -= n;
         }

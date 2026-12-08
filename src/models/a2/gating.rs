@@ -170,6 +170,8 @@ impl BlendingActivationConfig {
         blending_activation: ActivationType,
         ch: usize,
     ) -> Result<Self, NamErrorCode> {
+        input_activation.validate_finite()?;
+        blending_activation.validate_finite()?;
         Ok(Self {
             input_activation,
             blending_activation,

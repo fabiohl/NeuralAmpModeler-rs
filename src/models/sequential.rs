@@ -301,6 +301,16 @@ impl SequentialModel {
         self.expected_sample_rate
     }
 
+    /// Maximum per-call frame count supported by the current stage/buffer allocation.
+    #[inline(always)]
+    pub fn max_process_frames(&self) -> usize {
+        if self.models.len() > 1 {
+            self.stage_frames
+        } else {
+            self.max_buffer_size
+        }
+    }
+
     /// Output channel width of stage `stage` (`None` when out of range).
     ///
     /// Diagnostics helper describing the interior chain geometry.
@@ -405,7 +415,7 @@ impl NamModel for SequentialModel {
         let out_arr = [output.as_mut_ptr()];
         // SAFETY: `in_arr`/`out_arr` hold one valid borrow of `num_frames`
         // elements each (see `NamModel::process_raw` safety contract).
-        unsafe { self.process_chain(in_arr.as_ptr(), out_arr.as_ptr(), n) };
+        unsafe { self.process_chain(in_arr.as_ptr(), out_arr.as_ptr(), n, false) };
     }
 
     /// Chain input channels = first stage input channels (C++
@@ -422,6 +432,11 @@ impl NamModel for SequentialModel {
         self.out_channels
     }
 
+    #[inline(always)]
+    fn max_process_frames(&self) -> Option<usize> {
+        Some(SequentialModel::max_process_frames(self))
+    }
+
     /// Processes a multichannel block through the whole chain (C++
     /// `SequentialModel::process`, `sequential.cpp:131-147`): stage 0
     /// consumes the caller's input pointers and the last stage writes
@@ -436,7 +451,7 @@ impl NamModel for SequentialModel {
     /// stages read their (distinct) boundary planes before the last stage
     /// writes into the caller's output. `num_frames > max_buffer_size`
     /// follows the module truncation contract (debug trap, release
-    /// truncation) and never panics.
+    /// truncation with truncated output tail zero-filled) and never panics.
     #[inline(always)]
     unsafe fn process_raw(
         &mut self,
@@ -446,7 +461,7 @@ impl NamModel for SequentialModel {
     ) {
         // SAFETY: pointers and lengths satisfy the `process_raw` contract
         // documented on `NamModel::process_raw`.
-        unsafe { self.process_chain(input, output, num_frames) }
+        unsafe { self.process_chain(input, output, num_frames, true) }
     }
 
     /// Chain-wide stabilization (C++ `DSP::prewarm` body, `dsp.cpp:66-101`):
@@ -497,6 +512,7 @@ impl NamModel for SequentialModel {
                     self.zero_in_ptrs.as_ptr().cast::<*const f32>(),
                     self.sink_out_ptrs.as_ptr().cast::<*mut f32>(),
                     take,
+                    true,
                 );
             }
             fed += take;
@@ -546,6 +562,7 @@ impl NamModel for SequentialModel {
                 self.zero_in_ptrs.as_ptr().cast::<*const f32>(),
                 self.sink_out_ptrs.as_ptr().cast::<*mut f32>(),
                 take,
+                true,
             );
         }
         self.prewarm_pending -= take;
@@ -659,7 +676,11 @@ impl SequentialModel {
         stage_in: *const *const f32,
         stage_out: *const *mut f32,
         num_frames: usize,
+        zero_truncated_tail: bool,
     ) {
+        if self.in_channels == 0 || self.out_channels == 0 || num_frames == 0 {
+            return;
+        }
         debug_assert!(
             num_frames <= self.max_buffer_size,
             "block of {} frames exceeds the negotiated maximum {} \
@@ -668,37 +689,45 @@ impl SequentialModel {
             num_frames,
             self.max_buffer_size
         );
-        let has_intermediate = self.models.len() > 1;
-        let frame_limit = if has_intermediate {
-            self.stage_frames
-        } else {
-            self.max_buffer_size
-        };
+        let frame_limit = self.max_process_frames();
         let n = num_frames.min(frame_limit);
-        if n == 0 {
-            return;
+        if n > 0 {
+            let stages = self.models.len();
+            let mut stage_in = stage_in;
+            for i in 0..stages {
+                let stage_out = if i + 1 == stages {
+                    stage_out
+                } else {
+                    // SAFETY: `stage_out_ptrs[i]` was rebuilt off-RT after the
+                    // last stage-buffer (re)allocation and holds
+                    // `num_output_channels(i)` valid writable pointers, each
+                    // covering `stage_frames >= n` samples. The `usize` table is
+                    // cast to a raw-pointer array view (layout-identical on this
+                    // engine's x86-64-v3 target).
+                    self.stage_out_ptrs[i].as_ptr().cast::<*mut f32>()
+                };
+                // SAFETY: `stage_in` either points into the caller's pointer
+                // array (`i == 0`) or into the prebuilt `stage_in_ptrs[i - 1]`
+                // const tables, both satisfying the `process_raw` safety contract
+                // for `n` frames over the stage's declared channel geometry.
+                unsafe { self.models[i].process_raw(stage_in, stage_out, n) };
+                if i + 1 < stages {
+                    stage_in = self.stage_in_ptrs[i].as_ptr().cast::<*const f32>();
+                }
+            }
         }
-        let stages = self.models.len();
-        let mut stage_in = stage_in;
-        for i in 0..stages {
-            let stage_out = if i + 1 == stages {
-                stage_out
-            } else {
-                // SAFETY: `stage_out_ptrs[i]` was rebuilt off-RT after the
-                // last stage-buffer (re)allocation and holds
-                // `num_output_channels(i)` valid writable pointers, each
-                // covering `stage_frames >= n` samples. The `usize` table is
-                // cast to a raw-pointer array view (layout-identical on this
-                // engine's x86-64-v3 target).
-                self.stage_out_ptrs[i].as_ptr().cast::<*mut f32>()
-            };
-            // SAFETY: `stage_in` either points into the caller's pointer
-            // array (`i == 0`) or into the prebuilt `stage_in_ptrs[i - 1]`
-            // const tables, both satisfying the `process_raw` safety contract
-            // for `n` frames over the stage's declared channel geometry.
-            unsafe { self.models[i].process_raw(stage_in, stage_out, n) };
-            if i + 1 < stages {
-                stage_in = self.stage_in_ptrs[i].as_ptr().cast::<*const f32>();
+        if zero_truncated_tail && n < num_frames {
+            for ch in 0..self.out_channels {
+                // SAFETY: `stage_out` points to `out_channels` valid writable
+                // planes of at least `num_frames` samples by caller contract.
+                let out_ptr = unsafe { *stage_out.add(ch) };
+                if !out_ptr.is_null() {
+                    // SAFETY: `out_ptr.add(n)` .. `+ (num_frames - n)` stays within
+                    // the caller's declared `num_frames` writable plane.
+                    unsafe {
+                        core::slice::from_raw_parts_mut(out_ptr.add(n), num_frames - n).fill(0.0);
+                    }
+                }
             }
         }
     }

@@ -3,11 +3,32 @@
 
 //! Routing helpers — stereo/mono dispatch, oversampled model processing, and passthrough.
 
-use crate::common::spsc::RtStatusFlags;
+use crate::common::spsc::{RT_STATUS_HOST_CONTRACT_VIOLATION, RtStatusFlags};
 use crate::dsp::oversample::OversampleEngine;
 use crate::models::{NamModel, StaticModel};
 
+#[inline(always)]
+fn fail_closed_routing(
+    n_out: usize,
+    native_out_l: &mut [f32],
+    native_out_r: &mut [f32],
+    rt_status: Option<&RtStatusFlags>,
+) {
+    let len_l = n_out.min(native_out_l.len());
+    native_out_l[..len_l].fill(0.0);
+    let len_r = n_out.min(native_out_r.len());
+    native_out_r[..len_r].fill(0.0);
+    if let Some(s) = rt_status {
+        s.set_flag(RT_STATUS_HOST_CONTRACT_VIOLATION);
+    }
+}
+
 /// Processes stereo/mono through neural models with optional half-band oversampling.
+///
+/// Supports dual-mono/mono `(1, 1)` models (keeping `active_model_l` and
+/// `active_model_r` independent) as well as coupled stereo/asymmetric models
+/// `(1, 2)`, `(2, 1)`, and `(2, 2)` held in `active_model_l`. Unsupported
+/// channel counts or capacity violations fail closed before advancing temporal state.
 #[inline(always)]
 #[expect(
     clippy::too_many_arguments,
@@ -29,6 +50,134 @@ pub(crate) fn model_process_stereo_with_os(
     process_mono: bool,
     rt_status: Option<&RtStatusFlags>,
 ) {
+    if let Some(m_l) = active_model_l.as_deref() {
+        let in_ch = m_l.in_channels();
+        let out_ch = m_l.num_output_channels();
+        if in_ch != 1 || out_ch != 1 {
+            let n = model_in_l.len();
+            if n == 0 {
+                return;
+            }
+            if !matches!((in_ch, out_ch), (1, 2) | (2, 1) | (2, 2)) {
+                fail_closed_routing(n, native_out_l, native_out_r, rt_status);
+                return;
+            }
+            let factor = os_l.factor().multiplier();
+            let need_os = !os_l.is_bypass();
+            let os_ok = os_l.factor() == os_r.factor()
+                && (!need_os
+                    || (n.checked_mul(factor).is_some_and(|req| {
+                        os_buf_l.len() >= req
+                            && os_model_l.len() >= req
+                            && (in_ch < 2 || os_buf_r.len() >= req)
+                            && (out_ch < 2 || os_model_r.len() >= req)
+                    })));
+            let io_ok = native_out_l.len() >= n
+                && (out_ch < 2 || native_out_r.len() >= n)
+                && (in_ch < 2 || process_mono || model_in_r.len() >= n);
+            let max_ok = n
+                .checked_mul(factor)
+                .is_some_and(|req| m_l.max_process_frames().is_none_or(|max_f| req <= max_f));
+
+            if !os_ok || !io_ok || !max_ok {
+                fail_closed_routing(n, native_out_l, native_out_r, rt_status);
+                return;
+            }
+
+            let m = active_model_l.as_deref_mut().expect("checked Some");
+            if !need_os {
+                let mut in_ptrs = [core::ptr::null::<f32>(); 2];
+                let mut out_ptrs = [core::ptr::null_mut::<f32>(); 2];
+                in_ptrs[0] = model_in_l.as_ptr();
+                if in_ch == 2 {
+                    in_ptrs[1] = if process_mono {
+                        model_in_l.as_ptr()
+                    } else {
+                        model_in_r.as_ptr()
+                    };
+                }
+                out_ptrs[0] = native_out_l.as_mut_ptr();
+                if out_ch == 2 {
+                    out_ptrs[1] = native_out_r.as_mut_ptr();
+                }
+                // SAFETY: `in_ptrs[..in_ch]` and `out_ptrs[..out_ch]` hold valid,
+                // distinct channel pointers for at least `n` samples, and `n <= max_f`.
+                unsafe {
+                    m.process_raw(in_ptrs.as_ptr(), out_ptrs.as_ptr(), n);
+                }
+            } else {
+                let n_os = os_l.upsample(&model_in_l[..n], os_buf_l, rt_status);
+                let n_os_match = if in_ch == 2 {
+                    let in_r = if process_mono {
+                        &model_in_l[..n]
+                    } else {
+                        &model_in_r[..n]
+                    };
+                    os_r.upsample(in_r, os_buf_r, rt_status) == n_os
+                } else {
+                    true
+                };
+                let max_os_ok = m.max_process_frames().is_none_or(|max_f| n_os <= max_f);
+                if !n_os_match
+                    || !max_os_ok
+                    || os_model_l.len() < n_os
+                    || (out_ch == 2 && os_model_r.len() < n_os)
+                {
+                    fail_closed_routing(n, native_out_l, native_out_r, rt_status);
+                    return;
+                }
+                let mut in_ptrs = [core::ptr::null::<f32>(); 2];
+                let mut out_ptrs = [core::ptr::null_mut::<f32>(); 2];
+                in_ptrs[0] = os_buf_l.as_ptr();
+                if in_ch == 2 {
+                    in_ptrs[1] = os_buf_r.as_ptr();
+                }
+                out_ptrs[0] = os_model_l.as_mut_ptr();
+                if out_ch == 2 {
+                    out_ptrs[1] = os_model_r.as_mut_ptr();
+                }
+                // SAFETY: Oversampled planes hold `>= n_os` samples, disjoint input/output,
+                // and `n_os <= max_f`.
+                unsafe {
+                    m.process_raw(in_ptrs.as_ptr(), out_ptrs.as_ptr(), n_os);
+                }
+                let w0 = os_l.downsample(&os_model_l[..n_os], native_out_l, rt_status);
+                finish_downsample(w0, n, native_out_l, rt_status);
+                if out_ch == 2 {
+                    let w1 = os_r.downsample(&os_model_r[..n_os], native_out_r, rt_status);
+                    finish_downsample(w1, n, native_out_r, rt_status);
+                }
+            }
+
+            if out_ch == 1 && native_out_r.len() >= n {
+                passthru(&native_out_l[..n], &mut native_out_r[..n]);
+            }
+            return;
+        }
+
+        // Dual-mono/mono (1, 1) route: enforce max_process_frames before mutating either model.
+        let req_l = model_in_l.len().saturating_mul(os_l.factor().multiplier());
+        if m_l.max_process_frames().is_some_and(|max_f| req_l > max_f) {
+            fail_closed_routing(model_in_l.len(), native_out_l, native_out_r, rt_status);
+            return;
+        }
+        if !process_mono && let Some(m_r) = active_model_r.as_deref() {
+            let req_r = model_in_r.len().saturating_mul(os_r.factor().multiplier());
+            if m_r.in_channels() != 1
+                || m_r.num_output_channels() != 1
+                || m_r.max_process_frames().is_some_and(|max_f| req_r > max_f)
+            {
+                fail_closed_routing(
+                    model_in_l.len().max(model_in_r.len()),
+                    native_out_l,
+                    native_out_r,
+                    rt_status,
+                );
+                return;
+            }
+        }
+    }
+
     // L channel
     if os_l.is_bypass() {
         if let Some(m) = active_model_l {

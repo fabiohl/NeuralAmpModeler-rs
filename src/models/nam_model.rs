@@ -96,12 +96,24 @@ impl NamModel for StaticModel {
     }
 
     #[inline(always)]
+    fn max_process_frames(&self) -> Option<usize> {
+        match self {
+            Self::Sequential(m) => NamModel::max_process_frames(m.as_ref()),
+            Self::Container(c) => NamModel::max_process_frames(c.as_ref()),
+            _ => None,
+        }
+    }
+
+    #[inline(always)]
     unsafe fn process_raw(
         &mut self,
         input: *const *const f32,
         output: *const *mut f32,
         num_frames: usize,
     ) {
+        if num_frames == 0 {
+            return;
+        }
         match self {
             Self::Linear(m) => {
                 // SAFETY: Caller guarantees input and output pointers are valid for num_frames elements.
@@ -112,9 +124,17 @@ impl NamModel for StaticModel {
                 // over the chain's declared channel geometry.
                 unsafe { m.process_raw(input, output, num_frames) }
             }
+            Self::Container(m) => {
+                // SAFETY: Caller guarantees input and output pointers are valid for num_frames elements
+                // over the container's declared channel geometry.
+                unsafe { m.process_raw(input, output, num_frames) }
+            }
             _ => {
                 let in_ch = StaticModel::in_channels(self);
                 let out_ch = StaticModel::num_output_channels(self);
+                if in_ch == 0 || out_ch == 0 {
+                    return;
+                }
                 // SAFETY: Caller guarantees input/output pointer arrays hold
                 // the declared geometry and valid pointers to channel planes.
                 let (in0, out0) = unsafe { (*input, *output) };

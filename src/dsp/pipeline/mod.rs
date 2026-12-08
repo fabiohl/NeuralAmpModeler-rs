@@ -22,6 +22,7 @@ use crate::models::NamModel;
 mod bridge;
 mod capture;
 mod context;
+mod planar;
 
 mod stages;
 
@@ -34,6 +35,8 @@ pub use bridge::{MAX_BRIDGE_BUF, MAX_RESAMP_BUF};
 
 /// DSP buffer types and pipeline context for per-call stack allocation.
 pub use context::{DspBuffers, DspPipelineContext, StreamingDspBuffers};
+/// Host-agnostic multichannel planar DSP routing with off-RT sizing and zero-alloc RT execution.
+pub use planar::{MAX_PLANAR_CHANNELS, PlanarGeometry, PlanarRoute};
 
 /// Legacy denormal dither offset retained for API compatibility.
 pub use stages::DENORMAL_DITHER_OFFSET;

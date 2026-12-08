@@ -19,11 +19,24 @@
 
 #[cfg(feature = "heap-audit")]
 mod audit_tests {
+    use neural_amp_modeler_rs::common::params::AdaptiveComputeMode;
+    use neural_amp_modeler_rs::common::spsc::{RT_STATUS_HOST_CONTRACT_VIOLATION, RtStatusFlags};
+    use neural_amp_modeler_rs::dsp::adaptive::AdaptiveCompute;
+    use neural_amp_modeler_rs::dsp::cabsim::adapter::{CabSimAdapter, CabSimPair};
+    use neural_amp_modeler_rs::dsp::cabsim::conv::ConvEngine;
+    use neural_amp_modeler_rs::dsp::gate::{DynamicHysteresis, GateParams};
+    use neural_amp_modeler_rs::dsp::oversample::OversampleFactor;
+    use neural_amp_modeler_rs::dsp::pipeline::{
+        MAX_PLANAR_CHANNELS, PlanarGeometry, PlanarRoute, StreamingDspBuffers,
+        capture_dsp_pipeline_streaming,
+    };
+    use neural_amp_modeler_rs::dsp::resampling::StreamingResampleBuffer;
     use neural_amp_modeler_rs::loader::nam_json::{LinearImplementation, LinearTopology};
     use neural_amp_modeler_rs::models::linear::LinearModel;
     use neural_amp_modeler_rs::models::lstm::LstmModel1;
     use neural_amp_modeler_rs::models::sequential::SequentialModel;
     use neural_amp_modeler_rs::models::{NamModel, StaticModel};
+    use std::sync::atomic::Ordering;
 
     use crate::common::alloc_audit::{
         TrackingGuard, get_alloc_count, get_dealloc_count, get_realloc_count,
@@ -239,5 +252,225 @@ mod audit_tests {
         assert!(chain.prewarm_complete(), "split drain must complete");
         report_heap_alloc("sequential-split-prewarm-drain", allocs);
         assert_zero_heap(allocs, reallocs, deallocs, "Sequential split prewarm drain");
+    }
+
+    #[test]
+    #[ignore = "long: heap audit da cadeia sequencial"]
+    fn test_planar_route_multichannel_and_os_heap_audit() {
+        for &(in_ch, out_ch, os_factor) in &[
+            (1usize, 2usize, OversampleFactor::Off),
+            (1, 2, OversampleFactor::X2),
+            (2, 2, OversampleFactor::X4),
+            (4, 4, OversampleFactor::Off),
+            (
+                MAX_PLANAR_CHANNELS,
+                MAX_PLANAR_CHANNELS,
+                OversampleFactor::Off,
+            ),
+        ] {
+            let max_frames = 64usize;
+            let stage = linear_stage(in_ch, out_ch, &[0.5, -0.25]);
+            let mut model = Box::new(StaticModel::Sequential(Box::new(
+                SequentialModel::new(vec![stage], vec![None], Some(48_000.0)).expect("chain"),
+            )));
+            let mut route = PlanarRoute::new(
+                PlanarGeometry::new(in_ch, out_ch).expect("valid geom"),
+                max_frames,
+                os_factor,
+            )
+            .expect("PlanarRoute::new");
+            route.prepare_model(&mut model).expect("prepare_model");
+
+            let inputs = vec![test_input(max_frames); in_ch];
+            let mut outputs = vec![vec![0.0f32; max_frames]; out_ch];
+            let mut ip_planes = inputs.clone();
+            let status = RtStatusFlags::default();
+
+            // Build slice-view tables off the RT audit window so test harness
+            // Vec construction is not counted against `PlanarRoute`.
+            let in_refs: Vec<&[f32]> = inputs.iter().map(|v| &v[..]).collect();
+            let mut out_refs: Vec<&mut [f32]> = outputs.iter_mut().map(|v| &mut v[..]).collect();
+            let mut ip_refs: Vec<&mut [f32]> = ip_planes.iter_mut().map(|v| &mut v[..]).collect();
+
+            // Warmup out-of-place and in-place (when square).
+            route
+                .process_planar(&mut model, &in_refs, &mut out_refs, Some(&status))
+                .expect("warmup process_planar");
+            if in_ch == out_ch {
+                route
+                    .process_planar_in_place(&mut model, &mut ip_refs, Some(&status))
+                    .expect("warmup in_place");
+            }
+
+            let iters = if cfg!(debug_assertions) { 40 } else { 400 };
+            let (allocs, reallocs, deallocs) = {
+                let _guard = TrackingGuard::new();
+                for _ in 0..iters {
+                    let _ = std::hint::black_box(route.process_planar(
+                        &mut model,
+                        &in_refs,
+                        &mut out_refs,
+                        Some(&status),
+                    ));
+                    if in_ch == out_ch {
+                        let _ = std::hint::black_box(route.process_planar_in_place(
+                            &mut model,
+                            &mut ip_refs,
+                            Some(&status),
+                        ));
+                    }
+                }
+                (get_alloc_count(), get_realloc_count(), get_dealloc_count())
+            };
+            assert_eq!(status.status_bits.load(Ordering::Relaxed), 0);
+            let tag = format!("planar-{in_ch}x{out_ch}-{os_factor:?}");
+            report_heap_alloc(&tag, allocs);
+            assert_zero_heap(allocs, reallocs, deallocs, &tag);
+        }
+    }
+
+    #[test]
+    #[ignore = "long: heap audit da cadeia sequencial"]
+    fn test_capture_pipeline_streaming_1to2_heap_audit() {
+        const N: usize = 64;
+        const BUF: usize = 8192;
+        let stage = linear_stage(1, 2, &[0.75, -0.25]);
+        let mut model = Box::new(StaticModel::Sequential(Box::new(
+            SequentialModel::new(vec![stage], vec![None], Some(48_000.0)).expect("chain"),
+        )));
+        model.reset(48_000, BUF * 2).expect("reset");
+
+        let mut resampler =
+            neural_amp_modeler_rs::dsp::resampler::NamResampler::new_simple(44_100, 48_000)
+                .expect("resampler");
+        let mut stream = StreamingResampleBuffer::new(44_100, 48_000, N).expect("stream");
+        let mut os_l = neural_amp_modeler_rs::dsp::oversample::OversampleEngine::new(
+            OversampleFactor::X2,
+            BUF * 2,
+        )
+        .unwrap();
+        let mut os_r = neural_amp_modeler_rs::dsp::oversample::OversampleEngine::new(
+            OversampleFactor::X2,
+            BUF * 2,
+        )
+        .unwrap();
+        let mut active_l = Some(model);
+        let mut active_r = None;
+        let gate_params = GateParams::default();
+        let mut sil = DynamicHysteresis::new();
+        let mut mono_h = DynamicHysteresis::new();
+        let mut process_mono = true;
+        let rt_status = RtStatusFlags::default();
+        let mut adaptive = AdaptiveCompute::new(AdaptiveComputeMode::Off);
+        let mut ir = vec![0.0f32; 64];
+        ir[0] = 0.5;
+        ir[1] = 0.25;
+        let conv_l = Box::new(
+            CabSimAdapter::new(Box::new(ConvEngine::new(&ir, 64).expect("eng l"))).expect("conv l"),
+        );
+        let conv_r = Box::new(
+            CabSimAdapter::new(Box::new(ConvEngine::new(&ir, 64).expect("eng r"))).expect("conv r"),
+        );
+        let mut conv_pair = CabSimPair {
+            l: conv_l,
+            r: conv_r,
+            sample_rate: 44_100,
+        };
+
+        let mut resamp_out_l = vec![0.0f32; BUF];
+        let mut resamp_out_r = vec![0.0f32; BUF];
+        let mut os_in_l = vec![0.0f32; BUF * 2];
+        let mut os_in_r = vec![0.0f32; BUF * 2];
+        let mut os_model_l = vec![0.0f32; BUF * 2];
+        let mut os_model_r = vec![0.0f32; BUF * 2];
+        let mut in_l = test_input(N);
+        let mut in_r = vec![0.0f32; N];
+
+        // Warmup with open gate
+        for _ in 0..8 {
+            in_l.copy_from_slice(&test_input(N));
+            let ctx = neural_amp_modeler_rs::dsp::pipeline::DspPipelineContext::from_parts(
+                &mut resampler,
+                &mut os_l,
+                &mut os_r,
+                &mut active_l,
+                &mut active_r,
+                1.0,
+                1.0,
+                &gate_params,
+                &mut sil,
+                &mut mono_h,
+                0.0,
+                0.0,
+                &mut process_mono,
+                &rt_status,
+                &mut adaptive,
+            )
+            .with_conv_pair(&mut conv_pair);
+            let bufs = StreamingDspBuffers::new(
+                &mut resamp_out_l,
+                &mut resamp_out_r,
+                &mut os_in_l,
+                &mut os_in_r,
+                &mut os_model_l,
+                &mut os_model_r,
+            );
+            capture_dsp_pipeline_streaming(&mut in_l, &mut in_r, N, ctx, &mut stream, bufs, 44_100);
+        }
+
+        let iters = if cfg!(debug_assertions) { 50 } else { 500 };
+        let (allocs, reallocs, deallocs) = {
+            let _guard = TrackingGuard::new();
+            for _ in 0..iters {
+                in_l.fill(0.25);
+                let ctx = neural_amp_modeler_rs::dsp::pipeline::DspPipelineContext::from_parts(
+                    &mut resampler,
+                    &mut os_l,
+                    &mut os_r,
+                    &mut active_l,
+                    &mut active_r,
+                    1.0,
+                    1.0,
+                    &gate_params,
+                    &mut sil,
+                    &mut mono_h,
+                    0.0,
+                    0.0,
+                    &mut process_mono,
+                    &rt_status,
+                    &mut adaptive,
+                )
+                .with_conv_pair(&mut conv_pair);
+                let bufs = StreamingDspBuffers::new(
+                    &mut resamp_out_l,
+                    &mut resamp_out_r,
+                    &mut os_in_l,
+                    &mut os_in_r,
+                    &mut os_model_l,
+                    &mut os_model_r,
+                );
+                capture_dsp_pipeline_streaming(
+                    &mut in_l,
+                    &mut in_r,
+                    N,
+                    ctx,
+                    &mut stream,
+                    bufs,
+                    44_100,
+                );
+            }
+            (get_alloc_count(), get_realloc_count(), get_dealloc_count())
+        };
+        assert_eq!(
+            rt_status.status_bits.load(Ordering::Relaxed) & RT_STATUS_HOST_CONTRACT_VIOLATION,
+            0
+        );
+        report_heap_alloc("capture-streaming-1to2-x2", allocs);
+        assert_zero_heap(
+            allocs,
+            reallocs,
+            deallocs,
+            "capture_dsp_pipeline_streaming 1->2 X2",
+        );
     }
 }

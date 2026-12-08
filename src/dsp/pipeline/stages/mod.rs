@@ -13,7 +13,7 @@ mod bridge;
 mod inference;
 mod input;
 mod output;
-mod routing;
+pub(in crate::dsp::pipeline) mod routing;
 
 /// Writes processed output samples into the inter-stage bridge buffer.
 pub use bridge::write_bridge;

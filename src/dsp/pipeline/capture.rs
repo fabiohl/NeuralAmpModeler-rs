@@ -177,6 +177,12 @@ unsafe fn capture_dsp_pipeline_inner<M: SimdMath>(
         return 0;
     }
 
+    let model_out_ch = ctx
+        .active_model_l
+        .as_ref()
+        .map_or(1, |m| m.num_output_channels());
+    let output_mono = *ctx.process_mono && model_out_ch <= 1;
+
     // STAGE 2: THE "BRAIN" (AMP/PEDAL SIMULATION)
     let n_pw = run_inference(
         samples_l,
@@ -211,7 +217,7 @@ unsafe fn capture_dsp_pipeline_inner<M: SimdMath>(
     // mode only the left adapter advances; the output stage mirrors the final
     // processed left signal into R afterwards.
     if let Some(ref mut pair) = ctx.conv_pair {
-        if *ctx.process_mono {
+        if output_mono {
             pair.l
                 .process_block(&mut bufs.resamp_out_l[..n_pw], Some(ctx.rt_status));
         } else {
@@ -223,7 +229,7 @@ unsafe fn capture_dsp_pipeline_inner<M: SimdMath>(
         }
     } else if let Some(ref mut conv) = ctx.conv {
         conv.process_in_place(&mut bufs.resamp_out_l[..n_pw], Some(ctx.rt_status));
-        if !*ctx.process_mono {
+        if !output_mono {
             conv.process_in_place(&mut bufs.resamp_out_r[..n_pw], Some(ctx.rt_status));
         }
     }
@@ -241,7 +247,7 @@ unsafe fn capture_dsp_pipeline_inner<M: SimdMath>(
             ctx.output_gain_mult,
             ctx.silence_hysteresis,
             ctx.rt_status,
-            *ctx.process_mono,
+            output_mono,
             ctx.adaptive,
             sample_rate,
         );
@@ -253,7 +259,7 @@ unsafe fn capture_dsp_pipeline_inner<M: SimdMath>(
         bufs.resamp_out_r,
         n_pw,
         ctx.bridge_writer.as_ref(),
-        *ctx.process_mono,
+        output_mono,
     );
 
     n_pw
@@ -408,6 +414,12 @@ unsafe fn capture_dsp_pipeline_streaming_inner<M: SimdMath>(
     // without a monitoring bridge to reimplement the whole stage
     // orchestration (F5).
 
+    let model_out_ch = ctx
+        .active_model_l
+        .as_ref()
+        .map_or(1, |m| m.num_output_channels());
+    let output_mono = *ctx.process_mono && model_out_ch <= 1;
+
     // STAGE 1: INPUT AND CLEANUP
     // SAFETY: Caller guarantees valid pointers and aligned slices within buffer lengths.
     let gate_state =
@@ -449,7 +461,7 @@ unsafe fn capture_dsp_pipeline_streaming_inner<M: SimdMath>(
             if pending > 0 {
                 bufs.resamp_out_l[..n_samples].fill(0.0);
                 conv.drain_tail(&mut bufs.resamp_out_l[..n_samples], Some(ctx.rt_status));
-                if !*ctx.process_mono {
+                if !output_mono {
                     bufs.resamp_out_r[..n_samples].fill(0.0);
                     conv.drain_tail(&mut bufs.resamp_out_r[..n_samples], Some(ctx.rt_status));
                 }
@@ -478,7 +490,7 @@ unsafe fn capture_dsp_pipeline_streaming_inner<M: SimdMath>(
                     ctx.output_gain_mult,
                     &mut tail_gate,
                     ctx.rt_status,
-                    *ctx.process_mono,
+                    output_mono,
                     ctx.adaptive,
                     sample_rate,
                 );
@@ -490,7 +502,7 @@ unsafe fn capture_dsp_pipeline_streaming_inner<M: SimdMath>(
                 bufs.resamp_out_r,
                 n_samples,
                 ctx.bridge_writer.as_ref(),
-                *ctx.process_mono,
+                output_mono,
             );
 
             // Strict host cardinality: the drained block still consumed and
@@ -528,7 +540,7 @@ unsafe fn capture_dsp_pipeline_streaming_inner<M: SimdMath>(
     // fixed partition, in place, keeping the cab-sim latency decoupled from
     // the host block size. In mono mode only the left adapter advances.
     if let Some(ref mut pair) = ctx.conv_pair {
-        if *ctx.process_mono {
+        if output_mono {
             pair.l
                 .process_block(&mut bufs.resamp_out_l[..n_pw], Some(ctx.rt_status));
         } else {
@@ -547,7 +559,7 @@ unsafe fn capture_dsp_pipeline_streaming_inner<M: SimdMath>(
         }
     } else if let Some(ref mut conv) = ctx.conv {
         conv.process_in_place(&mut bufs.resamp_out_l[..n_pw], Some(ctx.rt_status));
-        if !*ctx.process_mono {
+        if !output_mono {
             conv.process_in_place(&mut bufs.resamp_out_r[..n_pw], Some(ctx.rt_status));
         }
         if n_pw > 0 {
@@ -569,7 +581,7 @@ unsafe fn capture_dsp_pipeline_streaming_inner<M: SimdMath>(
             ctx.output_gain_mult,
             ctx.silence_hysteresis,
             ctx.rt_status,
-            *ctx.process_mono,
+            output_mono,
             ctx.adaptive,
             sample_rate,
         );
@@ -581,7 +593,7 @@ unsafe fn capture_dsp_pipeline_streaming_inner<M: SimdMath>(
         bufs.resamp_out_r,
         n_pw,
         ctx.bridge_writer.as_ref(),
-        *ctx.process_mono,
+        output_mono,
     );
 
     n_pw

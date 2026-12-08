@@ -433,7 +433,12 @@ fn build_wavenet_a2_dynamic(data: &NamModelData) -> anyhow::Result<Box<StaticMod
         let dilations = topo.dilations.clone();
         let num_layers = topo.num_layers;
 
-        let act_cfg = layer_cfg.parse_activation_config(num_layers)?;
+        let act_cfg = layer_cfg
+            .parse_activation_config(num_layers)
+            .map_err(|code| {
+                anyhow::Error::from(code)
+                    .context(format!("WaveNet A2 array[{ai}] activation config invalid"))
+            })?;
         let (activations, gating_modes, secondary_activations) = (
             act_cfg.activations,
             act_cfg.gating_modes,

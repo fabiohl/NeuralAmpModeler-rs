@@ -68,6 +68,8 @@ use crate::math::dsp::gain::crossfade_blend_ramp_mono_simd;
 /// mainstream A2 distribution (nano + standard bundle).
 pub struct ContainerModel {
     submodels: Vec<(f32, Box<StaticModel>)>,
+    in_channels: usize,
+    out_channels: usize,
     active_index: usize,
     pending_index: Option<usize>,
     /// Target whose zero-phase prewarm is in flight (`prewarm_step` budget
@@ -79,6 +81,9 @@ pub struct ContainerModel {
     crossfade_elapsed: usize,
     crossfade_duration: usize,
     scratch_buffer: Vec<f32>,
+    /// Per-channel mutable pointers into `scratch_buffer` (`out_channels` entries),
+    /// rebuilt off-RT whenever `scratch_buffer` resizes.
+    scratch_ptrs: Vec<usize>,
     sample_rate: u32,
     max_buffer_size: usize,
     prewarm_on_reset: bool,
@@ -107,6 +112,14 @@ enum SpecError {
     NotAscending,
     /// The last `max_value` was `< 1.0`.
     LastBelowUnity,
+    /// Submodels did not share a uniform, positive `(in_channels, out_channels)` geometry.
+    ChannelMismatch {
+        index: usize,
+        expected_in: usize,
+        expected_out: usize,
+        actual_in: usize,
+        actual_out: usize,
+    },
 }
 
 impl SpecError {
@@ -134,6 +147,17 @@ impl std::fmt::Display for SpecError {
             Self::LastBelowUnity => {
                 write!(f, "ContainerModel: last submodel max_value must be >= 1.0")
             }
+            Self::ChannelMismatch {
+                index,
+                expected_in,
+                expected_out,
+                actual_in,
+                actual_out,
+            } => write!(
+                f,
+                "ContainerModel: submodel[{index}] geometry ({actual_in}->{actual_out}) \
+                 does not match expected ({expected_in}->{expected_out})"
+            ),
         }
     }
 }
@@ -246,6 +270,49 @@ impl ContainerModel {
             return Err(SpecError::LastBelowUnity);
         }
 
+        let expected_in = submodels[0].1.in_channels();
+        let expected_out = submodels[0].1.num_output_channels();
+        if expected_in == 0 || expected_out == 0 {
+            return Err(SpecError::ChannelMismatch {
+                index: 0,
+                expected_in: expected_in.max(1),
+                expected_out: expected_out.max(1),
+                actual_in: expected_in,
+                actual_out: expected_out,
+            });
+        }
+        for (i, (_, model)) in submodels.iter().enumerate().skip(1) {
+            let actual_in = model.in_channels();
+            let actual_out = model.num_output_channels();
+            if actual_in != expected_in || actual_out != expected_out {
+                return Err(SpecError::ChannelMismatch {
+                    index: i,
+                    expected_in,
+                    expected_out,
+                    actual_in,
+                    actual_out,
+                });
+            }
+        }
+
+        Ok(())
+    }
+
+    fn rebuild_scratch_planes(&mut self, frames: usize) -> Result<(), NamErrorCode> {
+        let total = frames
+            .checked_mul(self.out_channels)
+            .ok_or(NamErrorCode::OutOfMemory)?;
+        self.scratch_buffer.resize(total, 0.0f32);
+        self.scratch_ptrs.clear();
+        self.scratch_ptrs.reserve(self.out_channels);
+        let base = self.scratch_buffer.as_mut_ptr();
+        for ch in 0..self.out_channels {
+            // SAFETY: `scratch_buffer` holds `out_channels * frames` elements; each
+            // channel slice starts at `ch * frames` inside that allocation.
+            self.scratch_ptrs
+                .push(unsafe { base.add(ch * frames) } as usize);
+        }
+        self.max_buffer_size = frames;
         Ok(())
     }
 
@@ -260,6 +327,8 @@ impl ContainerModel {
         prewarm: bool,
     ) -> Result<Self, NamErrorCode> {
         let active_index = submodels.len() - 1;
+        let in_channels = submodels[0].1.in_channels();
+        let out_channels = submodels[0].1.num_output_channels();
         let crossfade_duration =
             (CROSSFADE_DURATION_MS / 1000.0 * sample_rate as f32).round() as usize;
         // The scratch must accommodate the largest pipeline block (`MAX_RESAMP_BUF`),
@@ -268,17 +337,21 @@ impl ContainerModel {
 
         let mut container = Self {
             submodels,
+            in_channels,
+            out_channels,
             active_index,
             pending_index: None,
             preparing_index: None,
             requested_index: None,
             crossfade_elapsed: 0,
             crossfade_duration: crossfade_duration.max(1),
-            scratch_buffer: vec![0.0f32; default_buf],
+            scratch_buffer: Vec::new(),
+            scratch_ptrs: Vec::new(),
             sample_rate,
             max_buffer_size: default_buf,
             prewarm_on_reset: true,
         };
+        container.rebuild_scratch_planes(default_buf)?;
 
         for (_, model) in &mut container.submodels {
             model
@@ -399,15 +472,19 @@ impl ContainerModel {
 impl NamModel for ContainerModel {
     #[inline(always)]
     fn process(&mut self, input: &[f32], output: &mut [f32]) {
-        let n = input.len().min(output.len());
+        let in_ch = self.in_channels.max(1);
+        let out_ch = self.out_channels.max(1);
+        let n_frames = (input.len() / in_ch).min(output.len() / out_ch);
+        let in_len = n_frames * in_ch;
+        let out_len = n_frames * out_ch;
 
         // Phase 1: converge the target's split prewarm with a per-block budget
         // bounded by the block the callback is already paying for. Output
         // stays on the active submodel; the crossfade income is not used to
         // hide this work.
         if let Some(preparing_idx) = self.preparing_index {
-            if n > 0 {
-                let remaining = self.submodels[preparing_idx].1.prewarm_step(n);
+            if n_frames > 0 {
+                let remaining = self.submodels[preparing_idx].1.prewarm_step(n_frames);
                 if remaining == 0 {
                     self.preparing_index = None;
                     self.pending_index = Some(preparing_idx);
@@ -416,7 +493,7 @@ impl NamModel for ContainerModel {
             }
             self.submodels[self.active_index]
                 .1
-                .process(&input[..n], &mut output[..n]);
+                .process(&input[..in_len], &mut output[..out_len]);
             return;
         }
 
@@ -425,10 +502,10 @@ impl NamModel for ContainerModel {
             // If the block is larger than the scratch, abort the crossfade for
             // this block (process only the active submodel) without panicking;
             // the crossfade resumes on a subsequent fitting block.
-            if n > self.scratch_buffer.len() {
+            if out_len > self.scratch_buffer.len() {
                 self.submodels[self.active_index]
                     .1
-                    .process(&input[..n], &mut output[..n]);
+                    .process(&input[..in_len], &mut output[..out_len]);
                 return;
             }
 
@@ -440,35 +517,49 @@ impl NamModel for ContainerModel {
             // ramp, so its state never advances past the frames it produced.
             self.submodels[pending_idx]
                 .1
-                .process(&input[..n], &mut self.scratch_buffer[..n]);
+                .process(&input[..in_len], &mut self.scratch_buffer[..out_len]);
 
             let remaining = self
                 .crossfade_duration
                 .saturating_sub(self.crossfade_elapsed);
-            let ramp_len = n.min(remaining);
+            let ramp_len = n_frames.min(remaining);
             if ramp_len > 0 {
                 self.submodels[active_idx]
                     .1
-                    .process(&input[..ramp_len], &mut output[..ramp_len]);
+                    .process(&input[..ramp_len * in_ch], &mut output[..ramp_len * out_ch]);
 
                 // Per-sample ramp: fixes the block-constant envelope that left
                 // an audible step when a block was as long as the crossfade.
                 let t_start = self.crossfade_elapsed as f32 / self.crossfade_duration as f32;
                 let t_step = 1.0 / self.crossfade_duration as f32;
-                crossfade_blend_ramp_mono_simd(
-                    &mut output[..ramp_len],
-                    &self.scratch_buffer[..ramp_len],
-                    t_start,
-                    t_step,
-                );
+                if out_ch == 1 {
+                    crossfade_blend_ramp_mono_simd(
+                        &mut output[..ramp_len],
+                        &self.scratch_buffer[..ramp_len],
+                        t_start,
+                        t_step,
+                    );
+                } else {
+                    for f in 0..ramp_len {
+                        let t = (t_start + (f as f32) * t_step).clamp(0.0, 1.0);
+                        let base = f * out_ch;
+                        for c in 0..out_ch {
+                            let a = output[base + c];
+                            let b = self.scratch_buffer[base + c];
+                            output[base + c] = a + (b - a) * t;
+                        }
+                    }
+                }
             }
-            if ramp_len < n {
+            if ramp_len < n_frames {
                 // The ramp ended inside this block: the remaining frames are
                 // fully owned by the incoming model.
-                output[ramp_len..n].copy_from_slice(&self.scratch_buffer[ramp_len..n]);
+                let tail_start = ramp_len * out_ch;
+                output[tail_start..out_len]
+                    .copy_from_slice(&self.scratch_buffer[tail_start..out_len]);
             }
 
-            self.crossfade_elapsed += n;
+            self.crossfade_elapsed += n_frames;
             if self.crossfade_elapsed >= self.crossfade_duration {
                 self.active_index = pending_idx;
                 self.pending_index = None;
@@ -484,21 +575,141 @@ impl NamModel for ContainerModel {
                 }
             }
         } else {
-            self.submodels[self.active_index].1.process(input, output);
+            self.submodels[self.active_index]
+                .1
+                .process(&input[..in_len], &mut output[..out_len]);
         }
     }
 
-    /// Channel geometry delegated to the active submodel; the container does
-    /// not alter the geometry of its members.
+    /// Channel geometry delegated to the container's uniform submodel width.
     #[inline(always)]
     fn num_input_channels(&self) -> usize {
-        self.active().num_input_channels()
+        self.in_channels
     }
 
-    /// Channel geometry delegated to the active submodel.
+    /// Channel geometry delegated to the container's uniform submodel width.
     #[inline(always)]
     fn num_output_channels(&self) -> usize {
-        self.active().num_output_channels()
+        self.out_channels
+    }
+
+    #[inline(always)]
+    fn max_process_frames(&self) -> Option<usize> {
+        self.submodels
+            .iter()
+            .filter_map(|(_, m)| m.max_process_frames())
+            .min()
+    }
+
+    /// Planar raw processing for any container submodel family and channel geometry.
+    #[inline(always)]
+    unsafe fn process_raw(
+        &mut self,
+        input: *const *const f32,
+        output: *const *mut f32,
+        num_frames: usize,
+    ) {
+        if self.in_channels == 0 || self.out_channels == 0 || num_frames == 0 {
+            return;
+        }
+        if let Some(preparing_idx) = self.preparing_index {
+            let remaining = self.submodels[preparing_idx].1.prewarm_step(num_frames);
+            if remaining == 0 {
+                self.preparing_index = None;
+                self.pending_index = Some(preparing_idx);
+                self.crossfade_elapsed = 0;
+            }
+            // SAFETY: Caller guarantees input/output pointer tables satisfy the container geometry.
+            unsafe {
+                self.submodels[self.active_index]
+                    .1
+                    .process_raw(input, output, num_frames);
+            }
+            return;
+        }
+
+        if let Some(pending_idx) = self.pending_index {
+            let need_scratch = num_frames.saturating_mul(self.out_channels);
+            if num_frames > self.max_buffer_size
+                || self.scratch_buffer.len() < need_scratch
+                || self.scratch_ptrs.len() < self.out_channels
+            {
+                // SAFETY: Caller guarantees input/output pointer tables satisfy the container geometry.
+                unsafe {
+                    self.submodels[self.active_index]
+                        .1
+                        .process_raw(input, output, num_frames);
+                }
+                return;
+            }
+
+            let active_idx = self.active_index;
+            let scr_ptrs = self.scratch_ptrs.as_ptr().cast::<*mut f32>();
+            // SAFETY: `scratch_ptrs` holds `out_channels` disjoint writable plane pointers,
+            // each covering `max_buffer_size >= num_frames` samples.
+            unsafe {
+                self.submodels[pending_idx]
+                    .1
+                    .process_raw(input, scr_ptrs, num_frames);
+            }
+
+            let remaining = self
+                .crossfade_duration
+                .saturating_sub(self.crossfade_elapsed);
+            let ramp_len = num_frames.min(remaining);
+            if ramp_len > 0 {
+                // SAFETY: Caller guarantees input/output pointer tables satisfy `ramp_len <= num_frames`.
+                unsafe {
+                    self.submodels[active_idx]
+                        .1
+                        .process_raw(input, output, ramp_len);
+                }
+                let t_start = self.crossfade_elapsed as f32 / self.crossfade_duration as f32;
+                let t_step = 1.0 / self.crossfade_duration as f32;
+                let stride = self.max_buffer_size;
+                for ch in 0..self.out_channels {
+                    // SAFETY: `output[ch]` covers `num_frames >= ramp_len` writable samples and
+                    // `scratch_buffer[ch * stride .. ch * stride + ramp_len]` is disjoint.
+                    let out_slice =
+                        unsafe { core::slice::from_raw_parts_mut(*output.add(ch), ramp_len) };
+                    let scr_slice = &self.scratch_buffer[ch * stride..ch * stride + ramp_len];
+                    crossfade_blend_ramp_mono_simd(out_slice, scr_slice, t_start, t_step);
+                }
+            }
+            if ramp_len < num_frames {
+                let tail = num_frames - ramp_len;
+                let stride = self.max_buffer_size;
+                for ch in 0..self.out_channels {
+                    // SAFETY: `output[ch]` covers `num_frames` samples (`ramp_len + tail`).
+                    let out_tail = unsafe {
+                        core::slice::from_raw_parts_mut((*output.add(ch)).add(ramp_len), tail)
+                    };
+                    let scr_tail =
+                        &self.scratch_buffer[ch * stride + ramp_len..ch * stride + num_frames];
+                    out_tail.copy_from_slice(scr_tail);
+                }
+            }
+
+            self.crossfade_elapsed += num_frames;
+            if self.crossfade_elapsed >= self.crossfade_duration {
+                self.active_index = pending_idx;
+                self.pending_index = None;
+                self.crossfade_elapsed = 0;
+
+                if let Some(next) = self.requested_index.take()
+                    && next != self.active_index
+                {
+                    self.begin_rt_transition(next);
+                }
+            }
+        } else {
+            // SAFETY: Caller guarantees input/output pointer tables satisfy the container geometry.
+            unsafe {
+                self.submodels[self.active_index]
+                    .1
+                    .process_raw(input, output, num_frames);
+            }
+        }
     }
 
     fn prewarm(&mut self, num_samples: usize) {
@@ -567,8 +778,8 @@ impl NamModel for ContainerModel {
 
     fn reset(&mut self, sample_rate: u32, max_buffer_size: usize) -> anyhow::Result<()> {
         self.sample_rate = sample_rate;
-        self.max_buffer_size = max_buffer_size;
-        self.scratch_buffer.resize(max_buffer_size, 0.0);
+        self.rebuild_scratch_planes(max_buffer_size)
+            .map_err(|e| anyhow::anyhow!(e))?;
         self.crossfade_duration =
             ((CROSSFADE_DURATION_MS / 1000.0 * sample_rate as f32).round() as usize).max(1);
         // A host reset is the off-RT preparation point: it sizes every
@@ -599,8 +810,8 @@ impl NamModel for ContainerModel {
     }
 
     fn set_max_buffer_size(&mut self, max_buf: usize) -> anyhow::Result<()> {
-        self.max_buffer_size = max_buf;
-        self.scratch_buffer.resize(max_buf, 0.0);
+        self.rebuild_scratch_planes(max_buf)
+            .map_err(|e| anyhow::anyhow!(e))?;
         for (_, model) in &mut self.submodels {
             model.set_max_buffer_size(max_buf)?;
         }

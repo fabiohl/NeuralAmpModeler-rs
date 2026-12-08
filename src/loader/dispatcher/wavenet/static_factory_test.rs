@@ -88,3 +88,106 @@ fn test_condition_dsp_version_above_maximum_rejected_a2_dynamic() {
         "Error must cite the sub-model version range violation, got: {msg}"
     );
 }
+
+#[test]
+fn test_wavenet_condition_lstm_policy_and_compatible_composition() {
+    use crate::models::NamModel;
+    use crate::models::wavenet::WaveNetModelDyn;
+
+    let mismatch_path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/models/wavenet_condition_lstm.nam"
+    );
+    let valid_path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/models/wavenet_condition_lstm_valid.nam"
+    );
+
+    // 1. Incompatible fixture (condition_size=3, LSTM out_channels=1) is rejected.
+    let mismatch_json = fs::read_to_string(mismatch_path).expect("read mismatch fixture");
+    let mismatch_data = parse_nam_json(&mismatch_json).expect("parse mismatch fixture");
+    assert!(
+        build_model(&mismatch_data).is_err(),
+        "incompatible condition_dsp LSTM must fail closed"
+    );
+
+    // 2. Compatible fixture (condition_size=3 == LSTM out_channels=3) is still gated by
+    // `reject_condition_dsp_lstm` at the loader boundary until a dedicated parity/f64 task lifts it.
+    let valid_json = fs::read_to_string(valid_path).expect("read valid fixture");
+    let valid_data = parse_nam_json(&valid_json).expect("parse valid fixture");
+    let gate_err = build_model(&valid_data)
+        .err()
+        .expect("loader policy gate reject_condition_dsp_lstm remains active");
+    assert!(
+        gate_err
+            .to_string()
+            .contains("LSTM condition_dsp is not supported"),
+        "unexpected error: {gate_err}"
+    );
+
+    // 3. Verify the underlying WaveNetModelDyn + LstmModelDyn (out_channels=3) composition
+    // constructs, matches channel invariants, and produces finite deterministic audio.
+    let cond_json = valid_data
+        .config
+        .condition_dsp
+        .as_ref()
+        .expect("condition_dsp present");
+    let cond_data: NamModelData =
+        serde_json::from_value(cond_json.clone()).expect("deserialize inner LSTM");
+    let cond_model = crate::loader::dispatcher::build_model(&cond_data).expect("build 3-ch LSTM");
+    assert_eq!(cond_model.num_input_channels(), 1);
+    assert_eq!(cond_model.num_output_channels(), 3);
+
+    let mut outer_only: serde_json::Value =
+        serde_json::from_str(&valid_json).expect("parse outer JSON");
+    outer_only["config"]["condition_dsp"] = serde_json::Value::Null;
+    let outer_data: NamModelData =
+        serde_json::from_value(outer_only).expect("deserialize outer WaveNet");
+    let outer_box = build_model(&outer_data).expect("build outer WaveNet arrays");
+    let outer_dyn = match *outer_box {
+        StaticModel::WavenetDyn(w) => *w,
+        other => panic!("expected WavenetDyn, got {}", other.class_label()),
+    };
+
+    let mut composed = WaveNetModelDyn::from_parts(
+        outer_dyn.ch,
+        outer_dyn.k,
+        outer_dyn.head,
+        outer_dyn.arrays,
+        outer_dyn.head_scale,
+        outer_dyn.receptive_field_size,
+        Some(cond_model),
+        outer_dyn.post_stack_head,
+        outer_dyn.slimmable_capable,
+        outer_dyn.allowed_channels,
+    )
+    .expect("WaveNetModelDyn::from_parts with 3-ch LstmModelDyn must succeed");
+    assert_eq!(composed.num_input_channels(), 1);
+    assert_eq!(composed.num_output_channels(), 1);
+    assert_eq!(
+        composed.condition_dsp().map(NamModel::num_output_channels),
+        Some(3)
+    );
+
+    composed.reset(48_000, 64).expect("reset");
+    let input: Vec<f32> = (0..256).map(|i| 0.5 * ((i as f32) * 0.07).sin()).collect();
+    let mut out_a = vec![0.0f32; 256];
+    for i in (0..256).step_by(64) {
+        composed.process(&input[i..i + 64], &mut out_a[i..i + 64]);
+    }
+    assert!(
+        out_a.iter().all(|s| s.is_finite()),
+        "output must stay finite"
+    );
+    assert!(out_a.iter().any(|&s| s != 0.0), "output must be non-zero");
+
+    composed.reset(48_000, 32).expect("reset 2");
+    let mut out_b = vec![0.0f32; 256];
+    for i in (0..256).step_by(32) {
+        composed.process(&input[i..i + 32], &mut out_b[i..i + 32]);
+    }
+    assert_eq!(
+        out_a, out_b,
+        "composed WaveNet+LSTM must be block-invariant across resets"
+    );
+}

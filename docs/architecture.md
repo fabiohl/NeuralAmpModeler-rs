@@ -531,10 +531,9 @@ Host Input Audio (Sample Rate: Nk Hz)
     │
     ▼ Input Resampler: NamResampler (Nk Hz → 48 kHz)
     │
-    ▼ Neural Inference: NamModel::process (48 kHz)
+    ▼ Neural Inference: NamModel::process / PlanarRoute (48 kHz)
     │   [Optional 2×/4× Half-Band Oversampling]
     │   [Adaptive Compute Complexity Scaling]
-    │
     ▼ Output Resampler: NamResampler (48 kHz → Nk Hz)
     │
     ▼ Output Gain Stage (SIMD) + Non-Finite Sanitization & Mono Mirroring
@@ -543,6 +542,14 @@ Host Input Audio (Sample Rate: Nk Hz)
     │
 Host Output Audio (Sample Rate: Nk Hz)
 ```
+
+### 4.0 Host-Agnostic Planar Multichannel Route (`PlanarRoute`)
+
+For callers driving arbitrary coupled topologies `(in_channels, out_channels)` within `1..=MAX_PLANAR_CHANNELS` (`16`), [`PlanarRoute`](../src/dsp/pipeline/planar.rs) separates off-RT allocation from zero-allocation real-time execution:
+
+- **Off-RT Sizing:** `PlanarRoute::new` pre-allocates channel pointer tables (`usize` addresses), per-channel oversampling engines (`OversampleFactor::Off|X2|X4`), and oversampled planar scratch buffers for `max_frames * os_factor`. `PlanarRoute::prepare_model` validates geometry and sizes variable-block engines (such as `SequentialModel::max_process_frames`) for the full oversampled block ceiling (`max_frames * os_factor`), plus validates uniform submodel channel widths across `ContainerModel` and `SequentialModel` stages.
+- **Zero-Alloc RT Execution:** `process_planar` (disjoint input/output planes) and `process_planar_in_place` (exact per-index aliasing) invoke [`NamModel::process_raw`](../src/models/model_trait.rs) directly with zero heap allocations, locks, or I/O. Missing planes, oversized frame counts (`> max_frames` or `> max_process_frames()`), or mismatched model topologies fail closed before advancing temporal state, zeroing writable output planes and latching `RT_STATUS_HOST_CONTRACT_VIOLATION`. Surplus output planes beyond `out_channels` are unconditionally zero-filled so stale samples are never exposed.
+- **Explicit Dual-Mono Separation:** `PlanarRoute::process_dual_mono` remains an explicit route for independent `1→1` left/right instances (never conflated with coupled `1→2` / `2→1` / `2→2` / `N→M` models), while the stereo pipeline (`routing.rs`, `inference.rs`, `capture.rs`) natively handles coupled `(1, 2)`, `(2, 1)`, and `(2, 2)` topologies cleanly even when `*ctx.process_mono` is true on `(1, 2)` inputs.
 
 ### 4.1 Native Polyphase Sinc Resampler (`NamResampler`)
 

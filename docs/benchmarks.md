@@ -32,6 +32,7 @@ cargo bench --bench math_bench
 cargo bench --bench spsc_swap_bench
 cargo bench --bench gemv_bench
 cargo bench --bench linear
+cargo bench --bench planar_route_bench
 cargo bench --bench fft_radix4_bench --features fft-radix4-planner
 cargo bench --bench conv1d_hotpath_bench
 cargo bench --bench prewarm_cache_bench
@@ -180,6 +181,32 @@ Two dedicated AWS EC2 Nitro VM contracts were captured at commit `c71ff54` (`rus
 * **Cross-ISA numerical equivalence:** Fidelity baselines across all 34 mandatory contract models match closely across `zen3_laptop`, `c8i`, and `c8g` (`worst_esr_parity.measured = 9.995106992892204e-12` on `bosslstm-2x8@48000:live` across all three contracts).
 
 ---
+
+### 3.2 Planar multichannel route (Sprint 5 evidence)
+
+The canonical 26-target roster exercises the dual-mono `1→1` pipeline and does
+not cover the coupled geometries added by `PlanarRoute` (`T4.1`).
+[`benches/planar_route_bench.rs`](../benches/planar_route_bench.rs) supplies
+per-block/per-channel evidence for the new route. Values below were measured at
+commit `83ad102` on the reference host (`AMD Ryzen 7 5700U`, isolated `core 8`,
+`performance` governor, `rustc 1.100.1`, release/bench profile, 64-sample host
+block, 48 kHz):
+
+| Target ID                          | Layers                           | Median latency / block | % of 1.33 ms RT budget |
+|:---------------------------------- |:-------------------------------- | ---------------------: | ---------------------: |
+| `PLANAR_Fixture_1x2_Off_64`        | Linear 1→2 (`.nam` fixture)      | 0.828 µs               | 0.06%                  |
+| `PLANAR_1x2_Off_64`                | Sequential 1→2                   | 0.378 µs               | 0.03%                  |
+| `PLANAR_2x2_Off_64`                | Sequential 2→2                   | 0.546 µs               | 0.04%                  |
+| `PLANAR_4x4_Off_64`                | Sequential 4→4                   | 0.789 µs               | 0.06%                  |
+| `PLANAR_16x16_Off_64`              | Sequential `MAX_PLANAR_CHANNELS` | 5.979 µs               | 0.45%                  |
+| `PLANAR_1x2_X2_64`                 | Sequential 1→2, 2× OS            | 2.604 µs               | 0.20%                  |
+| `PLANAR_1x2_X4_64`                 | Sequential 1→2, 4× OS            | 7.059 µs               | 0.53%                  |
+| `PLANAR_2x2_InPlace_Off_64`        | Sequential 2→2 in-place          | 0.582 µs               | 0.04%                  |
+| `PLANAR_16x16_InPlace_Off_64`      | Sequential 16→16 in-place        | 7.025 µs               | 0.53%                  |
+
+The worst observed row consumes **0.53%** of the real-time budget, and the
+1→2 oversampled path stays below 0.6%. This suite is deliberately outside the
+`regression_gate` contract: it is new-route evidence, not a baseline renewal.
 
 ## 4. Regression Gate — Automated Performance Defense
 

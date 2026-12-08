@@ -2959,3 +2959,432 @@ fn test_wav_ir_cross_rate_mismatch_parity() {
     fs::remove_file(&in_path).ok();
     fs::remove_file(&out_cpp_path).ok();
 }
+
+// ── Valid LSTM condition_dsp & 192 kHz LSTM drift diagnostics (F4) ───────────
+
+#[test]
+#[ignore = "long: paridade C++ (spawn NAMCore)"]
+fn test_wavenet_condition_lstm_valid_vs_mismatch_cpp_probe() {
+    use neural_amp_modeler_rs::loader::dispatcher::build_model;
+    use neural_amp_modeler_rs::loader::nam_json::parse_nam_json;
+    use std::path::Path;
+
+    if !ensure_render_compiled() {
+        neural_amp_modeler_rs::testing::report_skip(
+            "cpp_parity::test_wavenet_condition_lstm_valid_vs_mismatch_cpp_probe",
+            "render_tool_unavailable",
+        );
+        return;
+    }
+
+    let bin = render_bin();
+    let models_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/models");
+    let mismatch_path = models_dir.join("wavenet_condition_lstm.nam");
+    let valid_path = models_dir.join("wavenet_condition_lstm_valid.nam");
+
+    let temp_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/tmp_parity");
+    fs::create_dir_all(&temp_dir).ok();
+    let seq = TEST_WAV_SEQ.fetch_add(1, Ordering::Relaxed);
+    let pid = std::process::id();
+    let in_path = temp_dir.join(format!("cond_lstm_in_{pid}_{seq}.wav"));
+    let out_mismatch = temp_dir.join(format!("cond_lstm_mismatch_out_{pid}_{seq}.wav"));
+    let out_valid = temp_dir.join(format!("cond_lstm_valid_out_{pid}_{seq}.wav"));
+
+    let exc: Vec<f32> = (0..512).map(|i| 0.5 * ((i as f32) * 0.07).sin()).collect();
+    common::wav::write_wav_f32(&in_path, &exc, 48_000).expect("write wav");
+
+    // 1. Incompatible fixture (condition_size=3, LSTM out_channels=1): both C++ and Rust reject.
+    let res_mismatch = Command::new(&bin)
+        .arg(&mismatch_path)
+        .arg(&in_path)
+        .arg(&out_mismatch)
+        .output()
+        .expect("run render on mismatch");
+    assert!(
+        !res_mismatch.status.success(),
+        "C++ must reject wavenet_condition_lstm.nam (3 vs 1)"
+    );
+    let mismatch_json = fs::read_to_string(&mismatch_path).expect("read mismatch");
+    let mismatch_data = parse_nam_json(&mismatch_json).expect("parse mismatch");
+    assert!(build_model(&mismatch_data).is_err());
+
+    // 2. Compatible fixture (condition_size=3 == LSTM out_channels=3): C++ accepts and renders
+    // finite non-zero audio; Rust loader retains explicit policy gate `reject_condition_dsp_lstm`
+    // while the underlying WaveNet+LstmDyn composition is verified in `static_factory_test.rs`
+    // (f64 oracle `oracle_lstm_forward` currently supports mono `out_channels == 1` only — GAP).
+    let res_valid = Command::new(&bin)
+        .arg(&valid_path)
+        .arg(&in_path)
+        .arg(&out_valid)
+        .output()
+        .expect("run render on valid");
+    assert!(
+        res_valid.status.success(),
+        "C++ must accept wavenet_condition_lstm_valid.nam: {}",
+        String::from_utf8_lossy(&res_valid.stderr)
+    );
+    let (cpp_out, _) = common::wav::read_wav_f32(&out_valid).expect("read valid cpp wav");
+    assert_eq!(cpp_out.len(), 512);
+    assert!(cpp_out.iter().all(|s| s.is_finite()));
+    assert!(cpp_out.iter().any(|&s| s != 0.0));
+
+    let valid_json = fs::read_to_string(&valid_path).expect("read valid");
+    let valid_data = parse_nam_json(&valid_json).expect("parse valid");
+    let rust_gate_err = build_model(&valid_data)
+        .err()
+        .expect("Rust loader policy gate remains active until dedicated enablement task");
+    assert!(
+        rust_gate_err
+            .to_string()
+            .contains("LSTM condition_dsp is not supported")
+    );
+
+    fs::remove_file(&in_path).ok();
+    fs::remove_file(&out_mismatch).ok();
+    fs::remove_file(&out_valid).ok();
+}
+
+#[test]
+#[ignore = "long: paridade C++ 192 kHz LSTM drift (spawn NAMCore + f64)"]
+fn test_lstm_192k_long_drift_and_fragmentation_parity() {
+    use neural_amp_modeler_rs::loader::dispatcher::build_model;
+    use neural_amp_modeler_rs::loader::nam_json::parse_nam_json;
+    use neural_amp_modeler_rs::testing::perceptual::compute_snr_db;
+    use neural_amp_modeler_rs::testing::reference_oracle::{PrecisionConfig, oracle_forward};
+    use std::path::Path;
+
+    if !ensure_render_compiled() {
+        neural_amp_modeler_rs::testing::report_skip(
+            "cpp_parity::test_lstm_192k_long_drift_and_fragmentation_parity",
+            "render_tool_unavailable",
+        );
+        return;
+    }
+
+    let bin = render_bin();
+    let models_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/models");
+    let temp_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/tmp_parity");
+    fs::create_dir_all(&temp_dir).ok();
+    let seq = TEST_WAV_SEQ.fetch_add(1, Ordering::Relaxed);
+    let pid = std::process::id();
+
+    let sr = 192_000u32;
+    let stress = generate_stress_signal_v2(sr);
+    let total = stress.len();
+    assert_eq!(total, 960_000);
+    let sine: Vec<f32> = (0..total)
+        .map(|i| 0.35 * ((i as f32) * 0.015).sin())
+        .collect();
+
+    let run_pattern = |m: &mut dyn NamModel, sig: &[f32], pat: &[usize]| -> Vec<f32> {
+        let mut out = vec![0.0f32; sig.len()];
+        let mut off = 0usize;
+        let mut pi = 0usize;
+        while off < sig.len() {
+            let take = pat[pi % pat.len()].min(sig.len() - off);
+            m.process(&sig[off..off + take], &mut out[off..off + take]);
+            off += take;
+            pi += 1;
+        }
+        out
+    };
+
+    for model_name in ["BossLSTM-1x16.nam", "BossLSTM-2x8.nam"] {
+        let mpath = models_dir.join(model_name);
+        let json = fs::read_to_string(&mpath).expect("read lstm fixture");
+        let md = parse_nam_json(&json).expect("parse lstm fixture");
+
+        for (stim_name, sig) in [("v2_stress", &stress), ("sine", &sine)] {
+            let in_wav = temp_dir.join(format!("lstm192_{model_name}_{stim_name}_{pid}_{seq}.wav"));
+            let out_wav = temp_dir.join(format!(
+                "lstm192_{model_name}_{stim_name}_out_{pid}_{seq}.wav"
+            ));
+            common::wav::write_wav_f32(&in_wav, sig, sr).expect("write 192k wav");
+
+            let res = Command::new(&bin)
+                .arg(&mpath)
+                .arg(&in_wav)
+                .arg(&out_wav)
+                .output()
+                .expect("spawn render 192k");
+            assert!(
+                res.status.success(),
+                "C++ render failed at 192 kHz for {model_name}"
+            );
+            let (cpp_out, _) = common::wav::read_wav_f32(&out_wav).expect("read 192k cpp wav");
+
+            let mut m = build_model(&md).expect("build rust lstm");
+            m.set_prewarm_on_reset(true);
+            m.reset(sr, 64).expect("reset 64");
+            let rust_64 = run_pattern(&mut *m, sig, &[64]);
+
+            m.reset(sr, 256).expect("reset irreg");
+            let rust_irreg = run_pattern(&mut *m, sig, &[13, 37, 128, 256]);
+            assert_eq!(
+                rust_64, rust_irreg,
+                "{model_name} ({stim_name}) @ 192 kHz must be invariant across block sizes and reset"
+            );
+
+            let warm = m.prewarm_samples();
+            let mut oracle_in = vec![0.0f64; warm];
+            oracle_in.extend(sig.iter().map(|&v| f64::from(v)));
+            let f64_full = oracle_forward(&md, &oracle_in, &PrecisionConfig::default());
+            let f64_sig: Vec<f32> = f64_full[warm..].iter().map(|&v| v as f32).collect();
+
+            let full_snr_cpp = compute_snr_db(&cpp_out, &rust_64);
+            let full_snr_f64 = compute_snr_db(&f64_sig, &rust_64);
+            // Measured (release @ 192 kHz, 960k samples):
+            // - BossLSTM-1x16 v2_stress: Rust×C++ SNR=93.11 dB (win[240k..480k] 88.92 dB), Rust×f64=95.90 dB; sine: 109.75 dB / 108.18 dB
+            // - BossLSTM-2x8  v2_stress: Rust×C++ SNR=106.43 dB, Rust×f64=105.81 dB; sine: 119.05 dB / 117.35 dB
+            assert!(
+                full_snr_cpp > 85.0 && full_snr_f64 > 85.0,
+                "{model_name} ({stim_name}) @ 192 kHz full SNR regressed: vs_cpp={full_snr_cpp:.2}, vs_f64={full_snr_f64:.2}"
+            );
+            for &(s, e) in &[
+                (0usize, 60_000usize),
+                (60_000, 240_000),
+                (240_000, 480_000),
+                (480_000, 720_000),
+                (720_000, 960_000),
+            ] {
+                let w_cpp = compute_snr_db(&cpp_out[s..e], &rust_64[s..e]);
+                let w_f64 = compute_snr_db(&f64_sig[s..e], &rust_64[s..e]);
+                assert!(
+                    w_cpp > 80.0 && w_f64 > 80.0,
+                    "{model_name} ({stim_name}) win[{s}..{e}] SNR regressed: vs_cpp={w_cpp:.2}, vs_f64={w_f64:.2}"
+                );
+            }
+
+            fs::remove_file(&in_wav).ok();
+            fs::remove_file(&out_wav).ok();
+        }
+    }
+}
+
+#[test]
+#[ignore = "long: paridade C++ (spawn NAMCore)"]
+fn test_planar_route_and_pipeline_multichannel_cpp_parity() {
+    use neural_amp_modeler_rs::common::params::AdaptiveComputeMode;
+    use neural_amp_modeler_rs::common::spsc::RtStatusFlags;
+    use neural_amp_modeler_rs::dsp::adaptive::AdaptiveCompute;
+    use neural_amp_modeler_rs::dsp::gate::{DynamicHysteresis, GateParams};
+    use neural_amp_modeler_rs::dsp::oversample::{OversampleEngine, OversampleFactor};
+    use neural_amp_modeler_rs::dsp::pipeline::{
+        DspPipelineContext, PlanarGeometry, PlanarRoute, StreamingDspBuffers,
+        capture_dsp_pipeline_streaming,
+    };
+    use neural_amp_modeler_rs::dsp::resampler::NamResampler;
+    use neural_amp_modeler_rs::dsp::resampling::StreamingResampleBuffer;
+    use neural_amp_modeler_rs::testing::perceptual::compute_snr_db;
+    use neural_amp_modeler_rs::testing::reference_oracle::oracle_linear_multichannel;
+
+    if !ensure_render_multichannel_compiled() {
+        neural_amp_modeler_rs::testing::report_skip(
+            "cpp_parity::test_planar_route_and_pipeline_multichannel_cpp_parity",
+            "render_multichannel_tool_unavailable",
+        );
+        return;
+    }
+
+    let project_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let temp_dir = project_root.join("tests/fixtures/.temp_live");
+    fs::create_dir_all(&temp_dir).ok();
+    let render_mc = render_multichannel_bin();
+    let base_stress = generate_stress_signal_v1();
+    let frames = 2048usize.min(base_stress.len());
+    let base = &base_stress[..frames];
+
+    for fixture_filename in [
+        "linear_1x2.nam",
+        "linear_2x1.nam",
+        "linear_2x2_shared.nam",
+        "linear_1x2_fft.nam",
+    ] {
+        let fixture_path = project_root
+            .join("tests/fixtures/models")
+            .join(fixture_filename);
+        let json_str = fs::read_to_string(&fixture_path).expect("read fixture");
+        let model_data = parse_nam_json(&json_str).expect("parse fixture");
+        let mut model_planar = build_model(&model_data).expect("build model_planar");
+        let in_ch = model_planar.in_channels();
+        let out_ch = model_planar.num_output_channels();
+        let sr = model_data.sample_rate.unwrap_or(48_000.0) as u32;
+
+        let sig_scale = if fixture_filename.contains("fft") {
+            0.01
+        } else {
+            0.25
+        };
+        let mut in_channels_f32: Vec<Vec<f32>> = Vec::with_capacity(in_ch);
+        for ch in 0..in_ch {
+            if ch == 0 {
+                in_channels_f32.push(base.iter().map(|&x| x * sig_scale).collect());
+            } else {
+                in_channels_f32.push(
+                    base.iter()
+                        .enumerate()
+                        .map(|(i, &x)| ((-x * 0.75) + 0.15 * ((i as f32 * 0.03).sin())) * sig_scale)
+                        .collect(),
+                );
+            }
+        }
+
+        let seq_id = TEST_WAV_SEQ.fetch_add(1, Ordering::Relaxed);
+        let pid = std::process::id();
+        let tag = fixture_filename.replace('.', "_");
+        let in_bin = temp_dir.join(format!("planar_in_{tag}_{pid}_{seq_id}.bin"));
+        let out_bin = temp_dir.join(format!("planar_cpp_{tag}_{pid}_{seq_id}.bin"));
+        write_multichannel_bin(&in_bin, &in_channels_f32).expect("write in bin");
+
+        let cpp_res = Command::new(&render_mc)
+            .arg(&fixture_path)
+            .arg(&in_bin)
+            .arg(&out_bin)
+            .arg("--chunk")
+            .arg("64")
+            .output()
+            .expect("spawn render_multichannel");
+        assert!(
+            cpp_res.status.success(),
+            "render_multichannel failed for {fixture_filename}: {}",
+            String::from_utf8_lossy(&cpp_res.stderr)
+        );
+        let (cpp_ch, cpp_fr, cpp_out) = read_multichannel_bin(&out_bin).expect("read cpp bin");
+        assert_eq!(cpp_ch, out_ch);
+        assert_eq!(cpp_fr, frames);
+
+        // 1. PlanarRoute irregular blocks `[13, 37, 64, 127]`
+        let max_blk = 127usize;
+        let geom = PlanarGeometry::new(in_ch, out_ch).expect("PlanarGeometry");
+        let mut route =
+            PlanarRoute::new(geom, max_blk, OversampleFactor::Off).expect("PlanarRoute");
+        route.prepare_model(&mut model_planar).expect("prepare");
+        let mut planar_out = vec![vec![0.0f32; frames]; out_ch];
+        let pat = [13usize, 37, 64, 127];
+        let status = RtStatusFlags::default();
+        let mut off = 0usize;
+        let mut pi = 0usize;
+        while off < frames {
+            let take = pat[pi % pat.len()].min(frames - off);
+            let ins: Vec<&[f32]> = in_channels_f32
+                .iter()
+                .map(|c| &c[off..off + take])
+                .collect();
+            let mut outs: Vec<&mut [f32]> = planar_out
+                .iter_mut()
+                .map(|c| &mut c[off..off + take])
+                .collect();
+            let written = route
+                .process_planar(&mut model_planar, &ins, &mut outs, Some(&status))
+                .expect("process_planar");
+            assert_eq!(written, take);
+            off += take;
+            pi += 1;
+        }
+        assert_eq!(status.status_bits.load(Ordering::Relaxed), 0);
+
+        // 2. Pipeline `capture_dsp_pipeline_streaming` @ sr == model_sr (bypass resampler, unity thresholds)
+        let mut model_pipe = build_model(&model_data).expect("build model_pipe");
+        model_pipe.reset(sr, max_blk).expect("reset pipe");
+        let mut resampler = NamResampler::new_simple(sr, sr).expect("resampler");
+        let mut stream = StreamingResampleBuffer::new(sr, sr, max_blk).expect("stream");
+        let mut os_l = OversampleEngine::new(OversampleFactor::Off, 8192).unwrap();
+        let mut os_r = OversampleEngine::new(OversampleFactor::Off, 8192).unwrap();
+        let mut active_l = Some(model_pipe);
+        let mut active_r = None;
+        let mut gate = GateParams::default();
+        gate.fade_frames = 0;
+        gate.inv_fade_frames = 0.0;
+        let mut sil = DynamicHysteresis::new();
+        let mut mono_h = DynamicHysteresis::new();
+        let mut adaptive = AdaptiveCompute::new(AdaptiveComputeMode::Off);
+        let rt_status = RtStatusFlags::default();
+        let mut resamp_out_l = vec![0.0f32; 8192];
+        let mut resamp_out_r = vec![0.0f32; 8192];
+        let mut os_in_l = vec![0.0f32; 8192];
+        let mut os_in_r = vec![0.0f32; 8192];
+        let mut os_model_l = vec![0.0f32; 8192];
+        let mut os_model_r = vec![0.0f32; 8192];
+        let mut pipe_out = vec![vec![0.0f32; frames]; out_ch];
+
+        off = 0;
+        pi = 0;
+        while off < frames {
+            let take = pat[pi % pat.len()].min(frames - off);
+            let mut blk_l = in_channels_f32[0][off..off + take].to_vec();
+            let mut blk_r = if in_ch >= 2 {
+                in_channels_f32[1][off..off + take].to_vec()
+            } else {
+                vec![0.0f32; take]
+            };
+            let mut process_mono = in_ch == 1;
+            let ctx = DspPipelineContext::from_parts(
+                &mut resampler,
+                &mut os_l,
+                &mut os_r,
+                &mut active_l,
+                &mut active_r,
+                1.0,
+                1.0,
+                &gate,
+                &mut sil,
+                &mut mono_h,
+                -1.0,
+                -1.0,
+                &mut process_mono,
+                &rt_status,
+                &mut adaptive,
+            );
+            let bufs = StreamingDspBuffers::new(
+                &mut resamp_out_l,
+                &mut resamp_out_r,
+                &mut os_in_l,
+                &mut os_in_r,
+                &mut os_model_l,
+                &mut os_model_r,
+            );
+            let w = capture_dsp_pipeline_streaming(
+                &mut blk_l,
+                &mut blk_r,
+                take,
+                ctx,
+                &mut stream,
+                bufs,
+                sr,
+            );
+            assert_eq!(w, take);
+            pipe_out[0][off..off + take].copy_from_slice(&resamp_out_l[..take]);
+            if out_ch == 2 {
+                pipe_out[1][off..off + take].copy_from_slice(&resamp_out_r[..take]);
+            }
+            off += take;
+            pi += 1;
+        }
+        assert_eq!(rt_status.status_bits.load(Ordering::Relaxed), 0);
+
+        // 3. f64 oracle + C++ comparison across every output channel
+        let oracle_in_f64: Vec<Vec<f64>> = in_channels_f32
+            .iter()
+            .map(|c| c.iter().map(|&s| s as f64).collect())
+            .collect();
+        let oracle_out_f64 = oracle_linear_multichannel(&model_data, &oracle_in_f64);
+
+        for ch in 0..out_ch {
+            let oracle_f32: Vec<f32> = oracle_out_f64[ch].iter().map(|&v| v as f32).collect();
+            let esr_planar_cpp = common::metrics::compute_esr(&cpp_out[ch], &planar_out[ch]);
+            let snr_planar_cpp = compute_snr_db(&cpp_out[ch], &planar_out[ch]);
+            let esr_pipe_cpp = common::metrics::compute_esr(&cpp_out[ch], &pipe_out[ch]);
+            let snr_pipe_cpp = compute_snr_db(&cpp_out[ch], &pipe_out[ch]);
+            let esr_pipe_f64 = common::metrics::compute_esr(&oracle_f32, &pipe_out[ch]);
+            println!(
+                "[Planar/Pipeline {fixture_filename}] ch {ch}: Planar↔C++ ESR={esr_planar_cpp:.3e} SNR={snr_planar_cpp:.1}dB | Pipe↔C++ ESR={esr_pipe_cpp:.3e} SNR={snr_pipe_cpp:.1}dB | Pipe↔f64 ESR={esr_pipe_f64:.3e}"
+            );
+            assert!(esr_planar_cpp < 1e-12 && snr_planar_cpp > 120.0);
+            assert!(esr_pipe_cpp < 1e-12 && snr_pipe_cpp > 120.0);
+            assert!(esr_pipe_f64 < 1e-12);
+        }
+
+        fs::remove_file(&in_bin).ok();
+        fs::remove_file(&out_bin).ok();
+    }
+}

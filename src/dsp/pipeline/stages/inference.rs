@@ -387,21 +387,43 @@ pub fn run_inference(
 
     // Defensive buffer capacity validation across all builds (R-16).
     // An insufficient slice must not panic, access OOB or execute partial DSP.
+    let (model_in_ch, model_out_ch) = ctx
+        .active_model_l
+        .as_ref()
+        .map_or((1, 1), |m| (m.in_channels(), m.num_output_channels()));
+    if !matches!(
+        (model_in_ch, model_out_ch),
+        (1, 1) | (1, 2) | (2, 1) | (2, 2)
+    ) {
+        ctx.rt_status.set_flag(RT_STATUS_HOST_CONTRACT_VIOLATION);
+        let safe_l = resamp_out_l.len().min(n);
+        resamp_out_l[..safe_l].fill(0.0);
+        let safe_r = resamp_out_r.len().min(n);
+        resamp_out_r[..safe_r].fill(0.0);
+        return 0;
+    }
+
+    let host_in_stereo = !*ctx.process_mono;
+    let need_out_r = host_in_stereo || model_out_ch == 2;
+    let need_os_in_r = host_in_stereo || model_in_ch == 2;
+
     let mut capacity_valid = samples_l.len() >= n && resamp_out_l.len() >= n;
-    if !*ctx.process_mono {
-        capacity_valid = capacity_valid && samples_r.len() >= n && resamp_out_r.len() >= n;
+    if host_in_stereo {
+        capacity_valid = capacity_valid && samples_r.len() >= n;
+    }
+    if need_out_r {
+        capacity_valid = capacity_valid && resamp_out_r.len() >= n;
     }
 
     let is_resamp_bypass = ctx.resampler.is_bypass();
-    let supports_skip = ctx
-        .active_model_l
-        .as_ref()
-        .is_some_and(|m| m.supports_layer_skip());
+    let supports_skip = ctx.active_model_l.as_ref().is_some_and(|m| {
+        m.supports_layer_skip() && m.in_channels() == 1 && m.num_output_channels() == 1
+    });
     let is_crossfading_wavenet = supports_skip && ctx.adaptive.is_crossfading();
 
     if is_resamp_bypass {
         capacity_valid = capacity_valid && model_out_l.len() >= n;
-        if !*ctx.process_mono {
+        if need_out_r {
             capacity_valid = capacity_valid && model_out_r.len() >= n;
         }
         let factor_l = if ctx.os_l.is_bypass() {
@@ -414,7 +436,7 @@ pub fn run_inference(
             capacity_valid =
                 capacity_valid && os_in_l.len() >= need_os && os_model_l.len() >= need_os;
         }
-        if !*ctx.process_mono {
+        if need_os_in_r || need_out_r {
             let factor_r = if ctx.os_r.is_bypass() {
                 1
             } else {
@@ -422,8 +444,9 @@ pub fn run_inference(
             };
             if factor_r > 1 {
                 let need_os = n * factor_r;
-                capacity_valid =
-                    capacity_valid && os_in_r.len() >= need_os && os_model_r.len() >= need_os;
+                capacity_valid = capacity_valid
+                    && (!need_os_in_r || os_in_r.len() >= need_os)
+                    && (!need_out_r || os_model_r.len() >= need_os);
             }
         }
     } else {
@@ -431,10 +454,11 @@ pub fn run_inference(
         capacity_valid = capacity_valid
             && resamp_mid_l.len() >= MAX_RESAMP_BUF
             && model_out_l.len() >= MAX_RESAMP_BUF;
-        if !*ctx.process_mono {
-            capacity_valid = capacity_valid
-                && resamp_mid_r.len() >= MAX_RESAMP_BUF
-                && model_out_r.len() >= MAX_RESAMP_BUF;
+        if host_in_stereo {
+            capacity_valid = capacity_valid && resamp_mid_r.len() >= MAX_RESAMP_BUF;
+        }
+        if need_out_r {
+            capacity_valid = capacity_valid && model_out_r.len() >= MAX_RESAMP_BUF;
         }
         let factor_l = if ctx.os_l.is_bypass() {
             1
@@ -446,7 +470,7 @@ pub fn run_inference(
             capacity_valid =
                 capacity_valid && os_in_l.len() >= need_os && os_model_l.len() >= need_os;
         }
-        if !*ctx.process_mono {
+        if need_os_in_r || need_out_r {
             let factor_r = if ctx.os_r.is_bypass() {
                 1
             } else {
@@ -454,8 +478,9 @@ pub fn run_inference(
             };
             if factor_r > 1 {
                 let need_os = MAX_RESAMP_BUF * factor_r;
-                capacity_valid =
-                    capacity_valid && os_in_r.len() >= need_os && os_model_r.len() >= need_os;
+                capacity_valid = capacity_valid
+                    && (!need_os_in_r || os_in_r.len() >= need_os)
+                    && (!need_out_r || os_model_r.len() >= need_os);
             }
         }
         if is_crossfading_wavenet {
@@ -587,10 +612,10 @@ pub fn run_inference(
                 &resamp_mid_r[..n_48k]
             };
             let m_out_l = &mut model_out_l[..n_48k];
-            let m_out_r = if *ctx.process_mono {
-                &mut [][..]
-            } else {
+            let m_out_r = if need_out_r {
                 &mut model_out_r[..n_48k]
+            } else {
+                &mut [][..]
             };
 
             process_model_core(
@@ -609,7 +634,7 @@ pub fn run_inference(
                 is_crossfading_wavenet,
             );
 
-            if *ctx.process_mono {
+            if !need_out_r {
                 if resamp_out_r.len() >= resamp_out_l.len() {
                     let out_progress = ctx.resampler.process_output_mono(
                         m_out_l,
@@ -700,9 +725,32 @@ pub fn run_inference_streaming(
         ctx.rt_status.set_flag(RT_STATUS_HOST_CONTRACT_VIOLATION);
     }
 
+    let (model_in_ch, model_out_ch) = ctx
+        .active_model_l
+        .as_ref()
+        .map_or((1, 1), |m| (m.in_channels(), m.num_output_channels()));
+    if !matches!(
+        (model_in_ch, model_out_ch),
+        (1, 1) | (1, 2) | (2, 1) | (2, 2)
+    ) {
+        ctx.rt_status.set_flag(RT_STATUS_HOST_CONTRACT_VIOLATION);
+        let safe_l = out_l.len().min(n);
+        out_l[..safe_l].fill(0.0);
+        let safe_r = out_r.len().min(n);
+        out_r[..safe_r].fill(0.0);
+        return 0;
+    }
+
+    let host_in_stereo = !*ctx.process_mono;
+    let need_out_r = host_in_stereo || model_out_ch == 2;
+    let need_os_in_r = host_in_stereo || model_in_ch == 2;
+
     let mut capacity_valid = in_l.len() >= n && out_l.len() >= n;
-    if !*ctx.process_mono {
-        capacity_valid = capacity_valid && in_r.len() >= n && out_r.len() >= n;
+    if host_in_stereo {
+        capacity_valid = capacity_valid && in_r.len() >= n;
+    }
+    if need_out_r {
+        capacity_valid = capacity_valid && out_r.len() >= n;
     }
 
     let factor_l = if ctx.os_l.is_bypass() {
@@ -716,7 +764,7 @@ pub fn run_inference_streaming(
         let need_os = max_chunk * factor_l;
         capacity_valid = capacity_valid && os_in_l.len() >= need_os && os_model_l.len() >= need_os;
     }
-    if !*ctx.process_mono {
+    if need_os_in_r || need_out_r {
         let factor_r = if ctx.os_r.is_bypass() {
             1
         } else {
@@ -724,14 +772,14 @@ pub fn run_inference_streaming(
         };
         if factor_r > 1 {
             let need_os = max_chunk * factor_r;
-            capacity_valid =
-                capacity_valid && os_in_r.len() >= need_os && os_model_r.len() >= need_os;
+            capacity_valid = capacity_valid
+                && (!need_os_in_r || os_in_r.len() >= need_os)
+                && (!need_out_r || os_model_r.len() >= need_os);
         }
     }
-    let supports_skip = ctx
-        .active_model_l
-        .as_ref()
-        .is_some_and(|m| m.supports_layer_skip());
+    let supports_skip = ctx.active_model_l.as_ref().is_some_and(|m| {
+        m.supports_layer_skip() && m.in_channels() == 1 && m.num_output_channels() == 1
+    });
     let is_crossfading_wavenet = supports_skip && ctx.adaptive.is_crossfading();
     if is_crossfading_wavenet {
         capacity_valid = capacity_valid && crossfade_scratch_l.len() >= max_chunk;
@@ -760,7 +808,7 @@ pub fn run_inference_streaming(
     // input is silently dropped and cardinality stays exact.
     let max_block = stream.max_block();
     let process_mono = *ctx.process_mono;
-    let mono_needs_dummy_out_r = process_mono && out_r.len() < n;
+    let mono_needs_dummy_out_r = !need_out_r && out_r.len() < n;
     let mono_needs_dummy_in_r = process_mono && in_r.len() < n;
     let mut dummy_out_r = [0.0f32; 256];
     let mut offset = 0;
@@ -776,7 +824,7 @@ pub fn run_inference_streaming(
                      m_out_l: &mut [f32],
                      m_out_r: &mut [f32]|
          -> usize {
-            let total = if process_mono {
+            let mut total = if process_mono {
                 model_in_l.len().min(m_out_l.len())
             } else {
                 model_in_l
@@ -785,17 +833,20 @@ pub fn run_inference_streaming(
                     .min(m_out_l.len())
                     .min(m_out_r.len())
             };
+            if need_out_r {
+                total = total.min(m_out_r.len());
+            }
             // Split model-rate audio into `MAX_RESAMP_BUF` slices so internal scratch buffers never overflow.
             let mut inner = 0;
             while inner < total {
                 let inner_chunk = (total - inner).min(MAX_RESAMP_BUF);
-                // Omit right-channel slices in mono mode so downstream avoids redundant R processing.
+                // Omit right-channel input slice in mono mode so downstream avoids redundant R work.
                 let m_in_r = if process_mono {
                     &[][..]
                 } else {
                     &model_in_r[inner..inner + inner_chunk]
                 };
-                let m_out_r_slice = if process_mono && m_out_r.len() < inner + inner_chunk {
+                let m_out_r_slice = if !need_out_r && m_out_r.len() < inner + inner_chunk {
                     &mut [][..]
                 } else {
                     &mut m_out_r[inner..inner + inner_chunk]

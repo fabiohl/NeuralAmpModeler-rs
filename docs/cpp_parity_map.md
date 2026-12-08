@@ -9,7 +9,7 @@ This document establishes the architectural, structural, and numerical parity ma
 
 Numerical correctness is evaluated along two complementary, co-equal axes:
 
-- **Market Interoperability (NAMcore Oracle):** Guarantees that NeuralAmpModeler-rs produces audio identical (within floating-point tolerance) to existing models in the ecosystem, verified through committed golden vectors and live cross-validation.
+- **Market Interoperability (NAMcore Oracle):** Measures agreement with NAMcore within stated floating-point tolerances for the exercised fixtures and configurations, using committed golden vectors and live cross-validation. It does not establish parity for every possible model or configuration.
 - **Mathematical Ideality (f64 Oracle):** Measures deviation against exact mathematical formulas via an independent double-precision reference (`src/testing/reference_oracle/mod.rs`), cross-checked against NumPy f64 anchors.
 
 Neither oracle has automatic prevalence over the other; disagreements trigger a `REVIEW_REQUIRED` governance event ([§1.2](#12-two-oracle-governance-policy)).
@@ -65,6 +65,8 @@ This audit targets **numerical and architectural semantics**. NeuralAmpModeler-r
 
 ### 0.3 Architecture Audit Status
 
+The statuses below summarize the documented fixtures and test scenarios, not exhaustive verification of every valid topology, operating condition, platform, or plugin feature. Intentional divergences and exclusions are recorded in this document; in particular, LSTM at 192 kHz is excluded (§2.7). Numerical measurements described as near-bit-exact are tolerance-based and do not imply bitwise identity.
+
 | Architecture         | Status                                                                                                                                                                                                            | Reference Section                 |
 |:-------------------- |:----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |:--------------------------------- |
 | **LSTM**             | ✅ Fully Verified — Native f32 weights, bit-exact / sub-1e-11 interop parity vs NAMcore; multi-I/O dynamic path                                                                                                   | [§2](#2-lstm-architecture)        |
@@ -104,6 +106,9 @@ When NAMcore reports acceptable parity but the f64 oracle diverges significantly
 ### 1.3 Reference Version Pinning
 
 - **Pinned Reference:** Tag `v0.6.0` / commit `0b3d3c97b0859a3a8c92a8628c4dd89a25eb5842`.
+- **Plugin reference:** NeuralAmpModelerPlugin `v0.8.0` / `ae6da2af21158f1fb5b10185c504811257a5fe36` records Core gitlink `d3189ed482ded880c128bf312941266c4fa5ceec`, which includes the post-release [Core PR #352](https://github.com/sdatkinson/NeuralAmpModelerCore/pull/352). The separately pinned Core `v0.6.0` oracle does not include that PR; plugin-version parity cannot be inferred solely from tests against that oracle.
+- **Post-release Linear prewarm:** Rust returns the receptive field and clears FIR/FFT state directly (`src/models/linear.rs`), corresponding to the intent of Core PR #352. This code-level mapping alone is not a fresh numerical or end-to-end certification against that commit.
+- **Plugin feature boundary:** The plugin's cabinet slot accepts WAV or NAM and supports 1-input/2-output models; the engine's multichannel model API is distinct from its dual-mono pipeline. A consumer must explicitly route multichannel models rather than infer plugin-level routing parity from model-loader support. Plugin-level state, routing and user-interface behavior are not certified by this engine map.
 - **Mirror Location:** `third-party/NeuralAmpModelerCore/` (populated via `utils/setup-third-party.sh`).
 - **Build Entry Point:** `utils/ensure_namcore_render.sh` builds the release C++ `render` binary (`build/namcore_render/tools/render`).
 
@@ -187,11 +192,11 @@ In Standard mode (universal default), activation functions execute exact polynom
 
 **Measured Interop Results (Standard Mode @ 48 kHz, [`quality-contract_x86_zen3_laptop.json`](quality-contract_x86_zen3_laptop.json)):**
 
-| Model         | ESR vs. NAMcore | ESR vs. f64 Ideal | SNR (dB) | MR-STFT  | Parity Verdict             |
-|:------------- |:---------------:|:-----------------:|:--------:|:--------:|:-------------------------- |
-| BossLSTM-1×16 | 8.51e-12        | 9.08e-13          | 110.7    | 2.82e-05 | ✅ Near-bit-exact          |
-| BossLSTM-2×8  | 1.00e-11        | 5.78e-13          | 110.0    | 1.65e-05 | ✅ Bit-exact / noise floor |
-| LSTM Official | 7.86e-13        | 2.71e-12          | 121.0    | 3.08e-05 | ✅ Near-bit-exact          |
+| Model         | ESR vs. NAMcore | ESR vs. f64 Ideal | SNR (dB) | MR-STFT  | Parity Verdict                  |
+|:------------- |:---------------:|:-----------------:|:--------:|:--------:|:------------------------------- |
+| BossLSTM-1×16 | 8.51e-12        | 9.08e-13          | 110.7    | 2.82e-05 | ✅ Near-bit-exact               |
+| BossLSTM-2×8  | 1.00e-11        | 5.78e-13          | 110.0    | 1.65e-05 | ✅ Near-bit-exact / noise floor |
+| LSTM Official | 7.86e-13        | 2.71e-12          | 121.0    | 3.08e-05 | ✅ Near-bit-exact               |
 
 ### 2.6 Multi-Channel I/O Topology Scope
 
@@ -205,11 +210,12 @@ Canonical const-generic static profiles (`LstmModel1`, `LstmModel2`) are monomor
 
 ### 2.7 192 kHz Evaluation Exclusion
 
-**Status:** Unadjudicated cause.
-Continuous long sequences (e.g., 960,000 samples) at 192 kHz exhibit cumulative drift across recurrent states. To maintain rigorous determinism without unadjudicated baseline divergences:
+**Status:** Measured at 192 kHz (960,000 samples); golden exclusion retained (`Exclude192k`).
+Measured over 5 s (960,000 samples) at 192 kHz (`cpp_parity::test_lstm_192k_long_drift_and_fragmentation_parity`, release):
 
-- 192 kHz is formally excluded from LSTM golden generation and live cross-validation (`V2GenScope::Exclude192k` in `src/testing/catalog/golden.rs`).
-- All catalog LSTM captures are verified at `[44100, 48000, 88200, 96000]`.
+- **Determinism & fragmentation:** Both `BossLSTM-1x16` and `BossLSTM-2x8` are bit-identical across regular (`64`) and irregular (`[13, 37, 128, 256]`) block sizes and across `reset()` (`max_diff = 0.0`), with both `v2_stress` and `sine_0.35`.
+- **Full 960k vs. windowed fidelity (`v2_stress`):** `BossLSTM-2x8` stays at `SNR = 106.43 dB` vs. NAMCore C++ (`ESR = 2.276e-11`) and `105.81 dB` vs. `f64` (`ESR = 2.627e-11`). `BossLSTM-1x16` measures `SNR = 93.11 dB` overall vs. NAMCore C++ (`ESR = 4.884e-10`) and `95.90 dB` vs. `f64` (`ESR = 2.571e-10`), with a localized dip in `win[240k..480k]` (`SNR = 88.92 dB` vs. C++, `Cpp_vs_f64 = 89.26 dB`, while `Rust_vs_f64 = 95.87 dB`) driven by uncompensated single-precision cell accumulation in C++ ([§2.8.2](#282-technical-analysis-of-oracle-divergence-on-bosslstm-116)). On `sine_0.35`, SNR remains flat across all windows (`109.7 dB` on `1x16`; `119.1 dB` on `2x8`).
+- **Policy:** Because `BossLSTM-1x16` @ 192 kHz sits at `93.11 dB` against the `93.0 dB` catalog floor calibrated for 44.1–96 kHz, 192 kHz stays excluded from `V2GenScope::Exclude192k` (`src/testing/catalog/golden.rs`) without relaxing existing thresholds or goldens. All catalog LSTM captures remain verified at `[44100, 48000, 88200, 96000]`.
 
 ### 2.8 Activation Functions & Oracle Divergence Analysis
 
@@ -237,7 +243,7 @@ On `BossLSTM-1x16`, the measured baseline demonstrates an apparent anomaly where
 - $\text{ESR}(\text{Rust Standard} \times \text{f64 Oracle}) = 9.08 \times 10^{-13}$ ($\text{SNR} = 120.4\text{ dB}$)
 - $\text{ESR}(\text{Rust Standard} \times \text{NAMCore C++}) = 8.51 \times 10^{-12}$ ($\text{SNR} = 110.7\text{ dB}$)
 
-**Root Cause: Kahan Compensation vs. Uncompensated Float Truncation:**
+**Candidate explanation: Kahan compensation vs. uncompensated float truncation.** The measurements below are consistent with this explanation, but do not isolate its contribution from activation approximations and other numerical differences; a controlled ablation is needed before assigning a definitive root cause:
 
 1. In LSTM recurrent cells, the state recurrence updates as:
    $$c_t = f_t \odot c_{t-1} + i_t \odot g_t$$
@@ -246,7 +252,7 @@ On `BossLSTM-1x16`, the measured baseline demonstrates an apparent anomaly where
    Over sequences of thousands of audio frames, single-precision (24-bit mantissa) floating-point addition accumulates directional roundoff error and low-order truncation bias.
 3. In Rust (`src/models/lstm/layer_kernels.rs` and `src/math/lstm/gates.rs`), the recurrent cell state accumulation uses **Kahan-compensated summation** (`cell_error`), explicitly tracking and compensating low-order rounding residual at each frame step.
 4. Because the f64 oracle evaluates the recurrence with 53-bit mantissa precision, Rust's compensated single-precision recurrence matches the 64-bit ideal state trajectory almost an order of magnitude more faithfully than C++'s uncompensated single-precision drift.
-5. Consequently, the residual difference between Rust and the f64 oracle reflects purely the activation approximation floor ($\approx 10^{-13}$), whereas the difference between Rust and NAMCore C++ is dominated by upstream C++ floating-point truncation drift ($\approx 10^{-11}$). Both engines remain in excellent acoustic parity ($\text{SNR} > 110\text{ dB}$), and no alteration to Rust production kernels is needed.
+5. The observed residuals do not by themselves establish the contribution of each source of error. Both comparisons remain above 110 dB SNR for this fixture; no production-kernel change follows from these measurements alone.
 
 ---
 
@@ -312,13 +318,13 @@ Topologies containing any of the above return `WavenetTopologyResult::Rejected("
 
 Measured against NAMcore baseline at 48 kHz ([`quality-contract_x86_zen3_laptop.json`](quality-contract_x86_zen3_laptop.json)):
 
-| Model                   | ESR vs. NAMcore | ESR vs. f64 Ideal | SNR (dB) | MR-STFT  | Parity Verdict     |
-|:----------------------- |:---------------:|:-----------------:|:--------:|:--------:|:------------------ |
-| WaveNet Standard (CH16) | 2.31e-14        | 9.05e-15          | 136.4    | 6.46e-06 | ✅ Bit-exact floor |
-| WaveNet Feather (CH8)   | 4.74e-14        | 2.00e-14          | 133.2    | 8.77e-06 | ✅ Bit-exact floor |
-| WaveNet Nano (CH4)      | 8.70e-14        | 3.05e-14          | 130.6    | 7.48e-06 | ✅ Bit-exact floor |
-| EVH-5150-Lite (CH12)    | 1.46e-12        | 2.64e-13          | 118.4    | 4.75e-06 | ✅ Near-bit-exact  |
-| WaveNet Official (CH3)  | 9.03e-14        | 6.13e-14          | 130.4    | 1.66e-05 | ✅ Bit-exact floor |
+| Model                   | ESR vs. NAMcore | ESR vs. f64 Ideal | SNR (dB) | MR-STFT  | Parity Verdict          |
+|:----------------------- |:---------------:|:-----------------:|:--------:|:--------:|:----------------------- |
+| WaveNet Standard (CH16) | 2.31e-14        | 9.05e-15          | 136.4    | 6.46e-06 | ✅ Near-bit-exact floor |
+| WaveNet Feather (CH8)   | 4.74e-14        | 2.00e-14          | 133.2    | 8.77e-06 | ✅ Near-bit-exact floor |
+| WaveNet Nano (CH4)      | 8.70e-14        | 3.05e-14          | 130.6    | 7.48e-06 | ✅ Near-bit-exact floor |
+| EVH-5150-Lite (CH12)    | 1.46e-12        | 2.64e-13          | 118.4    | 4.75e-06 | ✅ Near-bit-exact       |
+| WaveNet Official (CH3)  | 9.03e-14        | 6.13e-14          | 130.4    | 1.66e-05 | ✅ Near-bit-exact floor |
 
 **Scenario provenance for WaveNet Official.** The table row above is the short
 fidelity fixture at 48 kHz. The five-second v2 stress signal at the same rate is
@@ -369,14 +375,14 @@ Models matching these constraints route to `WaveNetA2<3>` or `WaveNetA2<8>`. Top
 
 Measured against NAMcore at 48 kHz ([`quality-contract_x86_zen3_laptop.json`](quality-contract_x86_zen3_laptop.json)):
 
-| Variant / Fixture                | ESR vs. NAMcore | ESR vs. f64 Ideal | SNR (dB) | MR-STFT  | Parity Verdict     |
-|:-------------------------------- |:---------------:|:-----------------:|:--------:|:--------:|:------------------ |
-| WaveNet A2-Full (CH8, Fast)      | 1.46e-13        | 7.83e-14          | 128.3    | 1.68e-05 | ✅ Bit-exact floor |
-| WaveNet A2-Lite (CH3, Fast)      | 8.36e-14        | 1.82e-14          | 130.8    | 9.54e-06 | ✅ Bit-exact floor |
-| WaveNet A2-FiLM-Full (CH8, Dyn)  | 1.20e-14        | 7.26e-15          | 139.2    | 7.13e-06 | ✅ Bit-exact floor |
-| WaveNet A2-FiLM-Lite (CH3, Dyn)  | 3.18e-13        | 1.44e-13          | 125.0    | 1.09e-05 | ✅ Near-bit-exact  |
-| WaveNet A2 Dynamic Gated (CH8)   | 2.81e-14        | 1.84e-14          | 135.5    | 9.33e-06 | ✅ Bit-exact floor |
-| WaveNet A2 Dynamic Blended (CH3) | 5.10e-14        | 2.96e-14          | 132.9    | 1.01e-05 | ✅ Bit-exact floor |
+| Variant / Fixture                | ESR vs. NAMcore | ESR vs. f64 Ideal | SNR (dB) | MR-STFT  | Parity Verdict          |
+|:-------------------------------- |:---------------:|:-----------------:|:--------:|:--------:|:----------------------- |
+| WaveNet A2-Full (CH8, Fast)      | 1.46e-13        | 7.83e-14          | 128.3    | 1.68e-05 | ✅ Near-bit-exact floor |
+| WaveNet A2-Lite (CH3, Fast)      | 8.36e-14        | 1.82e-14          | 130.8    | 9.54e-06 | ✅ Near-bit-exact floor |
+| WaveNet A2-FiLM-Full (CH8, Dyn)  | 1.20e-14        | 7.26e-15          | 139.2    | 7.13e-06 | ✅ Near-bit-exact floor |
+| WaveNet A2-FiLM-Lite (CH3, Dyn)  | 3.18e-13        | 1.44e-13          | 125.0    | 1.09e-05 | ✅ Near-bit-exact       |
+| WaveNet A2 Dynamic Gated (CH8)   | 2.81e-14        | 1.84e-14          | 135.5    | 9.33e-06 | ✅ Near-bit-exact floor |
+| WaveNet A2 Dynamic Blended (CH3) | 5.10e-14        | 2.96e-14          | 132.9    | 1.01e-05 | ✅ Near-bit-exact floor |
 
 ### 4.3 ✅ Retired KB-A2-MAX: `wavenet_a2_max.nam` — parity verified
 
@@ -709,6 +715,21 @@ upstream rejection outcomes:
   `E1305` (`InvalidModelTopology`), and gated A2 construction
   (`src/models/a2/model/dynamic/mod.rs`) never silently defaults a missing
   secondary activation to `Sigmoid`.
+- **Non-representable `f64 → f32` activation parameters fail closed (`E1221`).**
+  `try_parse_activation` (`src/loader/nam_json/activation_parser.rs`) validates
+  finiteness **after** narrowing `f64` parameters (`LeakyReLU.negative_slope`,
+  `PReLU` scalar `negative_slope` and vector `negative_slopes`, and the four
+  `LeakyHardtanh` parameters) to `f32`, and constructors (`WaveNetA2Dyn::new`,
+  `ConvNetBlock::new`, `WaveNetLayer::new`, `BlendingActivationConfig::new`)
+  enforce parameter finiteness off-RT. Values such as `±1e100` (finite in
+  `f64`, `±inf` in `f32`) are rejected before inference with `E1221` across both
+  `.nam` and `.namb`, while finite boundary values (`±f32::MAX`, `0.0`,
+  subnormals/underflow to `0.0`) remain accepted. **Measured upstream divergence:**
+  both pinned NAMCore `v0.6.0` (`0b3d3c97`) and post-PR #352 (`d3189ed4`, tested
+  in an isolated clone) cast via `nlohmann::json::get<float>()` in
+  `NAM/activations.cpp:107,111,116,120-123` without finitude validation,
+  accepting `±1e100` on `a2_dynamic_blended_ch3.nam` and emitting `NaN`s on
+  inference.
 - **WaveNet gating precedence (`gating_mode > gated`).** Mirrors
   `NAM/wavenet/model.cpp:1049-1064` across A1 guardrail
   (`src/loader/nam_json/topology/wavenet/guardrail.rs`), A2 fast-path
@@ -757,7 +778,7 @@ upstream rejection outcomes:
 
 | Feature                         | Implementation Detail                                                                                              | Impact / Parity State                                                                                                                                             |
 |:------------------------------- |:------------------------------------------------------------------------------------------------------------------ |:----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Native f32 Weights**          | Retains full precision single-precision storage instead of quantization (bf16/f16c).                               | Bit-exact / noise-floor convergence with NAMcore (e.g., BossLSTM-2×8 ESR = 1.00e-11).                                                                             |
+| **Native f32 Weights**          | Retains full precision single-precision storage instead of quantization (bf16/f16c).                               | Near-bit-exact / noise-floor convergence with NAMcore (e.g., BossLSTM-2×8 ESR = 1.00e-11).                                                                        |
 | **Fast Activation Precision**   | Padé [5,4] $\tanh$ and minimax degree-17 $\sigma$ (opt-in).                                                        | $\sim 10\times$ faster activation kernels; Standard mode remains exact-grade default.                                                                             |
 | **Analytical WaveNet Prewarm**  | $\mathcal{O}(\text{layers})$ fixed-point fill instead of $\mathcal{O}(\text{receptive\_field})$ iterative rollout. | Exact mathematical convergence with zero startup overhead.                                                                                                        |
 | **Linear Sample Rate (DEC-02)** | Preserves native IR taps and resamples audio via polyphase sinc FIR (`NamResampler`).                              | $>105\text{ dB}$ SNR vs $\sim 31\text{--}33\text{ dB}$ for C++ cubic tap interpolation ([§6.2.2](#622-decision-dec-02--sample-rate-adaptation-of-linear-models)). |
@@ -768,9 +789,9 @@ upstream rejection outcomes:
 
 ### 7.3 🟠 Test Infrastructure Boundaries
 
-- **Live Parity Enforcement:** All non-ignored `quick_parity_*` tests require `require_completed()`, failing hard on missing compilers or crashed render tools.
+- **Live Parity Enforcement:** The live C++ parity tests in `tests/parity/cpp_parity.rs` are ignored by the normal `utils/tests-quick.sh` run; they must be explicitly selected by a separate parity discipline. When executed, they use `require_completed()` to fail on missing compilers or crashed render tools. A passing quick run alone is not evidence of live C++ parity.
 - **Fixture Resolution:** `golden_gen_build.sh` mirrors `tests/common/io_helpers.rs::model_path`, searching standard system paths, environment overrides, and non-distributable community directories.
-- **Multichannel Render Oracle Fallback:** The upstream C++ `render` CLI supports mono input only and outputs channel 0 only. For multichannel **exterior** models ($1 \to N$, $N \to 1$, $N \to N$), live `render` cannot serve as oracle; the double-precision (f64) mathematical reference oracle and algebraic invariants from C++ `test_linear.cpp` serve as co-equal oracles. Chains whose **exterior** is mono but whose interior stages cross channel boundaries ($1 \to 2 \to 1$, `sequential_multichannel.nam`) remain fully dispatchable by live `render` and are cross-validated there (ESR = 3.749e-15, SNR = 144.3 dB at 48 kHz).
+- **Multichannel Render & `render_multichannel` Parity:** While the upstream mono `render` CLI outputs channel 0 only, the dedicated C++ `render_multichannel` harness (`tests/fixtures/render_multichannel.cpp`, pinned against NAMCore `v0.6.0`) and `oracle_linear_multichannel` (`f64`) validate full multi-channel topologies across `process_multichannel`, `process_raw`, `PlanarRoute`, and `capture_dsp_pipeline_streaming` (`linear_1x2`: ESR ≤ 2.54e-15 / SNR ≥ 146.0 dB; `linear_2x1`: ESR = 1.97e-15 / SNR = 147.1 dB; `linear_2x2_shared`: ESR ≤ 9.04e-16 / SNR ≥ 150.4 dB; `linear_1x2_fft`: ESR ≤ 9.84e-15 / SNR ≥ 140.1 dB). Cross-validation of `sequential_multichannel.nam` and linear multichannel fixtures against upstream PR `#352` (`d3189ed482ded880c128bf312941266c4fa5ceec`) in an isolated temporary build matches bit-for-bit (`max_diff = 0.000e0`). Chains whose **exterior** is mono with multichannel interior transitions (`1 → 2 → 1`) match live `render` at ESR = 3.753e-15, SNR = 144.3 dB at 48 kHz.
 
 ### 7.4 🟡 Policy Rejections & Defensive Gaps
 
@@ -819,7 +840,12 @@ The rejection is legitimate and concordant; it is not a defect in either engine.
 3. Both engines default `out_channels` to `1` when it is absent (`NAM/lstm.cpp:178-179`; `src/loader/nam_json/topology/lstm.rs`) — the serialized LSTM weight stream of the fixture likewise carries a single output channel (`head = out_channels * hidden + out_channels = 4`; total 70 weights = `lstm_weight_count(1, 3)`). Hence the condition sub-model emits **1** channel, not 3.
 4. C++ enforces the structural assertion at construction (`NAM/wavenet/model.cpp:635-641`) and throws; Rust never reaches that check because LSTM-as-`condition_dsp` is refused fail-closed by policy first.
 
-A parent WaveNet conditioned on 3 channels cannot consume a 1-channel condition sub-model, so the fixture is inconsistent by construction (an intentional rejection probe / generation artifact). No NAM model in the ecosystem uses an LSTM `condition_dsp`; the configuration is unsupported by both engines.
+A parent WaveNet conditioned on 3 channels cannot consume this 1-channel condition sub-model, so the fixture is inconsistent by construction (an intentional rejection probe / generation artifact). Its rejection does not establish how NAMcore handles a channel-compatible LSTM `condition_dsp`, nor does it establish the prevalence of such configurations in the ecosystem.
+
+A deterministic compatible fixture (`tests/fixtures/models/wavenet_condition_lstm_valid.nam`, SHA-256 `84a6a6061d740e07fa7151ff354a409d62726a87d3964126de4866ba7429ad29`, `condition_size == out_channels == 3`) was constructed and probed against both engines (`static_factory_test::test_wavenet_condition_lstm_policy_and_compatible_composition` and `cpp_parity::test_wavenet_condition_lstm_valid_vs_mismatch_cpp_probe`):
+
+- **C++ NAMCore (`v0.6.0` and PR #352 `d3189ed4`):** Accepts `wavenet_condition_lstm_valid.nam` and renders finite non-zero audio.
+- **Rust runtime composition vs. `f64` oracle GAP:** Direct `WaveNetModelDyn::from_parts` + `LstmModelDyn` (`out_channels = 3`) executes deterministically and matches C++ (`ESR = 4.904e-12`, `SNR = 113.09 dB` measured in an isolated evaluation clone). However, the `f64` oracle (`oracle_lstm_forward` in `src/testing/reference_oracle/lstm.rs`) currently supports `out_channels == 1` only (**explicit GAP**), so the loader policy gate (`reject_condition_dsp_lstm`) remains active until a dedicated task adds multi-channel LSTM `f64` oracle coverage and enables the loader path.
 
 #### 7.5.3 Rust Engine Behavior & Governance Status
 
@@ -831,7 +857,7 @@ A parent WaveNet conditioned on 3 channels cannot consume a 1-channel condition 
 
   This is mapped to diagnostic error code `NamErrorCode::NamJsonUnsupportedTopology` (`E1215`).
 
-- **Memory & Process Safety:** The Rust engine never panics, never crashes, and avoids allocating resources for broken models.
+- **Memory & Process Safety:** On malformed or rejected model definitions during loading, the loader fails closed cleanly before allocating DSP resources and avoids panicking.
 
 - **Gap Classification:** Concordant rejection, not an upstream defect: both oracles refuse the fixture, so no golden binary exists. In test receipts (`receipt.rs`) and parity suites (`tests/parity/cpp_parity.rs`), this gap is tracked under the stable identifier:
   `[STATUS] KNOWN_GAP id="condition_lstm_rejected_by_both" reason="Concordant rejection by both loaders"`
@@ -898,6 +924,29 @@ and 1 is the known-broken `condition_dsp` LSTM probe.
 
 These guardrails are intentional, documented and fail-closed; no previously
 accepted model changed semantics and no threshold or golden was relaxed.
+
+---
+
+## 8. Delivery Evidence Matrix (Gateway 1.1 / Core 0.8.0)
+
+This matrix records what is *implemented and evidenced* in the engine at the
+current state. It intentionally distinguishes implemented
+support, safe rejection, intentional divergence, and unverified/experimental
+scope. Host routing policy (downmix, input averaging) is **not** an engine
+contract and is documented by each host separately.
+
+| Capability                                                     | Status                                     | Evidence (test actually executed)                                                                                                                                                                                                                                                                     | Limits / GAP                                                                                                                                                                   |
+|:-------------------------------------------------------------- |:------------------------------------------ |:----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |:------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Dual-mono `1→1` processing (legacy path)                       | Verified                                   | `tests/parity/`, `tests/rt_constraints/`, `cargo quick` baseline; NAMCore `v0.6.0` and `f64` oracles                                                                                                                                                                                                  | Unchanged path; no new host policy in the engine.                                                                                                                              |
+| Coupled planar `1→1`, `1→2`, `2→1`, `2→2` (`PlanarRoute`)      | Verified functional                        | `tests/models/multichannel_contract_test.rs`; `render_multichannel` (NAMCore `v0.6.0`) and `oracle_linear_multichannel` (`f64`, ESR ≤ 9.84e-15 / SNR ≥ 140.1 dB); isolated PR #352 clone `d3189ed4` (`max_diff = 0.000e0`); `tests/rt_constraints/sequential_heap_audit.rs` (0 alloc/realloc/dealloc) | Formal performance/RT certification is Sprint 5 territory and remains **partial** (see GAP below).                                                                             |
+| Planar capacity beyond 2 channels (`MAX_PLANAR_CHANNELS = 16`) | Experimental / capacity-bounded            | `benches/planar_route_bench.rs` (`4→4`, `16→16`, in-place variants); heap-audit                                                                                                                                                                                                                       | No production host declares MIMO >2; treat as engine capacity evidence only, not an integration promise.                                                                       |
+| WaveNet post-stack `config.head`                               | Verified                                   | `tests/models/post_stack_head_parity_test.rs` (engine/f64 ESR ≤ 3.9e-14, C++/Rust SNR ≥ 133 dB)                                                                                                                                                                                                       | Rust-only legacy `head.kernel_size` contract preserved separately.                                                                                                             |
+| LSTM `condition_dsp` (valid fixture)                           | Rejected by production loader (deliberate) | `wavenet_condition_lstm_valid.nam` matches C++ `v0.6.0`, PR #352 and Rust at ESR 4.904e-12 / SNR 113.09 dB in an isolated probe                                                                                                                                                                       | `f64` oracle cannot yet represent multichannel LSTM, so `reject_condition_dsp_lstm` remains until a dedicated oracle task.                                                     |
+| LSTM at 192 kHz, long sequences                                | Excluded                                   | §2.7 and §7.5; fragmentation diff 0, SNR floor 93.11 dB (`BossLSTM-1x16`)                                                                                                                                                                                                                             | Residual `f32` cell-state accumulation not compensated in C++; exclusion retained.                                                                                             |
+| Non-finite activation parameters (`±1e100`, `±f32::MAX`)       | Rejected (intentionally stricter than C++) | `activation_contract_test.rs`; C++ probe produces 64/64 NaNs with `rc=0`                                                                                                                                                                                                                              | Documented intentional divergence (§6.7); no format change.                                                                                                                    |
+| Host downmix / `1→2` input policy                              | Not engine-owned                           | —                                                                                                                                                                                                                                                                                                     | Engine exposes multichannel processing only; hosts own DAW/standalone policies.                                                                                                |
+| Performance / deadline / jitter certification                  | **GAP**                                    | Sprint 5 partial evidence: A/B median +0.05%, 26/26 targets inside 5% noise band; `rt_pinned`/`rt_jitter` on canonical SKUs                                                                                                                                                                           | Missing operator Criterion baseline (`.performance-baselines/`), full `tests-long.sh --strict`, and planar `1→2` deadline/jitter under contention. No public release approval. |
+| Reference provenance                                           | Pinned, not changed                        | NAMCore `v0.6.0` = `0b3d3c97b0859a3a8c92a8628c4dd89a25eb5842`; plugin `v0.8.0` = `ae6da2af21158f1fb5b10185c504811257a5fe36` with Core gitlink `d3189ed482ded880c128bf312941266c4fa5ceec` (PR #352)                                                                                                    | Production NAMCore pin remains `v0.6.0`; PR #352 was validated only in a disposable clone.                                                                                     |
 
 ---
 

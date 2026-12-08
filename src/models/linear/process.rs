@@ -293,6 +293,9 @@ impl super::LinearModel {
         output: *const *mut f32,
         num_frames: usize,
     ) {
+        if self.in_channels == 0 || self.out_channels == 0 || num_frames == 0 {
+            return;
+        }
         let multichannel_sound = self.validate_multichannel_state();
         let declared_out = self.out_channels;
         if let Some(ref mut mc) = self.multichannel {
@@ -307,6 +310,10 @@ impl super::LinearModel {
             }
             // SAFETY: Caller guarantees input and output pointers point to valid channel buffers of length num_frames.
             unsafe { mc.process_raw(input, output, num_frames) };
+        } else if self.in_channels != 1 || self.out_channels != 1 {
+            // Fail closed if public geometry fields were mutated to multichannel without an engine.
+            // SAFETY: caller guarantees the declared output geometry.
+            unsafe { silence_output_planes(declared_out, output, num_frames) };
         } else {
             // SAFETY: Caller guarantees the input/output pointer arrays hold
             // the mono geometry and each plane covers `num_frames`.

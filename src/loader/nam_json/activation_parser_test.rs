@@ -586,3 +586,251 @@ fn test_gating_legacy_blended_and_divergent_lists_at_boundaries() {
         Err(NamErrorCode::InvalidModelTopology)
     );
 }
+
+// — Parameter finiteness, boundary values, defaults, types, precedence (F3) ──
+
+#[test]
+fn test_try_parse_activation_rejects_f64_overflow_to_f32_infinity() {
+    for val in [1e100_f64, -1e100_f64] {
+        // LeakyReLU
+        assert_eq!(
+            try_parse_activation(&serde_json::json!({
+                "type": "LeakyReLU",
+                "negative_slope": val,
+            })),
+            Err(NamErrorCode::NamJsonUnknownActivation),
+            "LeakyReLU negative_slope={val} must be rejected"
+        );
+        // PReLU scalar
+        assert_eq!(
+            try_parse_activation(&serde_json::json!({
+                "type": "PReLU",
+                "negative_slope": val,
+            })),
+            Err(NamErrorCode::NamJsonUnknownActivation),
+            "PReLU scalar negative_slope={val} must be rejected"
+        );
+        // PReLU vector (first and trailing positions)
+        assert_eq!(
+            try_parse_activation(&serde_json::json!({
+                "type": "PReLU",
+                "negative_slopes": [val],
+            })),
+            Err(NamErrorCode::NamJsonUnknownActivation),
+            "PReLU vector [val] with {val} must be rejected"
+        );
+        assert_eq!(
+            try_parse_activation(&serde_json::json!({
+                "type": "PReLU",
+                "negative_slopes": [0.01, val],
+            })),
+            Err(NamErrorCode::NamJsonUnknownActivation),
+            "PReLU vector [0.01, val] with {val} must be rejected"
+        );
+        // LeakyHardTanh — each of the 4 parameters individually
+        for key in ["min_val", "max_val", "min_slope", "max_slope"] {
+            let mut obj = serde_json::json!({
+                "type": "LeakyHardtanh",
+                "min_val": -1.0,
+                "max_val": 1.0,
+                "min_slope": 0.01,
+                "max_slope": 0.01,
+            });
+            obj[key] = serde_json::json!(val);
+            assert_eq!(
+                try_parse_activation(&obj),
+                Err(NamErrorCode::NamJsonUnknownActivation),
+                "LeakyHardTanh {key}={val} must be rejected"
+            );
+        }
+    }
+}
+
+#[test]
+fn test_try_parse_activation_accepts_f32_max_zero_and_small_values() {
+    let f32_max_as_f64 = f64::from(f32::MAX);
+    let neg_f32_max_as_f64 = f64::from(-f32::MAX);
+
+    for (raw_f64, expected_f32) in [
+        (f32_max_as_f64, f32::MAX),
+        (neg_f32_max_as_f64, -f32::MAX),
+        (0.0_f64, 0.0_f32),
+        (-0.0_f64, -0.0_f32),
+        (1e-30_f64, 1e-30_f32),
+        (1e-45_f64, 1e-45_f32),
+        (1e-100_f64, 0.0_f32),
+    ] {
+        assert_eq!(
+            try_parse_activation(&serde_json::json!({
+                "type": "LeakyReLU",
+                "negative_slope": raw_f64,
+            })),
+            Ok(ActivationType::LeakyReLU {
+                negative_slope: expected_f32,
+            })
+        );
+        assert_eq!(
+            try_parse_activation(&serde_json::json!({
+                "type": "PReLU",
+                "negative_slope": raw_f64,
+            })),
+            Ok(ActivationType::PReLU {
+                negative_slopes: vec![expected_f32],
+            })
+        );
+        assert_eq!(
+            try_parse_activation(&serde_json::json!({
+                "type": "PReLU",
+                "negative_slopes": [0.01, raw_f64],
+            })),
+            Ok(ActivationType::PReLU {
+                negative_slopes: vec![0.01, expected_f32],
+            })
+        );
+        assert_eq!(
+            try_parse_activation(&serde_json::json!({
+                "type": "LeakyHardTanh",
+                "min_val": raw_f64,
+                "max_val": raw_f64,
+                "min_slope": raw_f64,
+                "max_slope": raw_f64,
+            })),
+            Ok(ActivationType::LeakyHardTanh {
+                min_val: expected_f32,
+                max_val: expected_f32,
+                min_slope: expected_f32,
+                max_slope: expected_f32,
+            })
+        );
+    }
+}
+
+#[test]
+fn test_try_parse_activation_param_type_errors_defaults_and_prelu_precedence() {
+    // Invalid parameter types (string, bool, null, array, object) -> E1221
+    for bad in [
+        serde_json::json!("0.01"),
+        serde_json::json!(true),
+        serde_json::Value::Null,
+        serde_json::json!([0.01]),
+        serde_json::json!({"v": 0.01}),
+    ] {
+        assert_eq!(
+            try_parse_activation(&serde_json::json!({
+                "type": "LeakyReLU",
+                "negative_slope": bad,
+            })),
+            Err(NamErrorCode::NamJsonUnknownActivation)
+        );
+        assert_eq!(
+            try_parse_activation(&serde_json::json!({
+                "type": "PReLU",
+                "negative_slope": bad,
+            })),
+            Err(NamErrorCode::NamJsonUnknownActivation)
+        );
+        assert_eq!(
+            try_parse_activation(&serde_json::json!({
+                "type": "LeakyHardtanh",
+                "min_val": bad,
+            })),
+            Err(NamErrorCode::NamJsonUnknownActivation)
+        );
+    }
+
+    // Invalid PReLU vector entries or non-array/empty negative_slopes -> E1221
+    for bad_vec in [
+        serde_json::json!([]),
+        serde_json::json!("not_array"),
+        serde_json::json!([0.01, null]),
+        serde_json::json!(["0.01"]),
+    ] {
+        assert_eq!(
+            try_parse_activation(&serde_json::json!({
+                "type": "PReLU",
+                "negative_slopes": bad_vec,
+            })),
+            Err(NamErrorCode::NamJsonUnknownActivation)
+        );
+    }
+
+    // Defaults for LeakyReLU, PReLU, and LeakyHardTanh
+    assert_eq!(
+        try_parse_activation(&serde_json::json!({"type": "LeakyReLU"})),
+        Ok(ActivationType::LeakyReLU {
+            negative_slope: 0.01
+        })
+    );
+    assert_eq!(
+        try_parse_activation(&serde_json::json!({"type": "PReLU"})),
+        Ok(ActivationType::PReLU {
+            negative_slopes: vec![0.01]
+        })
+    );
+    assert_eq!(
+        try_parse_activation(&serde_json::json!({"type": "LeakyHardtanh"})),
+        Ok(ActivationType::LeakyHardTanh {
+            min_val: -1.0,
+            max_val: 1.0,
+            min_slope: 0.01,
+            max_slope: 0.01,
+        })
+    );
+
+    // PReLU precedence: scalar `negative_slope` takes precedence over vector `negative_slopes`
+    assert_eq!(
+        try_parse_activation(&serde_json::json!({
+            "type": "PReLU",
+            "negative_slope": 0.25,
+            "negative_slopes": [0.1, 0.2],
+        })),
+        Ok(ActivationType::PReLU {
+            negative_slopes: vec![0.25],
+        })
+    );
+    // Scalar overflow rejects even if vector is valid
+    assert_eq!(
+        try_parse_activation(&serde_json::json!({
+            "type": "PReLU",
+            "negative_slope": 1e100,
+            "negative_slopes": [0.1, 0.2],
+        })),
+        Err(NamErrorCode::NamJsonUnknownActivation)
+    );
+}
+
+#[test]
+fn test_layer_primary_and_secondary_activations_reject_non_representable_params() {
+    let bad_primary = serde_json::json!({
+        "activation": [
+            {"type": "LeakyReLU", "negative_slope": 0.01},
+            {"type": "LeakyReLU", "negative_slope": 1e100}
+        ],
+        "gating_mode": ["none", "none"]
+    });
+    assert_eq!(
+        parse_layer_activations(&bad_primary, 2),
+        Err(NamErrorCode::NamJsonUnknownActivation)
+    );
+
+    let bad_secondary_with_gating = serde_json::json!({
+        "activation": ["Tanh", "Tanh"],
+        "gating_mode": ["none", "blended"],
+        "secondary_activation": [
+            null,
+            {"type": "LeakyHardtanh", "min_val": -1.0, "max_val": 1.0, "min_slope": 0.01, "max_slope": -1e100}
+        ]
+    });
+    assert_eq!(
+        parse_layer_activations(&bad_secondary_with_gating, 2),
+        Err(NamErrorCode::NamJsonUnknownActivation)
+    );
+
+    let bad_secondary_helper = serde_json::json!({
+        "secondary_activation": {"type": "PReLU", "negative_slopes": [1e100]}
+    });
+    assert_eq!(
+        parse_secondary_activations_from_json(&bad_secondary_helper, 2),
+        Err(NamErrorCode::NamJsonUnknownActivation)
+    );
+}

@@ -101,13 +101,24 @@ pub(crate) fn try_parse_activation(v: &serde_json::Value) -> Result<ActivationTy
         _ => return Err(NamErrorCode::NamJsonUnknownActivation),
     };
 
+    let f64_to_finite_f32 = |val: f64, key: &str| -> Result<f32, NamErrorCode> {
+        let converted = val as f32;
+        if !converted.is_finite() {
+            log::warn!(
+                "[Loader] Activation parameter rejected: activation='{type_name}', param='{key}', f64={val:?} -> f32={converted:?} (not finite after f32 conversion)"
+            );
+            return Err(NamErrorCode::NamJsonUnknownActivation);
+        }
+        Ok(converted)
+    };
+
     let param = |key: &str, default: f32| -> Result<f32, NamErrorCode> {
         match obj.and_then(|m| m.get(key)) {
             None => Ok(default),
-            Some(x) => x
-                .as_f64()
-                .map(|f| f as f32)
-                .ok_or(NamErrorCode::NamJsonUnknownActivation),
+            Some(x) => {
+                let raw = x.as_f64().ok_or(NamErrorCode::NamJsonUnknownActivation)?;
+                f64_to_finite_f32(raw, key)
+            }
         }
     };
 
@@ -125,10 +136,10 @@ pub(crate) fn try_parse_activation(v: &serde_json::Value) -> Result<ActivationTy
             // (`activations.cpp:103-113`, `:158`).
             if let Some(m) = obj {
                 if let Some(scalar) = m.get("negative_slope") {
-                    let slope = scalar
+                    let raw = scalar
                         .as_f64()
-                        .ok_or(NamErrorCode::NamJsonUnknownActivation)?
-                        as f32;
+                        .ok_or(NamErrorCode::NamJsonUnknownActivation)?;
+                    let slope = f64_to_finite_f32(raw, "negative_slope")?;
                     return Ok(ActivationType::PReLU {
                         negative_slopes: vec![slope],
                     });
@@ -142,8 +153,8 @@ pub(crate) fn try_parse_activation(v: &serde_json::Value) -> Result<ActivationTy
                     }
                     let mut slopes = Vec::with_capacity(arr.len());
                     for e in arr {
-                        slopes
-                            .push(e.as_f64().ok_or(NamErrorCode::NamJsonUnknownActivation)? as f32);
+                        let raw = e.as_f64().ok_or(NamErrorCode::NamJsonUnknownActivation)?;
+                        slopes.push(f64_to_finite_f32(raw, "negative_slopes[]")?);
                     }
                     if slopes.is_empty() {
                         return Err(NamErrorCode::NamJsonUnknownActivation);

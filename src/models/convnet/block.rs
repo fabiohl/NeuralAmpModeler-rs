@@ -49,6 +49,12 @@ impl ConvNetBlock {
         activation: ActivationType,
         alloc_num: usize,
     ) -> std::io::Result<Self> {
+        if let Err(code) = activation.validate_finite() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!("ConvNetBlock::new ({code}): non-finite activation parameter"),
+            ));
+        }
         let num_blocks = out_ch.div_ceil(4);
         let weights_len = num_blocks * kernel * in_ch * 4;
 

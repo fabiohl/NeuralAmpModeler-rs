@@ -520,6 +520,17 @@ impl MusicalNoiseGate {
         }
     }
 
+    /// Applies the left-channel trigger envelope (`gains_l`) identically to both
+    /// stereo output channels (e.g. for a 1-in/2-out coupled amp model).
+    #[inline]
+    pub fn apply_shared_gain_stereo(&self, out_l: &mut [f32], out_r: &mut [f32], n_out: usize) {
+        if !self.enabled {
+            return;
+        }
+        Self::apply_channel_gain(out_l, &self.gains_l, self.valid_gain_l, n_out);
+        Self::apply_channel_gain(out_r, &self.gains_l, self.valid_gain_l, n_out);
+    }
+
     /// Returns a read-only view of left-channel gains computed in the last block.
     #[cfg(test)]
     pub(crate) fn last_gains_l(&self, n: usize) -> &[f32] {

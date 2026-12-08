@@ -108,6 +108,40 @@ pub trait ActivationFn {
 }
 
 impl ActivationType {
+    /// Validates that all numeric parameters carried by this activation are finite `f32` values.
+    ///
+    /// Rejects non-finite (`NaN`, `±inf`) parameters off-RT before they can reach SIMD kernels.
+    pub(crate) fn validate_finite(&self) -> Result<(), crate::common::diagnostics::NamErrorCode> {
+        let all_finite = match self {
+            Self::Tanh
+            | Self::HardTanh
+            | Self::FastTanh
+            | Self::ReLU
+            | Self::Sigmoid
+            | Self::SiLU
+            | Self::HardSwish
+            | Self::Softsign => true,
+            Self::LeakyReLU { negative_slope } => negative_slope.is_finite(),
+            Self::PReLU { negative_slopes } => negative_slopes.iter().all(|s| s.is_finite()),
+            Self::LeakyHardTanh {
+                min_val,
+                max_val,
+                min_slope,
+                max_slope,
+            } => {
+                min_val.is_finite()
+                    && max_val.is_finite()
+                    && min_slope.is_finite()
+                    && max_slope.is_finite()
+            }
+        };
+        if all_finite {
+            Ok(())
+        } else {
+            Err(crate::common::diagnostics::NamErrorCode::NamJsonUnknownActivation)
+        }
+    }
+
     /// Applies the activation function using the monomorphized SIMD backend `M`.
     ///
     /// Calls `M`'s associated functions directly, bypassing the dynamic

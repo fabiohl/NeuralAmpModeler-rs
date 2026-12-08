@@ -65,6 +65,7 @@ impl<const COND: usize, const CH: usize, const K: usize> WaveNetLayer<COND, CH, 
         one_by_one: DenseLayer<CH, CH>,
         activation: ActivationType,
     ) -> Result<Self, NamErrorCode> {
+        activation.validate_finite()?;
         let scratch_size = CH
             .checked_mul(WAVENET_MAX_NUM_FRAMES)
             .ok_or(NamErrorCode::InvalidModelTopology)?;

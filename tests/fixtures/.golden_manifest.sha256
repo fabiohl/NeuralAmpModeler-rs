@@ -311,3 +311,4 @@ b9c4d1353435f3f71ffebe03a89f6db7fcfb03b2faab7797d250e142c9fa1687 utils/check-mod
 # MODEL-REGISTRY: wavenet_post_head_multistage.nam
 # MODEL-REGISTRY: wavenet_post_head_single_k3.nam
 # MODEL-REGISTRY: wavenet_per_layer_kernels.nam
+# MODEL-REGISTRY: wavenet_condition_lstm_valid.nam

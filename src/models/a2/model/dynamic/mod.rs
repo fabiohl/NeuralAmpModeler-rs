@@ -379,10 +379,15 @@ impl WaveNetA2Dyn {
             Ok(())
         };
 
-        // Pre-allocate gating/blending configs.
+        // Pre-allocate gating/blending configs after verifying parameter finiteness.
         let mut gating_configs = Vec::with_capacity(num_layers);
         let mut blending_configs = Vec::with_capacity(num_layers);
         for i in 0..num_layers {
+            activations[i].validate_finite().map_err(|code| {
+                anyhow::Error::from(code).context(format!(
+                    "WaveNetA2Dyn::new layer[{i}] primary activation has non-finite parameter"
+                ))
+            })?;
             validate_prelu(&activations[i], "primary", i)?;
             let gc = match gating_modes[i] {
                 GatingMode::Gated => {
@@ -392,6 +397,11 @@ impl WaveNetA2Dyn {
                         )
                         .context(format!(
                             "WaveNetA2Dyn::new layer[{i}] gating_mode=gated missing secondary activation"
+                        ))
+                    })?;
+                    sec.validate_finite().map_err(|code| {
+                        anyhow::Error::from(code).context(format!(
+                            "WaveNetA2Dyn::new layer[{i}] secondary activation has non-finite parameter"
                         ))
                     })?;
                     validate_prelu(&sec, "secondary", i)?;
@@ -407,6 +417,11 @@ impl WaveNetA2Dyn {
                         )
                         .context(format!(
                             "WaveNetA2Dyn::new layer[{i}] gating_mode=blended missing secondary activation"
+                        ))
+                    })?;
+                    sec.validate_finite().map_err(|code| {
+                        anyhow::Error::from(code).context(format!(
+                            "WaveNetA2Dyn::new layer[{i}] secondary activation has non-finite parameter"
                         ))
                     })?;
                     validate_prelu(&sec, "secondary", i)?;

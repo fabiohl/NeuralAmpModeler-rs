@@ -170,11 +170,14 @@ pub trait NamModel: Send + Sync + sealed::Sealed {
         output: *const *mut f32,
         num_frames: usize,
     ) {
+        let in_ch = self.num_input_channels();
+        let out_ch = self.num_output_channels();
+        if in_ch == 0 || out_ch == 0 || num_frames == 0 {
+            return;
+        }
         // SAFETY: Caller guarantees input/output pointer arrays hold the
         // declared geometry and each pointed-to plane covers `num_frames`.
         let (in0, out0) = unsafe { (*input, *output) };
-        let in_ch = self.num_input_channels();
-        let out_ch = self.num_output_channels();
 
         // Fast path: mono 1->1 model into distinct buffers — no alias, no staging.
         if in_ch == 1 && out_ch == 1 && !std::ptr::eq(in0, out0 as *const f32) {
@@ -204,6 +207,13 @@ pub trait NamModel: Send + Sync + sealed::Sealed {
                 |inp, outp| self.process(inp, outp),
             );
         }
+    }
+
+    /// Returns the hard per-call frame limit enforced by fixed-scratch chains
+    /// (e.g. [`SequentialModel`](super::sequential::SequentialModel)), or `None`
+    /// when the family chunks arbitrary block lengths internally.
+    fn max_process_frames(&self) -> Option<usize> {
+        None
     }
 
     /// Safe multichannel processing helper taking slices of channel slices.
@@ -236,7 +246,9 @@ pub trait NamModel: Send + Sync + sealed::Sealed {
     ) -> Result<usize, crate::common::diagnostics::NamErrorCode> {
         let ni = self.num_input_channels();
         let no = self.num_output_channels();
-        if ni > plane_adapter::STAGE_SAMPLES
+        if ni == 0
+            || no == 0
+            || ni > plane_adapter::STAGE_SAMPLES
             || no > plane_adapter::STAGE_SAMPLES
             || inputs.len() < ni
             || outputs.len() < no
@@ -251,6 +263,11 @@ pub trait NamModel: Send + Sync + sealed::Sealed {
             .unwrap_or(0);
         if frames == 0 {
             return Ok(0);
+        }
+        if let Some(limit) = self.max_process_frames()
+            && frames > limit
+        {
+            return Err(crate::common::diagnostics::NamErrorCode::HostFormatContractViolation);
         }
         if ni <= STACK_CHANNEL_PTRS && no <= STACK_CHANNEL_PTRS {
             let mut in_ptrs = [core::ptr::null::<f32>(); STACK_CHANNEL_PTRS];
@@ -304,7 +321,8 @@ pub trait NamModel: Send + Sync + sealed::Sealed {
         let ni = self.num_input_channels();
         let no = self.num_output_channels();
         let required = ni.max(no);
-        if required > plane_adapter::STAGE_SAMPLES || planes.len() < required {
+        if ni == 0 || no == 0 || required > plane_adapter::STAGE_SAMPLES || planes.len() < required
+        {
             return Err(crate::common::diagnostics::NamErrorCode::HostFormatContractViolation);
         }
         let frames = planes[..required]
@@ -314,6 +332,11 @@ pub trait NamModel: Send + Sync + sealed::Sealed {
             .unwrap_or(0);
         if frames == 0 {
             return Ok(0);
+        }
+        if let Some(limit) = self.max_process_frames()
+            && frames > limit
+        {
+            return Err(crate::common::diagnostics::NamErrorCode::HostFormatContractViolation);
         }
         if required <= STACK_CHANNEL_PTRS {
             let mut in_ptrs = [core::ptr::null::<f32>(); STACK_CHANNEL_PTRS];
