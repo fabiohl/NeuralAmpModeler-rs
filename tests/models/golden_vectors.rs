@@ -1655,34 +1655,34 @@ fn test_a2_max_diagnostic_dump_bit_stable() {
     );
 }
 
-/// Test 8k-1b: `wavenet_condition_lstm.nam` fail-closed rejection.
+/// Test 8k-1b: `wavenet_condition_lstm_valid.nam` loads and runs.
 ///
-/// Validates that the loader rejects a WaveNet model whose LSTM `condition_dsp`
-/// emits fewer channels (1) than the layer arrays expect (`condition_size` 3),
-/// mirroring the C++ NAMCore construction-time rule
-/// (`condition_size == NumOutputChannels()`). Multichannel LSTM conditioners
-/// with an exact channel match are accepted (see `wavenet_condition_lstm_valid.nam`).
+/// Validates that the loader accepts a channel-compatible WaveNet model whose
+/// LSTM `condition_dsp` emits `out_channels == condition_size` (3) and renders
+/// finite non-zero audio. The incompatible-geometry rejection case
+/// (`wavenet_condition_lstm.nam`, 1 != 3) is verified separately by
+/// `test_policy_reject_condition_lstm`.
 #[test]
 fn test_wavenet_condition_lstm_loads_and_runs() {
-    let path = model_path("wavenet_condition_lstm.nam");
+    let path = model_path("wavenet_condition_lstm_valid.nam");
     assert!(path.exists());
-    let json = fs::read_to_string(&path).expect("Failed to read wavenet_condition_lstm.nam");
-    let data = parse_nam_json(&json).expect("Failed to parse wavenet_condition_lstm.nam");
-    let result = build_model(&data);
+    let json = fs::read_to_string(&path).expect("Failed to read wavenet_condition_lstm_valid.nam");
+    let data = parse_nam_json(&json).expect("Failed to parse wavenet_condition_lstm_valid.nam");
+    let mut model = build_model(&data)
+        .expect("Channel-compatible LSTM condition_dsp must load via build_model");
+    model.reset(48_000, 64).expect("reset must succeed");
+
+    let input: Vec<f32> = (0..256).map(|i| 0.5 * (i as f32 * 0.07).sin()).collect();
+    let mut output = vec![0.0f32; input.len()];
+    process_in_blocks(&mut model, &input, &mut output, 64);
+
     assert!(
-        result.is_err(),
-        "Expected LSTM condition_dsp to be rejected (fail-closed policy), but it loaded"
+        output.iter().all(|s| s.is_finite()),
+        "wavenet_condition_lstm_valid output must be finite"
     );
-    let err_msg = format!("{}", result.err().unwrap());
     assert!(
-        err_msg.contains("LSTM condition_dsp output channels (1)"),
-        "Expected LSTM condition_dsp geometry rejection message, got: {}",
-        err_msg
-    );
-    assert!(
-        err_msg.contains("condition_size"),
-        "Diagnostic must name condition_size, got: {}",
-        err_msg
+        output.iter().any(|&s| s != 0.0),
+        "wavenet_condition_lstm_valid output must be non-zero"
     );
 }
 

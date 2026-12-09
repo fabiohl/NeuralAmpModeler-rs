@@ -203,6 +203,15 @@ impl QualityReport {
             .unwrap_or("NOT_RUN")
     }
 
+    /// Optional reason string for one phase (last matching record).
+    pub fn phase_reason(&self, phase_id: &str) -> Option<&str> {
+        self.phases
+            .iter()
+            .rev()
+            .find(|p| p.phase_id == phase_id)
+            .and_then(|p| p.reason.as_deref())
+    }
+
     /// Whether the performance domain is `NOT_VERIFIED` (never green).
     pub fn performance_not_verified(&self) -> bool {
         self.phase_status("regression_gate") != "PASS"

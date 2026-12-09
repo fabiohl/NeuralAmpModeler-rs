@@ -21,6 +21,8 @@ pub struct PhaseRecord {
     pub observed_records: u64,
     /// Number of records the phase promised to observe (`0` = no promise).
     pub expected_records: u64,
+    /// Optional reason string emitted by the phase receipt (e.g. skip reason).
+    pub reason: Option<String>,
 }
 
 /// One latency measurement of the report.
@@ -187,11 +189,18 @@ fn phase_from_json(value: &Value, line: usize) -> Result<PhaseRecord, VerifyErro
         .and_then(Value::as_str)
         .ok_or(VerifyError::InvalidPhaseRecord { line })?;
     let (observed_records, expected_records) = parse_record_counts(value);
+    let reason = value
+        .get("reason")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
     Ok(PhaseRecord {
         phase_id: phase_id.to_string(),
         status: status.to_string(),
         observed_records,
         expected_records,
+        reason,
     })
 }
 

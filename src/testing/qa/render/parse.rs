@@ -113,11 +113,18 @@ fn phase_from_json(value: &Value) -> Option<PhaseRecord> {
     let phase_id = value.get("phase_id")?.as_str()?.to_string();
     let status = value.get("status")?.as_str()?.to_string();
     let (observed_records, expected_records) = parse_record_counts(value);
+    let reason = value
+        .get("reason")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
     Some(PhaseRecord {
         phase_id,
         status,
         observed_records,
         expected_records,
+        reason,
     })
 }
 

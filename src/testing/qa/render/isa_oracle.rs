@@ -7,6 +7,27 @@ use super::super::phases;
 use super::palette::{Palette, fmt_metric, fmt_snr, metric_f64, pad, truncate};
 use super::types::{ActivationRow, IsaRow, QualityReport};
 
+fn render_cross_isa_absent(report: &QualityReport, p: &Palette) -> String {
+    let cross_phase = phases::ISA_PARITY_CROSS_ISA_PHASE;
+    match report.phase_status(cross_phase) {
+        "PASS" => {
+            "  ok cross-ISA parity (AVX2 vs AVX-512) passed on the remote gate.\n".to_string()
+        }
+        "SKIP_CAPABILITY" => {
+            let reason = report
+                .phase_reason(cross_phase)
+                .unwrap_or(phases::CROSS_ISA_GAP_REASON);
+            p.yellow(&format!(
+                "  cross-ISA parity: no data — declared gap `{reason}`\n",
+            ))
+        }
+        _ => p.yellow(
+            "  (i) cross-ISA parity not covered — run the remote SIMD gate \
+             (utils/remote-simd-gate.sh) for the real inter-ISA matrix.\n",
+        ),
+    }
+}
+
 pub(super) fn render_isa_parity(report: &QualityReport, p: &Palette) -> String {
     // The QA report must distinguish *self-consistency* (the local
     // dashboard phase `isa_self_consistency`, AVX2 vs AVX2, MSE=0 tautology)
@@ -21,7 +42,6 @@ pub(super) fn render_isa_parity(report: &QualityReport, p: &Palette) -> String {
     if report.isa.is_empty() {
         // No per-model ISA rows: reflect what the phases actually declared.
         let self_phase = phases::ISA_SELF_CONSISTENCY_PHASE;
-        let cross_phase = phases::ISA_PARITY_CROSS_ISA_PHASE;
         if report.phase_status(self_phase) == "PASS" {
             out.push_str(
                 "  (i) isa_self_consistency passed but no per-model metric rows recorded.\n",
@@ -32,26 +52,7 @@ pub(super) fn render_isa_parity(report: &QualityReport, p: &Palette) -> String {
         } else {
             out.push_str(&p.yellow("  (i) isa_self_consistency not run.\n"));
         }
-        match report.phase_status(cross_phase) {
-            "PASS" => {
-                out.push_str(
-                    "  ok cross-ISA parity (AVX2 vs AVX-512) passed on the remote gate.\n",
-                );
-            }
-            "SKIP_CAPABILITY" => {
-                out.push_str(&p.yellow(&format!(
-                    "  (i) cross-ISA parity NOT executed here — declared gap \
-                     `{}` (multi-target/remote gate only).\n",
-                    phases::CROSS_ISA_GAP_REASON
-                )));
-            }
-            _ => {
-                out.push_str(&p.yellow(
-                    "  (i) cross-ISA parity not covered — run the remote SIMD gate \
-                     (utils/remote-simd-gate.sh) for the real inter-ISA matrix.\n",
-                ));
-            }
-        }
+        out.push_str(&render_cross_isa_absent(report, p));
         out.push('\n');
         return out;
     }
@@ -83,9 +84,7 @@ pub(super) fn render_isa_parity(report: &QualityReport, p: &Palette) -> String {
             cross_isa.len()
         )));
     } else {
-        out.push_str(&p.yellow(
-            "  cross-ISA parity: no data — declared gap `cross_isa_matrix_requires_avx512_remote`\n",
-        ));
+        out.push_str(&render_cross_isa_absent(report, p));
     }
 
     out.push_str(&format!(
@@ -342,3 +341,7 @@ pub(super) fn render_f64_decomposition(report: &QualityReport, p: &Palette) -> S
     }
     out
 }
+
+#[cfg(test)]
+#[path = "isa_oracle_test.rs"]
+mod isa_oracle_test;
