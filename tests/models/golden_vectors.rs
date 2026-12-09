@@ -84,7 +84,7 @@ fn run_v2_golden_test(
         if !golden_path.exists() {
             if model_filename == "wavenet_condition_lstm.nam" {
                 eprintln!(
-                    "[STATUS] KNOWN_GAP id=\"condition_lstm_rejected_by_both\" reason=\"Concordant rejection: Rust fail-closed by policy (LSTM condition_dsp not supported); C++ NAMCore rejects the same fixture via its condition_size (3) != condition DSP output channels (LSTM defaults out_channels=1) — no golden binary can be generated\""
+                    "[STATUS] KNOWN_GAP id=\"condition_lstm_rejected_by_both\" reason=\"Concordant rejection: Rust fail-closed (LSTM condition_dsp out_channels 1 != condition_size 3, matching the C++ NAMCore construction check); C++ NAMCore rejects the same fixture via condition_size (3) != condition DSP output channels (LSTM defaults out_channels=1) — no golden binary can be generated\""
                 );
             } else {
                 let reason = if is_optional_golden {
@@ -1657,10 +1657,11 @@ fn test_a2_max_diagnostic_dump_bit_stable() {
 
 /// Test 8k-1b: `wavenet_condition_lstm.nam` fail-closed rejection.
 ///
-/// Validates that the dispatcher rejects WaveNet models with an LSTM
-/// condition_dsp sub-model. LSTM condition_dsp produces structurally wrong
-/// audio (ESR ≈ 1.3e-1, confirmed empirically). The model is rejected at load
-/// time with a clear diagnostic message.
+/// Validates that the loader rejects a WaveNet model whose LSTM `condition_dsp`
+/// emits fewer channels (1) than the layer arrays expect (`condition_size` 3),
+/// mirroring the C++ NAMCore construction-time rule
+/// (`condition_size == NumOutputChannels()`). Multichannel LSTM conditioners
+/// with an exact channel match are accepted (see `wavenet_condition_lstm_valid.nam`).
 #[test]
 fn test_wavenet_condition_lstm_loads_and_runs() {
     let path = model_path("wavenet_condition_lstm.nam");
@@ -1674,8 +1675,13 @@ fn test_wavenet_condition_lstm_loads_and_runs() {
     );
     let err_msg = format!("{}", result.err().unwrap());
     assert!(
-        err_msg.contains("LSTM condition_dsp is not supported"),
-        "Expected LSTM condition_dsp rejection message, got: {}",
+        err_msg.contains("LSTM condition_dsp output channels (1)"),
+        "Expected LSTM condition_dsp geometry rejection message, got: {}",
+        err_msg
+    );
+    assert!(
+        err_msg.contains("condition_size"),
+        "Diagnostic must name condition_size, got: {}",
         err_msg
     );
 }
@@ -1932,13 +1938,15 @@ fn test_golden_vectors_wavenet_condition_dsp() {
     );
 }
 
-/// Test 8l-2: Rejection of LSTM condition_dsp via f64 oracle path.
+/// Test 8l-2: Rejection of geometrically incompatible LSTM condition_dsp.
 ///
-/// Validates that the dispatcher fails-closed when attempting to build a WaveNet
-/// model whose `condition_dsp` sub-model is an LSTM. The
-/// `test_oracle_vs_python_anchor_condition_lstm` in `reference_oracle_f64.rs`
-/// separately validates the oracle itself (which does not go through the
-/// production dispatcher and is unaffected by this policy).
+/// Validates that the loader fails closed when the LSTM conditioner's output
+/// channels do not exactly match every layer array's `condition_size` (here
+/// 1 vs 3), mirroring the C++ NAMCore construction contract. Channel-compatible
+/// LSTM conditioners (`condition_size == out_channels`) are accepted.
+/// The `test_oracle_vs_python_anchor_condition_lstm_valid` test in
+/// `reference_oracle_f64.rs` separately validates the f64 oracle for the
+/// compatible fixture.
 #[test]
 fn test_policy_reject_condition_lstm() {
     let nam_path = model_path("wavenet_condition_lstm.nam");
@@ -1960,8 +1968,13 @@ fn test_policy_reject_condition_lstm() {
     );
     let err_msg = format!("{}", result.err().unwrap());
     assert!(
-        err_msg.contains("LSTM condition_dsp is not supported"),
-        "Expected LSTM condition_dsp rejection message, got: {}",
+        err_msg.contains("LSTM condition_dsp output channels (1)"),
+        "Expected LSTM condition_dsp geometry rejection message, got: {}",
+        err_msg
+    );
+    assert!(
+        err_msg.contains("condition_size"),
+        "Diagnostic must name condition_size, got: {}",
         err_msg
     );
 }

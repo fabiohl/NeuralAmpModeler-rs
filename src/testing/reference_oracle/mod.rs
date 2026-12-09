@@ -37,7 +37,7 @@ use crate::models::a2::weights_layout::FILM_KEYS;
 pub(crate) use a2::{oracle_a2_all_channels, oracle_a2_forward};
 pub(crate) use convnet::oracle_convnet_forward;
 pub use linear::{oracle_linear_forward, oracle_linear_multichannel};
-pub(crate) use lstm::oracle_lstm_forward;
+pub(crate) use lstm::{oracle_lstm_channels, validate_lstm_domain};
 pub(crate) use wavenet::{
     oracle_wavenet_all_channels, oracle_wavenet_forward, validate_oracle_post_head,
 };
@@ -85,7 +85,10 @@ pub enum OracleError {
 /// # Supported domain
 ///
 /// - `Linear`, `ConvNet` and `LSTM`: the forward passes implemented in their
-///   respective oracle modules.
+///   respective oracle modules. The LSTM oracle supports multi-channel
+///   `in_channels`/`out_channels` (interleaved I/O); `oracle_forward` and
+///   `oracle_condition_dsp_channels` both return interleaved output for
+///   multi-channel LSTM models (mono models are unaffected).
 /// - `WaveNet`: exactly two layer arrays for the A1 path, or any A2 topology
 ///   recognized by the internal `is_a2_model` detector. A post-stack
 ///   `config.head` (canonical NAMCore `kernel_sizes` or the Rust-only singular
@@ -108,7 +111,8 @@ pub fn oracle_domain(model_data: &NamModelData) -> Result<(), OracleError> {
 fn validate_domain(model_data: &NamModelData) -> Result<(), OracleError> {
     match model_data.architecture.as_str() {
         "WaveNet" => validate_wavenet_domain(model_data),
-        "LSTM" | "ConvNet" | "Linear" => Ok(()),
+        "LSTM" => validate_lstm_domain(model_data),
+        "ConvNet" | "Linear" => Ok(()),
         other => Err(OracleError::UnsupportedArchitecture {
             architecture: other.to_string(),
         }),
@@ -181,15 +185,16 @@ fn validate_wavenet_domain(model_data: &NamModelData) -> Result<(), OracleError>
 
 /// Compute the full multi-channel output of a `condition_dsp` sub-model.
 ///
-/// Unlike `oracle_forward` (which always returns mono audio — 1 sample/frame),
+/// Unlike `oracle_forward` (which returns 1 sample per frame for mono models),
 /// this function returns all head output channels in **interleaved** order
 /// (`[ch0_f0, ch1_f0, ..., chN_f0, ch0_f1, ...]`), matching the layout used
 /// by the Rust production engine (`condition_dsp_output`) and C++ NAMcore
 /// (`_condition_dsp_output_buffers`).
 ///
-/// For LSTM sub-models the output is always mono (LSTM head has 1 output),
-/// so it returns `num_frames` samples — the caller's broadcast logic handles
-/// the dimensional mismatch identically to production code.
+/// For LSTM sub-models the output matches the sub-model's `out_channels`
+/// (mono LSTM returns `num_frames` samples; a multi-channel LSTM returns
+/// interleaved `num_frames * out_channels` samples). The caller's broadcast
+/// logic handles the dimensional mismatch identically to production code.
 pub(crate) fn oracle_condition_dsp_channels(
     sub_model: &NamModelData,
     input: &[f64],
@@ -204,7 +209,7 @@ pub(crate) fn oracle_condition_dsp_channels(
                 oracle_wavenet_all_channels(sub_model, input, config)
             }
         }
-        "LSTM" => Ok(oracle_lstm_forward(sub_model, input, config)),
+        "LSTM" => oracle_lstm_channels(sub_model, input, config),
         "ConvNet" => Ok(oracle_convnet_forward(sub_model, input, config)),
         "Linear" => Err(OracleError::UnsupportedTopology {
             architecture: "Linear",
@@ -501,7 +506,7 @@ pub fn try_oracle_forward(
                 oracle_wavenet_forward(model_data, input, config)
             }
         }
-        "LSTM" => Ok(oracle_lstm_forward(model_data, input, config)),
+        "LSTM" => oracle_lstm_channels(model_data, input, config),
         "ConvNet" => Ok(oracle_convnet_forward(model_data, input, config)),
         "Linear" => Ok(oracle_linear_forward(model_data, input, config)),
         other => Err(OracleError::UnsupportedArchitecture {

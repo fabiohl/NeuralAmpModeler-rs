@@ -140,3 +140,262 @@ fn oracle_domain_rejects_unsupported_condition_dsp() {
         Err(OracleError::UnsupportedTopology { .. })
     ));
 }
+
+// ── Multichannel LSTM oracle ─────────────────────────────────────────
+
+fn load_lstm_fixture(name: &str) -> NamModelData {
+    load_fixture(name)
+}
+
+fn sweep_like(n: usize) -> Vec<f64> {
+    (0..n).map(|i| (i as f64 * 0.017).sin() * 0.5).collect()
+}
+
+#[test]
+fn lstm_multichannel_interleaving_and_length() {
+    let model = load_lstm_fixture("lstm_mc1x3.nam");
+    let input = sweep_like(64);
+    let out = super::try_oracle_forward(&model, &input, &PrecisionConfig::default())
+        .expect("multichannel LSTM must be in the oracle domain");
+    assert_eq!(out.len(), 64 * 3, "expected interleaved 3-channel output");
+    // Channels must not be identical (a broadcast would make them identical).
+    let mut identical = true;
+    for f in 0..64 {
+        if out[f * 3] != out[f * 3 + 1] || out[f * 3 + 1] != out[f * 3 + 2] {
+            identical = false;
+            break;
+        }
+    }
+    assert!(
+        !identical,
+        "output channels are identical — head projection not per-channel"
+    );
+}
+
+#[test]
+fn lstm_multichannel_2x2_stereo_input() {
+    let model = load_lstm_fixture("lstm_mc2x2.nam");
+    // 2-channel interleaved input, 64 frames.
+    let mut input = vec![0.0f64; 128];
+    for f in 0..64 {
+        input[f * 2] = (f as f64 * 0.05).sin();
+        input[f * 2 + 1] = 0.5 * (f as f64 * 0.11).cos();
+    }
+    let out = super::try_oracle_forward(&model, &input, &PrecisionConfig::default())
+        .expect("2x2 multichannel LSTM must be in the oracle domain");
+    assert_eq!(out.len(), 128);
+    assert!(out.iter().all(|v| v.is_finite()));
+}
+
+#[test]
+fn lstm_multichannel_rejects_bad_input_length() {
+    let model = load_lstm_fixture("lstm_mc2x2.nam");
+    let input = vec![0.1f64; 7]; // not a multiple of in_channels=2
+    assert!(matches!(
+        super::try_oracle_forward(&model, &input, &PrecisionConfig::default()),
+        Err(OracleError::UnsupportedTopology { .. })
+    ));
+}
+
+#[test]
+fn lstm_multichannel_rejects_invalid_shapes() {
+    let base = load_lstm_fixture("lstm_mc1x3.nam");
+
+    // in_channels = 0
+    let mut m = base.clone();
+    m.config.in_channels = Some(0);
+    assert!(matches!(
+        super::oracle_domain(&m),
+        Err(OracleError::UnsupportedTopology { .. })
+    ));
+
+    // out_channels = 0
+    let mut m = base.clone();
+    m.config.out_channels = Some(0);
+    assert!(matches!(
+        super::oracle_domain(&m),
+        Err(OracleError::UnsupportedTopology { .. })
+    ));
+
+    // input_size mismatch (input_size != in_channels)
+    let mut m = base.clone();
+    m.config.input_size = Some(2);
+    assert!(matches!(
+        super::oracle_domain(&m),
+        Err(OracleError::UnsupportedTopology { .. })
+    ));
+
+    // Truncated weight stream
+    let mut m = base.clone();
+    m.weights.pop();
+    assert!(matches!(
+        super::oracle_domain(&m),
+        Err(OracleError::UnsupportedTopology { .. })
+    ));
+
+    // Extra weight
+    let mut m = base;
+    m.weights.push(0.0);
+    assert!(matches!(
+        super::oracle_domain(&m),
+        Err(OracleError::UnsupportedTopology { .. })
+    ));
+}
+
+#[test]
+fn lstm_multichannel_prefix_is_fragmentation_invariant() {
+    // The oracle processes frame-by-frame; a prefix of the input must produce
+    // exactly the prefix of the full output (block-of-1 equivalence).
+    let model = load_lstm_fixture("lstm_mc2x2.nam");
+    let input: Vec<f64> = (0..200).map(|i| (i as f64 * 0.037).sin() * 0.7).collect();
+    let full = super::try_oracle_forward(&model, &input, &PrecisionConfig::default()).unwrap();
+    for frames in [1usize, 7, 64, 100] {
+        let partial = &input[..frames * 2];
+        let out = super::try_oracle_forward(&model, partial, &PrecisionConfig::default()).unwrap();
+        assert_eq!(out.len(), frames * 2);
+        for (i, (a, b)) in out.iter().zip(full[..frames * 2].iter()).enumerate() {
+            assert_eq!(a.to_bits(), b.to_bits(), "mismatch at sample {i}");
+        }
+    }
+}
+
+#[test]
+fn lstm_multichannel_silence_and_reset_semantics() {
+    // Silence in → finite output; repeated fresh calls are bit-identical
+    // (oracle is stateless across calls; initial states come from the file).
+    let model = load_lstm_fixture("lstm_mc1x3.nam");
+    let zeros = vec![0.0f64; 128];
+    let a = super::try_oracle_forward(&model, &zeros, &PrecisionConfig::default()).unwrap();
+    let b = super::try_oracle_forward(&model, &zeros, &PrecisionConfig::default()).unwrap();
+    assert!(a.iter().all(|v| v.is_finite()));
+    assert_eq!(a, b, "oracle must be deterministic across fresh calls");
+
+    // Non-zero initial hidden/cell in the fixture must influence the output:
+    // a zero-initialised clone of the same fixture must differ.
+    let mut zeroed = model.clone();
+    // hidden init (2 f32) + cell init (2 f32) sit right after layer-0 gate weights+bias.
+    // For lstm_mc1x3: 4*2*(1+2)=24 gate weights + 8 bias = 32 floats, then 4 state floats.
+    for v in zeroed.weights.iter_mut().take(36).skip(32) {
+        *v = 0.0;
+    }
+    let c = super::try_oracle_forward(&zeroed, &zeros, &PrecisionConfig::default()).unwrap();
+    assert_ne!(a, c, "initial hidden/cell state must influence the output");
+}
+
+#[test]
+fn lstm_multichannel_head_projection_matches_hand_computation() {
+    // Single frame, hidden=1, 1 layer, in=1 -> out=2, with hand-set weights.
+    // Weights layout: gates [I,F,G,O][H=1][IH=2] row-major, bias[4],
+    // init hidden[1], init cell[1], head [out=2][h=1], head_bias[2].
+    let mut model = load_lstm_fixture("lstm_mc1x3.nam");
+    // Repurpose the parsed model with fully known weights.
+    let h = 1usize;
+    let ih = 2usize;
+    let mut w = Vec::new();
+    // gate I: w_ih = [0.5, -0.25], gate F: [0.1, 0.2], gate G: [0.3, -0.1], gate O: [-0.2, 0.4]
+    // layout [gate][H][IH] row-major with H=1
+    w.extend_from_slice(&[0.5f32, -0.25]); // I
+    w.extend_from_slice(&[0.1f32, 0.2]); // F
+    w.extend_from_slice(&[0.3f32, -0.1]); // G
+    w.extend_from_slice(&[-0.2f32, 0.4]); // O
+    w.extend_from_slice(&[0.1, -0.2, 0.05, 0.3]); // biases I,F,G,O
+    w.push(0.25f32); // initial hidden
+    w.push(-0.125f32); // initial cell
+    w.extend_from_slice(&[0.75f32, -0.5]); // head weights [out=2][h=1] row-major
+    w.extend_from_slice(&[0.1f32, -0.05]); // head biases
+    model.weights = w;
+    model.config.num_layers = Some(1);
+    model.config.hidden_size = Some(h);
+    model.config.input_size = Some(1);
+    model.config.in_channels = Some(1);
+    model.config.out_channels = Some(2);
+
+    let x = 0.7f64;
+    let out = super::try_oracle_forward(&model, &[x], &PrecisionConfig::default()).unwrap();
+    assert_eq!(out.len(), 2);
+
+    // Independent hand computation in f64.
+    let sig = |v: f64| 1.0 / (1.0 + (-v).exp());
+    let ih_f = x;
+    let hh = 0.25f64;
+    let gates = [
+        0.1 + ih_f * 0.5 + hh * -0.25, // I
+        -0.2 + ih_f * 0.1 + hh * 0.2,  // F
+        0.05 + ih_f * 0.3 + hh * -0.1, // G
+        0.3 + ih_f * -0.2 + hh * 0.4,  // O
+    ];
+    let ig = sig(gates[0]);
+    let fg = sig(gates[1]);
+    let gg = gates[2].tanh();
+    let og = sig(gates[3]);
+    let cell = fg * (-0.125f64) + ig * gg;
+    let hid = og * cell.tanh();
+    let exp0 = 0.1f64 + hid * 0.75;
+    let exp1 = -0.05f64 + hid * -0.5;
+    let _ = ih;
+    // f32 weight storage + FMA in the oracle vs separate mul/add here:
+    // tolerate f32-level rounding, far tighter than any DSP divergence.
+    assert!((out[0] - exp0).abs() < 1e-6, "ch0: {} vs {exp0}", out[0]);
+    assert!((out[1] - exp1).abs() < 1e-6, "ch1: {} vs {exp1}", out[1]);
+}
+
+#[test]
+fn lstm_multichannel_matches_independent_recurrence() {
+    // Independent reimplementation of the LSTM equations (no shared code with
+    // the oracle): verifies gate order (I,F,G,O), head layout and interleaving.
+    let model = load_lstm_fixture("lstm_mc1x3.nam");
+    let input = sweep_like(32);
+    let cfg = PrecisionConfig::default();
+    let actual = super::try_oracle_forward(&model, &input, &cfg).unwrap();
+
+    let h = 2usize;
+    let w = &model.weights;
+    let gate_w = &w[..4 * h * (1 + h)];
+    let bias = &w[4 * h * (1 + h)..4 * h * (1 + h) + 4 * h];
+    let mut hidden = [
+        w[4 * h * (1 + h) + 4 * h] as f64,
+        w[4 * h * (1 + h) + 4 * h + 1] as f64,
+    ];
+    let mut cell = [
+        w[4 * h * (1 + h) + 4 * h + 2] as f64,
+        w[4 * h * (1 + h) + 4 * h + 3] as f64,
+    ];
+    let head_off = 4 * h * (1 + h) + 4 * h + 2 * h;
+    let head_w = &w[head_off..head_off + 3 * h];
+    let head_b = &w[head_off + 3 * h..head_off + 3 * h + 3];
+
+    let sig = |v: f64| 1.0 / (1.0 + (-v).exp());
+    let mut expected = Vec::with_capacity(input.len() * 3);
+    for &x in &input {
+        let mut new_cell = cell;
+        let mut new_hidden = hidden;
+        for j in 0..h {
+            let mut pre = [0.0f64; 4];
+            for (g, p) in pre.iter_mut().enumerate() {
+                let base = g * h * (1 + h) + j * (1 + h);
+                *p = bias[g * h + j] as f64 + x * gate_w[base] as f64;
+                for k in 0..h {
+                    *p += hidden[k] * gate_w[base + 1 + k] as f64;
+                }
+            }
+            let ig = sig(pre[0]);
+            let fg = sig(pre[1]);
+            let gg = pre[2].tanh();
+            let og = sig(pre[3]);
+            new_cell[j] = fg * cell[j] + ig * gg;
+            new_hidden[j] = og * new_cell[j].tanh();
+        }
+        cell = new_cell;
+        hidden = new_hidden;
+        for c in 0..3 {
+            let mut y = head_b[c] as f64;
+            for j in 0..h {
+                y += hidden[j] * head_w[c * h + j] as f64;
+            }
+            expected.push(y);
+        }
+    }
+    for (i, (a, b)) in actual.iter().zip(expected.iter()).enumerate() {
+        assert!((a - b).abs() < 1e-10, "mismatch at {i}: {a} vs {b}");
+    }
+}

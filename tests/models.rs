@@ -49,6 +49,8 @@ mod catalog_test;
 mod channel_geometry_test;
 #[path = "models/condition_broadcast_test.rs"]
 mod condition_broadcast_test;
+#[path = "models/condition_lstm_condition_test.rs"]
+mod condition_lstm_condition_test;
 #[path = "models/container_slimmable.rs"]
 mod container_slimmable;
 #[path = "models/convnet_multichannel_test.rs"]

@@ -354,7 +354,7 @@ pub static MODEL_CATALOG: &[ModelCatalogEntry] = &[
         aliases: &[],
         architecture: "{'channels': None, 'topology': 'WaveNet-Dynamic', 'type': 'WaveNet', 'weights_layout': 'Original'}",
         support: ModelSupportKind::KnownGap,
-        description: "Known architectural gap — LSTM condition_dsp rejected by both oracles (wavenet_condition_lstm.nam)",
+        description: "Known architectural gap — LSTM condition_dsp out_channels (1) != condition_size (3); rejected fail-closed by both engines (wavenet_condition_lstm.nam)",
     },
     ModelCatalogEntry {
         sha256: "b78568bb0b042ef6aa09600b4b62153c0bcd7e3694f131aa85ef38083df18fe6",

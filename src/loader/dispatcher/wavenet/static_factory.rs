@@ -96,28 +96,43 @@ pub(crate) fn validate_layer_activations(data: &NamModelData) -> anyhow::Result<
     Ok(())
 }
 
-/// Rejects WaveNet models whose `condition_dsp` sub-model is an LSTM.
+/// Validates an LSTM `condition_dsp` sub-model against the WaveNet geometry.
 ///
-/// **Fail-closed stance:** LSTM `condition_dsp` models produce structurally
-/// wrong audio (ESR ≈ 1.3e-1, -8.9 dB — plainly audible). The root cause is a
-/// state-update divergence between the production LSTM and the f64 oracle. The
-/// upstream C++ NAMcore does not process these files correctly either
-/// (parity-first). This is a known limitation, not yet implemented.
+/// Unlike other `condition_dsp` architectures — where the Rust engine
+/// deliberately broadcasts a narrower condition output across `condition_size`
+/// (see `models::a2::model::dynamic::process`) — an LSTM conditioner must emit
+/// exactly the number of channels every layer array expects. This mirrors the
+/// C++ NAMCore construction-time check (`NAM/wavenet/model.cpp`:
+/// `layer_array_params[i].condition_size != _condition_dsp->NumOutputChannels()`
+/// is a hard error), keeping the Rust loader fail-closed on the same class of
+/// incompatible geometries and preserving the concordant rejection of
+/// `wavenet_condition_lstm.nam`.
 ///
-/// **Scope:** Applies to any LSTM architecture embedded as `condition_dsp` inside a
-/// WaveNet model. Standalone LSTM models (`.nam` with `architecture: "LSTM"`) are
-/// unaffected.
-#[cold]
-#[inline(never)]
-pub(crate) fn reject_condition_dsp_lstm(cond_dsp_data: &NamModelData) -> anyhow::Result<()> {
-    if cond_dsp_data.architecture.eq_ignore_ascii_case("LSTM") {
-        bail!(
-            "LSTM condition_dsp is not supported — the sub-model embedded in this \
-             WaveNet model uses an LSTM architecture which produces structurally \
-             incorrect audio (ESR ≈ 1.3e-1). Upstream NAMcore also does not \
-             support this combination. Use a standalone WaveNet or LSTM model \
-             instead."
-        );
+/// **Scope:** applies to any LSTM architecture embedded as `condition_dsp`
+/// inside a WaveNet model (exact, per-array, case-insensitive architecture
+/// match). Standalone LSTM models are unaffected. Non-LSTM `condition_dsp`
+/// keeps the broadcast semantics unchanged. Validation of the LSTM
+/// sub-model's own topology (channel bounds, `input_size == in_channels`,
+/// zero layers) happens in `get_lstm_topology` when the sub-model is built.
+pub(crate) fn validate_condition_dsp_lstm(
+    cond_dsp_data: &NamModelData,
+    array_condition_sizes: &[usize],
+) -> anyhow::Result<()> {
+    if !cond_dsp_data.architecture.eq_ignore_ascii_case("LSTM") {
+        return Ok(());
+    }
+    let out = cond_dsp_data.config.out_channels.unwrap_or(1);
+    for (i, &need) in array_condition_sizes.iter().enumerate() {
+        if out != need {
+            return Err(anyhow::Error::new(TopologyError {
+                code: NamErrorCode::InvalidModelTopology,
+                reason: format!(
+                    "LSTM condition_dsp output channels ({out}) do not match the condition_size \
+                     of layer array {i} ({need}); NAMCore requires an exact match between an \
+                     LSTM condition DSP and every layer array of the parent WaveNet"
+                ),
+            }));
+        }
     }
     Ok(())
 }
@@ -625,7 +640,10 @@ fn build_wavenet_a2_dynamic(data: &NamModelData) -> anyhow::Result<Box<StaticMod
         // root version-range/topology validation must be re-applied here
         // before the sub-model is built.
         validate_model_data(&cond_dsp_data)?;
-        reject_condition_dsp_lstm(&cond_dsp_data)?;
+        validate_condition_dsp_lstm(
+            &cond_dsp_data,
+            &arrays.iter().map(|a| a.condition_size).collect::<Vec<_>>(),
+        )?;
         // C++ strict equality on declared effective rates (`model.cpp:923-932`).
         let cond_rate = crate::loader::sample_rate::effective_known_rate(&cond_dsp_data)?;
         if cond_rate != data.sample_rate {

@@ -772,6 +772,7 @@ GENERATOR_FILES=(
     "tests/fixtures/generate_resampler_reference.py"
     "tests/fixtures/scripts/gen_mrstft_golden.py"
     "tests/fixtures/scripts/validate_oracle_f64.py"
+    "tests/fixtures/generate_lstm_multichannel_fixtures.py"
     # Rust binaries that produce fixtures
     "tools/qa/src/bin/gen_stress.rs"
     "tools/qa/src/bin/wav_to_golden.rs"
@@ -809,6 +810,9 @@ EXTRA_MODELS=(
     "slimmable_container.nam"
     "slimmable_wavenet.nam"
     "wavenet.nam"
+    "wavenet_condition_lstm_valid.nam"
+    "lstm_mc1x3.nam"
+    "lstm_mc2x2.nam"
     "wavenet_a2_container.nam"
     "wavenet_post_head_k13.nam"
     "wavenet_per_layer_kernels.nam"

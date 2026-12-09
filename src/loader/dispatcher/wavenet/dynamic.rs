@@ -20,7 +20,7 @@
 
 use super::super::WeightCursor;
 use super::layout;
-use super::static_factory::reject_condition_dsp_lstm;
+use super::static_factory::validate_condition_dsp_lstm;
 use crate::loader::dispatcher::checked_arith;
 use crate::loader::nam_json::{
     FreeWavenetGeometry, NamModelData, TopologyError, WavenetTopologyResult, get_wavenet_topology,
@@ -396,7 +396,14 @@ fn build_wavenet_dynamic_inner(
         // before the sub-model is built.
         validate_model_data(&cond_dsp_data)?;
 
-        reject_condition_dsp_lstm(&cond_dsp_data)?;
+        // WaveNet (A1 dynamic) layer arrays all share the model-wide `cond`.
+        let layer_conds: Vec<usize> = data
+            .config
+            .layers
+            .iter()
+            .map(|l| l.condition_size.unwrap_or(cond))
+            .collect();
+        validate_condition_dsp_lstm(&cond_dsp_data, &layer_conds)?;
 
         // C++ strict equality on the *declared effective* rates
         // (`model.cpp:923-932`): a condition_dsp with an unknown rate never

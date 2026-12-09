@@ -140,7 +140,7 @@ The quick suite executes in ~16–102 seconds (measured: 16–22 s with a warm i
 
 Golden vectors validate inference determinism against pre-rendered reference outputs:
 
-- **Freshness Manifest:** [tests/fixtures/golden_gen_build.sh](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tests/fixtures/golden_gen_build.sh) maintains the versioned `.golden_manifest.sha256` digest manifest. The quick `freshness` phase and the long `preflight-freshness` gate verify this integrity using `src/testing/freshness.rs` (`nam_freshness`). Any model modification without golden regeneration triggers a hard failure.
+- **Freshness Manifest:** [tests/fixtures/golden_gen_build.sh](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tests/fixtures/golden_gen_build.sh) maintains the versioned `.golden_manifest.sha256` digest manifest. The quick `freshness` phase and the long `preflight-freshness` gate verify this integrity using `src/testing/freshness.rs` (`nam_freshness`). Any model modification without golden regeneration triggers a hard failure. Test-only fixtures without their own golden entry are registered through `EXTRA_MODELS` in the generator so the orphan check remains fail-closed, and audited generator edits that cannot change fixture output are certified in `.golden_attest`.
 - **Model Resolution Order:** Models are resolved hierarchically: (1) `$NAM_MODELS_DIR`, (2) `third-party/community_models/`, (3) optional local `models-nondist/` directory under `tests/fixtures/`, (4) `tests/fixtures/models/`. Details are documented in [fixtures.md](fixtures.md).
 
 ### 3.3 Binary Defense & Compile-Time Segregation

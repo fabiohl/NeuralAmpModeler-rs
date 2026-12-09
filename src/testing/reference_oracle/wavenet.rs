@@ -414,12 +414,15 @@ fn oracle_wavenet_forward_inner(
                 let cond_model = parse_condition_dsp(json)?;
                 let raw = oracle_condition_dsp_channels(&cond_model, input, config)?;
                 let cond_size = a0_cond.max(1);
-                if cond_size > 1 && raw.len() == num_frames {
+                let dsp_ch = raw.len().checked_div(num_frames).unwrap_or(1);
+                if cond_size > dsp_ch && num_frames > 0 {
+                    // Fewer condition channels than the layer expects: broadcast
+                    // modulo dsp_ch (matches the NumPy reference in
+                    // tests/fixtures/scripts/validate_oracle_f64.py).
                     let mut broadcasted = vec![0.0f64; num_frames * cond_size];
                     for f in 0..num_frames {
-                        let val = raw[f];
                         for c in 0..cond_size {
-                            broadcasted[f * cond_size + c] = val;
+                            broadcasted[f * cond_size + c] = raw[f * dsp_ch + (c % dsp_ch)];
                         }
                     }
                     Some(broadcasted)

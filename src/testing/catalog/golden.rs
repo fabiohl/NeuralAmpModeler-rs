@@ -216,11 +216,10 @@ pub static GOLDEN_GEN_CATALOG: &[GoldenGenEntry] = &[
         model_distribution: V2Distribution::RequiredLocal,
         golden_distribution: V2Distribution::RequiredLocal,
         skip_reason: Some(
-            "Concordant rejection: Rust fails closed by policy (LSTM condition_dsp \
-             not supported); C++ NAMCore rejects the same fixture because its \
-             condition_size (3) does not match the LSTM condition DSP output \
-             channels (1, the upstream default out_channels) — no golden binary \
-             can be generated (2026-10-15)",
+            "Concordant rejection: Rust fails closed (LSTM condition_dsp \
+             out_channels (1) != condition_size (3), mirroring the C++ \
+             NAMCore construction check); C++ rejects the same fixture for the \
+             same reason — no golden binary can be generated (2026-12-08)",
         ),
     },
     GoldenGenEntry {

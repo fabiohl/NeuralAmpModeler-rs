@@ -520,18 +520,34 @@ def _wavenet_core(model: dict, x: np.ndarray, *, all_channels: bool) -> np.ndarr
 # ── LSTM f64 model ─────────────────────────────────────────────────────────
 
 def lstm_forward(model: dict, x: np.ndarray) -> np.ndarray:
-    """LSTM forward pass in NumPy f64."""
+    """LSTM forward pass in NumPy f64.
+
+    Supports multi-channel input/output. ``x`` is mono (1-D, one sample per
+    frame) when ``in_channels == 1``; otherwise it is interleaved
+    (``[in0_f0, in1_f0, ..., in0_f1, ...]``). Returns interleaved samples
+    (``frames * out_channels``); mono models return one sample per frame.
+    """
     config = model["config"]
     weights = load_weights_as_f64(model)
     h = int(config.get("hidden_size", 16))
     num_layers = int(config.get("num_layers", 1))
-    num_frames = len(x)
+    in_channels = int(config.get("in_channels", 1))
+    out_channels = int(config.get("out_channels", 1))
+    input_size = int(config.get("input_size", in_channels))
+    if input_size != in_channels:
+        raise ValueError(f"input_size ({input_size}) != in_channels ({in_channels})")
+    x = np.ascontiguousarray(np.asarray(x, dtype=np.float64))
+    if x.size % in_channels != 0:
+        raise ValueError(
+            f"input length {x.size} is not a multiple of in_channels {in_channels}")
+    frames_in = x.reshape(-1, in_channels) if in_channels > 1 else x.reshape(-1, 1)
+    num_frames = frames_in.shape[0]
 
     cursor = 0
 
     layers = []
     for l in range(num_layers):
-        in_size = 1 if l == 0 else h
+        in_size = in_channels if l == 0 else h
         ih = in_size + h
         h4 = 4 * h
 
@@ -551,7 +567,7 @@ def lstm_forward(model: dict, x: np.ndarray) -> np.ndarray:
 
         layers.append(
             {
-                "w": raw_w,  # [4][ih][h]
+                "w": raw_w,  # [4][h][ih]
                 "bias": bias.reshape(4, h),
                 "hidden": hidden.copy(),
                 "cell": cell.copy(),
@@ -559,15 +575,18 @@ def lstm_forward(model: dict, x: np.ndarray) -> np.ndarray:
             }
         )
 
-    head_w = weights[cursor : cursor + h]
-    cursor += h
-    head_b = weights[cursor]
-    cursor += 1
+    head_w = weights[cursor : cursor + out_channels * h].reshape(out_channels, h)
+    cursor += out_channels * h
+    head_b = weights[cursor : cursor + out_channels]
+    cursor += out_channels
+    if cursor != len(weights):
+        raise ValueError(
+            f"weight stream not fully consumed: used {cursor} of {len(weights)}")
 
-    output = np.zeros(num_frames, dtype=np.float64)
+    output = np.zeros((num_frames, out_channels), dtype=np.float64)
 
     for f in range(num_frames):
-        x_val = x[f]
+        x_frame = frames_in[f]
 
         for l, layer in enumerate(layers):
             ins = layer["in_size"]
@@ -575,7 +594,7 @@ def lstm_forward(model: dict, x: np.ndarray) -> np.ndarray:
 
             state = np.zeros(ih, dtype=np.float64)
             if l == 0:
-                state[0] = x_val
+                state[:ins] = x_frame
             else:
                 state[:ins] = layers[l - 1]["hidden"]
             state[ins:] = layer["hidden"]
@@ -602,12 +621,15 @@ def lstm_forward(model: dict, x: np.ndarray) -> np.ndarray:
                 layer["hidden"][i] = hv
 
         last_hidden = layers[-1]["hidden"]
-        y = head_b
-        for i in range(h):
-            y += last_hidden[i] * head_w[i]
-        output[f] = y
+        for c in range(out_channels):
+            y = head_b[c]
+            for i in range(h):
+                y += last_hidden[i] * head_w[c, i]
+            output[f, c] = y
 
-    return output
+    if out_channels == 1:
+        return output.reshape(num_frames)
+    return output.reshape(num_frames * out_channels)
 
 
 # ── ConvNet f64 model ──────────────────────────────────────────────────────

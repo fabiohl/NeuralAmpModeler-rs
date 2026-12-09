@@ -529,3 +529,41 @@ fn test_zero_alloc_nondist_models() {
         );
     }
 }
+
+/// Zero-Allocation Verification Test for WaveNet + LSTM `condition_dsp`.
+///
+/// The multichannel LSTM conditioner runs inside the WaveNet hot loop
+/// (`WaveNetDyn::process` → `LstmModelDyn::process`). It must contribute
+/// zero heap allocations per block, including the 3-channel output stage.
+#[test]
+fn test_zero_alloc_process_wavenet_lstm_condition_dsp() {
+    let path = model_path("wavenet_condition_lstm_valid.nam");
+    if !path.exists() {
+        eprintln!(
+            "[STATUS] SKIP_OPTIONAL: model_not_found:wavenet_condition_lstm_valid.nam — zero-alloc test"
+        );
+        return;
+    }
+
+    let json_data = fs::read_to_string(&path).expect("Failed to read JSON");
+    let model_data = parse_nam_json(&json_data).expect("Failed in parser");
+
+    let mut model =
+        build_model(&model_data).expect("Failed to build WaveNet+LSTM condition_dsp model");
+
+    model.prewarm(2048);
+
+    let input = generate_sine_440hz(64);
+    let mut output = vec![0.0f32; 64];
+
+    {
+        let _guard = TrackingGuard::new();
+        model.process(&input, &mut output);
+    }
+
+    let count = get_alloc_count();
+    assert_eq!(
+        count, 0,
+        "Allocations detected in WaveNet+LSTM condition_dsp hot path! count={count}"
+    );
+}

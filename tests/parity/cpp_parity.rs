@@ -3009,9 +3009,11 @@ fn test_wavenet_condition_lstm_valid_vs_mismatch_cpp_probe() {
     assert!(build_model(&mismatch_data).is_err());
 
     // 2. Compatible fixture (condition_size=3 == LSTM out_channels=3): C++ accepts and renders
-    // finite non-zero audio; Rust loader retains explicit policy gate `reject_condition_dsp_lstm`
-    // while the underlying WaveNet+LstmDyn composition is verified in `static_factory_test.rs`
-    // (f64 oracle `oracle_lstm_forward` currently supports mono `out_channels == 1` only — GAP).
+    // finite non-zero audio, and so does the Rust loader (exact-match
+    // geometry validation, mirroring the C++ construction-time check). Loader
+    // acceptance and render equivalence are covered by
+    // `static_factory_test::test_wavenet_condition_lstm_policy_and_compatible_composition`;
+    // this probe remains ignored and operator-run.
     let res_valid = Command::new(&bin)
         .arg(&valid_path)
         .arg(&in_path)
@@ -3030,14 +3032,18 @@ fn test_wavenet_condition_lstm_valid_vs_mismatch_cpp_probe() {
 
     let valid_json = fs::read_to_string(&valid_path).expect("read valid");
     let valid_data = parse_nam_json(&valid_json).expect("parse valid");
-    let rust_gate_err = build_model(&valid_data)
-        .err()
-        .expect("Rust loader policy gate remains active until dedicated enablement task");
-    assert!(
-        rust_gate_err
-            .to_string()
-            .contains("LSTM condition_dsp is not supported")
-    );
+    use neural_amp_modeler_rs::models::NamModel;
+    let mut rust_model = build_model(&valid_data)
+        .expect("Rust loader must accept the channel-compatible LSTM condition_dsp model");
+    let mut probe_in = vec![0.0f32; 256];
+    let mut probe_out = vec![0.0f32; 256];
+    for (i, s) in probe_in.iter_mut().enumerate() {
+        *s = (i as f32 * 0.07).sin() * 0.5;
+    }
+    rust_model.reset(48_000, 256).expect("reset");
+    rust_model.process(&probe_in, &mut probe_out);
+    assert!(probe_out.iter().all(|s| s.is_finite()));
+    assert!(probe_out.iter().any(|&s| s != 0.0));
 
     fs::remove_file(&in_path).ok();
     fs::remove_file(&out_mismatch).ok();

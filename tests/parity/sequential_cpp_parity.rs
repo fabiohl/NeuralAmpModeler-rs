@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
 
-//  Live C++ v0.6.0 cross-validation of the `Sequential` architecture (NC-3.4).
+//  Live C++ v0.6.1 cross-validation of the `Sequential` architecture (NC-3.4).
 //
 //  ## What is validated
 //  1. Whole-chain engine parity: Rust `SequentialModel` vs the C++ NAMcore
-//     `render` tool (v0.6.0 vendor mirror) over the committed deterministic
+//     `render` tool (v0.6.1 vendor mirror, pinned commit in `variables.env`)
+//     over the committed deterministic
 //     fixtures — `sequential_linear2.nam` (Linear→Linear), `sequential_nested.nam`
 //     (recursion), `sequential_multichannel.nam` (1→2→1 interior, NC-2), and
 //     the WaveNet/Linear and double-LSTM chains of the NC-3.4 harness.
@@ -23,7 +24,8 @@
 //     proves is discriminative.
 //
 //  ## Prewarm count arithmetic (why the transients are expected identical)
-//  C++ counts: Linear = 0 (`dsp.h` default); WaveNet = 1 + Σ array receptive
+//  C++ counts: Linear = receptive field (`linear.h`, PR #352, pinned in
+//  v0.6.1); WaveNet = 1 + Σ array receptive
 //  fields (wavenet/model.cpp:656-660); LSTM = 0.5·declared rate
 //  (lstm.cpp:127-133). The Rust chain mirror reproduces them (RF-sum for
 //  WaveNet; declared-rate 0.5·rate for LSTM) and sums them exactly. C++
@@ -32,7 +34,10 @@
 //  `models/sequential.rs`). Either feed settled state is still the same
 //  response stream:
 //  - stateless children (Linear) — the zero response is the bias constant
-//    (ring tails identical for any feeding depth ≥ RF);
+//    (ring tails identical for any feeding depth ≥ RF). Verified frame-zero:
+//    against the v0.6.1 render the first RF-1 frames of the Linear-chain
+//    fixtures match exactly (max |diff| = 0.0), so no warm-up frames are
+//    excluded from the comparison.
 //  - WaveNet — dilated tap lines keep the last RF fed values, likewise
 //    identical for any depth ≥ RF;
 //  - LSTM — zero-feed converges geometrically to the zero-input fixed point
@@ -300,7 +305,6 @@ fn run_sequential_mono_parity(
     use_v2: bool,
     limits: &SequentialParityLimits,
     check_no_warm_positive_control: bool,
-    v060_linear_prewarm_skip: usize,
 ) {
     let model_status = FIXTURE_CATALOG.check(fixture_filename);
     assert!(
@@ -413,44 +417,31 @@ fn run_sequential_mono_parity(
     let oracle_f32 = oracle_chain_with_warm(children, chain_prewarm_samples, &signal, &cfg);
 
     // ── Metrics ──────────────────────────────────────────────────────────
-    let skip = v060_linear_prewarm_skip.min(frames_tot);
-    let esr_rust_cpp = common::metrics::compute_esr(&cpp_output[skip..], &rust_out_blocks[skip..]);
-    let snr_rust_cpp = neural_amp_modeler_rs::testing::perceptual::compute_snr_db(
-        &cpp_output[skip..],
-        &rust_out_blocks[skip..],
-    );
+    // Frame-zero comparison: the pinned NAMCore v0.6.1 renderer (PR #352,
+    // `Linear::GetPrewarmSamples() == receptive_field`) matches the Rust chain
+    // from the first frame (measured max |diff| = 0.0 over the previously
+    // skipped RF-1 frames on all Linear-chain fixtures; see module header).
+    let esr_rust_cpp = common::metrics::compute_esr(&cpp_output, &rust_out_blocks);
+    let snr_rust_cpp =
+        neural_amp_modeler_rs::testing::perceptual::compute_snr_db(&cpp_output, &rust_out_blocks);
     let esr_rust_oracle = common::metrics::compute_esr(&oracle_f32, &rust_out_blocks);
     let snr_rust_oracle =
         neural_amp_modeler_rs::testing::perceptual::compute_snr_db(&oracle_f32, &rust_out_blocks);
-    let esr_cpp_oracle = common::metrics::compute_esr(&oracle_f32[skip..], &cpp_output[skip..]);
-    let snr_cpp_oracle = neural_amp_modeler_rs::testing::perceptual::compute_snr_db(
-        &oracle_f32[skip..],
-        &cpp_output[skip..],
-    );
+    let esr_cpp_oracle = common::metrics::compute_esr(&oracle_f32, &cpp_output);
+    let snr_cpp_oracle =
+        neural_amp_modeler_rs::testing::perceptual::compute_snr_db(&oracle_f32, &cpp_output);
 
-    // Transient window (post-prewarm onset, first real frames; skips known
-    // NAMCore v0.6.0 pre-PR#352 `Linear::GetPrewarmSamples() == 0` window when set).
+    // Transient window (first real frames from frame zero).
     let win = TRANSIENT_FRAMES.min(frames_tot);
-    let max_diff_transient = rust_out_blocks[skip..win]
+    let max_diff_transient = rust_out_blocks[..win]
         .iter()
-        .zip(cpp_output[skip..win].iter())
+        .zip(cpp_output[..win].iter())
         .map(|(&a, &b)| (a - b).abs() as f64)
         .fold(0.0f64, f64::max);
     let snr_transient = neural_amp_modeler_rs::testing::perceptual::compute_snr_db(
-        &cpp_output[skip..win],
-        &rust_out_blocks[skip..win],
+        &cpp_output[..win],
+        &rust_out_blocks[..win],
     );
-    if skip > 0 {
-        let full_max_diff = rust_out_blocks[..skip]
-            .iter()
-            .zip(cpp_output[..skip].iter())
-            .map(|(&a, &b)| (a - b).abs() as f64)
-            .fold(0.0f64, f64::max);
-        println!(
-            "[{label} @ {sample_rate} Hz] GAP (pinned NAMCore v0.6.0 pre-PR#352): \
-             first {skip} frames max_diff={full_max_diff:.3e} (Rust matches f64 & PR#352)"
-        );
-    }
 
     println!(
         "[{label} @ {sample_rate} Hz] Rust vs C++: ESR={esr_rust_cpp:.3e}, SNR={snr_rust_cpp:.1} dB | \
@@ -557,7 +548,6 @@ fn test_sequential_linear2_multi_sr_cpp_parity() {
             true,
             &MONO_LINEAR_LIMITS,
             false,
-            3,
         );
     }
 }
@@ -578,7 +568,6 @@ fn test_sequential_linear_chain_48k_cpp_parity() {
         false,
         &MONO_LINEAR_LIMITS,
         false,
-        3,
     );
 }
 
@@ -599,7 +588,6 @@ fn test_sequential_nested_48k_cpp_parity() {
         false,
         &MONO_LINEAR_LIMITS,
         false,
-        3,
     );
 }
 
@@ -626,7 +614,6 @@ fn test_sequential_multichannel_interior_48k_cpp_parity() {
         false,
         &MONO_LINEAR_LIMITS,
         false,
-        7,
     );
 }
 
@@ -652,7 +639,6 @@ fn test_sequential_linear_wavenet_multi_sr_cpp_parity() {
             true,
             &MONO_WAVENET_LIMITS,
             false,
-            0,
         );
     }
 }
@@ -681,7 +667,6 @@ fn test_sequential_double_lstm_single_prewarm_cpp_parity() {
         true,
         &MONO_LSTM_CHAIN_LIMITS,
         true,
-        0,
     );
 }
 

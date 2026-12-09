@@ -8,12 +8,22 @@
 //! supports both the original weight layout (`[gate][H][IH]`) and the
 //! `GateMajorLstm` transposed layout (`[gate][IH][H]`).
 //!
+//! Multi-channel support: `in_channels`/`out_channels` are read from the
+//! model config (defaulting to 1). Layer 0 consumes `in_channels` features per
+//! frame (`input_size` must equal `in_channels`, mirroring production
+//! validation); the head projects the final hidden state to `out_channels`
+//! outputs via a row-major `[out_channels × hidden]` weight matrix and an
+//! `out_channels` bias vector. Input and output buffers are interleaved
+//! (`[in0_f0, in1_f0, ..., in0_f1, ...]`). Mono models (the default) produce
+//! exactly one sample per frame and are bit-identical to the historical
+//! mono-only oracle.
+//!
 //! The forward pass follows the standard LSTM recurrence:
 //! 1. Build input-hidden state vector `[input; hidden]` per layer.
 //! 2. Four GEMV operations compute the gate pre-activations.
 //! 3. Fused gate application: forget, input, cell, and output gates.
 //! 4. Hidden state is projected through a linear head to produce
-//!    the final output sample.
+//!    the final output sample(s).
 
 // Reference oracles mirror production formulas without individual item documentation.
 #![allow(missing_docs)]
@@ -23,15 +33,113 @@ use crate::loader::nam_json::model::NamModelData;
 
 use super::*;
 
+/// LSTM geometry extracted from the model config.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct LstmGeometry {
+    pub num_layers: usize,
+    pub hidden_size: usize,
+    pub input_size: usize,
+    pub in_channels: usize,
+    pub out_channels: usize,
+}
+
+impl LstmGeometry {
+    fn from_config(model_data: &NamModelData) -> Result<Self, OracleError> {
+        let cfg = &model_data.config;
+        let num_layers = cfg.num_layers.unwrap_or(1);
+        let hidden_size = cfg.hidden_size.unwrap_or(16);
+        let in_channels = cfg.in_channels.unwrap_or(1);
+        let out_channels = cfg.out_channels.unwrap_or(1);
+        let input_size = cfg.input_size.unwrap_or(in_channels);
+
+        if num_layers == 0 {
+            return Err(OracleError::UnsupportedTopology {
+                architecture: "LSTM",
+                reason: "num_layers must be at least 1",
+            });
+        }
+        if hidden_size == 0 {
+            return Err(OracleError::UnsupportedTopology {
+                architecture: "LSTM",
+                reason: "hidden_size must be at least 1",
+            });
+        }
+        if in_channels == 0 || out_channels == 0 {
+            return Err(OracleError::UnsupportedTopology {
+                architecture: "LSTM",
+                reason: "in_channels and out_channels must be at least 1",
+            });
+        }
+        if input_size != in_channels {
+            return Err(OracleError::UnsupportedTopology {
+                architecture: "LSTM",
+                reason: "input_size must equal in_channels",
+            });
+        }
+        Ok(Self {
+            num_layers,
+            hidden_size,
+            input_size,
+            in_channels,
+            out_channels,
+        })
+    }
+
+    /// Total number of f32 weights the LSTM weight stream must contain.
+    fn expected_weight_count(&self) -> usize {
+        let h = self.hidden_size;
+        let mut total = 0usize;
+        for l in 0..self.num_layers {
+            let in_size = if l == 0 { self.input_size } else { h };
+            total += 4 * h * (in_size + h); // gate weights
+            total += 4 * h; // gate biases
+            total += h; // initial hidden state
+            total += h; // initial cell state
+        }
+        total += self.out_channels * h; // head weights
+        total += self.out_channels; // head biases
+        total
+    }
+}
+
+/// Validates LSTM topology and weight-stream length without running inference.
+pub(crate) fn validate_lstm_domain(model_data: &NamModelData) -> Result<(), OracleError> {
+    let geo = LstmGeometry::from_config(model_data)?;
+    if model_data.weights.len() != geo.expected_weight_count() {
+        return Err(OracleError::UnsupportedTopology {
+            architecture: "LSTM",
+            reason: "weight stream length does not match LSTM topology",
+        });
+    }
+    Ok(())
+}
+
 /// Runs the LSTM model forward pass in f64 precision, processing the
-/// entire `input` buffer frame-by-frame. Returns the output audio vector.
-pub(crate) fn oracle_lstm_forward(
+/// entire `input` buffer frame-by-frame.
+///
+/// `input` is interleaved (`in_channels` samples per frame); the returned
+/// buffer is interleaved with `out_channels` samples per frame. Mono models
+/// (`in_channels == out_channels == 1`) behave exactly as the historical
+/// mono-only oracle. Fails closed on invalid topology or a malformed weight
+/// stream.
+pub(crate) fn oracle_lstm_channels(
     model_data: &NamModelData,
     input: &[f64],
     config: &PrecisionConfig,
-) -> Vec<f64> {
-    let h = model_data.config.hidden_size.unwrap_or(16);
-    let nlayers = model_data.config.num_layers.unwrap_or(1);
+) -> Result<Vec<f64>, OracleError> {
+    let geo = LstmGeometry::from_config(model_data)?;
+    validate_lstm_domain(model_data)?;
+    let h = geo.hidden_size;
+    let nlayers = geo.num_layers;
+    let in_channels = geo.in_channels;
+    let out_channels = geo.out_channels;
+    if !input.len().is_multiple_of(in_channels) {
+        return Err(OracleError::UnsupportedTopology {
+            architecture: "LSTM",
+            reason: "input length is not a multiple of in_channels",
+        });
+    }
+    let num_frames = input.len() / in_channels;
     let mut cursor = Cursor::new(&model_data.weights, config.weight_precision);
 
     struct LstmLW {
@@ -48,7 +156,7 @@ pub(crate) fn oracle_lstm_forward(
     let is_gate_major = model_data.weights_layout == WeightsLayout::GateMajorLstm;
     let mut ll: Vec<LstmLW> = Vec::new();
     for l in 0..nlayers {
-        let ins = if l == 0 { 1 } else { h };
+        let ins = if l == 0 { in_channels } else { h };
         let ih = ins + h;
         let raw = cursor.read_f64(4 * ih * h);
         let bias = cursor.read_f64(4 * h);
@@ -80,18 +188,15 @@ pub(crate) fn oracle_lstm_forward(
         });
     }
 
-    let head_w = cursor.read_f64(h);
-    let head_b = cursor.read_one_f64();
+    // Head: row-major [out_channels x hidden] weight matrix + per-channel bias,
+    // matching NAMCore (`_head_weight(out_ch, hidden)`) and the Rust dynamic loader.
+    let head_w = cursor.read_f64(out_channels * h);
+    let head_b = cursor.read_f64(out_channels);
 
-    let num_frames = input.len();
-    let mut output = vec![0.0f64; num_frames];
+    let mut output = vec![0.0f64; num_frames * out_channels];
     let acc_mode = config.accumulation;
 
-    // Clone cell states for independent runs (decomposition needs fresh state)
-    let _orig_cell: Vec<Vec<f64>> = ll.iter().map(|l| l.cell.clone()).collect();
-    let _orig_hidden: Vec<Vec<f64>> = ll.iter().map(|l| l.hidden.clone()).collect();
-
-    for (&x, out) in input.iter().zip(output.iter_mut()) {
+    for f in 0..num_frames {
         // Process layers sequentially: each layer's output hidden state
         // becomes the next layer's input. LSTM is recurrent — state
         // carries forward across frames, not reset.
@@ -102,7 +207,8 @@ pub(crate) fn oracle_lstm_forward(
             // Build state: [input_part; hidden]
             let mut state = vec![0.0f64; ih];
             if l == 0 {
-                state[0] = x;
+                state[..in_channels]
+                    .copy_from_slice(&input[f * in_channels..(f + 1) * in_channels]);
             } else {
                 state[..ins].copy_from_slice(&ll[l - 1].hidden[..ins]);
             }
@@ -141,16 +247,20 @@ pub(crate) fn oracle_lstm_forward(
             }
         }
 
-        // Linear head projection: out = head_bias + Σᵢ last_hidden[i] · head_w[i]
+        // Linear head projection, one output per channel:
+        // out[c] = head_bias[c] + Σᵢ last_hidden[i] · head_w[c * h + i]
         let last_h = &ll.last().unwrap().hidden;
-        let mut y = head_b;
-        for i in 0..h {
-            y = mul_add_f64(last_h[i], head_w[i], y, acc_mode);
+        for c in 0..out_channels {
+            let row = &head_w[c * h..(c + 1) * h];
+            let mut y = head_b[c];
+            for i in 0..h {
+                y = mul_add_f64(last_h[i], row[i], y, acc_mode);
+            }
+            output[f * out_channels + c] = y;
         }
-        *out = y;
     }
 
-    output
+    Ok(output)
 }
 
 // =============================================================================
