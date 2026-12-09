@@ -13,9 +13,28 @@
 //
 //  ## Pipeline
 //  1. Compiles the `render` tool from NeuralAmpModelerCore on-demand (idempotent, cached)
+//     — or, when `NAM_CORE_RENDER_BIN` is set, uses that exact binary and never
+//     builds/replaces it. An override pointing at a missing/non-file path is a
+//     hard failure in every mode, never a silent fallback.
 //  2. Generates WAV stress signal via `generate_stress_signal_v1()` or `generate_stress_signal_v2()`
 //  3. Writes WAV, executes render via `std::process::Command`
 //  4. Reads WAV output, compares C++ vs Rust with `report_dsp_fidelity()`
+//
+//  ## Outcome classification (fail-closed)
+//  - `SkippedToolNotAvailable`  — genuine absence (no override, no buildable/cached
+//    tool): non-strict runs record `render_tool_unavailable` (GAP); strict mode panics.
+//  - `RenderSpawnFailed`        — renderer could not be executed (incl. invalid
+//    `NAM_CORE_RENDER_BIN`): hard failure in every mode.
+//  - `RenderExitNonZero`        — non-zero exit without a verified geometric-rejection
+//    signature (or with Rust loader acceptance): hard failure in every mode.
+//  - `RenderOutputInvalid`      — exit zero but missing/unreadable/empty WAV: hard
+//    failure in every mode.
+//  - `SkippedRateRejected`      — verified concordant rejection only: renderer exits
+//    non-zero with the NAMCore geometric diagnostic
+//    ("condition_size of layer ... doesn't match output channels of condition DSP")
+//    AND the Rust loader rejects the same fixture. Anything else non-zero is not a
+//    rejection.
+//  - `SkippedGarbageOutput`     — non-finite samples: hard failure in every mode.
 //
 //  The full cross-validation matrix is `#[ignore]` because it requires the C++
 //  toolchain and is exercised by the long discipline.
@@ -70,13 +89,34 @@ pub(crate) fn cpp_render_available() -> bool {
 
 static TEST_WAV_SEQ: AtomicU64 = AtomicU64::new(0);
 
+/// Outcome of one render comparison.
+///
+/// Operational failures are never reported as skips: an explicitly configured
+/// renderer that is missing or broken fails closed in both strict and
+/// non-strict modes. Only the renderer's genuine absence (no override, no
+/// cached build) yields `SkippedToolNotAvailable`, which strict mode
+/// (`NAM_REQUIRE_CPP_ORACLE=1`) escalates to a failure.
+///
+/// `SkippedRateRejected` is reserved for a *verified concordant rejection*:
+/// the renderer exited non-zero with the NAMCore geometric-mismatch diagnostic
+/// on stderr **and** the Rust loader rejects the same fixture. Anything else
+/// non-zero is `RenderExitNonZero` and fails the gates.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum ParityOutcome {
     Completed,
     SkippedModelNotFound,
     SkippedToolNotAvailable,
-    SkippedRateRejected,
+    /// Renderer could not be executed at all (spawn error, or an explicit
+    /// `NAM_CORE_RENDER_BIN` override that does not point at a file).
+    RenderSpawnFailed,
+    /// Renderer ran and exited non-zero without a verified geometric-rejection
+    /// signature (or the Rust loader accepts the fixture).
+    RenderExitNonZero,
+    /// Renderer exited zero but the output WAV is missing/unreadable/empty.
+    RenderOutputInvalid,
     SkippedGarbageOutput,
+    /// Verified concordant geometric rejection (see enum docs above).
+    SkippedRateRejected,
 }
 
 /// True when the caller requires the optional C++ oracle to be available.
@@ -100,6 +140,15 @@ fn require_live_completed(outcome: ParityOutcome, label: &str) {
     match outcome {
         ParityOutcome::Completed => {}
         ParityOutcome::SkippedToolNotAvailable if !cpp_oracle_required() => {}
+        outcome @ (ParityOutcome::RenderSpawnFailed
+        | ParityOutcome::RenderExitNonZero
+        | ParityOutcome::RenderOutputInvalid) => {
+            panic!(
+                "[{label}] FAIL: parity outcome is an operational render failure \
+                 ({outcome:?}); the renderer executed but did not produce a valid output. \
+                 This is never a skip."
+            );
+        }
         other => panic!("[{label}] FAIL: parity required Completed, got {other:?}"),
     }
 }
@@ -120,6 +169,16 @@ fn require_completed(outcome: ParityOutcome, test_name: &str) {
             panic!(
                 "[{test_name}] FAIL: parity outcome=SkippedGarbageOutput. \
                  C++ render produced non-finite output — possible render tool regression or broken NAMCore build."
+            );
+        }
+        outcome @ (ParityOutcome::RenderSpawnFailed
+        | ParityOutcome::RenderExitNonZero
+        | ParityOutcome::RenderOutputInvalid) => {
+            panic!(
+                "[{test_name}] FAIL: parity outcome={outcome:?}. \
+                 The C++ renderer executed but failed operationally (spawn error, non-zero exit \
+                 without a verified geometric rejection, or unreadable/empty output WAV). \
+                 This is never a skip."
             );
         }
         other => {
@@ -143,7 +202,22 @@ fn nam_core_dir() -> PathBuf {
 
 const BUILD_DIR: &str = "build/namcore_render";
 
+/// Explicit renderer override from `NAM_CORE_RENDER_BIN`, when set to a
+/// non-empty value. The override is authoritative: it is never rebuilt,
+/// never falls back to the shared build cache, and an override that does
+/// not name an existing file fails closed in [`run_render_comparison`].
+fn render_bin_override() -> Option<PathBuf> {
+    std::env::var("NAM_CORE_RENDER_BIN")
+        .ok()
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+}
+
 fn render_bin() -> PathBuf {
+    if let Some(p) = render_bin_override() {
+        return p;
+    }
     let build_dir = BUILD_DIR;
     let mut bin = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     bin.push(build_dir);
@@ -174,6 +248,13 @@ fn render_bin() -> PathBuf {
 }
 
 fn ensure_render_compiled() -> bool {
+    // An explicit NAM_CORE_RENDER_BIN override never triggers a build or
+    // touches the shared build cache. Validity (is_file) is enforced per
+    // invocation by `run_render_comparison`, which escalates an invalid
+    // override to a hard failure instead of this skip path.
+    if let Some(p) = render_bin_override() {
+        return p.is_file();
+    }
     // Serialize and cache the C++ render build across parallel test threads. All
     // `live_cross_validation_*` tests share the same CMake build directory
     // (`build/namcore_render`); caching the verified outcome in `OnceLock`
@@ -263,6 +344,24 @@ fn ensure_render_compiled() -> bool {
     })
 }
 
+/// Verified rejection signature of the pinned NAMCore build (third-party,
+/// read-only): `NAM/wavenet/model.cpp` throws
+/// `condition_size of layer i (<n>) doesn't match output channels of condition DSP (<m>!`
+/// from the WaveNet constructor when a condition DSP's output width is
+/// incompatible. Both fixed substrings must be present; no other non-zero exit
+/// (including signal deaths and arbitrary tool failures) is treated as a
+/// geometric rejection.
+const GEOMETRIC_REJECTION_MARKERS: [&str; 2] = [
+    "condition_size of layer",
+    "doesn't match output channels of condition DSP",
+];
+
+fn stderr_indicates_geometric_rejection(stderr: &str) -> bool {
+    GEOMETRIC_REJECTION_MARKERS
+        .iter()
+        .all(|marker| stderr.contains(marker))
+}
+
 fn run_render_comparison(
     model_filename: &str,
     golden_name: &str,
@@ -293,6 +392,19 @@ fn run_render_comparison(
     let json_data = fs::read_to_string(&model_path).expect("Failed to read model");
     let model_data = parse_nam_json(&json_data).expect("JSON parser failed");
 
+    if let Some(p) = render_bin_override()
+        && !p.is_file()
+    {
+        eprintln!(
+            "[STATUS] RENDER_OVERRIDE_INVALID reason=\"NAM_CORE_RENDER_BIN={} is not a file\"",
+            p.display()
+        );
+        eprintln!(
+            "[{label}] NAM_CORE_RENDER_BIN override is not a file: {}",
+            p.display()
+        );
+        return ParityOutcome::RenderSpawnFailed;
+    }
     if !ensure_render_compiled() {
         neural_amp_modeler_rs::testing::report_skip(
             &format!("cpp_parity::run_render_comparison::{golden_name}"),
@@ -380,7 +492,7 @@ fn run_render_comparison(
     match output {
         Ok(o) if o.status.success() => { /* silence on success */ }
         Ok(o) => {
-            let stderr_msg = String::from_utf8_lossy(&o.stderr);
+            let stderr_msg = String::from_utf8_lossy(&o.stderr).into_owned();
             let stdout_msg = if o.stdout.is_empty() {
                 String::new()
             } else {
@@ -389,30 +501,56 @@ fn run_render_comparison(
                     String::from_utf8_lossy(&o.stdout)
                 )
             };
-            if model_path.file_name().and_then(|n| n.to_str()) != Some("wavenet_condition_lstm.nam")
-            {
-                eprintln!(
-                    "[STATUS] SKIP_CAPABILITY reason=\"render_exit_{}\"",
-                    o.status.code().unwrap_or(-1)
-                );
-            }
             eprintln!(
                 "[{label}] render returned exit code {}\n\
                  --- render stderr ---\n{stderr_msg}{stdout_msg}",
                 o.status.code().unwrap_or(-1)
             );
-            return ParityOutcome::SkippedRateRejected;
+            // A non-zero exit is a concordant geometric rejection only when
+            // (a) the pinned NAMCore emits its verified condition-mismatch
+            // diagnostic and (b) the Rust loader rejects the same model.
+            // Anything else is an operational failure and fails both modes.
+            if stderr_indicates_geometric_rejection(&stderr_msg) {
+                if build_model(&model_data).is_err() {
+                    eprintln!(
+                        "[STATUS] REJECTION_CONCORDANT reason=\"condition_size_mismatch\" \
+                         fixture=\"{model_filename}\""
+                    );
+                    return ParityOutcome::SkippedRateRejected;
+                }
+                eprintln!(
+                    "[{label}] C++ rejected with the geometric-mismatch diagnostic but the \
+                     Rust loader accepts this model — recording a hard failure, not a gap"
+                );
+            }
+            return ParityOutcome::RenderExitNonZero;
         }
         Err(e) => {
-            eprintln!("[STATUS] SKIP_CAPABILITY reason=\"render_exec_failed:{label}\"");
+            eprintln!("[STATUS] RENDER_SPAWN_FAILED reason=\"{e}\"");
             eprintln!("[{label}] failed to execute render: {e}");
-            return ParityOutcome::SkippedRateRejected;
+            return ParityOutcome::RenderSpawnFailed;
         }
     }
 
-    // Read render WAV output
-    let (cpp_output_raw, _sr) =
-        common::wav::read_wav_f32(&output_wav).expect("Failed to read render WAV output");
+    // Read render WAV output. A renderer that exits zero without a readable,
+    // non-empty WAV is an operational failure, never a silent pass.
+    let (cpp_output_raw, _sr) = match common::wav::read_wav_f32(&output_wav) {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!(
+                "[STATUS] RENDER_OUTPUT_INVALID reason=\"wav_unreadable:{e}\" label=\"{label}\""
+            );
+            eprintln!("[{label}] renderer exited 0 but output WAV is unreadable: {e}");
+            fs::remove_file(&output_wav).ok();
+            return ParityOutcome::RenderOutputInvalid;
+        }
+    };
+    if cpp_output_raw.is_empty() {
+        eprintln!("[STATUS] RENDER_OUTPUT_INVALID reason=\"wav_empty\" label=\"{label}\"");
+        eprintln!("[{label}] renderer exited 0 but produced an empty WAV");
+        fs::remove_file(&output_wav).ok();
+        return ParityOutcome::RenderOutputInvalid;
+    }
 
     let cpp_output = if let Some(ref mut rs) = resampler_cpp {
         let est_out_len = (cpp_output_raw.len() as f64 * actual_sr as f64 / model_sr as f64).ceil()
@@ -435,7 +573,7 @@ fn run_render_comparison(
     {
         let has_nonfinite = cpp_output.iter().any(|x| !x.is_finite());
         if has_nonfinite {
-            eprintln!("[STATUS] SKIP_CAPABILITY reason=\"render_garbage_output:{label}\"");
+            eprintln!("[STATUS] RENDER_OUTPUT_INVALID reason=\"non_finite_samples:{label}\"");
             eprintln!(
                 "[{label}] C++ render produced garbage output (non-finite=true); skipping comparison."
             );
@@ -1196,9 +1334,11 @@ fn live_cross_validation_wavenet_condition_lstm() {
     match outcome {
         ParityOutcome::Completed => {}
         ParityOutcome::SkippedRateRejected => {
+            // Verified concordant rejection: the C++ renderer exited non-zero with the
+            // geometric-mismatch diagnostic and the Rust loader rejects the same fixture.
             eprintln!(
                 "[STATUS] KNOWN_GAP id=\"condition_lstm_rejected_by_both\" \
-                 reason=\"Concordant rejection: Rust fail-closed by policy (LSTM condition_dsp not supported); C++ NAMCore rejects via condition_size mismatch\""
+                 reason=\"Concordant geometric rejection: Rust loader rejects the fixture and C++ NAMCore reports condition_size != condition DSP output channels\""
             )
         }
         ParityOutcome::SkippedToolNotAvailable if !cpp_oracle_required() => {}
@@ -1426,11 +1566,11 @@ fn live_cross_validation_v2_wavenet_condition_lstm() {
             ParityOutcome::SkippedRateRejected => {
                 eprintln!(
                     "[STATUS] KNOWN_GAP id=\"condition_lstm_rejected_by_both\" \
-                     reason=\"Concordant rejection: Rust fail-closed by policy; C++ NAMCore rejects via condition_size mismatch\""
+                     reason=\"Concordant rejection: Rust loader rejects the fixture; C++ NAMCore rejects the same geometry (condition_size != condition DSP output channels)\""
                 );
                 eprintln!(
-                    "[{label_base} @ {sr} Hz] Concordant rejection: Rust fail-closed by \
-                     policy; C++ NAMCore rejects via condition_size mismatch (KnownGap)"
+                    "[{label_base} @ {sr} Hz] Concordant geometric rejection \
+                     (Rust loader rejects; C++ reports condition_size mismatch) (KnownGap)"
                 );
             }
             ParityOutcome::SkippedToolNotAvailable if !cpp_oracle_required() => {}
@@ -1442,6 +1582,14 @@ fn live_cross_validation_v2_wavenet_condition_lstm() {
             }
             ParityOutcome::SkippedGarbageOutput => {
                 panic!("[{label_base} @ {sr}] FAIL: SkippedGarbageOutput is never acceptable");
+            }
+            outcome @ (ParityOutcome::RenderSpawnFailed
+            | ParityOutcome::RenderExitNonZero
+            | ParityOutcome::RenderOutputInvalid) => {
+                panic!(
+                    "[{label_base} @ {sr}] FAIL: operational render failure ({outcome:?}); \
+                     never acceptable as a concordant rejection"
+                );
             }
         }
     }
@@ -1458,6 +1606,8 @@ fn live_cross_validation_v2_wavenet_condition_lstm() {
             )
         })
         .collect();
+    // RenderSpawnFailed / RenderExitNonZero / RenderOutputInvalid are absent from
+    // the allow-list on purpose: operational render failures are hard errors.
     assert!(
         unexpected.is_empty(),
         "{label_base}: unexpected parity outcomes: {unexpected:?}"
@@ -3003,6 +3153,11 @@ fn test_wavenet_condition_lstm_valid_vs_mismatch_cpp_probe() {
     assert!(
         !res_mismatch.status.success(),
         "C++ must reject wavenet_condition_lstm.nam (3 vs 1)"
+    );
+    let mismatch_stderr = String::from_utf8_lossy(&res_mismatch.stderr);
+    assert!(
+        stderr_indicates_geometric_rejection(&mismatch_stderr),
+        "C++ rejection must carry the condition_size geometric-mismatch diagnostic, got: {mismatch_stderr}"
     );
     let mismatch_json = fs::read_to_string(&mismatch_path).expect("read mismatch");
     let mismatch_data = parse_nam_json(&mismatch_json).expect("parse mismatch");

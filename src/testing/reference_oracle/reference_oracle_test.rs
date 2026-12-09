@@ -399,3 +399,120 @@ fn lstm_multichannel_matches_independent_recurrence() {
         assert!((a - b).abs() < 1e-10, "mismatch at {i}: {a} vs {b}");
     }
 }
+
+// ── LSTM oracle domain hardening (checked arithmetic, no panics) ────────────
+
+fn lstm_model(
+    num_layers: usize,
+    hidden_size: usize,
+    in_channels: usize,
+    out_channels: usize,
+    input_size: Option<usize>,
+    weights: Vec<f32>,
+) -> crate::loader::nam_json::model::NamModelData {
+    let mut config = crate::loader::nam_json::model::NamConfig::new(vec![]);
+    config.num_layers = Some(num_layers);
+    config.hidden_size = Some(hidden_size);
+    config.in_channels = Some(in_channels);
+    config.out_channels = Some(out_channels);
+    config.input_size = input_size;
+    NamModelData::new(
+        Some("0.5.0".to_string()),
+        "LSTM".to_string(),
+        config,
+        weights,
+        Some(48000.0),
+        None,
+        crate::loader::nam_json::WeightsLayout::Original,
+    )
+}
+
+fn valid_tiny_lstm() -> NamModelData {
+    // 1 layer, h=1, in=1, out=1: gates 4*1*(1+1)=8 + bias 4 + hidden 1 + cell 1 = 14
+    // + head (1*1 + 1) = 16 weights.
+    lstm_model(1, 1, 1, 1, Some(1), vec![0.01; 16])
+}
+
+#[test]
+fn lstm_domain_accepts_tiny_valid_model() {
+    let model = valid_tiny_lstm();
+    assert!(validate_lstm_domain(&model).is_ok());
+    let out = oracle_lstm_channels(&model, &[0.25, -0.5], &PrecisionConfig::default())
+        .expect("tiny valid model must run");
+    assert_eq!(out.len(), 2);
+}
+
+#[test]
+fn lstm_domain_rejects_weight_count_mismatch() {
+    let mut truncated = valid_tiny_lstm();
+    truncated.weights.pop();
+    assert!(validate_lstm_domain(&truncated).is_err());
+
+    let mut extended = valid_tiny_lstm();
+    extended.weights.push(0.0);
+    assert!(validate_lstm_domain(&extended).is_err());
+}
+
+#[test]
+fn lstm_domain_rejects_extreme_geometry_without_overflow() {
+    // usize::MAX dimensions must fail closed, never wrap or allocate.
+    for (layers, hidden, in_ch, out_ch, in_size) in [
+        (usize::MAX, 1, 1, 1, Some(1)),
+        (1, usize::MAX, 1, 1, Some(1)),
+        (1, 1, usize::MAX, 1, Some(usize::MAX)),
+        (1, 1, 1, usize::MAX, Some(1)),
+        (2, usize::MAX / 2, 1, 1, Some(1)),
+        (usize::MAX / 2, 2, 1, 1, Some(1)),
+        (1, usize::MAX - 1, 3, 2, Some(3)),
+    ] {
+        let model = lstm_model(layers, hidden, in_ch, out_ch, in_size, Vec::new());
+        assert!(
+            validate_lstm_domain(&model).is_err(),
+            "extreme geometry must be rejected: layers={layers} hidden={hidden} in={in_ch} out={out_ch}"
+        );
+    }
+}
+
+#[test]
+fn lstm_domain_rejects_huge_weight_count_mismatch() {
+    // Large-but-representable geometry: first-layer count does not fit the
+    // (empty) weight stream; must fail as mismatch, not allocate or wrap.
+    let model = lstm_model(2, 100_000, 3, 2, Some(3), Vec::new());
+    assert!(validate_lstm_domain(&model).is_err());
+}
+
+#[test]
+fn lstm_domain_rejects_boundary_overflow_in_head() {
+    // out_channels * hidden_size alone must not fit alongside the layer block:
+    // gate block is satisfiable only if checked math is used downstream.
+    let model = lstm_model(1, usize::MAX / 2, 1, usize::MAX / 2, Some(1), Vec::new());
+    assert!(validate_lstm_domain(&model).is_err());
+}
+
+#[test]
+fn lstm_oracle_output_len_overflow_is_rejected_before_allocation() {
+    // input length is attacker-controlled via the slice length; emulate a
+    // near-overflow product via geometry instead: out_channels huge fails at
+    // domain validation, so oracle_lstm_channels must also error (not panic).
+    let model = lstm_model(1, 1, 1, usize::MAX, Some(1), Vec::new());
+    assert!(oracle_lstm_channels(&model, &[0.5], &PrecisionConfig::default()).is_err());
+}
+
+#[test]
+fn lstm_domain_rejects_zero_dims() {
+    for (layers, hidden, in_ch, out_ch) in [(0, 1, 1, 1), (1, 0, 1, 1), (1, 1, 0, 1), (1, 1, 1, 0)]
+    {
+        let model = lstm_model(layers, hidden, in_ch, out_ch, None, Vec::new());
+        assert!(validate_lstm_domain(&model).is_err());
+    }
+}
+
+#[test]
+fn lstm_oracle_rejects_misaligned_input() {
+    // 2-channel input model: gate weights 4*1*(2+1)=12 + bias 4 + hidden 1 + cell 1
+    // + head (1*1 + 1) = 20 weights.
+    let model = lstm_model(1, 1, 2, 1, Some(2), vec![0.01; 20]);
+    let err = oracle_lstm_channels(&model, &[0.1, 0.2, 0.3], &PrecisionConfig::default())
+        .expect_err("input not a multiple of in_channels must be rejected");
+    assert!(matches!(err, OracleError::UnsupportedTopology { .. }));
+}

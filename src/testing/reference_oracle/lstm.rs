@@ -85,27 +85,78 @@ impl LstmGeometry {
         })
     }
 
+    /// Checked weight count for one LSTM layer: `4 * h * (in_size + h)` gate
+    /// weights plus `4 * h` gate biases, `h` initial hidden and `h` initial cell.
+    fn layer_weight_count(in_size: usize, hidden: usize) -> Result<usize, OracleError> {
+        let ih = in_size
+            .checked_add(hidden)
+            .ok_or(OracleError::UnsupportedTopology {
+                architecture: "LSTM",
+                reason: "layer input width overflows usize",
+            })?;
+        let gate_weights = 4usize
+            .checked_mul(hidden)
+            .and_then(|four_h| four_h.checked_mul(ih))
+            .ok_or(OracleError::UnsupportedTopology {
+                architecture: "LSTM",
+                reason: "gate weight count overflows usize",
+            })?;
+        let extras = 4usize
+            .checked_mul(hidden)
+            .and_then(|b| b.checked_add(hidden))
+            .and_then(|b| b.checked_add(hidden))
+            .ok_or(OracleError::UnsupportedTopology {
+                architecture: "LSTM",
+                reason: "bias/state count overflows usize",
+            })?;
+        gate_weights
+            .checked_add(extras)
+            .ok_or(OracleError::UnsupportedTopology {
+                architecture: "LSTM",
+                reason: "layer weight count overflows usize",
+            })
+    }
+
     /// Total number of f32 weights the LSTM weight stream must contain.
-    fn expected_weight_count(&self) -> usize {
+    ///
+    /// Computed with checked arithmetic and without iterating over
+    /// `num_layers`: the first layer consumes `input_size` features and every
+    /// subsequent layer consumes `hidden_size`, so the per-layer cost after
+    /// the first is constant. Any overflow rejects the topology instead of
+    /// wrapping or allocating.
+    fn expected_weight_count(&self) -> Result<usize, OracleError> {
         let h = self.hidden_size;
-        let mut total = 0usize;
-        for l in 0..self.num_layers {
-            let in_size = if l == 0 { self.input_size } else { h };
-            total += 4 * h * (in_size + h); // gate weights
-            total += 4 * h; // gate biases
-            total += h; // initial hidden state
-            total += h; // initial cell state
-        }
-        total += self.out_channels * h; // head weights
-        total += self.out_channels; // head biases
-        total
+        let first = Self::layer_weight_count(self.input_size, h)?;
+        let rest = Self::layer_weight_count(h, h)?;
+        let head_weights =
+            self.out_channels
+                .checked_mul(h)
+                .ok_or(OracleError::UnsupportedTopology {
+                    architecture: "LSTM",
+                    reason: "head weight count overflows usize",
+                })?;
+        let tail =
+            rest.checked_mul(self.num_layers - 1)
+                .ok_or(OracleError::UnsupportedTopology {
+                    architecture: "LSTM",
+                    reason: "recurrent layer count overflows usize",
+                })?;
+        first
+            .checked_add(tail)
+            .and_then(|partial| partial.checked_add(head_weights))
+            .and_then(|partial| partial.checked_add(self.out_channels))
+            .ok_or(OracleError::UnsupportedTopology {
+                architecture: "LSTM",
+                reason: "total weight count overflows usize",
+            })
     }
 }
 
 /// Validates LSTM topology and weight-stream length without running inference.
 pub(crate) fn validate_lstm_domain(model_data: &NamModelData) -> Result<(), OracleError> {
     let geo = LstmGeometry::from_config(model_data)?;
-    if model_data.weights.len() != geo.expected_weight_count() {
+    let expected = geo.expected_weight_count()?;
+    if model_data.weights.len() != expected {
         return Err(OracleError::UnsupportedTopology {
             architecture: "LSTM",
             reason: "weight stream length does not match LSTM topology",
@@ -140,6 +191,13 @@ pub(crate) fn oracle_lstm_channels(
         });
     }
     let num_frames = input.len() / in_channels;
+    let output_len =
+        num_frames
+            .checked_mul(out_channels)
+            .ok_or(OracleError::UnsupportedTopology {
+                architecture: "LSTM",
+                reason: "output buffer length overflows usize",
+            })?;
     let mut cursor = Cursor::new(&model_data.weights, config.weight_precision);
 
     struct LstmLW {
@@ -157,9 +215,25 @@ pub(crate) fn oracle_lstm_channels(
     let mut ll: Vec<LstmLW> = Vec::new();
     for l in 0..nlayers {
         let ins = if l == 0 { in_channels } else { h };
-        let ih = ins + h;
-        let raw = cursor.read_f64(4 * ih * h);
-        let bias = cursor.read_f64(4 * h);
+        let ih = ins.checked_add(h).ok_or(OracleError::UnsupportedTopology {
+            architecture: "LSTM",
+            reason: "layer input width overflows usize",
+        })?;
+        let raw_len = 4usize
+            .checked_mul(ih)
+            .and_then(|v| v.checked_mul(h))
+            .ok_or(OracleError::UnsupportedTopology {
+                architecture: "LSTM",
+                reason: "gate weight block overflows usize",
+            })?;
+        let raw = cursor.read_f64(raw_len);
+        let bias_len = 4usize
+            .checked_mul(h)
+            .ok_or(OracleError::UnsupportedTopology {
+                architecture: "LSTM",
+                reason: "bias block overflows usize",
+            })?;
+        let bias = cursor.read_f64(bias_len);
         let hidden = cursor.read_f64(h);
         let cell = cursor.read_f64(h);
 
@@ -190,10 +264,16 @@ pub(crate) fn oracle_lstm_channels(
 
     // Head: row-major [out_channels x hidden] weight matrix + per-channel bias,
     // matching NAMCore (`_head_weight(out_ch, hidden)`) and the Rust dynamic loader.
-    let head_w = cursor.read_f64(out_channels * h);
+    let head_len = out_channels
+        .checked_mul(h)
+        .ok_or(OracleError::UnsupportedTopology {
+            architecture: "LSTM",
+            reason: "head weight count overflows usize",
+        })?;
+    let head_w = cursor.read_f64(head_len);
     let head_b = cursor.read_f64(out_channels);
 
-    let mut output = vec![0.0f64; num_frames * out_channels];
+    let mut output = vec![0.0f64; output_len];
     let acc_mode = config.accumulation;
 
     for f in 0..num_frames {
@@ -202,7 +282,10 @@ pub(crate) fn oracle_lstm_channels(
         // carries forward across frames, not reset.
         for l in 0..nlayers {
             let ins = ll[l].in_size;
-            let ih = ins + h;
+            let ih = ins.checked_add(h).ok_or(OracleError::UnsupportedTopology {
+                architecture: "LSTM",
+                reason: "layer input width overflows usize",
+            })?;
 
             // Build state: [input_part; hidden]
             let mut state = vec![0.0f64; ih];
@@ -212,11 +295,17 @@ pub(crate) fn oracle_lstm_channels(
             } else {
                 state[..ins].copy_from_slice(&ll[l - 1].hidden[..ins]);
             }
-            state[ins..ins + h].copy_from_slice(&ll[l].hidden[..h]);
+            state[ins..ih].copy_from_slice(&ll[l].hidden[..h]);
 
             // GEMV: compute gate pre-activations for all 4 gates.
             // gates[g*h + i] = bias[g*h + i] + Σⱼ state[j] · wh[g][j][i]
-            let mut gates = vec![0.0f64; 4 * h];
+            let gate_width = 4usize
+                .checked_mul(h)
+                .ok_or(OracleError::UnsupportedTopology {
+                    architecture: "LSTM",
+                    reason: "gate block overflows usize",
+                })?;
+            let mut gates = vec![0.0f64; gate_width];
             for g in 0..4 {
                 for i in 0..h {
                     let mut sum = ll[l].bias[g * h + i];

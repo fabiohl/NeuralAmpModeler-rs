@@ -238,7 +238,8 @@ The impulse response cabsim engine ([`src/dsp/cabsim/conv.rs`](../src/dsp/cabsim
 >
 > Reproduce at any time with `bash utils/render-a2-dumps.sh` (tracked
 > [`utils/namcore-a2-dumps.patch`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/utils/namcore-a2-dumps.patch) instruments
-> a disposable clone of the pinned C++ v0.6.0 in `target/vendor-a2-dumps/<sha>/`,
+> a disposable clone of the C++ revision selected by `variables.env` (currently
+> Core v0.6.1) in `target/vendor-a2-dumps/<sha>/`,
 > leaving `third-party/` untouched; it touches `NAM/dsp.cpp` and the split WaveNet
 > implementation `NAM/wavenet/model.cpp`; CMake `NAM_A2_DUMPS` gate defaults OFF; runtime capture
 > needs `NAM_A2_DUMP_DIR`; offline-only). The script regenerates
@@ -246,7 +247,9 @@ The impulse response cabsim engine ([`src/dsp/cabsim/conv.rs`](../src/dsp/cabsim
 > `capture_meta.txt`) and verifies the render reproduces the V1 golden output
 > byte-identically.
 >
-> Reference SHA-256 digests for forensic verification of regenerated dumps:
+> Reference SHA-256 digests from the recorded capture, for forensic comparison;
+> they are not by themselves proof that a new capture at the current pin reproduces
+> the same data:
 >
 > | File                     | SHA-256                                                            |
 > |:------------------------ |:------------------------------------------------------------------ |
