@@ -370,20 +370,37 @@ impl WaveNetA2Dyn {
         debug_assert!(bs >= lookback);
         debug_assert!(bs + nf * channels <= ring_size * 2);
 
+        let can_use_conv_ch = !use_gating
+            && !use_blending
+            && channels == bottleneck
+            && cond_size == 1
+            && !self.layers[li].head1x1_active
+            && self.head_accum_size == channels
+            && self.layers[li].mixin_groups <= 1
+            && self.layers[li].l1x1_groups <= 1
+            && matches!(
+                self.activations[li],
+                crate::models::a2::activations::ActivationType::LeakyReLU { negative_slope }
+                    if negative_slope == crate::models::a2::params::A2_LEAKY_SLOPE
+            )
+            && self.layers[li].conv_ch.is_some();
+
         // Batch the convolution across the block for every conditioned layer.
         // The tiled kernel reuses each weight across frames, which beats the
         // per-frame loop on both x86-64-v3 (AVX2/FMA) and aarch64 (NEON) for
-        // ungated layers with multiple conditioning inputs. Gated and blended
-        // layers already require the tiled path regardless of conditioning.
+        // ungated layers with multiple conditioning inputs. On NEON, also tile
+        // any remaining non-`conv_ch` layer down to `kernel >= 2`.
         let tile_conditioned = cond_size > 1;
-        if (use_gating || use_blending || tile_conditioned)
+        let tile_neon = cfg!(target_arch = "aarch64") && !can_use_conv_ch;
+        let min_tiled_kernel = if tile_neon { 2 } else { 6 };
+        if (use_gating || use_blending || tile_conditioned || tile_neon)
             && z_out_ch <= Z_BLOCK_MAX_CH
             && matches!(
                 self.layers[li].conv,
                 crate::models::a2::conv1d::A2Conv1d::Standard(ref conv_std)
                     if conv_std.interleave_width == 4
                         && conv_std.do_bias
-                        && conv_std.kernel >= 6
+                        && conv_std.kernel >= min_tiled_kernel
                         && max_lookback_cols >= (conv_std.kernel - 1) * conv_std.dilation
             )
         {

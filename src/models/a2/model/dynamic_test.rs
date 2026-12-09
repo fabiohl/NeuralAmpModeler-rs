@@ -399,6 +399,89 @@ fn test_wavenet_a2_dyn_condition_dsp_tiled_conv_parity() {
 }
 
 #[test]
+fn test_conv1d_dyn_block_4wide_parity_all_shapes() {
+    use crate::math::common::{AlignedVec, Avx2Math};
+    use crate::models::wavenet::conv1d_dyn::Conv1dDyn;
+
+    for &(in_ch, out_ch) in &[
+        (3usize, 3usize),
+        (3, 5),
+        (4, 4),
+        (5, 5),
+        (8, 8),
+        (10, 10),
+        (11, 11),
+        (12, 12),
+        (16, 16),
+    ] {
+        for &kernel in &[2usize, 6, 15] {
+            let dilation = 3usize;
+            let num_blocks = out_ch.div_ceil(4);
+            let padded_len = num_blocks * 4 * in_ch * kernel;
+            let mut weights = AlignedVec::new(padded_len, 0.0f32).unwrap();
+            for b in 0..num_blocks {
+                let w_lanes = 4.min(out_ch - b * 4);
+                for k in 0..kernel {
+                    for ic in 0..in_ch {
+                        for lane in 0..w_lanes {
+                            let idx = ((b * kernel + k) * in_ch + ic) * 4 + lane;
+                            weights[idx] = ((idx % 29) as f32 - 14.0) * 0.03125;
+                        }
+                    }
+                }
+            }
+            let mut bias = AlignedVec::new(out_ch, 0.0f32).unwrap();
+            for c in 0..out_ch {
+                bias[c] = (c as f32 - 4.0) * 0.05;
+            }
+            let conv =
+                Conv1dDyn::try_from_parts(weights, bias, true, dilation, in_ch, out_ch, kernel, 4)
+                    .unwrap();
+
+            let lookback_frames = (kernel - 1) * dilation;
+            let max_frames = 64usize;
+            let total_frames = lookback_frames + max_frames;
+            let history: Vec<f32> = (0..total_frames * in_ch)
+                .map(|i| ((i * 17) % 37) as f32 * 0.0625 - 1.1)
+                .collect();
+
+            for &nf in &[1usize, 3, 4, 7, 8, 11, 17, 64] {
+                let mut block_out = vec![f32::NAN; nf * out_ch];
+                let mut ref_out = vec![0.0f32; nf * out_ch];
+                // SAFETY: `conv` was built via `try_from_parts` with `interleave_width == 4`,
+                // `do_bias == true`, `history` covers `lookback_frames + nf` frames, and output
+                // slices cover `nf * out_ch`.
+                unsafe {
+                    conv.process_block_no_mixin_4wide(
+                        &history,
+                        &mut block_out,
+                        lookback_frames,
+                        nf,
+                    );
+                    for f in 0..nf {
+                        conv.process_single_frame::<Avx2Math>(
+                            &history,
+                            &mut ref_out[f * out_ch..(f + 1) * out_ch],
+                            lookback_frames + f,
+                            None,
+                        );
+                    }
+                }
+                for i in 0..nf * out_ch {
+                    let diff = (block_out[i] - ref_out[i]).abs();
+                    assert!(
+                        diff < 1e-5,
+                        "in_ch={in_ch} out_ch={out_ch} K={kernel} nf={nf} idx={i}: block={} ref={} diff={diff}",
+                        block_out[i],
+                        ref_out[i]
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn test_wavenet_a2_dyn_prewarm_zeroes() {
     let mut model = WaveNetA2Dyn::new(
         1,
