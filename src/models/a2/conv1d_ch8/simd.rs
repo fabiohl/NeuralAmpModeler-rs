@@ -1013,7 +1013,9 @@ mod neon {
         is_last: bool,
     ) {
         use crate::models::a2::params::A2_LEAKY_SLOPE;
-        use core::arch::aarch64::{vaddq_f32, vdupq_n_f32, vfmaq_f32, vmaxq_f32, vmulq_f32};
+        use core::arch::aarch64::{
+            vaddq_f32, vdupq_n_f32, vfmaq_f32, vmaxq_f32, vmulq_f32, vmulq_laneq_f32,
+        };
 
         const CH: usize = 8;
         if num_frames == 0 {
@@ -1104,13 +1106,14 @@ mod neon {
                     input_channel!(high, 7, 3);
                 }
 
-                // Mixin (cond_size == 1).
+                // Mixin (cond_size == 1): separate mul + add to stay bit-identical with
+                // `layer_forward_ch8_block`'s isolated mixin path.
                 let c_lo = vld1q_f32(cond_ptr.add(f));
                 let c_hi = vld1q_f32(cond_ptr.add(f + 4));
                 macro_rules! mixin_lane {
                     ($j:literal, $c:ident, $lane:literal) => {{
-                        acc[$j][0] = vfmaq_laneq_f32::<$lane>(acc[$j][0], mw0, $c);
-                        acc[$j][1] = vfmaq_laneq_f32::<$lane>(acc[$j][1], mw1, $c);
+                        acc[$j][0] = vaddq_f32(acc[$j][0], vmulq_laneq_f32::<$lane>(mw0, $c));
+                        acc[$j][1] = vaddq_f32(acc[$j][1], vmulq_laneq_f32::<$lane>(mw1, $c));
                     }};
                 }
                 mixin_lane!(0, c_lo, 0);
@@ -1192,8 +1195,8 @@ mod neon {
                 }
 
                 let cv = vdupq_n_f32(*cond_ptr.add(f));
-                a0 = vfmaq_f32(a0, mw0, cv);
-                a1 = vfmaq_f32(a1, mw1, cv);
+                a0 = vaddq_f32(a0, vmulq_f32(mw0, cv));
+                a1 = vaddq_f32(a1, vmulq_f32(mw1, cv));
                 if has_film {
                     a0 = vfmaq_f32(sh0, a0, sc0);
                     a1 = vfmaq_f32(sh1, a1, sc1);
