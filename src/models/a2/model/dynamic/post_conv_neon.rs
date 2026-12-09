@@ -113,7 +113,8 @@ pub(crate) unsafe fn pack_condition_tiles_neon(
     n_tiled
 }
 
-/// Runs the complete post-conv pipeline for one dense, ungated, non-FiLM layer
+/// Runs the complete post-conv pipeline for one dense, ungated layer (optionally
+/// with `conv_post_film`, `activation_pre_film`, and/or `activation_post_film`)
 /// across all `nf` frames in `z_block`.
 #[expect(
     clippy::too_many_arguments,
@@ -122,7 +123,7 @@ pub(crate) unsafe fn pack_condition_tiles_neon(
 #[inline(never)]
 #[target_feature(enable = "neon")]
 pub(crate) unsafe fn layer_post_conv_block_neon<M: SimdMath>(
-    layer: &A2Layer,
+    layer: &mut A2Layer,
     z_block: &mut [f32],
     head_accum: &mut [f32],
     layer_in: &mut [f32],
@@ -148,6 +149,14 @@ pub(crate) unsafe fn layer_post_conv_block_neon<M: SimdMath>(
         return;
     }
 
+    // 0. Optional post-conv FiLM.
+    if let Some(ref mut film) = layer.conv_post_film {
+        // SAFETY: NEON is enabled and `process_block_neon` checks all slice lengths fail-closed.
+        unsafe {
+            film.process_block_neon(&mut z_block[..total_z], cond_buf, nf, bottleneck);
+        }
+    }
+
     // 1. Batched input mixin directly into `z_block[..total_z]`.
     if cond_size > 0
         && cond_buf.len() >= nf * cond_size
@@ -169,19 +178,67 @@ pub(crate) unsafe fn layer_post_conv_block_neon<M: SimdMath>(
         }
     }
 
-    // 2. Whole-chunk activation over contiguous `z_block[..total_z]`.
-    match activation {
-        ActivationType::LeakyReLU { negative_slope } if (0.0..=1.0).contains(negative_slope) => {
-            // SAFETY: `z_block[..total_z]` is a valid mutable slice and NEON is enabled.
-            unsafe {
-                leaky_relu_block_neon(&mut z_block[..total_z], *negative_slope);
+    // 2. Optional pre-activation FiLM + whole-chunk activation over `z_block[..total_z]`.
+    let pre_film_fused = match (layer.activation_pre_film.as_ref(), activation) {
+        (Some(film), ActivationType::LeakyReLU { negative_slope })
+            if (0.0..=1.0).contains(negative_slope) =>
+        {
+            if let Some((scale, shift)) = film.precomputed_scale_shift() {
+                if scale.len() >= bottleneck && shift.len() >= bottleneck {
+                    // SAFETY: `z_block[..total_z]` covers `nf * bottleneck`, and `scale`/`shift`
+                    // each cover at least `bottleneck` elements.
+                    unsafe {
+                        film_precomputed_leaky_relu_block_neon(
+                            &mut z_block[..total_z],
+                            scale,
+                            shift,
+                            nf,
+                            bottleneck,
+                            *negative_slope,
+                        );
+                    }
+                    true
+                } else {
+                    false
+                }
+            } else {
+                false
             }
         }
-        _ => {
-            // SAFETY: `M` matches the dispatched CPU ISA and `z_block[..total_z]` is valid.
+        _ => false,
+    };
+
+    if !pre_film_fused {
+        if let Some(ref mut film) = layer.activation_pre_film {
+            // SAFETY: NEON is enabled and `process_block_neon` validates slice lengths.
             unsafe {
-                activation.apply_simd_with_precision::<M>(&mut z_block[..total_z], is_hf);
+                film.process_block_neon(&mut z_block[..total_z], cond_buf, nf, bottleneck);
             }
+        }
+
+        match activation {
+            ActivationType::LeakyReLU { negative_slope }
+                if (0.0..=1.0).contains(negative_slope) =>
+            {
+                // SAFETY: `z_block[..total_z]` is a valid mutable slice and NEON is enabled.
+                unsafe {
+                    leaky_relu_block_neon(&mut z_block[..total_z], *negative_slope);
+                }
+            }
+            _ => {
+                // SAFETY: `M` matches the dispatched CPU ISA and `z_block[..total_z]` is valid.
+                unsafe {
+                    activation.apply_simd_with_precision::<M>(&mut z_block[..total_z], is_hf);
+                }
+            }
+        }
+    }
+
+    // 2b. Optional post-activation FiLM.
+    if let Some(ref mut film) = layer.activation_post_film {
+        // SAFETY: NEON is enabled and `process_block_neon` validates slice lengths.
+        unsafe {
+            film.process_block_neon(&mut z_block[..total_z], cond_buf, nf, bottleneck);
         }
     }
 
@@ -630,6 +687,135 @@ unsafe fn mixin_block_neon(
 
 /// Fast 16-wide NEON LeakyReLU for `0.0 <= slope <= 1.0`: `max(x, x * slope)`.
 ///
+/// Fused precomputed FiLM (`z = z * scale + shift`) + LeakyReLU (`0.0 <= slope <= 1.0`)
+/// over `nf` frames of width `ch` in a single pass over `data`.
+#[target_feature(enable = "neon")]
+unsafe fn film_precomputed_leaky_relu_block_neon(
+    data: &mut [f32],
+    scale: &[f32],
+    shift: &[f32],
+    nf: usize,
+    ch: usize,
+    slope: f32,
+) {
+    if nf == 0 || ch == 0 || data.len() < nf * ch || scale.len() < ch || shift.len() < ch {
+        return;
+    }
+    let ptr = data.as_mut_ptr();
+    let sc_ptr = scale.as_ptr();
+    let sh_ptr = shift.as_ptr();
+    let sv = vdupq_n_f32(slope);
+
+    // SAFETY: bounds checked above (`data.len() >= nf * ch`, `scale.len() >= ch`, `shift.len() >= ch`).
+    unsafe {
+        if ch == 4 {
+            let sc = vld1q_f32(sc_ptr);
+            let sh = vld1q_f32(sh_ptr);
+            let n4 = nf & !3;
+            let mut f = 0usize;
+            while f < n4 {
+                let p0 = ptr.add(f * 4);
+                let p1 = p0.add(4);
+                let p2 = p0.add(8);
+                let p3 = p0.add(12);
+                let y0 = vfmaq_f32(sh, vld1q_f32(p0), sc);
+                let y1 = vfmaq_f32(sh, vld1q_f32(p1), sc);
+                let y2 = vfmaq_f32(sh, vld1q_f32(p2), sc);
+                let y3 = vfmaq_f32(sh, vld1q_f32(p3), sc);
+                vst1q_f32(p0, vmaxq_f32(y0, vmulq_f32(y0, sv)));
+                vst1q_f32(p1, vmaxq_f32(y1, vmulq_f32(y1, sv)));
+                vst1q_f32(p2, vmaxq_f32(y2, vmulq_f32(y2, sv)));
+                vst1q_f32(p3, vmaxq_f32(y3, vmulq_f32(y3, sv)));
+                f += 4;
+            }
+            for f in n4..nf {
+                let p = ptr.add(f * 4);
+                let y = vfmaq_f32(sh, vld1q_f32(p), sc);
+                vst1q_f32(p, vmaxq_f32(y, vmulq_f32(y, sv)));
+            }
+        } else if ch == 3 {
+            let sc0 = vdupq_n_f32(*sc_ptr);
+            let sc1 = vdupq_n_f32(*sc_ptr.add(1));
+            let sc2 = vdupq_n_f32(*sc_ptr.add(2));
+            let sh0 = vdupq_n_f32(*sh_ptr);
+            let sh1 = vdupq_n_f32(*sh_ptr.add(1));
+            let sh2 = vdupq_n_f32(*sh_ptr.add(2));
+            let n4 = nf & !3;
+            let mut f = 0usize;
+            while f < n4 {
+                let p = ptr.add(f * 3);
+                let mut v = vld3q_f32(p);
+                v.0 = vfmaq_f32(sh0, v.0, sc0);
+                v.1 = vfmaq_f32(sh1, v.1, sc1);
+                v.2 = vfmaq_f32(sh2, v.2, sc2);
+                v.0 = vmaxq_f32(v.0, vmulq_f32(v.0, sv));
+                v.1 = vmaxq_f32(v.1, vmulq_f32(v.1, sv));
+                v.2 = vmaxq_f32(v.2, vmulq_f32(v.2, sv));
+                vst3q_f32(p, v);
+                f += 4;
+            }
+            let s0 = *sc_ptr;
+            let s1 = *sc_ptr.add(1);
+            let s2 = *sc_ptr.add(2);
+            let b0 = *sh_ptr;
+            let b1 = *sh_ptr.add(1);
+            let b2 = *sh_ptr.add(2);
+            for f in n4..nf {
+                let p = ptr.add(f * 3);
+                let mut v0 = (*p).mul_add(s0, b0);
+                let mut v1 = (*p.add(1)).mul_add(s1, b1);
+                let mut v2 = (*p.add(2)).mul_add(s2, b2);
+                if v0 < 0.0 {
+                    v0 *= slope;
+                }
+                if v1 < 0.0 {
+                    v1 *= slope;
+                }
+                if v2 < 0.0 {
+                    v2 *= slope;
+                }
+                *p = v0;
+                *p.add(1) = v1;
+                *p.add(2) = v2;
+            }
+        } else if ch == 8 {
+            let sc0 = vld1q_f32(sc_ptr);
+            let sc1 = vld1q_f32(sc_ptr.add(4));
+            let sh0 = vld1q_f32(sh_ptr);
+            let sh1 = vld1q_f32(sh_ptr.add(4));
+            for f in 0..nf {
+                let p = ptr.add(f * 8);
+                let y0 = vfmaq_f32(sh0, vld1q_f32(p), sc0);
+                let y1 = vfmaq_f32(sh1, vld1q_f32(p.add(4)), sc1);
+                vst1q_f32(p, vmaxq_f32(y0, vmulq_f32(y0, sv)));
+                vst1q_f32(p.add(4), vmaxq_f32(y1, vmulq_f32(y1, sv)));
+            }
+        } else {
+            for f in 0..nf {
+                let p = ptr.add(f * ch);
+                let mut c = 0usize;
+                while c + 4 <= ch {
+                    let y = vfmaq_f32(
+                        vld1q_f32(sh_ptr.add(c)),
+                        vld1q_f32(p.add(c)),
+                        vld1q_f32(sc_ptr.add(c)),
+                    );
+                    vst1q_f32(p.add(c), vmaxq_f32(y, vmulq_f32(y, sv)));
+                    c += 4;
+                }
+                while c < ch {
+                    let mut y = (*p.add(c)).mul_add(*sc_ptr.add(c), *sh_ptr.add(c));
+                    if y < 0.0 {
+                        y *= slope;
+                    }
+                    *p.add(c) = y;
+                    c += 1;
+                }
+            }
+        }
+    }
+}
+
 /// Exact for all finite `f32` values (`x >= 0 => x >= x*slope`; `x < 0 => x*slope > x`),
 /// using 2 NEON instructions (`fmul` + `fmax`) per 4 lanes with 4× unrolling.
 #[target_feature(enable = "neon")]
@@ -814,6 +1000,78 @@ unsafe fn l1x1_residual_block_neon(
                     );
                     *lin.add(f * 3 + oc) += sum;
                 }
+            }
+        }
+        return;
+    }
+
+    if channels == 4 && bottleneck == 4 {
+        // Dedicated 4x4 L1x1 T=8 kernel: hoists all 4 weight rows and bias once per chunk.
+        let n8 = nf & !7;
+        let n4 = nf & !3;
+        // SAFETY: `channels == bottleneck == 4`, `l1x1_w` has 16 floats, `l1x1_b` has 4 floats,
+        // `z` and `lin` each cover `nf * 4` floats.
+        unsafe {
+            let bv = vld1q_f32(b);
+            let w0 = vld1q_f32(w);
+            let w1 = vld1q_f32(w.add(4));
+            let w2 = vld1q_f32(w.add(8));
+            let w3 = vld1q_f32(w.add(12));
+
+            let mut f = 0usize;
+            while f < n8 {
+                let zb = z.add(f * 4);
+                let lb = lin.add(f * 4);
+                let z0 = vld1q_f32(zb);
+                let z1 = vld1q_f32(zb.add(4));
+                let z2 = vld1q_f32(zb.add(8));
+                let z3 = vld1q_f32(zb.add(12));
+                let z4 = vld1q_f32(zb.add(16));
+                let z5 = vld1q_f32(zb.add(20));
+                let z6 = vld1q_f32(zb.add(24));
+                let z7 = vld1q_f32(zb.add(28));
+
+                macro_rules! l1x1_frame4 {
+                    ($zv:expr, $lp:expr) => {{
+                        let mut a = vfmaq_laneq_f32::<0>(bv, w0, $zv);
+                        a = vfmaq_laneq_f32::<1>(a, w1, $zv);
+                        a = vfmaq_laneq_f32::<2>(a, w2, $zv);
+                        a = vfmaq_laneq_f32::<3>(a, w3, $zv);
+                        vst1q_f32($lp, vaddq_f32(vld1q_f32($lp), a));
+                    }};
+                }
+                l1x1_frame4!(z0, lb);
+                l1x1_frame4!(z1, lb.add(4));
+                l1x1_frame4!(z2, lb.add(8));
+                l1x1_frame4!(z3, lb.add(12));
+                l1x1_frame4!(z4, lb.add(16));
+                l1x1_frame4!(z5, lb.add(20));
+                l1x1_frame4!(z6, lb.add(24));
+                l1x1_frame4!(z7, lb.add(28));
+                f += 8;
+            }
+            while f < n4 {
+                let zb = z.add(f * 4);
+                let lb = lin.add(f * 4);
+                for j in 0..4 {
+                    let zv = vld1q_f32(zb.add(j * 4));
+                    let mut a = vfmaq_laneq_f32::<0>(bv, w0, zv);
+                    a = vfmaq_laneq_f32::<1>(a, w1, zv);
+                    a = vfmaq_laneq_f32::<2>(a, w2, zv);
+                    a = vfmaq_laneq_f32::<3>(a, w3, zv);
+                    let lp = lb.add(j * 4);
+                    vst1q_f32(lp, vaddq_f32(vld1q_f32(lp), a));
+                }
+                f += 4;
+            }
+            for f in n4..nf {
+                let zv = vld1q_f32(z.add(f * 4));
+                let mut a = vfmaq_laneq_f32::<0>(bv, w0, zv);
+                a = vfmaq_laneq_f32::<1>(a, w1, zv);
+                a = vfmaq_laneq_f32::<2>(a, w2, zv);
+                a = vfmaq_laneq_f32::<3>(a, w3, zv);
+                let lp = lin.add(f * 4);
+                vst1q_f32(lp, vaddq_f32(vld1q_f32(lp), a));
             }
         }
         return;

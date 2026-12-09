@@ -207,6 +207,39 @@ pub unsafe fn layer_forward_ch8_block(
         return;
     }
 
+    #[cfg(target_arch = "aarch64")]
+    {
+        const M_ACT_PRE_ONLY: u8 = 1 << 3;
+        if mask == M_ACT_PRE_ONLY
+            && let Some(ref act_pre) = film.activation_pre_film
+            && let Some((scale, shift)) = act_pre.precomputed_scale_shift()
+            && scale.len() >= 8
+            && shift.len() >= 8
+        {
+            // SAFETY: NEON is baseline on aarch64, `scale`/`shift` cover 8 channels,
+            // and `layer_forward_ch8_fused_neon` validates remaining buffer bounds fail-closed.
+            unsafe {
+                neon::layer_forward_ch8_fused_neon(
+                    conv,
+                    mixin_w,
+                    l1x1_w,
+                    l1x1_b,
+                    Some((scale, shift)),
+                    layer_buffer,
+                    frame_start,
+                    num_frames,
+                    input_cond,
+                    head_accum,
+                    head_col,
+                    layer_in,
+                    is_first,
+                    is_last,
+                );
+            }
+            return;
+        }
+    }
+
     let ch: usize = 8;
     debug_assert!(mixin_w.len() >= ch);
     debug_assert!(l1x1_w.len() >= ch * ch);
@@ -410,78 +443,107 @@ pub unsafe fn layer_forward_ch8_block_no_film(
     is_last: bool,
 ) {
     let ch: usize = 8;
-    debug_assert!(mixin_w.len() >= ch);
-    debug_assert!(l1x1_w.len() >= ch * ch);
-    debug_assert!(l1x1_b.len() >= ch);
-    debug_assert!(layer_in.len() >= num_frames * ch);
-    debug_assert!(input_cond.len() >= num_frames);
-    debug_assert!(num_frames <= MAX_KERNEL_FRAMES);
 
-    let mut z_buf = [0.0f32; MAX_KERNEL_FRAMES * 8];
-
-    conv1d_ch8_t8_avx2(
-        &conv.weights,
-        &conv.bias,
-        conv.dilation,
-        conv.kernel,
-        layer_buffer,
-        frame_start,
-        num_frames,
-        &mut z_buf[..num_frames * ch],
-    );
-
-    // Mixin + LeakyReLU fused: one pass, branchless activation.
+    #[cfg(target_arch = "aarch64")]
     {
-        let z = z_buf.as_mut_ptr();
-        let mixin_v = _mm256_loadu_ps(mixin_w.as_ptr());
-        let slope_v = _mm256_set1_ps(A2_LEAKY_SLOPE);
-        let zero_v = _mm256_setzero_ps();
-        for (f, cond_val) in input_cond.iter().take(num_frames).enumerate() {
-            let off = f * ch;
-            let cond_v = _mm256_set1_ps(*cond_val);
-            let mix_v = _mm256_mul_ps(mixin_v, cond_v);
-            let mut zv = _mm256_loadu_ps(z.add(off));
-            zv = _mm256_add_ps(zv, mix_v);
-            let leaky = _mm256_mul_ps(zv, slope_v);
-            _mm256_storeu_ps(
-                z.add(off),
-                _mm256_blendv_ps(zv, leaky, _mm256_cmp_ps(zv, zero_v, _CMP_LT_OS)),
+        let _ = ch;
+        // SAFETY: NEON is baseline on aarch64 and `layer_forward_ch8_fused_neon`
+        // validates buffer lengths fail-closed.
+        unsafe {
+            neon::layer_forward_ch8_fused_neon(
+                conv,
+                mixin_w,
+                l1x1_w,
+                l1x1_b,
+                None,
+                layer_buffer,
+                frame_start,
+                num_frames,
+                input_cond,
+                head_accum,
+                head_col,
+                layer_in,
+                is_first,
+                is_last,
             );
         }
     }
 
-    // Head accumulate — loop-invariant split, no per-frame branch.
-    if is_first {
-        let head = head_accum.as_mut_ptr();
-        for f in 0..num_frames {
-            _mm256_storeu_ps(
-                head.add((head_col + f) * ch),
-                _mm256_loadu_ps(z_buf.as_ptr().add(f * ch)),
-            );
-        }
-    } else {
-        let head = head_accum.as_mut_ptr();
-        for f in 0..num_frames {
-            let head_off = (head_col + f) * ch;
-            let zv = _mm256_loadu_ps(z_buf.as_ptr().add(f * ch));
-            let hv = _mm256_loadu_ps(head.add(head_off));
-            _mm256_storeu_ps(head.add(head_off), _mm256_add_ps(hv, zv));
-        }
-    }
+    #[cfg(not(target_arch = "aarch64"))]
+    {
+        debug_assert!(mixin_w.len() >= ch);
+        debug_assert!(l1x1_w.len() >= ch * ch);
+        debug_assert!(l1x1_b.len() >= ch);
+        debug_assert!(layer_in.len() >= num_frames * ch);
+        debug_assert!(input_cond.len() >= num_frames);
+        debug_assert!(num_frames <= MAX_KERNEL_FRAMES);
 
-    if !is_last {
-        let lin = layer_in.as_mut_ptr();
-        let l1x1_b_v = _mm256_loadu_ps(l1x1_b.as_ptr());
-        let l1x1_w_ptr = l1x1_w.as_ptr();
-        for f in 0..num_frames {
-            let off = f * ch;
-            let mut acc = l1x1_b_v;
-            for u in 0..ch {
-                let zu_v = _mm256_set1_ps(*z_buf.get_unchecked(off + u));
-                acc = _mm256_fmadd_ps(zu_v, _mm256_loadu_ps(l1x1_w_ptr.add(u * ch)), acc);
+        let mut z_buf = [0.0f32; MAX_KERNEL_FRAMES * 8];
+
+        conv1d_ch8_t8_avx2(
+            &conv.weights,
+            &conv.bias,
+            conv.dilation,
+            conv.kernel,
+            layer_buffer,
+            frame_start,
+            num_frames,
+            &mut z_buf[..num_frames * ch],
+        );
+
+        // Mixin + LeakyReLU fused: one pass, branchless activation.
+        {
+            let z = z_buf.as_mut_ptr();
+            let mixin_v = _mm256_loadu_ps(mixin_w.as_ptr());
+            let slope_v = _mm256_set1_ps(A2_LEAKY_SLOPE);
+            let zero_v = _mm256_setzero_ps();
+            for (f, cond_val) in input_cond.iter().take(num_frames).enumerate() {
+                let off = f * ch;
+                let cond_v = _mm256_set1_ps(*cond_val);
+                let mix_v = _mm256_mul_ps(mixin_v, cond_v);
+                let mut zv = _mm256_loadu_ps(z.add(off));
+                zv = _mm256_add_ps(zv, mix_v);
+                let leaky = _mm256_mul_ps(zv, slope_v);
+                _mm256_storeu_ps(
+                    z.add(off),
+                    _mm256_blendv_ps(zv, leaky, _mm256_cmp_ps(zv, zero_v, _CMP_LT_OS)),
+                );
             }
-            let lv = _mm256_loadu_ps(lin.add(off));
-            _mm256_storeu_ps(lin.add(off), _mm256_add_ps(lv, acc));
+        }
+
+        // Head accumulate — loop-invariant split, no per-frame branch.
+        if is_first {
+            let head = head_accum.as_mut_ptr();
+            for f in 0..num_frames {
+                _mm256_storeu_ps(
+                    head.add((head_col + f) * ch),
+                    _mm256_loadu_ps(z_buf.as_ptr().add(f * ch)),
+                );
+            }
+        } else {
+            let head = head_accum.as_mut_ptr();
+            for f in 0..num_frames {
+                let head_off = (head_col + f) * ch;
+                let zv = _mm256_loadu_ps(z_buf.as_ptr().add(f * ch));
+                let hv = _mm256_loadu_ps(head.add(head_off));
+                _mm256_storeu_ps(head.add(head_off), _mm256_add_ps(hv, zv));
+            }
+        }
+
+        if !is_last {
+            let lin = layer_in.as_mut_ptr();
+            let l1x1_b_v = _mm256_loadu_ps(l1x1_b.as_ptr());
+            let l1x1_w_ptr = l1x1_w.as_ptr();
+            for f in 0..num_frames {
+                let off = f * ch;
+                let mut acc = l1x1_b_v;
+                for u in 0..ch {
+                    let zu_v = _mm256_set1_ps(*z_buf.get_unchecked(off + u));
+                    acc = _mm256_fmadd_ps(zu_v, _mm256_loadu_ps(l1x1_w_ptr.add(u * ch)), acc);
+                }
+                let lv = _mm256_loadu_ps(lin.add(off));
+                _mm256_storeu_ps(lin.add(off), _mm256_add_ps(lv, acc));
+            }
         }
     }
 }
@@ -888,6 +950,296 @@ mod neon {
         for (j, a) in acc.iter().enumerate() {
             vst1q_f32(out.add(j * 8), a[0]);
             vst1q_f32(out.add(j * 8 + 4), a[1]);
+        }
+    }
+
+    #[inline]
+    #[target_feature(enable = "neon")]
+    unsafe fn l1x1_tile4_ch8_neon(
+        z: &[[float32x4_t; 2]; 4],
+        l1x1_w: *const f32,
+        lb0: float32x4_t,
+        lb1: float32x4_t,
+        lin: *mut f32,
+    ) {
+        use core::arch::aarch64::vaddq_f32;
+        let mut out: [[float32x4_t; 2]; 4] = [[lb0, lb1]; 4];
+        macro_rules! step_half {
+            ($half:literal, $u_base:literal, $lane:literal) => {{
+                let w0 = vld1q_f32(l1x1_w.add(($u_base + $lane) * 8));
+                let w1 = vld1q_f32(l1x1_w.add(($u_base + $lane) * 8 + 4));
+                for j in 0..4 {
+                    out[j][0] = vfmaq_laneq_f32::<$lane>(out[j][0], w0, z[j][$half]);
+                    out[j][1] = vfmaq_laneq_f32::<$lane>(out[j][1], w1, z[j][$half]);
+                }
+            }};
+        }
+        step_half!(0, 0, 0);
+        step_half!(0, 0, 1);
+        step_half!(0, 0, 2);
+        step_half!(0, 0, 3);
+        step_half!(1, 4, 0);
+        step_half!(1, 4, 1);
+        step_half!(1, 4, 2);
+        step_half!(1, 4, 3);
+
+        for (j, o) in out.iter().enumerate() {
+            let p = lin.add(j * 8);
+            vst1q_f32(p, vaddq_f32(vld1q_f32(p), o[0]));
+            vst1q_f32(p.add(4), vaddq_f32(vld1q_f32(p.add(4)), o[1]));
+        }
+    }
+
+    /// Fused AArch64 NEON T=8 CH=8 layer forward pass:
+    /// dilated conv → mixin → optional precomputed `activation_pre_film` →
+    /// LeakyReLU(0.01) → head accumulate → L1x1 residual, completely in registers
+    /// with zero intermediate `z_buf` stack allocation or memory traffic.
+    #[inline(never)]
+    #[target_feature(enable = "neon")]
+    pub(super) unsafe fn layer_forward_ch8_fused_neon(
+        conv: &super::A2Conv1dCh8,
+        mixin_w: &[f32],
+        l1x1_w: &[f32],
+        l1x1_b: &[f32],
+        precomputed_act_pre_film: Option<(&[f32], &[f32])>,
+        layer_buffer: &[f32],
+        frame_start: usize,
+        num_frames: usize,
+        input_cond: &[f32],
+        head_accum: &mut [f32],
+        head_col: usize,
+        layer_in: &mut [f32],
+        is_first: bool,
+        is_last: bool,
+    ) {
+        use crate::models::a2::params::A2_LEAKY_SLOPE;
+        use core::arch::aarch64::{vaddq_f32, vdupq_n_f32, vfmaq_f32, vmaxq_f32, vmulq_f32};
+
+        const CH: usize = 8;
+        if num_frames == 0 {
+            return;
+        }
+        let kernel = conv.kernel;
+        let dilation = conv.dilation as isize;
+        let k_i = kernel as isize;
+        if conv.weights.len() < kernel * 64
+            || conv.bias.len() < CH
+            || mixin_w.len() < CH
+            || l1x1_w.len() < CH * CH
+            || l1x1_b.len() < CH
+            || input_cond.len() < num_frames
+            || layer_buffer.len() < (frame_start + num_frames) * CH
+            || head_accum.len() < (head_col + num_frames) * CH
+            || (!is_last && layer_in.len() < num_frames * CH)
+        {
+            return;
+        }
+
+        let buf = layer_buffer.as_ptr();
+        let w_ptr = conv.weights.as_ptr();
+        let cond_ptr = input_cond.as_ptr();
+        let head_ptr = head_accum.as_mut_ptr();
+        let lin_ptr = layer_in.as_mut_ptr();
+        let l1x1_w_ptr = l1x1_w.as_ptr();
+
+        // SAFETY: all slice lengths are validated above; `tap0` is defensively clamped
+        // to `>= 0` and stays `<= frame_start + f`, keeping every load/store in bounds.
+        unsafe {
+            let bias_pair = [
+                vld1q_f32(conv.bias.as_ptr()),
+                vld1q_f32(conv.bias.as_ptr().add(4)),
+            ];
+            let mw0 = vld1q_f32(mixin_w.as_ptr());
+            let mw1 = vld1q_f32(mixin_w.as_ptr().add(4));
+            let slope_v = vdupq_n_f32(A2_LEAKY_SLOPE);
+            let lb0 = vld1q_f32(l1x1_b.as_ptr());
+            let lb1 = vld1q_f32(l1x1_b.as_ptr().add(4));
+
+            let has_film = precomputed_act_pre_film.is_some();
+            let (sc0, sc1, sh0, sh1) = if let Some((scale, shift)) = precomputed_act_pre_film {
+                (
+                    vld1q_f32(scale.as_ptr()),
+                    vld1q_f32(scale.as_ptr().add(4)),
+                    vld1q_f32(shift.as_ptr()),
+                    vld1q_f32(shift.as_ptr().add(4)),
+                )
+            } else {
+                let one = vdupq_n_f32(1.0);
+                let zero = vdupq_n_f32(0.0);
+                (one, one, zero, zero)
+            };
+
+            let n8 = num_frames & !7;
+            let mut f = 0usize;
+            while f < n8 {
+                let frame0 = (frame_start + f) as isize;
+                let mut acc: [[float32x4_t; 2]; 8] = [bias_pair; 8];
+
+                for k in 0..kernel {
+                    let taps_back = k_i - 1 - k as isize;
+                    let tap0 = (frame0 - dilation * taps_back).max(0);
+                    let hb = buf.offset(tap0 * 8);
+                    let wk = w_ptr.add(k * 64);
+
+                    macro_rules! input_channel {
+                        ($h:ident, $cp:literal, $lane:literal) => {{
+                            let w0 = vld1q_f32(wk.add($cp * 8));
+                            let w1 = vld1q_f32(wk.add($cp * 8 + 4));
+                            for j in 0..8 {
+                                acc[j][0] = vfmaq_laneq_f32::<$lane>(acc[j][0], w0, $h[j]);
+                                acc[j][1] = vfmaq_laneq_f32::<$lane>(acc[j][1], w1, $h[j]);
+                            }
+                        }};
+                    }
+                    let low: [float32x4_t; 8] = core::array::from_fn(|j| vld1q_f32(hb.add(j * 8)));
+                    input_channel!(low, 0, 0);
+                    input_channel!(low, 1, 1);
+                    input_channel!(low, 2, 2);
+                    input_channel!(low, 3, 3);
+                    let high: [float32x4_t; 8] =
+                        core::array::from_fn(|j| vld1q_f32(hb.add(j * 8 + 4)));
+                    input_channel!(high, 4, 0);
+                    input_channel!(high, 5, 1);
+                    input_channel!(high, 6, 2);
+                    input_channel!(high, 7, 3);
+                }
+
+                // Mixin (cond_size == 1).
+                let c_lo = vld1q_f32(cond_ptr.add(f));
+                let c_hi = vld1q_f32(cond_ptr.add(f + 4));
+                macro_rules! mixin_lane {
+                    ($j:literal, $c:ident, $lane:literal) => {{
+                        acc[$j][0] = vfmaq_laneq_f32::<$lane>(acc[$j][0], mw0, $c);
+                        acc[$j][1] = vfmaq_laneq_f32::<$lane>(acc[$j][1], mw1, $c);
+                    }};
+                }
+                mixin_lane!(0, c_lo, 0);
+                mixin_lane!(1, c_lo, 1);
+                mixin_lane!(2, c_lo, 2);
+                mixin_lane!(3, c_lo, 3);
+                mixin_lane!(4, c_hi, 0);
+                mixin_lane!(5, c_hi, 1);
+                mixin_lane!(6, c_hi, 2);
+                mixin_lane!(7, c_hi, 3);
+
+                // Optional precomputed activation_pre_film + LeakyReLU(0.01).
+                if has_film {
+                    for a in &mut acc {
+                        a[0] = vfmaq_f32(sh0, a[0], sc0);
+                        a[1] = vfmaq_f32(sh1, a[1], sc1);
+                        a[0] = vmaxq_f32(a[0], vmulq_f32(a[0], slope_v));
+                        a[1] = vmaxq_f32(a[1], vmulq_f32(a[1], slope_v));
+                    }
+                } else {
+                    for a in &mut acc {
+                        a[0] = vmaxq_f32(a[0], vmulq_f32(a[0], slope_v));
+                        a[1] = vmaxq_f32(a[1], vmulq_f32(a[1], slope_v));
+                    }
+                }
+
+                // Head accumulate.
+                if is_first {
+                    for (j, a) in acc.iter().enumerate() {
+                        let hp = head_ptr.add((head_col + f + j) * CH);
+                        vst1q_f32(hp, a[0]);
+                        vst1q_f32(hp.add(4), a[1]);
+                    }
+                } else {
+                    for (j, a) in acc.iter().enumerate() {
+                        let hp = head_ptr.add((head_col + f + j) * CH);
+                        vst1q_f32(hp, vaddq_f32(vld1q_f32(hp), a[0]));
+                        vst1q_f32(hp.add(4), vaddq_f32(vld1q_f32(hp.add(4)), a[1]));
+                    }
+                }
+
+                // L1x1 residual: two register-resident T=4 halves (zero z_buf memory traffic).
+                if !is_last {
+                    let lo_half = [acc[0], acc[1], acc[2], acc[3]];
+                    let hi_half = [acc[4], acc[5], acc[6], acc[7]];
+                    l1x1_tile4_ch8_neon(&lo_half, l1x1_w_ptr, lb0, lb1, lin_ptr.add(f * CH));
+                    l1x1_tile4_ch8_neon(&hi_half, l1x1_w_ptr, lb0, lb1, lin_ptr.add((f + 4) * CH));
+                }
+
+                f += 8;
+            }
+
+            // Vectorized single-frame tail (`num_frames % 8`).
+            for f in n8..num_frames {
+                let frame_idx = (frame_start + f) as isize;
+                let mut a0 = bias_pair[0];
+                let mut a1 = bias_pair[1];
+                for k in 0..kernel {
+                    let taps_back = k_i - 1 - k as isize;
+                    let tap = (frame_idx - dilation * taps_back).max(0);
+                    let hb = buf.offset(tap * 8);
+                    let wk = w_ptr.add(k * 64);
+                    let h_lo = vld1q_f32(hb);
+                    let h_hi = vld1q_f32(hb.add(4));
+                    macro_rules! tail_ch {
+                        ($h:ident, $cp:literal, $lane:literal) => {{
+                            a0 = vfmaq_laneq_f32::<$lane>(a0, vld1q_f32(wk.add($cp * 8)), $h);
+                            a1 = vfmaq_laneq_f32::<$lane>(a1, vld1q_f32(wk.add($cp * 8 + 4)), $h);
+                        }};
+                    }
+                    tail_ch!(h_lo, 0, 0);
+                    tail_ch!(h_lo, 1, 1);
+                    tail_ch!(h_lo, 2, 2);
+                    tail_ch!(h_lo, 3, 3);
+                    tail_ch!(h_hi, 4, 0);
+                    tail_ch!(h_hi, 5, 1);
+                    tail_ch!(h_hi, 6, 2);
+                    tail_ch!(h_hi, 7, 3);
+                }
+
+                let cv = vdupq_n_f32(*cond_ptr.add(f));
+                a0 = vfmaq_f32(a0, mw0, cv);
+                a1 = vfmaq_f32(a1, mw1, cv);
+                if has_film {
+                    a0 = vfmaq_f32(sh0, a0, sc0);
+                    a1 = vfmaq_f32(sh1, a1, sc1);
+                }
+                a0 = vmaxq_f32(a0, vmulq_f32(a0, slope_v));
+                a1 = vmaxq_f32(a1, vmulq_f32(a1, slope_v));
+
+                let hp = head_ptr.add((head_col + f) * CH);
+                if is_first {
+                    vst1q_f32(hp, a0);
+                    vst1q_f32(hp.add(4), a1);
+                } else {
+                    vst1q_f32(hp, vaddq_f32(vld1q_f32(hp), a0));
+                    vst1q_f32(hp.add(4), vaddq_f32(vld1q_f32(hp.add(4)), a1));
+                }
+
+                if !is_last {
+                    let mut o0 = lb0;
+                    let mut o1 = lb1;
+                    macro_rules! tail_l1x1 {
+                        ($zv:ident, $u_base:literal, $lane:literal) => {{
+                            o0 = vfmaq_laneq_f32::<$lane>(
+                                o0,
+                                vld1q_f32(l1x1_w_ptr.add(($u_base + $lane) * 8)),
+                                $zv,
+                            );
+                            o1 = vfmaq_laneq_f32::<$lane>(
+                                o1,
+                                vld1q_f32(l1x1_w_ptr.add(($u_base + $lane) * 8 + 4)),
+                                $zv,
+                            );
+                        }};
+                    }
+                    tail_l1x1!(a0, 0, 0);
+                    tail_l1x1!(a0, 0, 1);
+                    tail_l1x1!(a0, 0, 2);
+                    tail_l1x1!(a0, 0, 3);
+                    tail_l1x1!(a1, 4, 0);
+                    tail_l1x1!(a1, 4, 1);
+                    tail_l1x1!(a1, 4, 2);
+                    tail_l1x1!(a1, 4, 3);
+                    let lp = lin_ptr.add(f * CH);
+                    vst1q_f32(lp, vaddq_f32(vld1q_f32(lp), o0));
+                    vst1q_f32(lp.add(4), vaddq_f32(vld1q_f32(lp.add(4)), o1));
+                }
+            }
         }
     }
 }

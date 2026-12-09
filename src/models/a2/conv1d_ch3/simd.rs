@@ -281,10 +281,11 @@ pub unsafe fn layer_forward_ch3_block(
     is_first: bool,
     is_last: bool,
 ) {
+    let mask = film.active_mask();
     // Fast path: no FiLM active anywhere in this layer — straight-line SIMD
     // with zero per-frame `Option` tests. Covers the canonical A2-Lite
     // fixture (all `active: false`).
-    if film.active_mask() == 0 {
+    if mask == 0 {
         // SAFETY: same contract as this function (caller-verified buffer
         // capacities, linear ring history with lookback + block frames);
         // `layer_forward_ch3_block_no_film` is the straight-line twin with
@@ -309,6 +310,42 @@ pub unsafe fn layer_forward_ch3_block(
         return;
     }
 
+    #[cfg(target_arch = "aarch64")]
+    {
+        const M_ACT_PRE_ONLY: u8 = 1 << 3;
+        if mask == M_ACT_PRE_ONLY
+            && (conv.kernel == 6 || conv.kernel == 15)
+            && frame_start >= (conv.kernel - 1) * conv.dilation
+            && let Some(ref act_pre) = film.activation_pre_film
+            && let Some((scale, shift)) = act_pre.precomputed_scale_shift()
+            && scale.len() >= 3
+            && shift.len() >= 3
+        {
+            // SAFETY: NEON is baseline on aarch64, `frame_start >= (kernel - 1) * dilation`,
+            // `scale`/`shift` cover 3 channels, and `layer_forward_ch3_fused_neon` validates
+            // all remaining buffer lengths fail-closed.
+            unsafe {
+                neon::layer_forward_ch3_fused_neon(
+                    conv,
+                    mixin_w,
+                    l1x1_w,
+                    l1x1_b,
+                    Some((scale, shift)),
+                    layer_buffer,
+                    frame_start,
+                    num_frames,
+                    input_cond,
+                    head_accum,
+                    head_col,
+                    layer_in,
+                    is_first,
+                    is_last,
+                );
+            }
+            return;
+        }
+    }
+
     const CH: usize = 3;
     const CH_PAD: usize = 4; // SIMD stride (CH=3 padded to 4)
 
@@ -321,7 +358,6 @@ pub unsafe fn layer_forward_ch3_block(
 
     // Snapshot presence once — load-time fixed, one predictable `u8` test
     // per insertion point instead of an `Option` discriminant per frame.
-    let mask = film.active_mask();
     const M_CONV_POST: u8 = 1 << 0;
     const M_MIXIN_PRE: u8 = 1 << 1;
     const M_MIXIN_POST: u8 = 1 << 2;
@@ -673,6 +709,35 @@ pub unsafe fn layer_forward_ch3_block_no_film(
     const CH: usize = 3;
     const CH_PAD: usize = 4;
 
+    #[cfg(target_arch = "aarch64")]
+    {
+        if (conv.kernel == 6 || conv.kernel == 15)
+            && frame_start >= (conv.kernel - 1) * conv.dilation
+        {
+            // SAFETY: NEON is baseline on aarch64, `frame_start >= (kernel - 1) * dilation`,
+            // and `layer_forward_ch3_fused_neon` validates buffer lengths fail-closed.
+            unsafe {
+                neon::layer_forward_ch3_fused_neon(
+                    conv,
+                    mixin_w,
+                    l1x1_w,
+                    l1x1_b,
+                    None,
+                    layer_buffer,
+                    frame_start,
+                    num_frames,
+                    input_cond,
+                    head_accum,
+                    head_col,
+                    layer_in,
+                    is_first,
+                    is_last,
+                );
+            }
+            return;
+        }
+    }
+
     debug_assert!(mixin_w.len() >= CH);
     debug_assert!(l1x1_w.len() >= CH * CH);
     debug_assert!(l1x1_b.len() >= CH);
@@ -843,6 +908,397 @@ pub unsafe fn layer_forward_ch3_block_no_film(
                     sum += l1x1_w[u * CH + c] * z_slice[u];
                 }
                 layer_in[lin_off + c] += sum;
+            }
+        }
+    }
+}
+
+/// Native AArch64 NEON fused SoA `T=8` / `T=4` kernel for `CH=3` layers.
+///
+/// Keeps all 3 channels of 8 consecutive frames in 6 NEON registers
+/// (`float32x4x3_t` × 2, 0% wasted lanes, zero intermediate `z_buf` stack array):
+/// dilated conv → mixin → optional precomputed `activation_pre_film` →
+/// LeakyReLU(0.01) → head accumulate → L1x1 residual.
+#[cfg(target_arch = "aarch64")]
+mod neon {
+    use super::A2Conv1dCh3;
+    use crate::models::a2::params::A2_LEAKY_SLOPE;
+    use core::arch::aarch64::{
+        float32x4x3_t, vaddq_f32, vdupq_n_f32, vfmaq_f32, vfmaq_laneq_f32, vld1q_f32, vld3q_f32,
+        vmaxq_f32, vmulq_f32, vst3q_f32,
+    };
+
+    #[inline(never)]
+    #[target_feature(enable = "neon")]
+    pub(super) unsafe fn layer_forward_ch3_fused_neon(
+        conv: &A2Conv1dCh3,
+        mixin_w: &[f32],
+        l1x1_w: &[f32],
+        l1x1_b: &[f32],
+        precomputed_act_pre_film: Option<(&[f32], &[f32])>,
+        layer_buffer: &[f32],
+        frame_start: usize,
+        num_frames: usize,
+        input_cond: &[f32],
+        head_accum: &mut [f32],
+        head_col: usize,
+        layer_in: &mut [f32],
+        is_first: bool,
+        is_last: bool,
+    ) {
+        const CH: usize = 3;
+        if num_frames == 0 {
+            return;
+        }
+        let kernel = conv.kernel;
+        let dilation = conv.dilation;
+        let lookback = match kernel.checked_sub(1).and_then(|k| k.checked_mul(dilation)) {
+            Some(lb) if frame_start >= lb => lb,
+            _ => return,
+        };
+        let _ = lookback;
+        if conv.weights.len() < kernel * 16
+            || conv.bias.len() < CH
+            || mixin_w.len() < CH
+            || l1x1_w.len() < CH * CH
+            || l1x1_b.len() < CH
+            || input_cond.len() < num_frames
+            || layer_buffer.len() < (frame_start + num_frames) * CH
+            || head_accum.len() < (head_col + num_frames) * CH
+            || (!is_last && layer_in.len() < num_frames * CH)
+        {
+            return;
+        }
+
+        let buf = layer_buffer.as_ptr();
+        let w_ptr = conv.weights.as_ptr();
+        let cond_ptr = input_cond.as_ptr();
+        let head_ptr = head_accum.as_mut_ptr();
+        let lin_ptr = layer_in.as_mut_ptr();
+
+        // SAFETY: all slice lengths (`weights`, `bias`, `mixin_w`, `l1x1_w`, `l1x1_b`,
+        // `layer_buffer`, `input_cond`, `head_accum`, `layer_in`) are validated above.
+        unsafe {
+            let b0 = vdupq_n_f32(*conv.bias.as_ptr());
+            let b1 = vdupq_n_f32(*conv.bias.as_ptr().add(1));
+            let b2 = vdupq_n_f32(*conv.bias.as_ptr().add(2));
+
+            let mw0 = vdupq_n_f32(*mixin_w.as_ptr());
+            let mw1 = vdupq_n_f32(*mixin_w.as_ptr().add(1));
+            let mw2 = vdupq_n_f32(*mixin_w.as_ptr().add(2));
+
+            let has_film = precomputed_act_pre_film.is_some();
+            let (sc0_s, sc1_s, sc2_s, sh0_s, sh1_s, sh2_s) =
+                if let Some((scale, shift)) = precomputed_act_pre_film {
+                    (scale[0], scale[1], scale[2], shift[0], shift[1], shift[2])
+                } else {
+                    (1.0, 1.0, 1.0, 0.0, 0.0, 0.0)
+                };
+            let sc0 = vdupq_n_f32(sc0_s);
+            let sc1 = vdupq_n_f32(sc1_s);
+            let sc2 = vdupq_n_f32(sc2_s);
+            let sh0 = vdupq_n_f32(sh0_s);
+            let sh1 = vdupq_n_f32(sh1_s);
+            let sh2 = vdupq_n_f32(sh2_s);
+
+            let slope_v = vdupq_n_f32(A2_LEAKY_SLOPE);
+
+            let lb0 = vdupq_n_f32(*l1x1_b.as_ptr());
+            let lb1 = vdupq_n_f32(*l1x1_b.as_ptr().add(1));
+            let lb2 = vdupq_n_f32(*l1x1_b.as_ptr().add(2));
+            let lw0_arr = [
+                *l1x1_w.as_ptr(),
+                *l1x1_w.as_ptr().add(1),
+                *l1x1_w.as_ptr().add(2),
+                0.0,
+            ];
+            let lw1_arr = [
+                *l1x1_w.as_ptr().add(3),
+                *l1x1_w.as_ptr().add(4),
+                *l1x1_w.as_ptr().add(5),
+                0.0,
+            ];
+            let lw2_arr = [
+                *l1x1_w.as_ptr().add(6),
+                *l1x1_w.as_ptr().add(7),
+                *l1x1_w.as_ptr().add(8),
+                0.0,
+            ];
+            let lw0 = vld1q_f32(lw0_arr.as_ptr());
+            let lw1 = vld1q_f32(lw1_arr.as_ptr());
+            let lw2 = vld1q_f32(lw2_arr.as_ptr());
+
+            let n8 = num_frames & !7;
+            let n4 = num_frames & !3;
+            let mut f = 0usize;
+
+            while f < n8 {
+                let frame0 = frame_start + f;
+                let mut acc_a = float32x4x3_t(b0, b1, b2);
+                let mut acc_b = float32x4x3_t(b0, b1, b2);
+
+                for k in 0..kernel {
+                    let taps_back = (kernel - 1 - k) * dilation;
+                    let hb = buf.add((frame0 - taps_back) * CH);
+                    let wk = w_ptr.add(k * 16);
+
+                    let ha = vld3q_f32(hb);
+                    let hb_v = vld3q_f32(hb.add(12));
+                    let w0 = vld1q_f32(wk);
+                    let w1 = vld1q_f32(wk.add(4));
+                    let w2 = vld1q_f32(wk.add(8));
+
+                    acc_a.0 = vfmaq_laneq_f32::<0>(acc_a.0, ha.0, w0);
+                    acc_a.1 = vfmaq_laneq_f32::<1>(acc_a.1, ha.0, w0);
+                    acc_a.2 = vfmaq_laneq_f32::<2>(acc_a.2, ha.0, w0);
+                    acc_b.0 = vfmaq_laneq_f32::<0>(acc_b.0, hb_v.0, w0);
+                    acc_b.1 = vfmaq_laneq_f32::<1>(acc_b.1, hb_v.0, w0);
+                    acc_b.2 = vfmaq_laneq_f32::<2>(acc_b.2, hb_v.0, w0);
+
+                    acc_a.0 = vfmaq_laneq_f32::<0>(acc_a.0, ha.1, w1);
+                    acc_a.1 = vfmaq_laneq_f32::<1>(acc_a.1, ha.1, w1);
+                    acc_a.2 = vfmaq_laneq_f32::<2>(acc_a.2, ha.1, w1);
+                    acc_b.0 = vfmaq_laneq_f32::<0>(acc_b.0, hb_v.1, w1);
+                    acc_b.1 = vfmaq_laneq_f32::<1>(acc_b.1, hb_v.1, w1);
+                    acc_b.2 = vfmaq_laneq_f32::<2>(acc_b.2, hb_v.1, w1);
+
+                    acc_a.0 = vfmaq_laneq_f32::<0>(acc_a.0, ha.2, w2);
+                    acc_a.1 = vfmaq_laneq_f32::<1>(acc_a.1, ha.2, w2);
+                    acc_a.2 = vfmaq_laneq_f32::<2>(acc_a.2, ha.2, w2);
+                    acc_b.0 = vfmaq_laneq_f32::<0>(acc_b.0, hb_v.2, w2);
+                    acc_b.1 = vfmaq_laneq_f32::<1>(acc_b.1, hb_v.2, w2);
+                    acc_b.2 = vfmaq_laneq_f32::<2>(acc_b.2, hb_v.2, w2);
+                }
+
+                // Mixin (cond_size == 1).
+                let ca = vld1q_f32(cond_ptr.add(f));
+                let cb = vld1q_f32(cond_ptr.add(f + 4));
+                acc_a.0 = vfmaq_f32(acc_a.0, ca, mw0);
+                acc_a.1 = vfmaq_f32(acc_a.1, ca, mw1);
+                acc_a.2 = vfmaq_f32(acc_a.2, ca, mw2);
+                acc_b.0 = vfmaq_f32(acc_b.0, cb, mw0);
+                acc_b.1 = vfmaq_f32(acc_b.1, cb, mw1);
+                acc_b.2 = vfmaq_f32(acc_b.2, cb, mw2);
+
+                // Optional precomputed activation_pre_film.
+                if has_film {
+                    acc_a.0 = vfmaq_f32(sh0, acc_a.0, sc0);
+                    acc_a.1 = vfmaq_f32(sh1, acc_a.1, sc1);
+                    acc_a.2 = vfmaq_f32(sh2, acc_a.2, sc2);
+                    acc_b.0 = vfmaq_f32(sh0, acc_b.0, sc0);
+                    acc_b.1 = vfmaq_f32(sh1, acc_b.1, sc1);
+                    acc_b.2 = vfmaq_f32(sh2, acc_b.2, sc2);
+                }
+
+                // LeakyReLU(0.01).
+                acc_a.0 = vmaxq_f32(acc_a.0, vmulq_f32(acc_a.0, slope_v));
+                acc_a.1 = vmaxq_f32(acc_a.1, vmulq_f32(acc_a.1, slope_v));
+                acc_a.2 = vmaxq_f32(acc_a.2, vmulq_f32(acc_a.2, slope_v));
+                acc_b.0 = vmaxq_f32(acc_b.0, vmulq_f32(acc_b.0, slope_v));
+                acc_b.1 = vmaxq_f32(acc_b.1, vmulq_f32(acc_b.1, slope_v));
+                acc_b.2 = vmaxq_f32(acc_b.2, vmulq_f32(acc_b.2, slope_v));
+
+                // Head accumulate.
+                let hp_a = head_ptr.add((head_col + f) * CH);
+                let hp_b = hp_a.add(12);
+                if is_first {
+                    vst3q_f32(hp_a, acc_a);
+                    vst3q_f32(hp_b, acc_b);
+                } else {
+                    let mut ha = vld3q_f32(hp_a);
+                    let mut hb = vld3q_f32(hp_b);
+                    ha.0 = vaddq_f32(ha.0, acc_a.0);
+                    ha.1 = vaddq_f32(ha.1, acc_a.1);
+                    ha.2 = vaddq_f32(ha.2, acc_a.2);
+                    hb.0 = vaddq_f32(hb.0, acc_b.0);
+                    hb.1 = vaddq_f32(hb.1, acc_b.1);
+                    hb.2 = vaddq_f32(hb.2, acc_b.2);
+                    vst3q_f32(hp_a, ha);
+                    vst3q_f32(hp_b, hb);
+                }
+
+                // L1x1 residual.
+                if !is_last {
+                    let lp_a = lin_ptr.add(f * CH);
+                    let lp_b = lp_a.add(12);
+                    let mut la = vld3q_f32(lp_a);
+                    let mut lb = vld3q_f32(lp_b);
+
+                    let mut o0 = vfmaq_laneq_f32::<0>(lb0, acc_a.0, lw0);
+                    let mut o1 = vfmaq_laneq_f32::<1>(lb1, acc_a.0, lw0);
+                    let mut o2 = vfmaq_laneq_f32::<2>(lb2, acc_a.0, lw0);
+                    let mut p0 = vfmaq_laneq_f32::<0>(lb0, acc_b.0, lw0);
+                    let mut p1 = vfmaq_laneq_f32::<1>(lb1, acc_b.0, lw0);
+                    let mut p2 = vfmaq_laneq_f32::<2>(lb2, acc_b.0, lw0);
+
+                    o0 = vfmaq_laneq_f32::<0>(o0, acc_a.1, lw1);
+                    o1 = vfmaq_laneq_f32::<1>(o1, acc_a.1, lw1);
+                    o2 = vfmaq_laneq_f32::<2>(o2, acc_a.1, lw1);
+                    p0 = vfmaq_laneq_f32::<0>(p0, acc_b.1, lw1);
+                    p1 = vfmaq_laneq_f32::<1>(p1, acc_b.1, lw1);
+                    p2 = vfmaq_laneq_f32::<2>(p2, acc_b.1, lw1);
+
+                    o0 = vfmaq_laneq_f32::<0>(o0, acc_a.2, lw2);
+                    o1 = vfmaq_laneq_f32::<1>(o1, acc_a.2, lw2);
+                    o2 = vfmaq_laneq_f32::<2>(o2, acc_a.2, lw2);
+                    p0 = vfmaq_laneq_f32::<0>(p0, acc_b.2, lw2);
+                    p1 = vfmaq_laneq_f32::<1>(p1, acc_b.2, lw2);
+                    p2 = vfmaq_laneq_f32::<2>(p2, acc_b.2, lw2);
+
+                    la.0 = vaddq_f32(la.0, o0);
+                    la.1 = vaddq_f32(la.1, o1);
+                    la.2 = vaddq_f32(la.2, o2);
+                    lb.0 = vaddq_f32(lb.0, p0);
+                    lb.1 = vaddq_f32(lb.1, p1);
+                    lb.2 = vaddq_f32(lb.2, p2);
+                    vst3q_f32(lp_a, la);
+                    vst3q_f32(lp_b, lb);
+                }
+
+                f += 8;
+            }
+
+            while f < n4 {
+                let frame0 = frame_start + f;
+                let mut acc_a = float32x4x3_t(b0, b1, b2);
+
+                for k in 0..kernel {
+                    let taps_back = (kernel - 1 - k) * dilation;
+                    let hb = buf.add((frame0 - taps_back) * CH);
+                    let wk = w_ptr.add(k * 16);
+
+                    let ha = vld3q_f32(hb);
+                    let w0 = vld1q_f32(wk);
+                    let w1 = vld1q_f32(wk.add(4));
+                    let w2 = vld1q_f32(wk.add(8));
+
+                    acc_a.0 = vfmaq_laneq_f32::<0>(acc_a.0, ha.0, w0);
+                    acc_a.1 = vfmaq_laneq_f32::<1>(acc_a.1, ha.0, w0);
+                    acc_a.2 = vfmaq_laneq_f32::<2>(acc_a.2, ha.0, w0);
+                    acc_a.0 = vfmaq_laneq_f32::<0>(acc_a.0, ha.1, w1);
+                    acc_a.1 = vfmaq_laneq_f32::<1>(acc_a.1, ha.1, w1);
+                    acc_a.2 = vfmaq_laneq_f32::<2>(acc_a.2, ha.1, w1);
+                    acc_a.0 = vfmaq_laneq_f32::<0>(acc_a.0, ha.2, w2);
+                    acc_a.1 = vfmaq_laneq_f32::<1>(acc_a.1, ha.2, w2);
+                    acc_a.2 = vfmaq_laneq_f32::<2>(acc_a.2, ha.2, w2);
+                }
+
+                let ca = vld1q_f32(cond_ptr.add(f));
+                acc_a.0 = vfmaq_f32(acc_a.0, ca, mw0);
+                acc_a.1 = vfmaq_f32(acc_a.1, ca, mw1);
+                acc_a.2 = vfmaq_f32(acc_a.2, ca, mw2);
+
+                if has_film {
+                    acc_a.0 = vfmaq_f32(sh0, acc_a.0, sc0);
+                    acc_a.1 = vfmaq_f32(sh1, acc_a.1, sc1);
+                    acc_a.2 = vfmaq_f32(sh2, acc_a.2, sc2);
+                }
+
+                acc_a.0 = vmaxq_f32(acc_a.0, vmulq_f32(acc_a.0, slope_v));
+                acc_a.1 = vmaxq_f32(acc_a.1, vmulq_f32(acc_a.1, slope_v));
+                acc_a.2 = vmaxq_f32(acc_a.2, vmulq_f32(acc_a.2, slope_v));
+
+                let hp_a = head_ptr.add((head_col + f) * CH);
+                if is_first {
+                    vst3q_f32(hp_a, acc_a);
+                } else {
+                    let mut ha = vld3q_f32(hp_a);
+                    ha.0 = vaddq_f32(ha.0, acc_a.0);
+                    ha.1 = vaddq_f32(ha.1, acc_a.1);
+                    ha.2 = vaddq_f32(ha.2, acc_a.2);
+                    vst3q_f32(hp_a, ha);
+                }
+
+                if !is_last {
+                    let lp_a = lin_ptr.add(f * CH);
+                    let mut la = vld3q_f32(lp_a);
+                    let o0 = vfmaq_laneq_f32::<0>(
+                        vfmaq_laneq_f32::<0>(vfmaq_laneq_f32::<0>(lb0, acc_a.0, lw0), acc_a.1, lw1),
+                        acc_a.2,
+                        lw2,
+                    );
+                    let o1 = vfmaq_laneq_f32::<1>(
+                        vfmaq_laneq_f32::<1>(vfmaq_laneq_f32::<1>(lb1, acc_a.0, lw0), acc_a.1, lw1),
+                        acc_a.2,
+                        lw2,
+                    );
+                    let o2 = vfmaq_laneq_f32::<2>(
+                        vfmaq_laneq_f32::<2>(vfmaq_laneq_f32::<2>(lb2, acc_a.0, lw0), acc_a.1, lw1),
+                        acc_a.2,
+                        lw2,
+                    );
+                    la.0 = vaddq_f32(la.0, o0);
+                    la.1 = vaddq_f32(la.1, o1);
+                    la.2 = vaddq_f32(la.2, o2);
+                    vst3q_f32(lp_a, la);
+                }
+
+                f += 4;
+            }
+
+            for f in n4..num_frames {
+                let frame_idx = frame_start + f;
+                let mut z0 = *conv.bias.as_ptr();
+                let mut z1 = *conv.bias.as_ptr().add(1);
+                let mut z2 = *conv.bias.as_ptr().add(2);
+                for k in 0..kernel {
+                    let taps_back = (kernel - 1 - k) * dilation;
+                    let hb = buf.add((frame_idx - taps_back) * CH);
+                    let wk = w_ptr.add(k * 16);
+                    let h0 = *hb;
+                    let h1 = *hb.add(1);
+                    let h2 = *hb.add(2);
+                    z0 = (*wk).mul_add(h0, z0);
+                    z1 = (*wk.add(1)).mul_add(h0, z1);
+                    z2 = (*wk.add(2)).mul_add(h0, z2);
+                    z0 = (*wk.add(4)).mul_add(h1, z0);
+                    z1 = (*wk.add(5)).mul_add(h1, z1);
+                    z2 = (*wk.add(6)).mul_add(h1, z2);
+                    z0 = (*wk.add(8)).mul_add(h2, z0);
+                    z1 = (*wk.add(9)).mul_add(h2, z1);
+                    z2 = (*wk.add(10)).mul_add(h2, z2);
+                }
+                let c0 = *cond_ptr.add(f);
+                z0 = (*mixin_w.as_ptr()).mul_add(c0, z0);
+                z1 = (*mixin_w.as_ptr().add(1)).mul_add(c0, z1);
+                z2 = (*mixin_w.as_ptr().add(2)).mul_add(c0, z2);
+                if has_film {
+                    z0 = z0.mul_add(sc0_s, sh0_s);
+                    z1 = z1.mul_add(sc1_s, sh1_s);
+                    z2 = z2.mul_add(sc2_s, sh2_s);
+                }
+                if z0 < 0.0 {
+                    z0 *= A2_LEAKY_SLOPE;
+                }
+                if z1 < 0.0 {
+                    z1 *= A2_LEAKY_SLOPE;
+                }
+                if z2 < 0.0 {
+                    z2 *= A2_LEAKY_SLOPE;
+                }
+                let hp = head_ptr.add((head_col + f) * CH);
+                if is_first {
+                    *hp = z0;
+                    *hp.add(1) = z1;
+                    *hp.add(2) = z2;
+                } else {
+                    *hp += z0;
+                    *hp.add(1) += z1;
+                    *hp.add(2) += z2;
+                }
+                if !is_last {
+                    let lp = lin_ptr.add(f * CH);
+                    for oc in 0..CH {
+                        let sum = (*l1x1_w.as_ptr().add(6 + oc)).mul_add(
+                            z2,
+                            (*l1x1_w.as_ptr().add(3 + oc)).mul_add(
+                                z1,
+                                (*l1x1_w.as_ptr().add(oc)).mul_add(z0, *l1x1_b.as_ptr().add(oc)),
+                            ),
+                        );
+                        *lp.add(oc) += sum;
+                    }
+                }
             }
         }
     }

@@ -367,6 +367,15 @@ impl WaveNetA2Dyn {
                 &input[pos * cond_ch..(pos + nf) * cond_ch]
             };
             if let Some(ref mut film) = self.layers[li].conv_pre_film {
+                #[cfg(target_arch = "aarch64")]
+                {
+                    // SAFETY: NEON is baseline on aarch64; `process_block_neon` checks all
+                    // slice lengths fail-closed before raw pointer access.
+                    unsafe {
+                        film.process_block_neon(buf, cond_buf, nf, channels);
+                    }
+                }
+                #[cfg(not(target_arch = "aarch64"))]
                 for f in 0..nf {
                     let cond_slice = &cond_buf[f * cond_size..(f + 1) * cond_size];
                     // SAFETY: `cond_slice` has length exactly `cond_size`, matching this
@@ -677,11 +686,8 @@ impl WaveNetA2Dyn {
         {
             let fast_block_post = !use_gating
                 && !use_blending
-                && layer.conv_post_film.is_none()
                 && layer.input_mixin_pre_film.is_none()
                 && layer.input_mixin_post_film.is_none()
-                && layer.activation_pre_film.is_none()
-                && layer.activation_post_film.is_none()
                 && layer.layer1x1_post_film.is_none()
                 && layer.head1x1_post_film.is_none()
                 && !layer.head1x1_active
