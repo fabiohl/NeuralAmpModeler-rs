@@ -495,4 +495,58 @@ mod tests {
         layer.process(&[0.5, -0.5]);
         assert!(layer.state().iter().all(|v| v.is_finite()));
     }
+
+    #[test]
+    fn test_dyn_model_width_parity_against_scalar() {
+        use crate::math::activations::{
+            ActivationPrecision, set_thread_local_activation_precision,
+        };
+        use crate::models::lstm::LstmModelDyn;
+
+        for precision in [ActivationPrecision::Standard, ActivationPrecision::Fast] {
+            let _guard = set_thread_local_activation_precision(Some(precision));
+            for h in [4usize, 5, 8, 12, 16, 20, 25] {
+                let mut simd = LstmModelDyn::new_io(2, h, 3, 1).unwrap();
+                let mut scalar = LstmModelDyn::new_io(2, h, 3, 1).unwrap();
+                for (li, (ls, lr)) in simd
+                    .layers_mut()
+                    .iter_mut()
+                    .zip(scalar.layers_mut().iter_mut())
+                    .enumerate()
+                {
+                    for (idx, w) in ls.input_hidden_weights.iter_mut().enumerate() {
+                        *w = (((idx * 17 + li * 31) % 97) as f32 - 48.0) * 0.005;
+                    }
+                    for (idx, b) in ls.bias.iter_mut().enumerate() {
+                        *b = (((idx * 13 + li * 7) % 41) as f32 - 20.0) * 0.01;
+                    }
+                    lr.input_hidden_weights
+                        .copy_from_slice(&ls.input_hidden_weights);
+                    lr.bias.copy_from_slice(&ls.bias);
+                }
+                let hw: Vec<f32> = (0..h).map(|i| ((i as f32) * 0.37).sin() * 0.25).collect();
+                let hb = [0.05f32];
+                simd.set_head_weights(&hw, &hb).unwrap();
+                scalar.set_head_weights(&hw, &hb).unwrap();
+
+                let input: Vec<f32> = (0..64 * 3)
+                    .map(|i| ((i as f32) * 0.19).sin() * 0.6)
+                    .collect();
+                let mut out_simd = vec![0.0f32; 64];
+                let mut out_scalar = vec![0.0f32; 64];
+                simd.process(&input, &mut out_simd);
+                scalar.process_scalar(&input, &mut out_scalar);
+
+                let max_err = out_simd
+                    .iter()
+                    .zip(&out_scalar)
+                    .map(|(a, b)| (a - b).abs())
+                    .fold(0.0f32, f32::max);
+                assert!(
+                    max_err < 2e-5,
+                    "LstmModelDyn parity mismatch (precision={precision:?}, h={h}): max_err={max_err:.3e}"
+                );
+            }
+        }
+    }
 }

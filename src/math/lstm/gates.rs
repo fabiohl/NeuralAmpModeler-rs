@@ -5,12 +5,14 @@
 use crate::arch::simd::*;
 use crate::math::activations::ActivationPrecision;
 use crate::math::activations::activation_precision;
+#[cfg(not(target_arch = "aarch64"))]
 use crate::math::activations::sigmoid::high_fidelity::simd_sigmoid_poly_avx2;
 #[cfg(nam_avx512)]
 use crate::math::activations::sigmoid::high_fidelity::simd_sigmoid_poly_avx512;
 #[cfg(nam_avx512)]
 use crate::math::activations::sigmoid::simd_sigmoid_avx512;
 use crate::math::activations::sigmoid::{simd_sigmoid_avx2, simd_sigmoid_dual_avx2};
+#[cfg(not(target_arch = "aarch64"))]
 use crate::math::activations::tanh::high_fidelity::simd_tanh_poly_avx2;
 #[cfg(nam_avx512)]
 use crate::math::activations::tanh::high_fidelity::simd_tanh_poly_avx512;
@@ -35,34 +37,46 @@ pub unsafe fn fused_lstm_gates_avx2_hf(
     cs: __m256,
     cs_err: __m256,
 ) -> (__m256, __m256, __m256) {
-    // SAFETY: this `unsafe fn` is `#[target_feature]` (AVX2+FMA on x86_64, NEON on aarch64) and
-    // callers guarantee AVX2+FMA, which also covers `simd_sigmoid_poly_avx2`.
-    let sig_f = unsafe { simd_sigmoid_poly_avx2(gf) };
-    // SAFETY: `simd_sigmoid_poly_avx2` needs the same AVX2+FMA support
-    // guaranteed by this `unsafe fn`'s `#[target_feature]` and caller contract.
-    let sig_i = unsafe { simd_sigmoid_poly_avx2(gi) };
-    // SAFETY: `simd_sigmoid_poly_avx2` needs the same AVX2+FMA support
-    // guaranteed by this `unsafe fn`'s `#[target_feature]` and caller contract.
-    let sig_o = unsafe { simd_sigmoid_poly_avx2(go) };
-    // SAFETY: `simd_tanh_poly_avx2` needs the same AVX2+FMA support guaranteed
-    // by this `unsafe fn`'s `#[target_feature]` and caller contract.
-    let tanh_g = unsafe { simd_tanh_poly_avx2(gg) };
+    #[cfg(target_arch = "aarch64")]
+    {
+        // SAFETY: NEON is baseline on aarch64.
+        unsafe {
+            let (c0, e0, h0) = fused_lstm_gates_neon_hf(gf.0, gi.0, gg.0, go.0, cs.0, cs_err.0);
+            let (c1, e1, h1) = fused_lstm_gates_neon_hf(gf.1, gi.1, gg.1, go.1, cs.1, cs_err.1);
+            (__m256(c0, c1), __m256(e0, e1), __m256(h0, h1))
+        }
+    }
+    #[cfg(not(target_arch = "aarch64"))]
+    {
+        // SAFETY: this `unsafe fn` is `#[target_feature]` and callers guarantee
+        // AVX2+FMA, which also covers `simd_sigmoid_poly_avx2`.
+        let sig_f = unsafe { simd_sigmoid_poly_avx2(gf) };
+        // SAFETY: `simd_sigmoid_poly_avx2` needs the same AVX2+FMA support
+        // guaranteed by this `unsafe fn`'s `#[target_feature]` and caller contract.
+        let sig_i = unsafe { simd_sigmoid_poly_avx2(gi) };
+        // SAFETY: `simd_sigmoid_poly_avx2` needs the same AVX2+FMA support
+        // guaranteed by this `unsafe fn`'s `#[target_feature]` and caller contract.
+        let sig_o = unsafe { simd_sigmoid_poly_avx2(go) };
+        // SAFETY: `simd_tanh_poly_avx2` needs the same AVX2+FMA support guaranteed
+        // by this `unsafe fn`'s `#[target_feature]` and caller contract.
+        let tanh_g = unsafe { simd_tanh_poly_avx2(gg) };
 
-    let (new_cs, new_cs_err) = {
-        let f_cs = _mm256_mul_ps(sig_f, cs);
-        let f_err = _mm256_mul_ps(sig_f, cs_err);
-        let i_g = _mm256_mul_ps(sig_i, tanh_g);
-        let y = _mm256_sub_ps(i_g, f_err);
-        let new_cs = _mm256_add_ps(f_cs, y);
-        let new_cs_err = _mm256_sub_ps(_mm256_sub_ps(new_cs, f_cs), y);
-        (new_cs, new_cs_err)
-    };
+        let (new_cs, new_cs_err) = {
+            let f_cs = _mm256_mul_ps(sig_f, cs);
+            let f_err = _mm256_mul_ps(sig_f, cs_err);
+            let i_g = _mm256_mul_ps(sig_i, tanh_g);
+            let y = _mm256_sub_ps(i_g, f_err);
+            let new_cs = _mm256_add_ps(f_cs, y);
+            let new_cs_err = _mm256_sub_ps(_mm256_sub_ps(new_cs, f_cs), y);
+            (new_cs, new_cs_err)
+        };
 
-    // SAFETY: `simd_tanh_poly_avx2` and `_mm256_mul_ps` require AVX2+FMA, guaranteed
-    // by this `unsafe fn`'s `#[target_feature]` (AVX2+FMA on x86_64, NEON on aarch64) and caller contract.
-    let hidden = unsafe { _mm256_mul_ps(sig_o, simd_tanh_poly_avx2(new_cs)) };
+        // SAFETY: `simd_tanh_poly_avx2` and `_mm256_mul_ps` require AVX2+FMA, guaranteed
+        // by this `unsafe fn`'s `#[target_feature]` and caller contract.
+        let hidden = unsafe { _mm256_mul_ps(sig_o, simd_tanh_poly_avx2(new_cs)) };
 
-    (new_cs, new_cs_err, hidden)
+        (new_cs, new_cs_err, hidden)
+    }
 }
 
 /// Fused kernel for LSTM gates (AVX2) — Fast (production) accuracy path.
@@ -266,6 +280,304 @@ pub unsafe fn fused_lstm_gates_avx512(
     }
 }
 
+/// Fused 4-wide AArch64 NEON LSTM gate kernel (`Standard` precision).
+///
+/// Interleaves the four independent gate exponentials (`-gf`, `-gi`, `-go`, `+gg`)
+/// and their 2-step Newton-Raphson reciprocals so all shared polynomial constants
+/// stay in registers and Cortex-A72's FMA latency is fully hidden.
+#[cfg(target_arch = "aarch64")]
+#[inline]
+#[target_feature(enable = "neon")]
+unsafe fn fused_lstm_gates_neon_hf(
+    gf: core::arch::aarch64::float32x4_t,
+    gi: core::arch::aarch64::float32x4_t,
+    gg: core::arch::aarch64::float32x4_t,
+    go: core::arch::aarch64::float32x4_t,
+    cs: core::arch::aarch64::float32x4_t,
+    cs_err: core::arch::aarch64::float32x4_t,
+) -> (
+    core::arch::aarch64::float32x4_t,
+    core::arch::aarch64::float32x4_t,
+    core::arch::aarch64::float32x4_t,
+) {
+    use crate::math::activations::tanh::high_fidelity::simd_tanh_poly_neon;
+    use crate::math::constants::{
+        POLY_ACTIVATION_CLAMP, POLY_EXP_C2, POLY_EXP_C3, POLY_EXP_C4, POLY_EXP_C5, POLY_EXP_C6,
+        POLY_LN2, POLY_LOG2_E,
+    };
+    use core::arch::aarch64::{
+        vaddq_f32, vaddq_s32, vcvtq_s32_f32, vdupq_n_f32, vdupq_n_s32, vfmaq_f32, vfmsq_f32,
+        vmaxq_f32, vminq_f32, vmulq_f32, vnegq_f32, vrecpeq_f32, vrecpsq_f32,
+        vreinterpretq_f32_s32, vrndnq_f32, vshlq_n_s32, vsubq_f32,
+    };
+
+    let clamp_lo = vdupq_n_f32(-POLY_ACTIVATION_CLAMP);
+    let clamp_hi = vdupq_n_f32(POLY_ACTIVATION_CLAMP);
+    let one = vdupq_n_f32(1.0);
+    let zero = vdupq_n_f32(0.0);
+    let neg_one = vdupq_n_f32(-1.0);
+
+    // Clamp all 4 gate inputs and negate the 3 sigmoid arguments.
+    let xf = vnegq_f32(vmaxq_f32(clamp_lo, vminq_f32(clamp_hi, gf)));
+    let xi = vnegq_f32(vmaxq_f32(clamp_lo, vminq_f32(clamp_hi, gi)));
+    let xo = vnegq_f32(vmaxq_f32(clamp_lo, vminq_f32(clamp_hi, go)));
+    let xg = vmaxq_f32(clamp_lo, vminq_f32(clamp_hi, gg));
+
+    // 4-way interleaved degree-6 Taylor exp(x) with Estrin evaluation.
+    let log2e = vdupq_n_f32(POLY_LOG2_E);
+    let ln2 = vdupq_n_f32(POLY_LN2);
+    let c6 = vdupq_n_f32(POLY_EXP_C6);
+    let c5 = vdupq_n_f32(POLY_EXP_C5);
+    let c4 = vdupq_n_f32(POLY_EXP_C4);
+    let c3 = vdupq_n_f32(POLY_EXP_C3);
+    let c2 = vdupq_n_f32(POLY_EXP_C2);
+    let bias = vdupq_n_s32(127);
+
+    let kf = vrndnq_f32(vmulq_f32(xf, log2e));
+    let ki = vrndnq_f32(vmulq_f32(xi, log2e));
+    let ko = vrndnq_f32(vmulq_f32(xo, log2e));
+    let kg = vrndnq_f32(vmulq_f32(xg, log2e));
+
+    let rf = vfmsq_f32(xf, kf, ln2);
+    let ri = vfmsq_f32(xi, ki, ln2);
+    let ro = vfmsq_f32(xo, ko, ln2);
+    let rg = vfmsq_f32(xg, kg, ln2);
+
+    let r2f = vmulq_f32(rf, rf);
+    let r2i = vmulq_f32(ri, ri);
+    let r2o = vmulq_f32(ro, ro);
+    let r2g = vmulq_f32(rg, rg);
+
+    let r4f = vmulq_f32(r2f, r2f);
+    let r4i = vmulq_f32(r2i, r2i);
+    let r4o = vmulq_f32(r2o, r2o);
+    let r4g = vmulq_f32(r2g, r2g);
+
+    let p01f = vaddq_f32(one, rf);
+    let p01i = vaddq_f32(one, ri);
+    let p01o = vaddq_f32(one, ro);
+    let p01g = vaddq_f32(one, rg);
+
+    let p23f = vfmaq_f32(c2, c3, rf);
+    let p23i = vfmaq_f32(c2, c3, ri);
+    let p23o = vfmaq_f32(c2, c3, ro);
+    let p23g = vfmaq_f32(c2, c3, rg);
+
+    let p45f = vfmaq_f32(c4, c5, rf);
+    let p45i = vfmaq_f32(c4, c5, ri);
+    let p45o = vfmaq_f32(c4, c5, ro);
+    let p45g = vfmaq_f32(c4, c5, rg);
+
+    let p0123f = vfmaq_f32(p01f, p23f, r2f);
+    let p0123i = vfmaq_f32(p01i, p23i, r2i);
+    let p0123o = vfmaq_f32(p01o, p23o, r2o);
+    let p0123g = vfmaq_f32(p01g, p23g, r2g);
+
+    let p456f = vfmaq_f32(p45f, c6, r2f);
+    let p456i = vfmaq_f32(p45i, c6, r2i);
+    let p456o = vfmaq_f32(p45o, c6, r2o);
+    let p456g = vfmaq_f32(p45g, c6, r2g);
+
+    let pf = vfmaq_f32(p0123f, p456f, r4f);
+    let pi = vfmaq_f32(p0123i, p456i, r4i);
+    let po = vfmaq_f32(p0123o, p456o, r4o);
+    let pg = vfmaq_f32(p0123g, p456g, r4g);
+
+    let sf = vreinterpretq_f32_s32(vshlq_n_s32::<23>(vaddq_s32(vcvtq_s32_f32(kf), bias)));
+    let si = vreinterpretq_f32_s32(vshlq_n_s32::<23>(vaddq_s32(vcvtq_s32_f32(ki), bias)));
+    let so = vreinterpretq_f32_s32(vshlq_n_s32::<23>(vaddq_s32(vcvtq_s32_f32(ko), bias)));
+    let sg = vreinterpretq_f32_s32(vshlq_n_s32::<23>(vaddq_s32(vcvtq_s32_f32(kg), bias)));
+
+    let ef = vmulq_f32(pf, sf);
+    let ei = vmulq_f32(pi, si);
+    let eo = vmulq_f32(po, so);
+    let eg = vmulq_f32(pg, sg);
+
+    let u2g = vmulq_f32(eg, eg);
+    let df = vaddq_f32(one, ef);
+    let di = vaddq_f32(one, ei);
+    let do_ = vaddq_f32(one, eo);
+    let dg = vaddq_f32(u2g, one);
+    let num_g = vsubq_f32(u2g, one);
+
+    // 4-way interleaved 2-step Newton-Raphson reciprocals.
+    let mut rec_f = vrecpeq_f32(df);
+    let mut rec_i = vrecpeq_f32(di);
+    let mut rec_o = vrecpeq_f32(do_);
+    let mut rec_g = vrecpeq_f32(dg);
+
+    rec_f = vmulq_f32(rec_f, vrecpsq_f32(df, rec_f));
+    rec_i = vmulq_f32(rec_i, vrecpsq_f32(di, rec_i));
+    rec_o = vmulq_f32(rec_o, vrecpsq_f32(do_, rec_o));
+    rec_g = vmulq_f32(rec_g, vrecpsq_f32(dg, rec_g));
+
+    rec_f = vmulq_f32(rec_f, vrecpsq_f32(df, rec_f));
+    rec_i = vmulq_f32(rec_i, vrecpsq_f32(di, rec_i));
+    rec_o = vmulq_f32(rec_o, vrecpsq_f32(do_, rec_o));
+    rec_g = vmulq_f32(rec_g, vrecpsq_f32(dg, rec_g));
+
+    let sig_f = vmaxq_f32(zero, vminq_f32(one, rec_f));
+    let sig_i = vmaxq_f32(zero, vminq_f32(one, rec_i));
+    let sig_o = vmaxq_f32(zero, vminq_f32(one, rec_o));
+    let tanh_g = vmaxq_f32(neg_one, vminq_f32(one, vmulq_f32(num_g, rec_g)));
+
+    let f_cs = vmulq_f32(sig_f, cs);
+    let f_err = vmulq_f32(sig_f, cs_err);
+    let i_g = vmulq_f32(sig_i, tanh_g);
+    let y = vsubq_f32(i_g, f_err);
+    let new_cs = vaddq_f32(f_cs, y);
+    let new_cs_err = vsubq_f32(vsubq_f32(new_cs, f_cs), y);
+
+    // SAFETY: NEON is baseline on aarch64.
+    let hidden = vmulq_f32(sig_o, unsafe { simd_tanh_poly_neon(new_cs) });
+    (new_cs, new_cs_err, hidden)
+}
+
+/// Fused 4-wide AArch64 NEON LSTM gate kernel (`Fast` precision).
+#[cfg(target_arch = "aarch64")]
+#[inline]
+#[target_feature(enable = "neon")]
+unsafe fn fused_lstm_gates_neon_std(
+    gf: core::arch::aarch64::float32x4_t,
+    gi: core::arch::aarch64::float32x4_t,
+    gg: core::arch::aarch64::float32x4_t,
+    go: core::arch::aarch64::float32x4_t,
+    cs: core::arch::aarch64::float32x4_t,
+    cs_err: core::arch::aarch64::float32x4_t,
+) -> (
+    core::arch::aarch64::float32x4_t,
+    core::arch::aarch64::float32x4_t,
+    core::arch::aarch64::float32x4_t,
+) {
+    use crate::math::activations::sigmoid::production::simd_sigmoid_neon;
+    use crate::math::activations::tanh::production::simd_tanh_neon;
+    use core::arch::aarch64::{vaddq_f32, vmulq_f32, vsubq_f32};
+
+    // SAFETY: NEON is baseline on aarch64.
+    let (sig_f, sig_i, sig_o, tanh_g) = unsafe {
+        (
+            simd_sigmoid_neon(gf),
+            simd_sigmoid_neon(gi),
+            simd_sigmoid_neon(go),
+            simd_tanh_neon(gg),
+        )
+    };
+
+    let f_cs = vmulq_f32(sig_f, cs);
+    let f_err = vmulq_f32(sig_f, cs_err);
+    let i_g = vmulq_f32(sig_i, tanh_g);
+    let y = vsubq_f32(i_g, f_err);
+    let new_cs = vaddq_f32(f_cs, y);
+    let new_cs_err = vsubq_f32(vsubq_f32(new_cs, f_cs), y);
+
+    // SAFETY: NEON is baseline on aarch64.
+    let hidden = vmulq_f32(sig_o, unsafe { simd_tanh_neon(new_cs) });
+    (new_cs, new_cs_err, hidden)
+}
+
+/// Fused kernel for dynamic LSTM gate processing via AArch64 NEON with caller-hoisted precision.
+#[cfg(target_arch = "aarch64")]
+#[inline]
+#[target_feature(enable = "neon")]
+pub(crate) unsafe fn fused_lstm_gates_dyn_neon_with_precision(
+    gates: &mut [f32],
+    cell_state: &mut [f32],
+    cell_error: &mut [f32],
+    hidden_state: &mut [f32],
+    hidden_size: usize,
+    is_hf: bool,
+) {
+    use core::arch::aarch64::{vld1q_f32, vst1q_f32};
+    let gates_needed = match hidden_size.checked_mul(4) {
+        Some(n) => n,
+        None => return,
+    };
+    if gates.len() < gates_needed
+        || cell_state.len() < hidden_size
+        || cell_error.len() < hidden_size
+        || hidden_state.len() < hidden_size
+    {
+        return;
+    }
+    let gp = gates.as_ptr();
+    let cp = cell_state.as_mut_ptr();
+    let ep = cell_error.as_mut_ptr();
+    let hp = hidden_state.as_mut_ptr();
+    let mut j = 0usize;
+    while j + 4 <= hidden_size {
+        // SAFETY: bounds validated above (`j + 4 <= hidden_size`).
+        unsafe {
+            let gi = vld1q_f32(gp.add(j));
+            let gf = vld1q_f32(gp.add(j + hidden_size));
+            let gg = vld1q_f32(gp.add(j + 2 * hidden_size));
+            let go = vld1q_f32(gp.add(j + 3 * hidden_size));
+            let cs = vld1q_f32(cp.add(j));
+            let cs_err = vld1q_f32(ep.add(j));
+
+            let (new_cs, new_cs_err, hidden) = if is_hf {
+                fused_lstm_gates_neon_hf(gf, gi, gg, go, cs, cs_err)
+            } else {
+                fused_lstm_gates_neon_std(gf, gi, gg, go, cs, cs_err)
+            };
+
+            vst1q_f32(cp.add(j), new_cs);
+            vst1q_f32(ep.add(j), new_cs_err);
+            vst1q_f32(hp.add(j), hidden);
+        }
+        j += 4;
+    }
+    if j < hidden_size {
+        let tail_len = hidden_size - j;
+        let mut t_gf = [0.0f32; 4];
+        let mut t_gi = [0.0f32; 4];
+        let mut t_gg = [0.0f32; 4];
+        let mut t_go = [0.0f32; 4];
+        let mut t_cs = [0.0f32; 4];
+        let mut t_ce = [0.0f32; 4];
+        let mut o_cs = [0.0f32; 4];
+        let mut o_ce = [0.0f32; 4];
+        let mut o_hs = [0.0f32; 4];
+        // SAFETY: `tail_len < 4` and `j + tail_len == hidden_size`.
+        unsafe {
+            for k in 0..tail_len {
+                t_gi[k] = *gp.add(j + k);
+                t_gf[k] = *gp.add(j + k + hidden_size);
+                t_gg[k] = *gp.add(j + k + 2 * hidden_size);
+                t_go[k] = *gp.add(j + k + 3 * hidden_size);
+                t_cs[k] = *cp.add(j + k);
+                t_ce[k] = *ep.add(j + k);
+            }
+            let (ncs, nce, nhs) = if is_hf {
+                fused_lstm_gates_neon_hf(
+                    vld1q_f32(t_gf.as_ptr()),
+                    vld1q_f32(t_gi.as_ptr()),
+                    vld1q_f32(t_gg.as_ptr()),
+                    vld1q_f32(t_go.as_ptr()),
+                    vld1q_f32(t_cs.as_ptr()),
+                    vld1q_f32(t_ce.as_ptr()),
+                )
+            } else {
+                fused_lstm_gates_neon_std(
+                    vld1q_f32(t_gf.as_ptr()),
+                    vld1q_f32(t_gi.as_ptr()),
+                    vld1q_f32(t_gg.as_ptr()),
+                    vld1q_f32(t_go.as_ptr()),
+                    vld1q_f32(t_cs.as_ptr()),
+                    vld1q_f32(t_ce.as_ptr()),
+                )
+            };
+            vst1q_f32(o_cs.as_mut_ptr(), ncs);
+            vst1q_f32(o_ce.as_mut_ptr(), nce);
+            vst1q_f32(o_hs.as_mut_ptr(), nhs);
+            for k in 0..tail_len {
+                *cp.add(j + k) = o_cs[k];
+                *ep.add(j + k) = o_ce[k];
+                *hp.add(j + k) = o_hs[k];
+            }
+        }
+    }
+}
+
 /// Fused kernel for dynamic LSTM gate processing via AVX2.
 ///
 /// # Safety
@@ -283,46 +595,65 @@ pub unsafe fn fused_lstm_gates_dyn_avx2(
     hidden_size: usize,
 ) {
     let is_hf = activation_precision() == ActivationPrecision::Standard;
-    let mut j = 0;
-    while j + 8 <= hidden_size {
-        // SAFETY: Pointer offsets `j + 8 <= hidden_size` ensure all raw pointer reads
-        // and writes stay within `gates` (length >= 4 * hidden_size), `cell_state`,
-        // `cell_error`, and `hidden_state` (length >= hidden_size). `_mm256_loadu_ps`
-        // and `_mm256_storeu_ps` perform unaligned 32-byte accesses, so 32-byte alignment
-        // is not required. Slices do not alias. AVX2+FMA are guaranteed by caller contract.
+
+    #[cfg(target_arch = "aarch64")]
+    {
+        // SAFETY: NEON is baseline on aarch64 and slice bounds are validated inside.
         unsafe {
-            let gi = _mm256_loadu_ps(gates.as_ptr().add(j));
-            let gf = _mm256_loadu_ps(gates.as_ptr().add(j + hidden_size));
-            let gg = _mm256_loadu_ps(gates.as_ptr().add(j + 2 * hidden_size));
-            let go = _mm256_loadu_ps(gates.as_ptr().add(j + 3 * hidden_size));
-            let cs = _mm256_loadu_ps(cell_state.as_ptr().add(j));
-            let cs_err = _mm256_loadu_ps(cell_error.as_ptr().add(j));
-
-            let (new_cs, new_cs_err, hidden) = if is_hf {
-                fused_lstm_gates_avx2_hf(gf, gi, gg, go, cs, cs_err)
-            } else {
-                fused_lstm_gates_avx2_std(gf, gi, gg, go, cs, cs_err)
-            };
-
-            _mm256_storeu_ps(cell_state.as_mut_ptr().add(j), new_cs);
-            _mm256_storeu_ps(cell_error.as_mut_ptr().add(j), new_cs_err);
-            _mm256_storeu_ps(hidden_state.as_mut_ptr().add(j), hidden);
-        }
-
-        j += 8;
-    }
-    if j < hidden_size {
-        // SAFETY: caller guarantees AVX2+FMA; tail shares the same feature set.
-        unsafe {
-            fused_lstm_gates_dyn_tail(
+            fused_lstm_gates_dyn_neon_with_precision(
                 gates,
                 cell_state,
                 cell_error,
                 hidden_state,
                 hidden_size,
                 is_hf,
-                j,
             );
+        }
+    }
+
+    #[cfg(not(target_arch = "aarch64"))]
+    {
+        let mut j = 0;
+        while j + 8 <= hidden_size {
+            // SAFETY: Pointer offsets `j + 8 <= hidden_size` ensure all raw pointer reads
+            // and writes stay within `gates` (length >= 4 * hidden_size), `cell_state`,
+            // `cell_error`, and `hidden_state` (length >= hidden_size). `_mm256_loadu_ps`
+            // and `_mm256_storeu_ps` perform unaligned 32-byte accesses, so 32-byte alignment
+            // is not required. Slices do not alias. AVX2+FMA are guaranteed by caller contract.
+            unsafe {
+                let gi = _mm256_loadu_ps(gates.as_ptr().add(j));
+                let gf = _mm256_loadu_ps(gates.as_ptr().add(j + hidden_size));
+                let gg = _mm256_loadu_ps(gates.as_ptr().add(j + 2 * hidden_size));
+                let go = _mm256_loadu_ps(gates.as_ptr().add(j + 3 * hidden_size));
+                let cs = _mm256_loadu_ps(cell_state.as_ptr().add(j));
+                let cs_err = _mm256_loadu_ps(cell_error.as_ptr().add(j));
+
+                let (new_cs, new_cs_err, hidden) = if is_hf {
+                    fused_lstm_gates_avx2_hf(gf, gi, gg, go, cs, cs_err)
+                } else {
+                    fused_lstm_gates_avx2_std(gf, gi, gg, go, cs, cs_err)
+                };
+
+                _mm256_storeu_ps(cell_state.as_mut_ptr().add(j), new_cs);
+                _mm256_storeu_ps(cell_error.as_mut_ptr().add(j), new_cs_err);
+                _mm256_storeu_ps(hidden_state.as_mut_ptr().add(j), hidden);
+            }
+
+            j += 8;
+        }
+        if j < hidden_size {
+            // SAFETY: caller guarantees AVX2+FMA; tail shares the same feature set.
+            unsafe {
+                fused_lstm_gates_dyn_tail(
+                    gates,
+                    cell_state,
+                    cell_error,
+                    hidden_state,
+                    hidden_size,
+                    is_hf,
+                    j,
+                );
+            }
         }
     }
 }
@@ -336,8 +667,8 @@ pub unsafe fn fused_lstm_gates_dyn_avx2(
 ///
 /// Replacement for the previous scalar tail — the `Standard` and `Fast` paths
 /// share the same buffer-and-dispatch structure.
-#[cfg_attr(target_arch = "x86_64", target_feature(enable = "avx2,fma"))]
-#[cfg_attr(target_arch = "aarch64", target_feature(enable = "neon"))]
+#[cfg(not(target_arch = "aarch64"))]
+#[target_feature(enable = "avx2,fma")]
 unsafe fn fused_lstm_gates_dyn_tail(
     gates: &mut [f32],
     cell_state: &mut [f32],
