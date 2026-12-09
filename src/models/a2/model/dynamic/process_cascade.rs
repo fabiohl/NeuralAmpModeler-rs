@@ -76,6 +76,26 @@ impl WaveNetA2Dyn {
     ) {
         let head_wp = self.advance_head_ring(nf);
 
+        #[cfg(target_arch = "aarch64")]
+        {
+            let cond_ch = cond_size.max(1);
+            let cond_buf: &[f32] = if use_cond_dsp {
+                &self.condition_dsp_output[..nf * cond_size]
+            } else {
+                &input[pos * cond_ch..(pos + nf) * cond_ch]
+            };
+            // SAFETY: NEON is baseline on aarch64 and `pack_condition_tiles_neon` validates
+            // slice lengths before reading or writing.
+            self.cond_packed_frames = unsafe {
+                super::post_conv_neon::pack_condition_tiles_neon(
+                    cond_buf,
+                    &mut self.cond_packed_scratch,
+                    nf,
+                    cond_size,
+                )
+            };
+        }
+
         for li in 0..self.num_layers {
             self.layer_forward_dispatch::<M>(
                 li,

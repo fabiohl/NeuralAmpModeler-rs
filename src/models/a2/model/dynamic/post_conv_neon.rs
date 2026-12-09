@@ -1,0 +1,1166 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
+
+//! Chunk-batched AArch64 NEON post-convolution pipeline for `WaveNetA2Dyn`.
+//!
+//! When a layer has no active FiLM, no gating/blending, no `head1x1`, and dense
+//! (`groups <= 1`) mixin and `l1x1`, this module processes the entire tiled
+//! chunk (`nf <= WAVENET_MAX_NUM_FRAMES`) in four cache-friendly NEON passes:
+//! 1. Batched input mixin (using condition tiles packed once per chunk)
+//! 2. Whole-chunk activation (fast NEON LeakyReLU or chunk-wide `SimdMath`)
+//! 3. Contiguous head accumulation
+//! 4. Frame-batched L1x1 residual accumulation directly into `layer_in`
+
+#![cfg(target_arch = "aarch64")]
+
+use core::arch::aarch64::{
+    float32x2_t, float32x4_t, vadd_f32, vaddq_f32, vdupq_n_f32, vfma_f32, vfma_lane_f32,
+    vfma_laneq_f32, vfmaq_f32, vfmaq_lane_f32, vfmaq_laneq_f32, vld1_dup_f32, vld1_f32,
+    vld1q_dup_f32, vld1q_f32, vld3q_f32, vmaxq_f32, vmulq_f32, vreinterpretq_f32_f64,
+    vreinterpretq_f64_f32, vst1_f32, vst1q_f32, vst3q_f32, vtrn1q_f32, vtrn1q_f64, vtrn2q_f32,
+    vtrn2q_f64,
+};
+
+use crate::math::common::SimdMath;
+use crate::models::a2::activations::ActivationType;
+use crate::models::a2::layer::A2Layer;
+
+/// Transposes complete 4-frame condition tiles `[nf][cond_size]` into
+/// `[nf / 4][cond_size][4]` once per chunk so all layers reuse contiguous
+/// 4-frame condition vectors without gathering.
+///
+/// Returns the number of packed frames (`nf & !3`), or `0` if packing is
+/// skipped (fail-closed when buffers are too small or `cond_size <= 1`).
+#[inline(never)]
+#[target_feature(enable = "neon")]
+pub(crate) unsafe fn pack_condition_tiles_neon(
+    cond_buf: &[f32],
+    cond_packed: &mut [f32],
+    nf: usize,
+    cond_size: usize,
+) -> usize {
+    let n_tiled = nf & !3;
+    if n_tiled == 0 || cond_size <= 1 {
+        return 0;
+    }
+    let needed = match n_tiled.checked_mul(cond_size) {
+        Some(n) => n,
+        None => return 0,
+    };
+    if cond_buf.len() < needed || cond_packed.len() < needed {
+        return 0;
+    }
+
+    let src = cond_buf.as_ptr();
+    let dst = cond_packed.as_mut_ptr();
+    let tile_stride = cond_size * 4;
+
+    for tile in 0..(n_tiled / 4) {
+        let f = tile * 4;
+        // SAFETY: `tile < n_tiled / 4`, so `f + 3 < n_tiled` and
+        // `tile * tile_stride + cond_size * 4 <= needed <= cond_packed.len()`;
+        // all source offsets `(f + 0..4) * cond_size + ic` stay within `needed <= cond_buf.len()`.
+        unsafe {
+            let r0_ptr = src.add(f * cond_size);
+            let r1_ptr = r0_ptr.add(cond_size);
+            let r2_ptr = r1_ptr.add(cond_size);
+            let r3_ptr = r2_ptr.add(cond_size);
+            let out_ptr = dst.add(tile * tile_stride);
+
+            let mut ic = 0usize;
+            while ic + 4 <= cond_size {
+                let r0 = vld1q_f32(r0_ptr.add(ic));
+                let r1 = vld1q_f32(r1_ptr.add(ic));
+                let r2 = vld1q_f32(r2_ptr.add(ic));
+                let r3 = vld1q_f32(r3_ptr.add(ic));
+
+                let t0 = vreinterpretq_f64_f32(vtrn1q_f32(r0, r1));
+                let t1 = vreinterpretq_f64_f32(vtrn2q_f32(r0, r1));
+                let t2 = vreinterpretq_f64_f32(vtrn1q_f32(r2, r3));
+                let t3 = vreinterpretq_f64_f32(vtrn2q_f32(r2, r3));
+
+                vst1q_f32(
+                    out_ptr.add(ic * 4),
+                    vreinterpretq_f32_f64(vtrn1q_f64(t0, t2)),
+                );
+                vst1q_f32(
+                    out_ptr.add((ic + 1) * 4),
+                    vreinterpretq_f32_f64(vtrn1q_f64(t1, t3)),
+                );
+                vst1q_f32(
+                    out_ptr.add((ic + 2) * 4),
+                    vreinterpretq_f32_f64(vtrn2q_f64(t0, t2)),
+                );
+                vst1q_f32(
+                    out_ptr.add((ic + 3) * 4),
+                    vreinterpretq_f32_f64(vtrn2q_f64(t1, t3)),
+                );
+                ic += 4;
+            }
+            while ic < cond_size {
+                let packed = [
+                    *r0_ptr.add(ic),
+                    *r1_ptr.add(ic),
+                    *r2_ptr.add(ic),
+                    *r3_ptr.add(ic),
+                ];
+                vst1q_f32(out_ptr.add(ic * 4), vld1q_f32(packed.as_ptr()));
+                ic += 1;
+            }
+        }
+    }
+
+    n_tiled
+}
+
+/// Runs the complete post-conv pipeline for one dense, ungated, non-FiLM layer
+/// across all `nf` frames in `z_block`.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "NEON chunk post-conv kernel taking pre-validated model buffers without struct indirection"
+)]
+#[inline(never)]
+#[target_feature(enable = "neon")]
+pub(crate) unsafe fn layer_post_conv_block_neon<M: SimdMath>(
+    layer: &A2Layer,
+    z_block: &mut [f32],
+    head_accum: &mut [f32],
+    layer_in: &mut [f32],
+    cond_buf: &[f32],
+    cond_packed: &[f32],
+    cond_packed_frames: usize,
+    activation: &ActivationType,
+    nf: usize,
+    channels: usize,
+    bottleneck: usize,
+    head_wp: usize,
+    cond_size: usize,
+    is_first: bool,
+    is_last: bool,
+    is_hf: bool,
+) {
+    let total_z = match nf.checked_mul(bottleneck) {
+        Some(n) if n > 0 && n <= z_block.len() => n,
+        _ => return,
+    };
+    let head_off = head_wp * bottleneck;
+    if head_off + total_z > head_accum.len() {
+        return;
+    }
+
+    // 1. Batched input mixin directly into `z_block[..total_z]`.
+    if cond_size > 0
+        && cond_buf.len() >= nf * cond_size
+        && layer.mixin_w.len() >= cond_size * bottleneck
+    {
+        // SAFETY: length checks above guarantee `z_block`, `mixin_w`, and `cond_buf`
+        // cover all indexed lanes; `cond_packed` is validated inside `mixin_block_neon`.
+        unsafe {
+            mixin_block_neon(
+                &mut z_block[..total_z],
+                &layer.mixin_w,
+                cond_buf,
+                cond_packed,
+                cond_packed_frames,
+                nf,
+                bottleneck,
+                cond_size,
+            );
+        }
+    }
+
+    // 2. Whole-chunk activation over contiguous `z_block[..total_z]`.
+    match activation {
+        ActivationType::LeakyReLU { negative_slope } if (0.0..=1.0).contains(negative_slope) => {
+            // SAFETY: `z_block[..total_z]` is a valid mutable slice and NEON is enabled.
+            unsafe {
+                leaky_relu_block_neon(&mut z_block[..total_z], *negative_slope);
+            }
+        }
+        _ => {
+            // SAFETY: `M` matches the dispatched CPU ISA and `z_block[..total_z]` is valid.
+            unsafe {
+                activation.apply_simd_with_precision::<M>(&mut z_block[..total_z], is_hf);
+            }
+        }
+    }
+
+    // 3. Whole-chunk head accumulation (`bottleneck == head_accum_size`).
+    if is_first {
+        head_accum[head_off..head_off + total_z].copy_from_slice(&z_block[..total_z]);
+    } else {
+        // SAFETY: `head_off + total_z <= head_accum.len()` verified above.
+        unsafe {
+            add_slice_neon(
+                &mut head_accum[head_off..head_off + total_z],
+                &z_block[..total_z],
+            );
+        }
+    }
+
+    // 4. Batched dense L1x1 residual directly into `layer_in[..nf * channels]`.
+    if !is_last
+        && channels > 0
+        && layer_in.len() >= nf * channels
+        && layer.l1x1_b.len() >= channels
+        && layer.l1x1_w.len() >= bottleneck * channels
+    {
+        // SAFETY: all slice bounds (`z_block`, `layer_in`, `l1x1_w`, `l1x1_b`) are checked above.
+        unsafe {
+            l1x1_residual_block_neon(
+                &z_block[..total_z],
+                &layer.l1x1_w,
+                &layer.l1x1_b,
+                &mut layer_in[..nf * channels],
+                nf,
+                bottleneck,
+                channels,
+            );
+        }
+    }
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "NEON mixin micro-kernel taking validated slices and dimensions"
+)]
+#[target_feature(enable = "neon")]
+unsafe fn mixin_block_neon(
+    z_block: &mut [f32],
+    mixin_w: &[f32],
+    cond_buf: &[f32],
+    cond_packed: &[f32],
+    cond_packed_frames: usize,
+    nf: usize,
+    ch: usize,
+    cond_size: usize,
+) {
+    let z = z_block.as_mut_ptr();
+    let w = mixin_w.as_ptr();
+    let c_raw = cond_buf.as_ptr();
+
+    if cond_size == 1 {
+        let n4 = nf & !3;
+        if ch == 3 {
+            // SAFETY: `ch == 3`, `n4 <= nf`, `z` covers `nf * 3`, `w` covers `3`, `c_raw` covers `nf`.
+            unsafe {
+                let w_arr = [*w, *w.add(1), *w.add(2), 0.0];
+                let wv = vld1q_f32(w_arr.as_ptr());
+                let mut f = 0usize;
+                while f < n4 {
+                    let cv = vld1q_f32(c_raw.add(f));
+                    let mut z3 = vld3q_f32(z.add(f * 3));
+                    z3.0 = vfmaq_laneq_f32::<0>(z3.0, cv, wv);
+                    z3.1 = vfmaq_laneq_f32::<1>(z3.1, cv, wv);
+                    z3.2 = vfmaq_laneq_f32::<2>(z3.2, cv, wv);
+                    vst3q_f32(z.add(f * 3), z3);
+                    f += 4;
+                }
+                for f in n4..nf {
+                    let c0 = *c_raw.add(f);
+                    *z.add(f * 3) = (*w).mul_add(c0, *z.add(f * 3));
+                    *z.add(f * 3 + 1) = (*w.add(1)).mul_add(c0, *z.add(f * 3 + 1));
+                    *z.add(f * 3 + 2) = (*w.add(2)).mul_add(c0, *z.add(f * 3 + 2));
+                }
+            }
+            return;
+        }
+        // SAFETY: `z` covers `nf * ch`, `w` covers `ch`, `c_raw` covers `nf`.
+        unsafe {
+            let mut f = 0usize;
+            while f < n4 {
+                let cv = vld1q_f32(c_raw.add(f));
+                let mut oc = 0usize;
+                while oc + 4 <= ch {
+                    let wv = vld1q_f32(w.add(oc));
+                    macro_rules! lane_f {
+                        ($j:literal) => {{
+                            let zp = z.add((f + $j) * ch + oc);
+                            vst1q_f32(zp, vfmaq_laneq_f32::<$j>(vld1q_f32(zp), wv, cv));
+                        }};
+                    }
+                    lane_f!(0);
+                    lane_f!(1);
+                    lane_f!(2);
+                    lane_f!(3);
+                    oc += 4;
+                }
+                if oc + 2 <= ch {
+                    let wv = vld1_f32(w.add(oc));
+                    macro_rules! lane_f2 {
+                        ($j:literal) => {{
+                            let zp = z.add((f + $j) * ch + oc);
+                            vst1_f32(zp, vfma_laneq_f32::<$j>(vld1_f32(zp), wv, cv));
+                        }};
+                    }
+                    lane_f2!(0);
+                    lane_f2!(1);
+                    lane_f2!(2);
+                    lane_f2!(3);
+                    oc += 2;
+                }
+                if oc < ch {
+                    let ws = *w.add(oc);
+                    for j in 0..4 {
+                        let zp = z.add((f + j) * ch + oc);
+                        *zp = ws.mul_add(*c_raw.add(f + j), *zp);
+                    }
+                }
+                f += 4;
+            }
+            for f in n4..nf {
+                let c0 = *c_raw.add(f);
+                let cv = vdupq_n_f32(c0);
+                let mut oc = 0usize;
+                while oc + 4 <= ch {
+                    let zp = z.add(f * ch + oc);
+                    vst1q_f32(zp, vfmaq_f32(vld1q_f32(zp), vld1q_f32(w.add(oc)), cv));
+                    oc += 4;
+                }
+                while oc < ch {
+                    let zp = z.add(f * ch + oc);
+                    *zp = (*w.add(oc)).mul_add(c0, *zp);
+                    oc += 1;
+                }
+            }
+        }
+        return;
+    }
+
+    let n_tiled = nf & !3;
+    let packed_ready =
+        n_tiled > 0 && cond_packed_frames >= n_tiled && cond_packed.len() >= n_tiled * cond_size;
+
+    let mut f_done = 0usize;
+    if packed_ready {
+        let cp = cond_packed.as_ptr();
+        let tile_stride = cond_size * 4;
+        if ch == 3 {
+            // T=8 using hardware `vld3q_f32` / `vst3q_f32` — zero wasted SIMD lanes.
+            let n8 = nf & !7;
+            // SAFETY: `f + 8 <= n8 <= n_tiled <= nf`, `cond_packed` covers `n_tiled * cond_size`,
+            // `w` covers `cond_size * 3`. For `ic < cond_size - 1`, `ic * 3 + 4 <= cond_size * 3`.
+            unsafe {
+                let mut f = 0usize;
+                while f < n8 {
+                    let mut za = vld3q_f32(z.add(f * 3));
+                    let mut zb = vld3q_f32(z.add((f + 4) * 3));
+                    let ca_base = cp.add((f / 4) * tile_stride);
+                    let cb_base = ca_base.add(tile_stride);
+
+                    let last_ic = cond_size - 1;
+                    for ic in 0..last_ic {
+                        let wv = vld1q_f32(w.add(ic * 3));
+                        let ca = vld1q_f32(ca_base.add(ic * 4));
+                        let cb = vld1q_f32(cb_base.add(ic * 4));
+                        za.0 = vfmaq_laneq_f32::<0>(za.0, ca, wv);
+                        za.1 = vfmaq_laneq_f32::<1>(za.1, ca, wv);
+                        za.2 = vfmaq_laneq_f32::<2>(za.2, ca, wv);
+                        zb.0 = vfmaq_laneq_f32::<0>(zb.0, cb, wv);
+                        zb.1 = vfmaq_laneq_f32::<1>(zb.1, cb, wv);
+                        zb.2 = vfmaq_laneq_f32::<2>(zb.2, cb, wv);
+                    }
+                    let w01 = vld1_f32(w.add(last_ic * 3));
+                    let w2 = vld1q_dup_f32(w.add(last_ic * 3 + 2));
+                    let ca = vld1q_f32(ca_base.add(last_ic * 4));
+                    let cb = vld1q_f32(cb_base.add(last_ic * 4));
+                    za.0 = vfmaq_lane_f32::<0>(za.0, ca, w01);
+                    za.1 = vfmaq_lane_f32::<1>(za.1, ca, w01);
+                    za.2 = vfmaq_f32(za.2, ca, w2);
+                    zb.0 = vfmaq_lane_f32::<0>(zb.0, cb, w01);
+                    zb.1 = vfmaq_lane_f32::<1>(zb.1, cb, w01);
+                    zb.2 = vfmaq_f32(zb.2, cb, w2);
+
+                    vst3q_f32(z.add(f * 3), za);
+                    vst3q_f32(z.add((f + 4) * 3), zb);
+                    f += 8;
+                }
+                while f < n_tiled {
+                    let mut za = vld3q_f32(z.add(f * 3));
+                    let ca_base = cp.add((f / 4) * tile_stride);
+                    let last_ic = cond_size - 1;
+                    for ic in 0..last_ic {
+                        let wv = vld1q_f32(w.add(ic * 3));
+                        let ca = vld1q_f32(ca_base.add(ic * 4));
+                        za.0 = vfmaq_laneq_f32::<0>(za.0, ca, wv);
+                        za.1 = vfmaq_laneq_f32::<1>(za.1, ca, wv);
+                        za.2 = vfmaq_laneq_f32::<2>(za.2, ca, wv);
+                    }
+                    let w01 = vld1_f32(w.add(last_ic * 3));
+                    let w2 = vld1q_dup_f32(w.add(last_ic * 3 + 2));
+                    let ca = vld1q_f32(ca_base.add(last_ic * 4));
+                    za.0 = vfmaq_lane_f32::<0>(za.0, ca, w01);
+                    za.1 = vfmaq_lane_f32::<1>(za.1, ca, w01);
+                    za.2 = vfmaq_f32(za.2, ca, w2);
+                    vst3q_f32(z.add(f * 3), za);
+                    f += 4;
+                }
+            }
+            f_done = n_tiled;
+        } else if ch == 10 {
+            // Dedicated 10-channel (4 + 4 + 2) T=4 pass — hits the CH=10 switch pedal in one pass.
+            // SAFETY: `f + 4 <= n_tiled <= nf`, `z` covers `nf * 10`, `w` covers `cond_size * 10`,
+            // `cond_packed` covers `n_tiled * cond_size`.
+            unsafe {
+                let mut f = 0usize;
+                while f < n_tiled {
+                    let mut a0: [float32x4_t; 4] =
+                        core::array::from_fn(|j| vld1q_f32(z.add((f + j) * 10)));
+                    let mut a1: [float32x4_t; 4] =
+                        core::array::from_fn(|j| vld1q_f32(z.add((f + j) * 10 + 4)));
+                    let mut a2: [float32x2_t; 4] =
+                        core::array::from_fn(|j| vld1_f32(z.add((f + j) * 10 + 8)));
+                    let c_base = cp.add((f / 4) * tile_stride);
+
+                    for ic in 0..cond_size {
+                        let cv = vld1q_f32(c_base.add(ic * 4));
+                        let wp = w.add(ic * 10);
+                        let w0 = vld1q_f32(wp);
+                        let w1 = vld1q_f32(wp.add(4));
+                        let w2 = vld1_f32(wp.add(8));
+                        macro_rules! step10 {
+                            ($j:literal) => {{
+                                a0[$j] = vfmaq_laneq_f32::<$j>(a0[$j], w0, cv);
+                                a1[$j] = vfmaq_laneq_f32::<$j>(a1[$j], w1, cv);
+                                a2[$j] = vfma_laneq_f32::<$j>(a2[$j], w2, cv);
+                            }};
+                        }
+                        step10!(0);
+                        step10!(1);
+                        step10!(2);
+                        step10!(3);
+                    }
+
+                    for j in 0..4 {
+                        let dst = z.add((f + j) * 10);
+                        vst1q_f32(dst, a0[j]);
+                        vst1q_f32(dst.add(4), a1[j]);
+                        vst1_f32(dst.add(8), a2[j]);
+                    }
+                    f += 4;
+                }
+            }
+            f_done = n_tiled;
+        } else if ch == 8 {
+            // T=8 8-channel pass (16 accumulators, 4.0 FMAs per load).
+            let n8 = nf & !7;
+            // SAFETY: `z` covers `nf * 8`, `w` covers `cond_size * 8`, `cond_packed` covers `n_tiled * cond_size`.
+            unsafe {
+                let mut f = 0usize;
+                while f < n8 {
+                    let mut a0: [float32x4_t; 8] =
+                        core::array::from_fn(|j| vld1q_f32(z.add((f + j) * 8)));
+                    let mut a1: [float32x4_t; 8] =
+                        core::array::from_fn(|j| vld1q_f32(z.add((f + j) * 8 + 4)));
+                    let ca_base = cp.add((f / 4) * tile_stride);
+                    let cb_base = ca_base.add(tile_stride);
+
+                    for ic in 0..cond_size {
+                        let ca = vld1q_f32(ca_base.add(ic * 4));
+                        let cb = vld1q_f32(cb_base.add(ic * 4));
+                        let wp = w.add(ic * 8);
+                        let w0 = vld1q_f32(wp);
+                        let w1 = vld1q_f32(wp.add(4));
+                        macro_rules! step8 {
+                            ($j:literal, $j4:literal) => {{
+                                a0[$j] = vfmaq_laneq_f32::<$j>(a0[$j], w0, ca);
+                                a1[$j] = vfmaq_laneq_f32::<$j>(a1[$j], w1, ca);
+                                a0[$j4] = vfmaq_laneq_f32::<$j>(a0[$j4], w0, cb);
+                                a1[$j4] = vfmaq_laneq_f32::<$j>(a1[$j4], w1, cb);
+                            }};
+                        }
+                        step8!(0, 4);
+                        step8!(1, 5);
+                        step8!(2, 6);
+                        step8!(3, 7);
+                    }
+
+                    for j in 0..8 {
+                        let dst = z.add((f + j) * 8);
+                        vst1q_f32(dst, a0[j]);
+                        vst1q_f32(dst.add(4), a1[j]);
+                    }
+                    f += 8;
+                }
+                while f < n_tiled {
+                    let mut a0: [float32x4_t; 4] =
+                        core::array::from_fn(|j| vld1q_f32(z.add((f + j) * 8)));
+                    let mut a1: [float32x4_t; 4] =
+                        core::array::from_fn(|j| vld1q_f32(z.add((f + j) * 8 + 4)));
+                    let c_base = cp.add((f / 4) * tile_stride);
+                    for ic in 0..cond_size {
+                        let cv = vld1q_f32(c_base.add(ic * 4));
+                        let wp = w.add(ic * 8);
+                        let w0 = vld1q_f32(wp);
+                        let w1 = vld1q_f32(wp.add(4));
+                        macro_rules! step4 {
+                            ($j:literal) => {{
+                                a0[$j] = vfmaq_laneq_f32::<$j>(a0[$j], w0, cv);
+                                a1[$j] = vfmaq_laneq_f32::<$j>(a1[$j], w1, cv);
+                            }};
+                        }
+                        step4!(0);
+                        step4!(1);
+                        step4!(2);
+                        step4!(3);
+                    }
+                    for j in 0..4 {
+                        let dst = z.add((f + j) * 8);
+                        vst1q_f32(dst, a0[j]);
+                        vst1q_f32(dst.add(4), a1[j]);
+                    }
+                    f += 4;
+                }
+            }
+            f_done = n_tiled;
+        } else {
+            // Generic T=4 packed mixin for any other width (4-wide + 2-wide + scalar).
+            // SAFETY: `z` covers `nf * ch`, `w` covers `cond_size * ch`, `cond_packed` covers `n_tiled * cond_size`.
+            unsafe {
+                let mut f = 0usize;
+                while f < n_tiled {
+                    let c_base = cp.add((f / 4) * tile_stride);
+                    let mut oc = 0usize;
+                    while oc + 4 <= ch {
+                        let mut a: [float32x4_t; 4] =
+                            core::array::from_fn(|j| vld1q_f32(z.add((f + j) * ch + oc)));
+                        for ic in 0..cond_size {
+                            let cv = vld1q_f32(c_base.add(ic * 4));
+                            let wv = vld1q_f32(w.add(ic * ch + oc));
+                            a[0] = vfmaq_laneq_f32::<0>(a[0], wv, cv);
+                            a[1] = vfmaq_laneq_f32::<1>(a[1], wv, cv);
+                            a[2] = vfmaq_laneq_f32::<2>(a[2], wv, cv);
+                            a[3] = vfmaq_laneq_f32::<3>(a[3], wv, cv);
+                        }
+                        for (j, &acc) in a.iter().enumerate() {
+                            vst1q_f32(z.add((f + j) * ch + oc), acc);
+                        }
+                        oc += 4;
+                    }
+                    if oc + 2 <= ch {
+                        let mut a: [float32x2_t; 4] =
+                            core::array::from_fn(|j| vld1_f32(z.add((f + j) * ch + oc)));
+                        for ic in 0..cond_size {
+                            let cv = vld1q_f32(c_base.add(ic * 4));
+                            let wv = vld1_f32(w.add(ic * ch + oc));
+                            a[0] = vfma_laneq_f32::<0>(a[0], wv, cv);
+                            a[1] = vfma_laneq_f32::<1>(a[1], wv, cv);
+                            a[2] = vfma_laneq_f32::<2>(a[2], wv, cv);
+                            a[3] = vfma_laneq_f32::<3>(a[3], wv, cv);
+                        }
+                        for (j, &acc) in a.iter().enumerate() {
+                            vst1_f32(z.add((f + j) * ch + oc), acc);
+                        }
+                        oc += 2;
+                    }
+                    if oc < ch {
+                        for j in 0..4 {
+                            let zp = z.add((f + j) * ch + oc);
+                            let mut sum = *zp;
+                            let cf = c_raw.add((f + j) * cond_size);
+                            for ic in 0..cond_size {
+                                sum = (*w.add(ic * ch + oc)).mul_add(*cf.add(ic), sum);
+                            }
+                            *zp = sum;
+                        }
+                    }
+                    f += 4;
+                }
+            }
+            f_done = n_tiled;
+        }
+    }
+
+    // Remainder frames (`f_done..nf`) or fallback when `cond_packed` was not sized.
+    // SAFETY: `f < nf`, so `z` covers `(f + 1) * ch`, `c_raw` covers `(f + 1) * cond_size`,
+    // and `w` covers `cond_size * ch`.
+    unsafe {
+        for f in f_done..nf {
+            let cf = c_raw.add(f * cond_size);
+            let zf = z.add(f * ch);
+            let mut oc = 0usize;
+            while oc + 4 <= ch {
+                let mut acc = vld1q_f32(zf.add(oc));
+                let mut ic = 0usize;
+                while ic + 4 <= cond_size {
+                    let cv = vld1q_f32(cf.add(ic));
+                    acc = vfmaq_laneq_f32::<0>(acc, vld1q_f32(w.add(ic * ch + oc)), cv);
+                    acc = vfmaq_laneq_f32::<1>(acc, vld1q_f32(w.add((ic + 1) * ch + oc)), cv);
+                    acc = vfmaq_laneq_f32::<2>(acc, vld1q_f32(w.add((ic + 2) * ch + oc)), cv);
+                    acc = vfmaq_laneq_f32::<3>(acc, vld1q_f32(w.add((ic + 3) * ch + oc)), cv);
+                    ic += 4;
+                }
+                while ic < cond_size {
+                    let cv = vld1q_dup_f32(cf.add(ic));
+                    acc = vfmaq_f32(acc, vld1q_f32(w.add(ic * ch + oc)), cv);
+                    ic += 1;
+                }
+                vst1q_f32(zf.add(oc), acc);
+                oc += 4;
+            }
+            if oc + 2 <= ch {
+                let mut acc = vld1_f32(zf.add(oc));
+                let mut ic = 0usize;
+                while ic + 4 <= cond_size {
+                    let cv = vld1q_f32(cf.add(ic));
+                    acc = vfma_laneq_f32::<0>(acc, vld1_f32(w.add(ic * ch + oc)), cv);
+                    acc = vfma_laneq_f32::<1>(acc, vld1_f32(w.add((ic + 1) * ch + oc)), cv);
+                    acc = vfma_laneq_f32::<2>(acc, vld1_f32(w.add((ic + 2) * ch + oc)), cv);
+                    acc = vfma_laneq_f32::<3>(acc, vld1_f32(w.add((ic + 3) * ch + oc)), cv);
+                    ic += 4;
+                }
+                while ic < cond_size {
+                    let cv = vld1_dup_f32(cf.add(ic));
+                    acc = vfma_f32(acc, vld1_f32(w.add(ic * ch + oc)), cv);
+                    ic += 1;
+                }
+                vst1_f32(zf.add(oc), acc);
+                oc += 2;
+            }
+            if oc < ch {
+                let mut sum = *zf.add(oc);
+                for ic in 0..cond_size {
+                    sum = (*w.add(ic * ch + oc)).mul_add(*cf.add(ic), sum);
+                }
+                *zf.add(oc) = sum;
+            }
+        }
+    }
+}
+
+/// Fast 16-wide NEON LeakyReLU for `0.0 <= slope <= 1.0`: `max(x, x * slope)`.
+///
+/// Exact for all finite `f32` values (`x >= 0 => x >= x*slope`; `x < 0 => x*slope > x`),
+/// using 2 NEON instructions (`fmul` + `fmax`) per 4 lanes with 4× unrolling.
+#[target_feature(enable = "neon")]
+unsafe fn leaky_relu_block_neon(data: &mut [f32], slope: f32) {
+    let len = data.len();
+    let ptr = data.as_mut_ptr();
+    let sv = vdupq_n_f32(slope);
+    let mut i = 0usize;
+    // SAFETY: loop bounds guarantee `i + 16 <= len` and `i + 4 <= len`.
+    unsafe {
+        while i + 16 <= len {
+            let x0 = vld1q_f32(ptr.add(i));
+            let x1 = vld1q_f32(ptr.add(i + 4));
+            let x2 = vld1q_f32(ptr.add(i + 8));
+            let x3 = vld1q_f32(ptr.add(i + 12));
+            let y0 = vmaxq_f32(x0, vmulq_f32(x0, sv));
+            let y1 = vmaxq_f32(x1, vmulq_f32(x1, sv));
+            let y2 = vmaxq_f32(x2, vmulq_f32(x2, sv));
+            let y3 = vmaxq_f32(x3, vmulq_f32(x3, sv));
+            vst1q_f32(ptr.add(i), y0);
+            vst1q_f32(ptr.add(i + 4), y1);
+            vst1q_f32(ptr.add(i + 8), y2);
+            vst1q_f32(ptr.add(i + 12), y3);
+            i += 16;
+        }
+        while i + 4 <= len {
+            let x = vld1q_f32(ptr.add(i));
+            vst1q_f32(ptr.add(i), vmaxq_f32(x, vmulq_f32(x, sv)));
+            i += 4;
+        }
+    }
+    for v in &mut data[i..] {
+        if *v < 0.0 {
+            *v *= slope;
+        }
+    }
+}
+
+/// Contiguous 16-wide NEON slice addition: `dst[i] += src[i]`.
+#[target_feature(enable = "neon")]
+unsafe fn add_slice_neon(dst: &mut [f32], src: &[f32]) {
+    let len = dst.len().min(src.len());
+    let dp = dst.as_mut_ptr();
+    let sp = src.as_ptr();
+    let mut i = 0usize;
+    // SAFETY: loop bounds keep every 16- and 4-lane access within `len`.
+    unsafe {
+        while i + 16 <= len {
+            let d0 = vld1q_f32(dp.add(i));
+            let s0 = vld1q_f32(sp.add(i));
+            let d1 = vld1q_f32(dp.add(i + 4));
+            let s1 = vld1q_f32(sp.add(i + 4));
+            let d2 = vld1q_f32(dp.add(i + 8));
+            let s2 = vld1q_f32(sp.add(i + 8));
+            let d3 = vld1q_f32(dp.add(i + 12));
+            let s3 = vld1q_f32(sp.add(i + 12));
+            vst1q_f32(dp.add(i), vaddq_f32(d0, s0));
+            vst1q_f32(dp.add(i + 4), vaddq_f32(d1, s1));
+            vst1q_f32(dp.add(i + 8), vaddq_f32(d2, s2));
+            vst1q_f32(dp.add(i + 12), vaddq_f32(d3, s3));
+            i += 16;
+        }
+        while i + 4 <= len {
+            vst1q_f32(
+                dp.add(i),
+                vaddq_f32(vld1q_f32(dp.add(i)), vld1q_f32(sp.add(i))),
+            );
+            i += 4;
+        }
+    }
+    for j in i..len {
+        dst[j] += src[j];
+    }
+}
+
+/// Frame-batched dense L1x1 residual accumulation directly into `layer_in`:
+/// `layer_in[f][oc] += l1x1_b[oc] + sum_ic z_block[f][ic] * l1x1_w[ic * ch + oc]`.
+#[target_feature(enable = "neon")]
+unsafe fn l1x1_residual_block_neon(
+    z_block: &[f32],
+    l1x1_w: &[f32],
+    l1x1_b: &[f32],
+    layer_in: &mut [f32],
+    nf: usize,
+    bottleneck: usize,
+    channels: usize,
+) {
+    let z = z_block.as_ptr();
+    let w = l1x1_w.as_ptr();
+    let b = l1x1_b.as_ptr();
+    let lin = layer_in.as_mut_ptr();
+
+    if channels == 3 && bottleneck == 3 {
+        // 3x3 L1x1 via `vld3q_f32` / `vst3q_f32` — all weight rows stay in registers
+        // across the entire chunk (9 FMAs per 4 frames, zero weight reloads).
+        let n8 = nf & !7;
+        let n4 = nf & !3;
+        // SAFETY: `channels == bottleneck == 3`, `l1x1_w` has 9 floats, `l1x1_b` has 3 floats,
+        // `z` and `lin` each have `nf * 3` floats.
+        unsafe {
+            let b0 = vdupq_n_f32(*b);
+            let b1 = vdupq_n_f32(*b.add(1));
+            let b2 = vdupq_n_f32(*b.add(2));
+            let w0_arr = [*w, *w.add(1), *w.add(2), 0.0];
+            let w1_arr = [*w.add(3), *w.add(4), *w.add(5), 0.0];
+            let w2_arr = [*w.add(6), *w.add(7), *w.add(8), 0.0];
+            let w0 = vld1q_f32(w0_arr.as_ptr());
+            let w1 = vld1q_f32(w1_arr.as_ptr());
+            let w2 = vld1q_f32(w2_arr.as_ptr());
+
+            let mut f = 0usize;
+            while f < n8 {
+                let za = vld3q_f32(z.add(f * 3));
+                let zb = vld3q_f32(z.add((f + 4) * 3));
+                let mut la = vld3q_f32(lin.add(f * 3));
+                let mut lb = vld3q_f32(lin.add((f + 4) * 3));
+
+                let mut a0 = vfmaq_laneq_f32::<0>(b0, za.0, w0);
+                let mut a1 = vfmaq_laneq_f32::<1>(b1, za.0, w0);
+                let mut a2 = vfmaq_laneq_f32::<2>(b2, za.0, w0);
+                let mut c0 = vfmaq_laneq_f32::<0>(b0, zb.0, w0);
+                let mut c1 = vfmaq_laneq_f32::<1>(b1, zb.0, w0);
+                let mut c2 = vfmaq_laneq_f32::<2>(b2, zb.0, w0);
+
+                a0 = vfmaq_laneq_f32::<0>(a0, za.1, w1);
+                a1 = vfmaq_laneq_f32::<1>(a1, za.1, w1);
+                a2 = vfmaq_laneq_f32::<2>(a2, za.1, w1);
+                c0 = vfmaq_laneq_f32::<0>(c0, zb.1, w1);
+                c1 = vfmaq_laneq_f32::<1>(c1, zb.1, w1);
+                c2 = vfmaq_laneq_f32::<2>(c2, zb.1, w1);
+
+                a0 = vfmaq_laneq_f32::<0>(a0, za.2, w2);
+                a1 = vfmaq_laneq_f32::<1>(a1, za.2, w2);
+                a2 = vfmaq_laneq_f32::<2>(a2, za.2, w2);
+                c0 = vfmaq_laneq_f32::<0>(c0, zb.2, w2);
+                c1 = vfmaq_laneq_f32::<1>(c1, zb.2, w2);
+                c2 = vfmaq_laneq_f32::<2>(c2, zb.2, w2);
+
+                la.0 = vaddq_f32(la.0, a0);
+                la.1 = vaddq_f32(la.1, a1);
+                la.2 = vaddq_f32(la.2, a2);
+                lb.0 = vaddq_f32(lb.0, c0);
+                lb.1 = vaddq_f32(lb.1, c1);
+                lb.2 = vaddq_f32(lb.2, c2);
+
+                vst3q_f32(lin.add(f * 3), la);
+                vst3q_f32(lin.add((f + 4) * 3), lb);
+                f += 8;
+            }
+            while f < n4 {
+                let za = vld3q_f32(z.add(f * 3));
+                let mut la = vld3q_f32(lin.add(f * 3));
+                let a0 = vfmaq_laneq_f32::<0>(
+                    vfmaq_laneq_f32::<0>(vfmaq_laneq_f32::<0>(b0, za.0, w0), za.1, w1),
+                    za.2,
+                    w2,
+                );
+                let a1 = vfmaq_laneq_f32::<1>(
+                    vfmaq_laneq_f32::<1>(vfmaq_laneq_f32::<1>(b1, za.0, w0), za.1, w1),
+                    za.2,
+                    w2,
+                );
+                let a2 = vfmaq_laneq_f32::<2>(
+                    vfmaq_laneq_f32::<2>(vfmaq_laneq_f32::<2>(b2, za.0, w0), za.1, w1),
+                    za.2,
+                    w2,
+                );
+                la.0 = vaddq_f32(la.0, a0);
+                la.1 = vaddq_f32(la.1, a1);
+                la.2 = vaddq_f32(la.2, a2);
+                vst3q_f32(lin.add(f * 3), la);
+                f += 4;
+            }
+            for f in n4..nf {
+                let z0 = *z.add(f * 3);
+                let z1 = *z.add(f * 3 + 1);
+                let z2 = *z.add(f * 3 + 2);
+                for oc in 0..3 {
+                    let sum = (*w.add(6 + oc)).mul_add(
+                        z2,
+                        (*w.add(3 + oc)).mul_add(z1, (*w.add(oc)).mul_add(z0, *b.add(oc))),
+                    );
+                    *lin.add(f * 3 + oc) += sum;
+                }
+            }
+        }
+        return;
+    }
+
+    if channels == 10 && bottleneck == 10 {
+        // Dedicated 10x10 L1x1 T=4 kernel (4 + 4 + 2 output split, single pass per 4 frames).
+        let n4 = nf & !3;
+        // SAFETY: `channels == bottleneck == 10`, `l1x1_w` has 100 floats, `l1x1_b` has 10 floats,
+        // `z` and `lin` each have `nf * 10` floats.
+        unsafe {
+            let b0 = vld1q_f32(b);
+            let b1 = vld1q_f32(b.add(4));
+            let b2 = vld1_f32(b.add(8));
+
+            let mut f = 0usize;
+            while f < n4 {
+                let mut a0 = [b0; 4];
+                let mut a1 = [b1; 4];
+                let mut a2 = [b2; 4];
+                let zb = z.add(f * 10);
+
+                // ic = 0..4 and 4..8 via 4-wide vector loads.
+                for ic_base in [0usize, 4usize] {
+                    let h: [float32x4_t; 4] = [
+                        vld1q_f32(zb.add(ic_base)),
+                        vld1q_f32(zb.add(10 + ic_base)),
+                        vld1q_f32(zb.add(20 + ic_base)),
+                        vld1q_f32(zb.add(30 + ic_base)),
+                    ];
+                    macro_rules! step_q {
+                        ($lane:literal) => {{
+                            let wp = w.add((ic_base + $lane) * 10);
+                            let w0 = vld1q_f32(wp);
+                            let w1 = vld1q_f32(wp.add(4));
+                            let w2 = vld1_f32(wp.add(8));
+                            for j in 0..4 {
+                                a0[j] = vfmaq_laneq_f32::<$lane>(a0[j], w0, h[j]);
+                                a1[j] = vfmaq_laneq_f32::<$lane>(a1[j], w1, h[j]);
+                                a2[j] = vfma_laneq_f32::<$lane>(a2[j], w2, h[j]);
+                            }
+                        }};
+                    }
+                    step_q!(0);
+                    step_q!(1);
+                    step_q!(2);
+                    step_q!(3);
+                }
+                // ic = 8..10 via 2-wide vector loads.
+                {
+                    let h: [float32x2_t; 4] = [
+                        vld1_f32(zb.add(8)),
+                        vld1_f32(zb.add(18)),
+                        vld1_f32(zb.add(28)),
+                        vld1_f32(zb.add(38)),
+                    ];
+                    macro_rules! step_d {
+                        ($lane:literal) => {{
+                            let wp = w.add((8 + $lane) * 10);
+                            let w0 = vld1q_f32(wp);
+                            let w1 = vld1q_f32(wp.add(4));
+                            let w2 = vld1_f32(wp.add(8));
+                            for j in 0..4 {
+                                a0[j] = vfmaq_lane_f32::<$lane>(a0[j], w0, h[j]);
+                                a1[j] = vfmaq_lane_f32::<$lane>(a1[j], w1, h[j]);
+                                a2[j] = vfma_lane_f32::<$lane>(a2[j], w2, h[j]);
+                            }
+                        }};
+                    }
+                    step_d!(0);
+                    step_d!(1);
+                }
+
+                for j in 0..4 {
+                    let dst = lin.add((f + j) * 10);
+                    vst1q_f32(dst, vaddq_f32(vld1q_f32(dst), a0[j]));
+                    vst1q_f32(dst.add(4), vaddq_f32(vld1q_f32(dst.add(4)), a1[j]));
+                    vst1_f32(dst.add(8), vadd_f32(vld1_f32(dst.add(8)), a2[j]));
+                }
+                f += 4;
+            }
+            for f in n4..nf {
+                let mut a0 = b0;
+                let mut a1 = b1;
+                let mut a2 = b2;
+                let zb = z.add(f * 10);
+                for ic_base in [0usize, 4usize] {
+                    let h = vld1q_f32(zb.add(ic_base));
+                    macro_rules! step1 {
+                        ($lane:literal) => {{
+                            let wp = w.add((ic_base + $lane) * 10);
+                            a0 = vfmaq_laneq_f32::<$lane>(a0, vld1q_f32(wp), h);
+                            a1 = vfmaq_laneq_f32::<$lane>(a1, vld1q_f32(wp.add(4)), h);
+                            a2 = vfma_laneq_f32::<$lane>(a2, vld1_f32(wp.add(8)), h);
+                        }};
+                    }
+                    step1!(0);
+                    step1!(1);
+                    step1!(2);
+                    step1!(3);
+                }
+                let h2 = vld1_f32(zb.add(8));
+                let wp8 = w.add(80);
+                a0 = vfmaq_lane_f32::<0>(a0, vld1q_f32(wp8), h2);
+                a1 = vfmaq_lane_f32::<0>(a1, vld1q_f32(wp8.add(4)), h2);
+                a2 = vfma_lane_f32::<0>(a2, vld1_f32(wp8.add(8)), h2);
+                let wp9 = w.add(90);
+                a0 = vfmaq_lane_f32::<1>(a0, vld1q_f32(wp9), h2);
+                a1 = vfmaq_lane_f32::<1>(a1, vld1q_f32(wp9.add(4)), h2);
+                a2 = vfma_lane_f32::<1>(a2, vld1_f32(wp9.add(8)), h2);
+
+                let dst = lin.add(f * 10);
+                vst1q_f32(dst, vaddq_f32(vld1q_f32(dst), a0));
+                vst1q_f32(dst.add(4), vaddq_f32(vld1q_f32(dst.add(4)), a1));
+                vst1_f32(dst.add(8), vadd_f32(vld1_f32(dst.add(8)), a2));
+            }
+        }
+        return;
+    }
+
+    if channels == 8 {
+        // Dedicated 8-channel T=8 L1x1 kernel (16 accumulators, zero spills).
+        let n8 = nf & !7;
+        // SAFETY: `channels == 8`, `l1x1_w` covers `bottleneck * 8`, `l1x1_b` covers `8`,
+        // `z` covers `nf * bottleneck`, `lin` covers `nf * 8`.
+        unsafe {
+            let b0 = vld1q_f32(b);
+            let b1 = vld1q_f32(b.add(4));
+            let mut f = 0usize;
+            while f < n8 {
+                let mut a0 = [b0; 8];
+                let mut a1 = [b1; 8];
+                let zb = z.add(f * bottleneck);
+                let mut ic = 0usize;
+                while ic + 4 <= bottleneck {
+                    let h: [float32x4_t; 8] =
+                        core::array::from_fn(|j| vld1q_f32(zb.add(j * bottleneck + ic)));
+                    macro_rules! step_q {
+                        ($lane:literal) => {{
+                            let wp = w.add((ic + $lane) * 8);
+                            let w0 = vld1q_f32(wp);
+                            let w1 = vld1q_f32(wp.add(4));
+                            for j in 0..8 {
+                                a0[j] = vfmaq_laneq_f32::<$lane>(a0[j], w0, h[j]);
+                                a1[j] = vfmaq_laneq_f32::<$lane>(a1[j], w1, h[j]);
+                            }
+                        }};
+                    }
+                    step_q!(0);
+                    step_q!(1);
+                    step_q!(2);
+                    step_q!(3);
+                    ic += 4;
+                }
+                if ic + 2 <= bottleneck {
+                    let h: [float32x2_t; 8] =
+                        core::array::from_fn(|j| vld1_f32(zb.add(j * bottleneck + ic)));
+                    macro_rules! step_d {
+                        ($lane:literal) => {{
+                            let wp = w.add((ic + $lane) * 8);
+                            let w0 = vld1q_f32(wp);
+                            let w1 = vld1q_f32(wp.add(4));
+                            for j in 0..8 {
+                                a0[j] = vfmaq_lane_f32::<$lane>(a0[j], w0, h[j]);
+                                a1[j] = vfmaq_lane_f32::<$lane>(a1[j], w1, h[j]);
+                            }
+                        }};
+                    }
+                    step_d!(0);
+                    step_d!(1);
+                    ic += 2;
+                }
+                if ic < bottleneck {
+                    let wp = w.add(ic * 8);
+                    let w0 = vld1q_f32(wp);
+                    let w1 = vld1q_f32(wp.add(4));
+                    for j in 0..8 {
+                        let hv = vld1q_dup_f32(zb.add(j * bottleneck + ic));
+                        a0[j] = vfmaq_f32(a0[j], w0, hv);
+                        a1[j] = vfmaq_f32(a1[j], w1, hv);
+                    }
+                }
+                for j in 0..8 {
+                    let dst = lin.add((f + j) * 8);
+                    vst1q_f32(dst, vaddq_f32(vld1q_f32(dst), a0[j]));
+                    vst1q_f32(dst.add(4), vaddq_f32(vld1q_f32(dst.add(4)), a1[j]));
+                }
+                f += 8;
+            }
+            for f in n8..nf {
+                let mut a0 = b0;
+                let mut a1 = b1;
+                let zb = z.add(f * bottleneck);
+                let mut ic = 0usize;
+                while ic + 4 <= bottleneck {
+                    let h = vld1q_f32(zb.add(ic));
+                    macro_rules! step1 {
+                        ($lane:literal) => {{
+                            let wp = w.add((ic + $lane) * 8);
+                            a0 = vfmaq_laneq_f32::<$lane>(a0, vld1q_f32(wp), h);
+                            a1 = vfmaq_laneq_f32::<$lane>(a1, vld1q_f32(wp.add(4)), h);
+                        }};
+                    }
+                    step1!(0);
+                    step1!(1);
+                    step1!(2);
+                    step1!(3);
+                    ic += 4;
+                }
+                while ic < bottleneck {
+                    let hv = vld1q_dup_f32(zb.add(ic));
+                    let wp = w.add(ic * 8);
+                    a0 = vfmaq_f32(a0, vld1q_f32(wp), hv);
+                    a1 = vfmaq_f32(a1, vld1q_f32(wp.add(4)), hv);
+                    ic += 1;
+                }
+                let dst = lin.add(f * 8);
+                vst1q_f32(dst, vaddq_f32(vld1q_f32(dst), a0));
+                vst1q_f32(dst.add(4), vaddq_f32(vld1q_f32(dst.add(4)), a1));
+            }
+        }
+        return;
+    }
+
+    // Generic T=4 L1x1 for arbitrary `(bottleneck, channels)`.
+    let n4 = nf & !3;
+    // SAFETY: caller verified `z_block`, `l1x1_w`, `l1x1_b`, and `layer_in` extents.
+    unsafe {
+        let mut f = 0usize;
+        while f < n4 {
+            let zb = z.add(f * bottleneck);
+            let mut oc = 0usize;
+            while oc + 4 <= channels {
+                let bv = vld1q_f32(b.add(oc));
+                let mut a = [bv; 4];
+                let mut ic = 0usize;
+                while ic + 4 <= bottleneck {
+                    let h: [float32x4_t; 4] =
+                        core::array::from_fn(|j| vld1q_f32(zb.add(j * bottleneck + ic)));
+                    macro_rules! step_q {
+                        ($lane:literal) => {{
+                            let wv = vld1q_f32(w.add((ic + $lane) * channels + oc));
+                            for j in 0..4 {
+                                a[j] = vfmaq_laneq_f32::<$lane>(a[j], wv, h[j]);
+                            }
+                        }};
+                    }
+                    step_q!(0);
+                    step_q!(1);
+                    step_q!(2);
+                    step_q!(3);
+                    ic += 4;
+                }
+                if ic + 2 <= bottleneck {
+                    let h: [float32x2_t; 4] =
+                        core::array::from_fn(|j| vld1_f32(zb.add(j * bottleneck + ic)));
+                    let w0 = vld1q_f32(w.add(ic * channels + oc));
+                    let w1 = vld1q_f32(w.add((ic + 1) * channels + oc));
+                    for j in 0..4 {
+                        a[j] = vfmaq_lane_f32::<0>(a[j], w0, h[j]);
+                        a[j] = vfmaq_lane_f32::<1>(a[j], w1, h[j]);
+                    }
+                    ic += 2;
+                }
+                if ic < bottleneck {
+                    let wv = vld1q_f32(w.add(ic * channels + oc));
+                    for (j, acc) in a.iter_mut().enumerate() {
+                        *acc = vfmaq_f32(*acc, wv, vld1q_dup_f32(zb.add(j * bottleneck + ic)));
+                    }
+                }
+                for (j, &acc) in a.iter().enumerate() {
+                    let dst = lin.add((f + j) * channels + oc);
+                    vst1q_f32(dst, vaddq_f32(vld1q_f32(dst), acc));
+                }
+                oc += 4;
+            }
+            if oc + 2 <= channels {
+                let bv = vld1_f32(b.add(oc));
+                let mut a = [bv; 4];
+                let mut ic = 0usize;
+                while ic + 4 <= bottleneck {
+                    let h: [float32x4_t; 4] =
+                        core::array::from_fn(|j| vld1q_f32(zb.add(j * bottleneck + ic)));
+                    macro_rules! step_q2 {
+                        ($lane:literal) => {{
+                            let wv = vld1_f32(w.add((ic + $lane) * channels + oc));
+                            for j in 0..4 {
+                                a[j] = vfma_laneq_f32::<$lane>(a[j], wv, h[j]);
+                            }
+                        }};
+                    }
+                    step_q2!(0);
+                    step_q2!(1);
+                    step_q2!(2);
+                    step_q2!(3);
+                    ic += 4;
+                }
+                while ic < bottleneck {
+                    let wv = vld1_f32(w.add(ic * channels + oc));
+                    for (j, acc) in a.iter_mut().enumerate() {
+                        *acc = vfma_f32(*acc, wv, vld1_dup_f32(zb.add(j * bottleneck + ic)));
+                    }
+                    ic += 1;
+                }
+                for (j, &acc) in a.iter().enumerate() {
+                    let dst = lin.add((f + j) * channels + oc);
+                    vst1_f32(dst, vadd_f32(vld1_f32(dst), acc));
+                }
+                oc += 2;
+            }
+            if oc < channels {
+                let bs = *b.add(oc);
+                for j in 0..4 {
+                    let mut sum = bs;
+                    let zf = zb.add(j * bottleneck);
+                    for ic in 0..bottleneck {
+                        sum = (*w.add(ic * channels + oc)).mul_add(*zf.add(ic), sum);
+                    }
+                    *lin.add((f + j) * channels + oc) += sum;
+                }
+            }
+            f += 4;
+        }
+        for f in n4..nf {
+            let zf = z.add(f * bottleneck);
+            let lf = lin.add(f * channels);
+            let mut oc = 0usize;
+            while oc + 4 <= channels {
+                let mut acc = vld1q_f32(b.add(oc));
+                for ic in 0..bottleneck {
+                    acc = vfmaq_f32(
+                        acc,
+                        vld1q_f32(w.add(ic * channels + oc)),
+                        vld1q_dup_f32(zf.add(ic)),
+                    );
+                }
+                vst1q_f32(lf.add(oc), vaddq_f32(vld1q_f32(lf.add(oc)), acc));
+                oc += 4;
+            }
+            while oc < channels {
+                let mut sum = *b.add(oc);
+                for ic in 0..bottleneck {
+                    sum = (*w.add(ic * channels + oc)).mul_add(*zf.add(ic), sum);
+                }
+                *lf.add(oc) += sum;
+                oc += 1;
+            }
+        }
+    }
+}

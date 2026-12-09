@@ -39,6 +39,8 @@ pub struct DiagnosticState {
 
 /// Weight-loading routines (`set_weights` and helpers).
 pub mod build;
+#[cfg(target_arch = "aarch64")]
+pub(crate) mod post_conv_neon;
 /// Pre-warm implementation (fills receptive field with silence).
 pub mod prewarm;
 /// Forward-pass methods (`process`, `process_internal`, per-frame loops).
@@ -204,6 +206,13 @@ pub struct WaveNetA2Dyn {
     pub(crate) l1x1_scratch: AlignedVec<f32>,
     /// Scratch buffer for input_mixin_pre_film condition modulation (condition_size elements).
     pub(crate) cond_scratch: AlignedVec<f32>,
+    /// Pre-allocated 4-frame-packed condition tiles `[max_buffer_size / 4][condition_size][4]`
+    /// populated once per chunk on AArch64 and reused across layers.
+    #[cfg(target_arch = "aarch64")]
+    pub(crate) cond_packed_scratch: AlignedVec<f32>,
+    /// Number of valid packed frames currently in `cond_packed_scratch`.
+    #[cfg(target_arch = "aarch64")]
+    pub(crate) cond_packed_frames: usize,
     /// Whether to execute prewarm during `reset()`. Default: `true`.
     pub(crate) prewarm_on_reset: bool,
 
@@ -507,6 +516,10 @@ impl WaveNetA2Dyn {
             mixin_scratch: AlignedVec::new(bottleneck * 2, 0.0f32)?,
             l1x1_scratch: AlignedVec::new(channels, 0.0f32)?,
             cond_scratch: AlignedVec::new(1, 0.0f32)?,
+            #[cfg(target_arch = "aarch64")]
+            cond_packed_scratch: AlignedVec::new(0, 0.0f32)?,
+            #[cfg(target_arch = "aarch64")]
+            cond_packed_frames: 0,
             head1x1_scratch,
             prewarm_on_reset: true,
             prewarm_pending: 0,

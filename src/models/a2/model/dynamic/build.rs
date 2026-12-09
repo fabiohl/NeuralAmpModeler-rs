@@ -60,6 +60,21 @@ impl WaveNetA2Dyn {
         self.load_head_conv_and_scale(weights, pos, total)?;
 
         self.layers = layers;
+        #[cfg(target_arch = "aarch64")]
+        {
+            if self.condition_size > 1 {
+                let packed_len = self
+                    .max_buffer_size
+                    .checked_mul(self.condition_size)
+                    .ok_or_else(|| "A2 condition packed scratch size overflow".to_string())?;
+                self.cond_packed_scratch = AlignedVec::new(packed_len, 0.0f32)
+                    .map_err(|e| format!("A2 condition packed scratch allocation failed: {e}"))?;
+            } else {
+                self.cond_packed_scratch = AlignedVec::new(0, 0.0f32)
+                    .map_err(|e| format!("A2 condition packed scratch allocation failed: {e}"))?;
+            }
+            self.cond_packed_frames = 0;
+        }
         self.prepare_runtime_weight_layout();
 
         Ok(())

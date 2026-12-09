@@ -639,7 +639,6 @@ impl Conv1dDyn {
                     num_frames,
                 );
             }
-            return;
         }
 
         #[cfg(not(target_arch = "aarch64"))]
@@ -1022,6 +1021,7 @@ mod neon_block_4wide {
         clippy::too_many_arguments,
         reason = "NEON micro-kernel taking raw pointers and validated strides to avoid struct indirection"
     )]
+    #[inline(never)]
     #[target_feature(enable = "neon")]
     unsafe fn tile_3blocks_t4(
         buf: *const f32,
@@ -1218,6 +1218,7 @@ mod neon_block_4wide {
         clippy::too_many_arguments,
         reason = "NEON micro-kernel taking raw pointers and validated strides to avoid struct indirection"
     )]
+    #[inline(never)]
     #[target_feature(enable = "neon")]
     unsafe fn tile_2blocks_t8(
         buf: *const f32,
@@ -1390,6 +1391,7 @@ mod neon_block_4wide {
         clippy::too_many_arguments,
         reason = "NEON micro-kernel taking raw pointers and validated strides to avoid struct indirection"
     )]
+    #[inline(never)]
     #[target_feature(enable = "neon")]
     unsafe fn tile_1block_t8(
         buf: *const f32,
@@ -1499,9 +1501,9 @@ mod neon_block_4wide {
                         }
                         if ic < in_ch {
                             let wv = vld1q_f32(kw.add(ic * 4));
-                            for j in 0..T {
+                            for (j, acc) in a.iter_mut().enumerate() {
                                 let hv = vld1q_dup_f32(hb.add(j * in_ch + ic));
-                                a[j] = vfmaq_f32(a[j], wv, hv);
+                                *acc = vfmaq_f32(*acc, wv, hv);
                             }
                         }
                     }
