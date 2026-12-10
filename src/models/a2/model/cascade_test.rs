@@ -369,3 +369,118 @@ fn test_cascade_nam_model_trait_prewarm_step_polymorphic() {
     }
     assert!(boxed.prewarm_complete());
 }
+
+#[test]
+fn test_project_heads_multichannel_contiguous_and_wrapped_parity() {
+    let ring_size = 128usize;
+    let ring_mask = ring_size - 1;
+    for &(channels, head_size, kernel) in &[
+        (3usize, 3usize, 16usize),
+        (4, 4, 16),
+        (5, 5, 16),
+        (8, 8, 16),
+        (8, 8, 1),
+        (10, 6, 16),
+        (12, 12, 16),
+        (16, 16, 16),
+    ] {
+        let head_accum: Vec<f32> = (0..ring_size * channels)
+            .map(|i| ((i as f32) * 0.17).sin() * 0.8)
+            .collect();
+        let w: Vec<f32> = (0..head_size * kernel * channels)
+            .map(|i| ((i as f32) * 0.29).cos() * 0.15)
+            .collect();
+        let b: Vec<f32> = (0..head_size).map(|i| (i as f32 - 2.0) * 0.05).collect();
+        let scale: Vec<f32> = (0..head_size).map(|i| 0.75 + (i as f32) * 0.04).collect();
+
+        for nf in [1usize, 3, 4, 5, 13, 64] {
+            for write_pos in [0usize, 3, 20, 79, 127] {
+                let mut actual = vec![0.0f32; nf * head_size];
+                let mut expected = vec![0.0f32; nf * head_size];
+
+                crate::models::a2::model::dynamic::process_cascade::project_heads(
+                    &head_accum,
+                    &w,
+                    &b,
+                    &scale,
+                    write_pos,
+                    ring_mask,
+                    head_size,
+                    channels,
+                    kernel,
+                    nf,
+                    &mut actual,
+                );
+
+                // Pure scalar oracle.
+                let base = write_pos.wrapping_sub(nf);
+                for f in 0..nf {
+                    let col_base = base.wrapping_add(f);
+                    for oc in 0..head_size {
+                        let w_base = oc * kernel * channels;
+                        let mut y = b[oc];
+                        for t in 0..kernel {
+                            let col = col_base.wrapping_sub(kernel - 1 - t) & ring_mask;
+                            for ic in 0..channels {
+                                y +=
+                                    w[w_base + t * channels + ic] * head_accum[col * channels + ic];
+                            }
+                        }
+                        expected[f * head_size + oc] = y * scale[oc];
+                    }
+                }
+
+                for i in 0..actual.len() {
+                    let diff = (actual[i] - expected[i]).abs();
+                    assert!(
+                        diff < 1e-4,
+                        "project_heads mismatch (ch={channels}, hs={head_size}, k={kernel}, nf={nf}, wp={write_pos}, i={i}): actual={} expected={} diff={diff}",
+                        actual[i],
+                        expected[i]
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn test_cascade_write_residual_input_matrix_parity() {
+    for &(src_ch, dst_ch) in &[
+        (3usize, 3usize),
+        (3, 5),
+        (4, 8),
+        (5, 7),
+        (8, 8),
+        (10, 12),
+        (16, 16),
+    ] {
+        let mut arr = make_test_dyn_array(src_ch, dst_ch, 1, 1);
+        let weights: Vec<f32> = (0..dst_ch * src_ch)
+            .map(|i| ((i as f32) * 0.37).sin() * 0.4)
+            .collect();
+        arr.rechannel_w_f32 = AlignedVec::from_vec(weights.clone()).unwrap();
+
+        for nf in [1usize, 3, 4, 7, 16, 64] {
+            let residual: Vec<f32> = (0..nf * src_ch)
+                .map(|i| ((i as f32) * 0.19).cos() * 0.9)
+                .collect();
+            arr.cascade_write_residual_input(&residual, nf, src_ch);
+
+            for f in 0..nf {
+                for c in 0..dst_ch {
+                    let mut expected = 0.0f32;
+                    for ic in 0..src_ch {
+                        expected += residual[f * src_ch + ic] * weights[c * src_ch + ic];
+                    }
+                    let actual = arr.layer_in[f * dst_ch + c];
+                    let diff = (actual - expected).abs();
+                    assert!(
+                        diff < 1e-5,
+                        "residual_input mismatch (src={src_ch}, dst={dst_ch}, nf={nf}, f={f}, c={c}): actual={actual} expected={expected} diff={diff}"
+                    );
+                }
+            }
+        }
+    }
+}

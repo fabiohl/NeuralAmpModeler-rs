@@ -654,3 +654,130 @@ fn test_dot_product_avx2_identity_with_gemm() {
         }
     }
 }
+
+#[test]
+fn test_film_live_multi_shape_and_block_parity() {
+    let cases = [
+        (1usize, 3usize, 3usize, 1u32, true),
+        (1, 3, 3, 1, false),
+        (1, 5, 5, 1, true),
+        (1, 8, 8, 1, true),
+        (1, 8, 5, 1, true),
+        (1, 10, 10, 1, false),
+        (2, 6, 6, 1, true),
+        (4, 3, 3, 1, true),
+        (4, 8, 8, 1, true),
+        (4, 10, 10, 1, false),
+        (5, 9, 9, 1, true),
+        (8, 16, 16, 1, true),
+        (8, 16, 16, 2, true),
+        (8, 16, 16, 2, false),
+    ];
+
+    for (cond_size, channels, ch_slice, groups, shift) in cases {
+        let g = groups as usize;
+        let out_rows = if shift { channels * 2 } else { channels };
+        let cond_pg = cond_size / g;
+        let out_pg = out_rows / g;
+        let w_len = g * out_pg * cond_pg;
+        let weights: Vec<f32> = (0..w_len)
+            .map(|i| ((i as f32 + 1.0) * 0.31).sin() * 0.2)
+            .collect();
+        let bias: Vec<f32> = (0..out_rows)
+            .map(|i| {
+                if i < channels {
+                    0.85 + (i as f32) * 0.03
+                } else {
+                    -0.1 + ((i - channels) as f32) * 0.02
+                }
+            })
+            .collect();
+
+        let mut film_frame = FiLMLayer::load(
+            FiLMConfig {
+                active: true,
+                shift,
+                groups,
+            },
+            cond_size,
+            channels,
+            weights.clone(),
+            bias.clone(),
+        )
+        .unwrap();
+        let mut film_block = film_frame.clone();
+
+        for nf in [1usize, 3, 4, 5, 7, 16, 33] {
+            let cond: Vec<f32> = (0..nf * cond_size)
+                .map(|i| ((i as f32) * 0.19).cos() * 0.7)
+                .collect();
+            let orig: Vec<f32> = (0..nf * ch_slice)
+                .map(|i| ((i as f32) * 0.23).sin() * 0.9)
+                .collect();
+
+            // Pure scalar reference.
+            let mut expected = orig.clone();
+            for f in 0..nf {
+                let c_frame = &cond[f * cond_size..(f + 1) * cond_size];
+                let mut ss = vec![0.0f32; channels * 2];
+                for grp in 0..g {
+                    let cs = &c_frame[grp * cond_pg..(grp + 1) * cond_pg];
+                    let w_off = grp * out_pg * cond_pg;
+                    for row in 0..out_pg {
+                        let go = grp * out_pg + row;
+                        let mut sum = bias[go];
+                        for k in 0..cond_pg {
+                            sum += weights[w_off + row * cond_pg + k] * cs[k];
+                        }
+                        ss[go] = sum;
+                    }
+                }
+                for c in 0..ch_slice {
+                    expected[f * ch_slice + c] =
+                        expected[f * ch_slice + c] * ss[c] + ss[channels + c];
+                }
+            }
+
+            // Per-frame `FiLMLayer::process`.
+            let mut actual_frame = orig.clone();
+            for f in 0..nf {
+                // SAFETY: `cond` has `cond_size` lanes and frame slice has `ch_slice <= channels`.
+                unsafe {
+                    film_frame.process(
+                        &mut actual_frame[f * ch_slice..(f + 1) * ch_slice],
+                        &cond[f * cond_size..(f + 1) * cond_size],
+                    );
+                }
+            }
+            for i in 0..orig.len() {
+                let diff = (actual_frame[i] - expected[i]).abs();
+                assert!(
+                    diff < 1e-5,
+                    "FiLM process mismatch (c={cond_size}, ch={channels}/{ch_slice}, g={groups}, shift={shift}, nf={nf}, i={i}): actual={} expected={} diff={diff}",
+                    actual_frame[i],
+                    expected[i]
+                );
+            }
+
+            // Block NEON path on aarch64.
+            #[cfg(target_arch = "aarch64")]
+            {
+                let mut actual_block = orig.clone();
+                // SAFETY: NEON is baseline on aarch64 and lengths match `nf`, `ch_slice`, `cond_size`.
+                unsafe {
+                    film_block.process_block_neon(&mut actual_block, &cond, nf, ch_slice);
+                }
+                for i in 0..orig.len() {
+                    let diff = (actual_block[i] - expected[i]).abs();
+                    assert!(
+                        diff < 1e-5,
+                        "FiLM process_block_neon mismatch (c={cond_size}, ch={channels}/{ch_slice}, g={groups}, shift={shift}, nf={nf}, i={i}): actual={} expected={} diff={diff}",
+                        actual_block[i],
+                        expected[i]
+                    );
+                }
+            }
+            let _ = &mut film_block;
+        }
+    }
+}
