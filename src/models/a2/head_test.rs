@@ -515,6 +515,45 @@ fn test_a2_head_conv_undersized_output_panics() {
 }
 
 #[test]
+fn test_a2_head_generic_widths_parity() {
+    let ring_size = 64;
+    let ring_mask = ring_size - 1;
+    for ch in [4, 5, 6, 10, 11, 12, 16] {
+        let (w, bias, scale) = make_test_weights(ch);
+        let head = A2HeadConv::new(w.clone(), bias, scale, ch);
+        let history = make_test_history(ch, ring_size);
+
+        for num_frames in [1, 3, 4, 7, 13, 64] {
+            for write_pos in [3usize, 20, 61] {
+                let mut actual = vec![0.0f32; num_frames];
+                let mut expected = vec![0.0f32; num_frames];
+                head.process(&history, write_pos, ring_mask, num_frames, &mut actual);
+                a2_head_block_scalar_ref(
+                    &w,
+                    bias,
+                    scale,
+                    ch,
+                    &history,
+                    write_pos,
+                    ring_mask,
+                    num_frames,
+                    &mut expected,
+                );
+                for f in 0..num_frames {
+                    let diff = (actual[f] - expected[f]).abs();
+                    assert!(
+                        diff < 1e-5,
+                        "CH={ch} nf={num_frames} wp={write_pos} frame={f}: actual={} expected={} diff={diff}",
+                        actual[f],
+                        expected[f]
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
 #[should_panic(expected = "head_history buffer smaller than ring buffer capacity")]
 fn test_a2_head_conv_undersized_history_panics() {
     let ch = 8;

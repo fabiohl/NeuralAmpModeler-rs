@@ -399,6 +399,203 @@ fn test_wavenet_a2_dyn_condition_dsp_tiled_conv_parity() {
 }
 
 #[test]
+fn test_conv1d_dyn_block_4wide_parity_all_shapes() {
+    use crate::math::common::{AlignedVec, Avx2Math};
+    use crate::models::wavenet::conv1d_dyn::Conv1dDyn;
+
+    for &(in_ch, out_ch) in &[
+        (3usize, 3usize),
+        (3, 5),
+        (4, 4),
+        (5, 5),
+        (8, 8),
+        (10, 10),
+        (11, 11),
+        (12, 12),
+        (16, 16),
+    ] {
+        for &kernel in &[2usize, 6, 15] {
+            let dilation = 3usize;
+            let num_blocks = out_ch.div_ceil(4);
+            let padded_len = num_blocks * 4 * in_ch * kernel;
+            let mut weights = AlignedVec::new(padded_len, 0.0f32).unwrap();
+            for b in 0..num_blocks {
+                let w_lanes = 4.min(out_ch - b * 4);
+                for k in 0..kernel {
+                    for ic in 0..in_ch {
+                        for lane in 0..w_lanes {
+                            let idx = ((b * kernel + k) * in_ch + ic) * 4 + lane;
+                            weights[idx] = ((idx % 29) as f32 - 14.0) * 0.03125;
+                        }
+                    }
+                }
+            }
+            let mut bias = AlignedVec::new(out_ch, 0.0f32).unwrap();
+            for c in 0..out_ch {
+                bias[c] = (c as f32 - 4.0) * 0.05;
+            }
+            let conv =
+                Conv1dDyn::try_from_parts(weights, bias, true, dilation, in_ch, out_ch, kernel, 4)
+                    .unwrap();
+
+            let lookback_frames = (kernel - 1) * dilation;
+            let max_frames = 64usize;
+            let total_frames = lookback_frames + max_frames;
+            let history: Vec<f32> = (0..total_frames * in_ch)
+                .map(|i| ((i * 17) % 37) as f32 * 0.0625 - 1.1)
+                .collect();
+
+            for &nf in &[1usize, 3, 4, 7, 8, 11, 17, 64] {
+                let mut block_out = vec![f32::NAN; nf * out_ch];
+                let mut ref_out = vec![0.0f32; nf * out_ch];
+                // SAFETY: `conv` was built via `try_from_parts` with `interleave_width == 4`,
+                // `do_bias == true`, `history` covers `lookback_frames + nf` frames, and output
+                // slices cover `nf * out_ch`.
+                unsafe {
+                    conv.process_block_no_mixin_4wide(
+                        &history,
+                        &mut block_out,
+                        lookback_frames,
+                        nf,
+                    );
+                    for f in 0..nf {
+                        conv.process_single_frame::<Avx2Math>(
+                            &history,
+                            &mut ref_out[f * out_ch..(f + 1) * out_ch],
+                            lookback_frames + f,
+                            None,
+                        );
+                    }
+                }
+                for i in 0..nf * out_ch {
+                    let diff = (block_out[i] - ref_out[i]).abs();
+                    assert!(
+                        diff < 1e-5,
+                        "in_ch={in_ch} out_ch={out_ch} K={kernel} nf={nf} idx={i}: block={} ref={} diff={diff}",
+                        block_out[i],
+                        ref_out[i]
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn test_wavenet_a2_dyn_batched_post_conv_multilayer_parity() {
+    use crate::models::a2::activations::ActivationType;
+
+    let block_sizes = [1usize, 3, 4, 5, 7, 8, 11, 67];
+    let total_frames: usize = block_sizes.iter().sum();
+
+    for &(ch, cond_size, is_tanh) in &[
+        (3usize, 1usize, true),
+        (3, 2, false),
+        (3, 25, false),
+        (5, 4, false),
+        (8, 2, false),
+        (10, 4, false),
+    ] {
+        let kernels = [6usize, 6usize];
+        let dilations = [1usize, 3usize];
+        let build_model = || {
+            let acts = if is_tanh {
+                vec![ActivationType::Tanh, ActivationType::Tanh]
+            } else {
+                make_standard_activations(2)
+            };
+            let mut m = WaveNetA2Dyn::new(
+                cond_size,
+                ch,
+                ch,
+                1,
+                ch,
+                ch,
+                1,
+                &kernels,
+                &dilations,
+                acts,
+                make_standard_gating(2),
+                make_standard_secondary(2),
+            )
+            .unwrap();
+            m.condition_size = cond_size;
+            m
+        };
+        let mut model = build_model();
+
+        // Build deterministic non-zero weights for rechannel, 2 layers (conv + bias + mixin + l1x1 + bias), head.
+        let mut weights = Vec::new();
+        // Rechannel: [ch][cond_size]
+        for oc in 0..ch {
+            for ic in 0..cond_size {
+                weights.push(((oc * 7 + ic * 3) % 13) as f32 * 0.03 - 0.15);
+            }
+        }
+        // Per layer: conv [ch][ch][K], bias [ch], mixin [ch][cond_size], l1x1 [ch][ch], l1x1_b [ch]
+        for (l, &k) in kernels.iter().enumerate() {
+            for idx in 0..(ch * ch * k) {
+                weights.push((((idx + l * 19) % 23) as f32 - 11.0) * 0.015);
+            }
+            for c in 0..ch {
+                weights.push((c as f32 - 2.0 + l as f32) * 0.02);
+            }
+            for idx in 0..(ch * cond_size) {
+                weights.push((((idx + l * 11) % 17) as f32 - 8.0) * 0.02);
+            }
+            for idx in 0..(ch * ch) {
+                weights.push((((idx + l * 29) % 19) as f32 - 9.0) * 0.02);
+            }
+            for c in 0..ch {
+                weights.push((c as f32 - 3.0) * 0.01);
+            }
+        }
+        // Head: [1][ch][1] + bias + scale
+        for c in 0..ch {
+            weights.push((c as f32 + 1.0) * 0.1);
+        }
+        weights.extend([0.05, 0.75]);
+        model.set_weights(&weights).unwrap();
+
+        let input: Vec<f32> = (0..total_frames * cond_size)
+            .map(|i| ((i * 13) % 41) as f32 * 0.04 - 0.8)
+            .collect();
+
+        // Compare chunked processing (exercises T=4/8 NEON batched paths + remainders)
+        // against 1-frame-at-a-time processing (exercises scalar remainder paths only).
+        let mut ref_model = build_model();
+        ref_model.set_weights(&weights).unwrap();
+        let mut ref_out = vec![0.0f32; total_frames];
+        for f in 0..total_frames {
+            ref_model.process(
+                &input[f * cond_size..(f + 1) * cond_size],
+                &mut ref_out[f..f + 1],
+            );
+        }
+
+        let mut actual_out = vec![0.0f32; total_frames];
+        let mut pos = 0;
+        for bs in block_sizes {
+            model.process(
+                &input[pos * cond_size..(pos + bs) * cond_size],
+                &mut actual_out[pos..pos + bs],
+            );
+            pos += bs;
+        }
+
+        for f in 0..total_frames {
+            let diff = (actual_out[f] - ref_out[f]).abs();
+            assert!(
+                diff < 1e-5,
+                "CH={ch} cond={cond_size} tanh={is_tanh} frame={f}: actual={} ref={} diff={diff}",
+                actual_out[f],
+                ref_out[f]
+            );
+        }
+    }
+}
+
+#[test]
 fn test_wavenet_a2_dyn_prewarm_zeroes() {
     let mut model = WaveNetA2Dyn::new(
         1,

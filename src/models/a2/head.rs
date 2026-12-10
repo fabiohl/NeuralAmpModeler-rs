@@ -159,6 +159,28 @@ impl A2HeadConv {
             }
         }
 
+        #[cfg(target_arch = "aarch64")]
+        if self.num_channels >= 4 && self.kernel_size >= 1 {
+            // SAFETY: `head_w.len() == kernel_size * num_channels` (validated in
+            // `new_with_kernel`), `head_history.len() >= (ring_mask + 1) * num_channels`,
+            // and `output.len() >= num_frames` (asserted above). NEON is baseline on aarch64.
+            unsafe {
+                head_process_generic_neon(
+                    &self.head_w,
+                    self.head_b,
+                    self.head_scale,
+                    self.num_channels,
+                    self.kernel_size,
+                    head_history,
+                    head_write_pos,
+                    ring_mask,
+                    num_frames,
+                    output,
+                );
+            }
+            return;
+        }
+
         // Scalar fallback.
         let k = self.kernel_size;
         let ch = self.num_channels;
@@ -382,6 +404,160 @@ pub unsafe fn head_process_ch3_sse(
         let hadd2 = _mm_hadd_ps(hadd1, hadd1);
         let y = _mm_cvtss_f32(hadd2);
 
+        *out_val = (y + head_b) * head_scale;
+    }
+}
+
+/// Generic T=4 frame-tiled NEON kernel for `A2HeadConv` when `num_channels >= 4`.
+///
+/// Covers widths without dedicated CH=3/CH=8 kernels (such as CH=10) as well as
+/// non-16 kernel sizes, keeping 4-wide (`vld1q_f32`), 2-wide (`vld1_f32`), and
+/// scalar channel tails in one pass per tap.
+#[cfg(target_arch = "aarch64")]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "FFI design or complex DSP kernel signature required by construction"
+)]
+#[target_feature(enable = "neon")]
+unsafe fn head_process_generic_neon(
+    head_w: &[f32],
+    head_b: f32,
+    head_scale: f32,
+    num_channels: usize,
+    kernel_size: usize,
+    head_history: &[f32],
+    head_write_pos: usize,
+    ring_mask: usize,
+    num_frames: usize,
+    output: &mut [f32],
+) {
+    use core::arch::aarch64::{
+        vaddv_f32, vaddvq_f32, vdup_n_f32, vdupq_n_f32, vfma_f32, vfmaq_f32, vld1_f32, vld1q_f32,
+    };
+
+    let ch = num_channels;
+    let k = kernel_size;
+    let base = head_write_pos.wrapping_sub(num_frames);
+    let w_ptr = head_w.as_ptr();
+    let h_ptr = head_history.as_ptr();
+    let has_pair = (ch & 3) >= 2;
+    let has_odd = (ch & 1) != 0;
+
+    const T: usize = 4;
+    let n_tiled = (num_frames / T) * T;
+
+    for f in (0..n_tiled).step_by(T) {
+        let mut a0 = vdupq_n_f32(0.0);
+        let mut a1 = vdupq_n_f32(0.0);
+        let mut a2 = vdupq_n_f32(0.0);
+        let mut a3 = vdupq_n_f32(0.0);
+        let mut p0 = vdup_n_f32(0.0);
+        let mut p1 = vdup_n_f32(0.0);
+        let mut p2 = vdup_n_f32(0.0);
+        let mut p3 = vdup_n_f32(0.0);
+        let mut s0 = 0.0f32;
+        let mut s1 = 0.0f32;
+        let mut s2 = 0.0f32;
+        let mut s3 = 0.0f32;
+
+        let col_base_f = base.wrapping_add(f);
+        for t in 0..k {
+            let back = k - 1 - t;
+            let col0 = col_base_f.wrapping_sub(back) & ring_mask;
+            let col1 = col_base_f.wrapping_add(1).wrapping_sub(back) & ring_mask;
+            let col2 = col_base_f.wrapping_add(2).wrapping_sub(back) & ring_mask;
+            let col3 = col_base_f.wrapping_add(3).wrapping_sub(back) & ring_mask;
+
+            // SAFETY: caller preconditions guarantee `head_w.len() >= k * ch` and
+            // `head_history.len() >= (ring_mask + 1) * ch`; `colN <= ring_mask`.
+            unsafe {
+                let wp = w_ptr.add(t * ch);
+                let h0 = h_ptr.add(col0 * ch);
+                let h1 = h_ptr.add(col1 * ch);
+                let h2 = h_ptr.add(col2 * ch);
+                let h3 = h_ptr.add(col3 * ch);
+
+                let mut c = 0usize;
+                while c + 4 <= ch {
+                    let wv = vld1q_f32(wp.add(c));
+                    a0 = vfmaq_f32(a0, wv, vld1q_f32(h0.add(c)));
+                    a1 = vfmaq_f32(a1, wv, vld1q_f32(h1.add(c)));
+                    a2 = vfmaq_f32(a2, wv, vld1q_f32(h2.add(c)));
+                    a3 = vfmaq_f32(a3, wv, vld1q_f32(h3.add(c)));
+                    c += 4;
+                }
+                if has_pair {
+                    let wv = vld1_f32(wp.add(c));
+                    p0 = vfma_f32(p0, wv, vld1_f32(h0.add(c)));
+                    p1 = vfma_f32(p1, wv, vld1_f32(h1.add(c)));
+                    p2 = vfma_f32(p2, wv, vld1_f32(h2.add(c)));
+                    p3 = vfma_f32(p3, wv, vld1_f32(h3.add(c)));
+                    c += 2;
+                }
+                if has_odd {
+                    let ws = *wp.add(c);
+                    s0 = ws.mul_add(*h0.add(c), s0);
+                    s1 = ws.mul_add(*h1.add(c), s1);
+                    s2 = ws.mul_add(*h2.add(c), s2);
+                    s3 = ws.mul_add(*h3.add(c), s3);
+                }
+            }
+        }
+
+        let mut y0 = vaddvq_f32(a0);
+        let mut y1 = vaddvq_f32(a1);
+        let mut y2 = vaddvq_f32(a2);
+        let mut y3 = vaddvq_f32(a3);
+        if has_pair {
+            y0 += vaddv_f32(p0);
+            y1 += vaddv_f32(p1);
+            y2 += vaddv_f32(p2);
+            y3 += vaddv_f32(p3);
+        }
+        if has_odd {
+            y0 += s0;
+            y1 += s1;
+            y2 += s2;
+            y3 += s3;
+        }
+        output[f] = (y0 + head_b) * head_scale;
+        output[f + 1] = (y1 + head_b) * head_scale;
+        output[f + 2] = (y2 + head_b) * head_scale;
+        output[f + 3] = (y3 + head_b) * head_scale;
+    }
+
+    for (f, out_val) in output.iter_mut().take(num_frames).enumerate().skip(n_tiled) {
+        let col_base = base.wrapping_add(f);
+        let mut a = vdupq_n_f32(0.0);
+        let mut p = vdup_n_f32(0.0);
+        let mut s = 0.0f32;
+        for t in 0..k {
+            let col = col_base.wrapping_sub(k - 1 - t) & ring_mask;
+            // SAFETY: same length bounds as the tiled loop above.
+            unsafe {
+                let wp = w_ptr.add(t * ch);
+                let hp = h_ptr.add(col * ch);
+                let mut c = 0usize;
+                while c + 4 <= ch {
+                    a = vfmaq_f32(a, vld1q_f32(wp.add(c)), vld1q_f32(hp.add(c)));
+                    c += 4;
+                }
+                if has_pair {
+                    p = vfma_f32(p, vld1_f32(wp.add(c)), vld1_f32(hp.add(c)));
+                    c += 2;
+                }
+                if has_odd {
+                    s = (*wp.add(c)).mul_add(*hp.add(c), s);
+                }
+            }
+        }
+        let mut y = vaddvq_f32(a);
+        if has_pair {
+            y += vaddv_f32(p);
+        }
+        if has_odd {
+            y += s;
+        }
         *out_val = (y + head_b) * head_scale;
     }
 }
