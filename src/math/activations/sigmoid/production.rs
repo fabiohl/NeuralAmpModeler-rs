@@ -16,6 +16,51 @@ use crate::activation_simd_avx512;
 use crate::arch::simd::*;
 use crate::math::constants::*;
 
+/// Direct minimax polynomial approximation of `sigmoid(x)` (4-wide AArch64 NEON).
+///
+/// Uses native `fmin`/`fmax` clamps (NaN-propagating, matching x86 `minps`/`maxps`).
+///
+/// # Safety
+/// Caller must run on aarch64 (baseline NEON).
+#[cfg(target_arch = "aarch64")]
+#[inline]
+#[target_feature(enable = "neon")]
+pub(crate) unsafe fn simd_sigmoid_neon(
+    x: core::arch::aarch64::float32x4_t,
+) -> core::arch::aarch64::float32x4_t {
+    use core::arch::aarch64::{vdupq_n_f32, vfmaq_f32, vmaxq_f32, vminq_f32, vmulq_f32};
+
+    let clamp_lo = vdupq_n_f32(-SIGMOID_MINIMAX_CLAMP);
+    let clamp_hi = vdupq_n_f32(SIGMOID_MINIMAX_CLAMP);
+    let c0 = vdupq_n_f32(SIGMOID_MINIMAX_C0);
+    let c1 = vdupq_n_f32(SIGMOID_MINIMAX_C1);
+    let c2 = vdupq_n_f32(SIGMOID_MINIMAX_C2);
+    let c3 = vdupq_n_f32(SIGMOID_MINIMAX_C3);
+    let c4 = vdupq_n_f32(SIGMOID_MINIMAX_C4);
+    let c5 = vdupq_n_f32(SIGMOID_MINIMAX_C5);
+    let c6 = vdupq_n_f32(SIGMOID_MINIMAX_C6);
+    let c7 = vdupq_n_f32(SIGMOID_MINIMAX_C7);
+    let c8 = vdupq_n_f32(SIGMOID_MINIMAX_C8);
+    let half = vdupq_n_f32(0.5);
+    let zero = vdupq_n_f32(0.0);
+    let one = vdupq_n_f32(1.0);
+
+    let x = vmaxq_f32(clamp_lo, vminq_f32(clamp_hi, x));
+    let x2 = vmulq_f32(x, x);
+
+    let p = vfmaq_f32(c7, c8, x2);
+    let p = vfmaq_f32(c6, p, x2);
+    let p = vfmaq_f32(c5, p, x2);
+    let p = vfmaq_f32(c4, p, x2);
+    let p = vfmaq_f32(c3, p, x2);
+    let p = vfmaq_f32(c2, p, x2);
+    let p = vfmaq_f32(c1, p, x2);
+    let p = vfmaq_f32(c0, p, x2);
+
+    let result = vfmaq_f32(half, x, p);
+    vmaxq_f32(zero, vminq_f32(one, result))
+}
+
 /// Direct minimax polynomial approximation of `sigmoid(x)` (AVX2).
 ///
 /// # Safety
@@ -24,35 +69,43 @@ use crate::math::constants::*;
 #[cfg_attr(target_arch = "x86_64", target_feature(enable = "avx2,fma"))]
 #[cfg_attr(target_arch = "aarch64", target_feature(enable = "neon"))]
 pub unsafe fn simd_sigmoid_avx2(x: __m256) -> __m256 {
-    let clamp_lo = _mm256_set1_ps(-SIGMOID_MINIMAX_CLAMP);
-    let clamp_hi = _mm256_set1_ps(SIGMOID_MINIMAX_CLAMP);
-    let c0 = _mm256_set1_ps(SIGMOID_MINIMAX_C0);
-    let c1 = _mm256_set1_ps(SIGMOID_MINIMAX_C1);
-    let c2 = _mm256_set1_ps(SIGMOID_MINIMAX_C2);
-    let c3 = _mm256_set1_ps(SIGMOID_MINIMAX_C3);
-    let c4 = _mm256_set1_ps(SIGMOID_MINIMAX_C4);
-    let c5 = _mm256_set1_ps(SIGMOID_MINIMAX_C5);
-    let c6 = _mm256_set1_ps(SIGMOID_MINIMAX_C6);
-    let c7 = _mm256_set1_ps(SIGMOID_MINIMAX_C7);
-    let c8 = _mm256_set1_ps(SIGMOID_MINIMAX_C8);
-    let half = _mm256_set1_ps(0.5);
-    let zero = _mm256_set1_ps(0.0);
-    let one = _mm256_set1_ps(1.0);
+    #[cfg(target_arch = "aarch64")]
+    {
+        // SAFETY: NEON is baseline on aarch64.
+        unsafe { __m256(simd_sigmoid_neon(x.0), simd_sigmoid_neon(x.1)) }
+    }
+    #[cfg(not(target_arch = "aarch64"))]
+    {
+        let clamp_lo = _mm256_set1_ps(-SIGMOID_MINIMAX_CLAMP);
+        let clamp_hi = _mm256_set1_ps(SIGMOID_MINIMAX_CLAMP);
+        let c0 = _mm256_set1_ps(SIGMOID_MINIMAX_C0);
+        let c1 = _mm256_set1_ps(SIGMOID_MINIMAX_C1);
+        let c2 = _mm256_set1_ps(SIGMOID_MINIMAX_C2);
+        let c3 = _mm256_set1_ps(SIGMOID_MINIMAX_C3);
+        let c4 = _mm256_set1_ps(SIGMOID_MINIMAX_C4);
+        let c5 = _mm256_set1_ps(SIGMOID_MINIMAX_C5);
+        let c6 = _mm256_set1_ps(SIGMOID_MINIMAX_C6);
+        let c7 = _mm256_set1_ps(SIGMOID_MINIMAX_C7);
+        let c8 = _mm256_set1_ps(SIGMOID_MINIMAX_C8);
+        let half = _mm256_set1_ps(0.5);
+        let zero = _mm256_set1_ps(0.0);
+        let one = _mm256_set1_ps(1.0);
 
-    let x = _mm256_max_ps(clamp_lo, _mm256_min_ps(clamp_hi, x));
-    let x2 = _mm256_mul_ps(x, x);
+        let x = _mm256_max_ps(clamp_lo, _mm256_min_ps(clamp_hi, x));
+        let x2 = _mm256_mul_ps(x, x);
 
-    let p = _mm256_fmadd_ps(c8, x2, c7);
-    let p = _mm256_fmadd_ps(p, x2, c6);
-    let p = _mm256_fmadd_ps(p, x2, c5);
-    let p = _mm256_fmadd_ps(p, x2, c4);
-    let p = _mm256_fmadd_ps(p, x2, c3);
-    let p = _mm256_fmadd_ps(p, x2, c2);
-    let p = _mm256_fmadd_ps(p, x2, c1);
-    let p = _mm256_fmadd_ps(p, x2, c0);
+        let p = _mm256_fmadd_ps(c8, x2, c7);
+        let p = _mm256_fmadd_ps(p, x2, c6);
+        let p = _mm256_fmadd_ps(p, x2, c5);
+        let p = _mm256_fmadd_ps(p, x2, c4);
+        let p = _mm256_fmadd_ps(p, x2, c3);
+        let p = _mm256_fmadd_ps(p, x2, c2);
+        let p = _mm256_fmadd_ps(p, x2, c1);
+        let p = _mm256_fmadd_ps(p, x2, c0);
 
-    let result = _mm256_fmadd_ps(x, p, half);
-    _mm256_max_ps(zero, _mm256_min_ps(one, result))
+        let result = _mm256_fmadd_ps(x, p, half);
+        _mm256_max_ps(zero, _mm256_min_ps(one, result))
+    }
 }
 
 /// Direct minimax polynomial approximation of `sigmoid(x)` — dual 16-float path (AVX2).
@@ -66,52 +119,65 @@ pub unsafe fn simd_sigmoid_avx2(x: __m256) -> __m256 {
 #[cfg_attr(target_arch = "x86_64", target_feature(enable = "avx2,fma"))]
 #[cfg_attr(target_arch = "aarch64", target_feature(enable = "neon"))]
 pub unsafe fn simd_sigmoid_dual_avx2(x1: __m256, x2: __m256) -> (__m256, __m256) {
-    let clamp_lo = _mm256_set1_ps(-SIGMOID_MINIMAX_CLAMP);
-    let clamp_hi = _mm256_set1_ps(SIGMOID_MINIMAX_CLAMP);
-    let c0 = _mm256_set1_ps(SIGMOID_MINIMAX_C0);
-    let c1 = _mm256_set1_ps(SIGMOID_MINIMAX_C1);
-    let c2 = _mm256_set1_ps(SIGMOID_MINIMAX_C2);
-    let c3 = _mm256_set1_ps(SIGMOID_MINIMAX_C3);
-    let c4 = _mm256_set1_ps(SIGMOID_MINIMAX_C4);
-    let c5 = _mm256_set1_ps(SIGMOID_MINIMAX_C5);
-    let c6 = _mm256_set1_ps(SIGMOID_MINIMAX_C6);
-    let c7 = _mm256_set1_ps(SIGMOID_MINIMAX_C7);
-    let c8 = _mm256_set1_ps(SIGMOID_MINIMAX_C8);
-    let half = _mm256_set1_ps(0.5);
-    let zero = _mm256_set1_ps(0.0);
-    let one = _mm256_set1_ps(1.0);
+    #[cfg(target_arch = "aarch64")]
+    {
+        // SAFETY: NEON is baseline on aarch64.
+        unsafe {
+            (
+                __m256(simd_sigmoid_neon(x1.0), simd_sigmoid_neon(x1.1)),
+                __m256(simd_sigmoid_neon(x2.0), simd_sigmoid_neon(x2.1)),
+            )
+        }
+    }
+    #[cfg(not(target_arch = "aarch64"))]
+    {
+        let clamp_lo = _mm256_set1_ps(-SIGMOID_MINIMAX_CLAMP);
+        let clamp_hi = _mm256_set1_ps(SIGMOID_MINIMAX_CLAMP);
+        let c0 = _mm256_set1_ps(SIGMOID_MINIMAX_C0);
+        let c1 = _mm256_set1_ps(SIGMOID_MINIMAX_C1);
+        let c2 = _mm256_set1_ps(SIGMOID_MINIMAX_C2);
+        let c3 = _mm256_set1_ps(SIGMOID_MINIMAX_C3);
+        let c4 = _mm256_set1_ps(SIGMOID_MINIMAX_C4);
+        let c5 = _mm256_set1_ps(SIGMOID_MINIMAX_C5);
+        let c6 = _mm256_set1_ps(SIGMOID_MINIMAX_C6);
+        let c7 = _mm256_set1_ps(SIGMOID_MINIMAX_C7);
+        let c8 = _mm256_set1_ps(SIGMOID_MINIMAX_C8);
+        let half = _mm256_set1_ps(0.5);
+        let zero = _mm256_set1_ps(0.0);
+        let one = _mm256_set1_ps(1.0);
 
-    let x1 = _mm256_max_ps(clamp_lo, _mm256_min_ps(clamp_hi, x1));
-    let x2 = _mm256_max_ps(clamp_lo, _mm256_min_ps(clamp_hi, x2));
+        let x1 = _mm256_max_ps(clamp_lo, _mm256_min_ps(clamp_hi, x1));
+        let x2 = _mm256_max_ps(clamp_lo, _mm256_min_ps(clamp_hi, x2));
 
-    let x2_1 = _mm256_mul_ps(x1, x1);
-    let x2_2 = _mm256_mul_ps(x2, x2);
+        let x2_1 = _mm256_mul_ps(x1, x1);
+        let x2_2 = _mm256_mul_ps(x2, x2);
 
-    let p1 = _mm256_fmadd_ps(c8, x2_1, c7);
-    let p1 = _mm256_fmadd_ps(p1, x2_1, c6);
-    let p1 = _mm256_fmadd_ps(p1, x2_1, c5);
-    let p1 = _mm256_fmadd_ps(p1, x2_1, c4);
-    let p1 = _mm256_fmadd_ps(p1, x2_1, c3);
-    let p1 = _mm256_fmadd_ps(p1, x2_1, c2);
-    let p1 = _mm256_fmadd_ps(p1, x2_1, c1);
-    let p1 = _mm256_fmadd_ps(p1, x2_1, c0);
+        let p1 = _mm256_fmadd_ps(c8, x2_1, c7);
+        let p1 = _mm256_fmadd_ps(p1, x2_1, c6);
+        let p1 = _mm256_fmadd_ps(p1, x2_1, c5);
+        let p1 = _mm256_fmadd_ps(p1, x2_1, c4);
+        let p1 = _mm256_fmadd_ps(p1, x2_1, c3);
+        let p1 = _mm256_fmadd_ps(p1, x2_1, c2);
+        let p1 = _mm256_fmadd_ps(p1, x2_1, c1);
+        let p1 = _mm256_fmadd_ps(p1, x2_1, c0);
 
-    let p2 = _mm256_fmadd_ps(c8, x2_2, c7);
-    let p2 = _mm256_fmadd_ps(p2, x2_2, c6);
-    let p2 = _mm256_fmadd_ps(p2, x2_2, c5);
-    let p2 = _mm256_fmadd_ps(p2, x2_2, c4);
-    let p2 = _mm256_fmadd_ps(p2, x2_2, c3);
-    let p2 = _mm256_fmadd_ps(p2, x2_2, c2);
-    let p2 = _mm256_fmadd_ps(p2, x2_2, c1);
-    let p2 = _mm256_fmadd_ps(p2, x2_2, c0);
+        let p2 = _mm256_fmadd_ps(c8, x2_2, c7);
+        let p2 = _mm256_fmadd_ps(p2, x2_2, c6);
+        let p2 = _mm256_fmadd_ps(p2, x2_2, c5);
+        let p2 = _mm256_fmadd_ps(p2, x2_2, c4);
+        let p2 = _mm256_fmadd_ps(p2, x2_2, c3);
+        let p2 = _mm256_fmadd_ps(p2, x2_2, c2);
+        let p2 = _mm256_fmadd_ps(p2, x2_2, c1);
+        let p2 = _mm256_fmadd_ps(p2, x2_2, c0);
 
-    let res1 = _mm256_fmadd_ps(x1, p1, half);
-    let res2 = _mm256_fmadd_ps(x2, p2, half);
+        let res1 = _mm256_fmadd_ps(x1, p1, half);
+        let res2 = _mm256_fmadd_ps(x2, p2, half);
 
-    (
-        _mm256_max_ps(zero, _mm256_min_ps(one, res1)),
-        _mm256_max_ps(zero, _mm256_min_ps(one, res2)),
-    )
+        (
+            _mm256_max_ps(zero, _mm256_min_ps(one, res1)),
+            _mm256_max_ps(zero, _mm256_min_ps(one, res2)),
+        )
+    }
 }
 
 /// Direct minimax polynomial approximation of `sigmoid(x)` (AVX-512).

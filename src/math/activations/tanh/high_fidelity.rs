@@ -73,6 +73,46 @@ unsafe fn simd_exp_poly_avx2(x: __m256) -> __m256 {
 // Public — polynomial Tanh kernels
 // ══════════════════════════════════════════════════════════════════════════════
 
+/// Native AArch64 NEON 4-wide polynomial `tanh(x) = (e²ˣ − 1) / (e²ˣ + 1)`.
+///
+/// Uses native `fmin`/`fmax` clamps (NaN-propagating, matching x86 `minps`/`maxps`)
+/// and pipelined `vrecpeq_f32` + 2 Newton-Raphson steps (`vrecpsq_f32` + `vmulq_f32`)
+/// to avoid Cortex-A72's non-pipelined `fdiv.4s` stall while saturating the 24-bit
+/// f32 mantissa (`<= 2.4e-7` max error on `[-20, 20]`).
+///
+/// # Safety
+/// Caller must run on aarch64 (baseline NEON).
+#[cfg(target_arch = "aarch64")]
+#[inline]
+#[target_feature(enable = "neon")]
+pub(crate) unsafe fn simd_tanh_poly_neon(
+    x: core::arch::aarch64::float32x4_t,
+) -> core::arch::aarch64::float32x4_t {
+    use core::arch::aarch64::{
+        vaddq_f32, vdupq_n_f32, vmaxq_f32, vminq_f32, vmulq_f32, vrecpeq_f32, vrecpsq_f32,
+        vsubq_f32,
+    };
+
+    let clamp_lo = vdupq_n_f32(-POLY_ACTIVATION_CLAMP);
+    let clamp_hi = vdupq_n_f32(POLY_ACTIVATION_CLAMP);
+    let one = vdupq_n_f32(1.0);
+    let neg_one = vdupq_n_f32(-1.0);
+
+    let x = vmaxq_f32(clamp_lo, vminq_f32(clamp_hi, x));
+    // SAFETY: NEON is baseline on aarch64 and `x` is clamped to `[-20, 20]`.
+    let exp_x = unsafe { crate::math::activations::sigmoid::high_fidelity::simd_exp_poly_neon(x) };
+    let u2 = vmulq_f32(exp_x, exp_x);
+    let num = vsubq_f32(u2, one);
+    let den = vaddq_f32(u2, one);
+
+    let mut r = vrecpeq_f32(den);
+    r = vmulq_f32(r, vrecpsq_f32(den, r));
+    r = vmulq_f32(r, vrecpsq_f32(den, r));
+
+    let tanh_val = vmulq_f32(num, r);
+    vmaxq_f32(neg_one, vminq_f32(one, tanh_val))
+}
+
 /// Polynomial `tanh(x)` for `__m256` — exp-based, single-division (AVX2/FMA).
 ///
 /// Formula: `tanh(x) = (e²ˣ − 1) / (e²ˣ + 1)`.
@@ -84,21 +124,29 @@ unsafe fn simd_exp_poly_avx2(x: __m256) -> __m256 {
 #[cfg_attr(target_arch = "x86_64", target_feature(enable = "avx2,fma"))]
 #[cfg_attr(target_arch = "aarch64", target_feature(enable = "neon"))]
 pub unsafe fn simd_tanh_poly_avx2(x: __m256) -> __m256 {
-    let clamp_lo = _mm256_set1_ps(-POLY_ACTIVATION_CLAMP);
-    let clamp_hi = _mm256_set1_ps(POLY_ACTIVATION_CLAMP);
-    let one = _mm256_set1_ps(1.0f32);
-    let neg_one = _mm256_set1_ps(-1.0f32);
+    #[cfg(target_arch = "aarch64")]
+    {
+        // SAFETY: NEON is baseline on aarch64.
+        unsafe { __m256(simd_tanh_poly_neon(x.0), simd_tanh_poly_neon(x.1)) }
+    }
+    #[cfg(not(target_arch = "aarch64"))]
+    {
+        let clamp_lo = _mm256_set1_ps(-POLY_ACTIVATION_CLAMP);
+        let clamp_hi = _mm256_set1_ps(POLY_ACTIVATION_CLAMP);
+        let one = _mm256_set1_ps(1.0f32);
+        let neg_one = _mm256_set1_ps(-1.0f32);
 
-    let x = _mm256_max_ps(clamp_lo, _mm256_min_ps(clamp_hi, x));
+        let x = _mm256_max_ps(clamp_lo, _mm256_min_ps(clamp_hi, x));
 
-    // SAFETY: `simd_exp_poly_avx2` requires AVX2+FMA, guaranteed by this `unsafe
-    // fn`'s `#[target_feature]` (AVX2+FMA on x86_64, NEON on aarch64) and caller contract.
-    let exp_x = unsafe { simd_exp_poly_avx2(x) };
-    let u2 = _mm256_mul_ps(exp_x, exp_x); // e²ˣ
-    let num = _mm256_sub_ps(u2, one); // e²ˣ − 1
-    let den = _mm256_add_ps(u2, one); // e²ˣ + 1
-    let tanh_val = _mm256_div_ps(num, den);
-    _mm256_max_ps(neg_one, _mm256_min_ps(one, tanh_val))
+        // SAFETY: `simd_exp_poly_avx2` requires AVX2+FMA, guaranteed by this `unsafe
+        // fn`'s `#[target_feature]` and caller contract.
+        let exp_x = unsafe { simd_exp_poly_avx2(x) };
+        let u2 = _mm256_mul_ps(exp_x, exp_x); // e²ˣ
+        let num = _mm256_sub_ps(u2, one); // e²ˣ − 1
+        let den = _mm256_add_ps(u2, one); // e²ˣ + 1
+        let tanh_val = _mm256_div_ps(num, den);
+        _mm256_max_ps(neg_one, _mm256_min_ps(one, tanh_val))
+    }
 }
 
 /// Polynomial `tanh(x)` — dual 16-float path, single-division (AVX2/FMA).
@@ -111,36 +159,49 @@ pub unsafe fn simd_tanh_poly_avx2(x: __m256) -> __m256 {
 #[cfg_attr(target_arch = "x86_64", target_feature(enable = "avx2,fma"))]
 #[cfg_attr(target_arch = "aarch64", target_feature(enable = "neon"))]
 pub unsafe fn simd_tanh_poly_dual_avx2(x1: __m256, x2: __m256) -> (__m256, __m256) {
-    let clamp_lo = _mm256_set1_ps(-POLY_ACTIVATION_CLAMP);
-    let clamp_hi = _mm256_set1_ps(POLY_ACTIVATION_CLAMP);
-    let one = _mm256_set1_ps(1.0f32);
-    let neg_one = _mm256_set1_ps(-1.0f32);
+    #[cfg(target_arch = "aarch64")]
+    {
+        // SAFETY: NEON is baseline on aarch64.
+        unsafe {
+            (
+                __m256(simd_tanh_poly_neon(x1.0), simd_tanh_poly_neon(x1.1)),
+                __m256(simd_tanh_poly_neon(x2.0), simd_tanh_poly_neon(x2.1)),
+            )
+        }
+    }
+    #[cfg(not(target_arch = "aarch64"))]
+    {
+        let clamp_lo = _mm256_set1_ps(-POLY_ACTIVATION_CLAMP);
+        let clamp_hi = _mm256_set1_ps(POLY_ACTIVATION_CLAMP);
+        let one = _mm256_set1_ps(1.0f32);
+        let neg_one = _mm256_set1_ps(-1.0f32);
 
-    let x1 = _mm256_max_ps(clamp_lo, _mm256_min_ps(clamp_hi, x1));
-    let x2 = _mm256_max_ps(clamp_lo, _mm256_min_ps(clamp_hi, x2));
+        let x1 = _mm256_max_ps(clamp_lo, _mm256_min_ps(clamp_hi, x1));
+        let x2 = _mm256_max_ps(clamp_lo, _mm256_min_ps(clamp_hi, x2));
 
-    // SAFETY: `simd_exp_poly_avx2` requires AVX2+FMA, guaranteed by this `unsafe
-    // fn`'s `#[target_feature]` (AVX2+FMA on x86_64, NEON on aarch64) and caller contract.
-    let exp1 = unsafe { simd_exp_poly_avx2(x1) };
-    // SAFETY: `simd_exp_poly_avx2` requires the same AVX2+FMA support guaranteed
-    // by this `unsafe fn`'s `#[target_feature]` and caller contract.
-    let exp2 = unsafe { simd_exp_poly_avx2(x2) };
+        // SAFETY: `simd_exp_poly_avx2` requires AVX2+FMA, guaranteed by this `unsafe
+        // fn`'s `#[target_feature]` and caller contract.
+        let exp1 = unsafe { simd_exp_poly_avx2(x1) };
+        // SAFETY: `simd_exp_poly_avx2` requires the same AVX2+FMA support guaranteed
+        // by this `unsafe fn`'s `#[target_feature]` and caller contract.
+        let exp2 = unsafe { simd_exp_poly_avx2(x2) };
 
-    let u2_1 = _mm256_mul_ps(exp1, exp1);
-    let u2_2 = _mm256_mul_ps(exp2, exp2);
+        let u2_1 = _mm256_mul_ps(exp1, exp1);
+        let u2_2 = _mm256_mul_ps(exp2, exp2);
 
-    let num1 = _mm256_sub_ps(u2_1, one);
-    let den1 = _mm256_add_ps(u2_1, one);
-    let num2 = _mm256_sub_ps(u2_2, one);
-    let den2 = _mm256_add_ps(u2_2, one);
+        let num1 = _mm256_sub_ps(u2_1, one);
+        let den1 = _mm256_add_ps(u2_1, one);
+        let num2 = _mm256_sub_ps(u2_2, one);
+        let den2 = _mm256_add_ps(u2_2, one);
 
-    let res1 = _mm256_div_ps(num1, den1);
-    let res2 = _mm256_div_ps(num2, den2);
+        let res1 = _mm256_div_ps(num1, den1);
+        let res2 = _mm256_div_ps(num2, den2);
 
-    (
-        _mm256_max_ps(neg_one, _mm256_min_ps(one, res1)),
-        _mm256_max_ps(neg_one, _mm256_min_ps(one, res2)),
-    )
+        (
+            _mm256_max_ps(neg_one, _mm256_min_ps(one, res1)),
+            _mm256_max_ps(neg_one, _mm256_min_ps(one, res2)),
+        )
+    }
 }
 
 // ══════════════════════════════════════════════════════════════════════════════
@@ -281,6 +342,20 @@ pub unsafe fn tanh_poly_slice_avx2(slice: &mut [f32]) {
             _mm256_storeu_ps(slice.as_mut_ptr().add(i), y);
         }
         i += 8;
+    }
+
+    #[cfg(target_arch = "aarch64")]
+    {
+        use core::arch::aarch64::{vld1q_f32, vst1q_f32};
+        while i + 4 <= len {
+            // SAFETY: loop guard `i + 4 <= len` keeps the 4-lane load/store in bounds.
+            unsafe {
+                let x = vld1q_f32(slice.as_ptr().add(i));
+                let y = simd_tanh_poly_neon(x);
+                vst1q_f32(slice.as_mut_ptr().add(i), y);
+            }
+            i += 4;
+        }
     }
 
     for item in slice.iter_mut().skip(i) {

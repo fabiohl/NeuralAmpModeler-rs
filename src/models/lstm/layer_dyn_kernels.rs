@@ -7,6 +7,7 @@
 //! from `crate::math::gemm` and `crate::math::lstm`, which infer dimensions
 //! directly from slice lengths at runtime.
 
+#[cfg(target_arch = "x86_64")]
 use crate::arch::simd::*;
 use crate::math::activations::ActivationPrecision;
 use crate::math::activations::activation_precision;
@@ -101,6 +102,48 @@ impl LstmLayerDyn {
 // =========================================================================
 
 impl LstmLayerDyn {
+    /// Processes a sample through the dynamic LSTM layer on AArch64 NEON with
+    /// caller-hoisted activation precision (avoids per-sample TLS reads).
+    #[cfg(target_arch = "aarch64")]
+    #[inline]
+    #[target_feature(enable = "neon")]
+    pub(crate) unsafe fn process_sample_neon_with_precision(&mut self, input: &[f32], is_hf: bool) {
+        let i = self.input_size;
+        let h = self.hidden_size;
+        let ih = i + h;
+        let stride = ih * h;
+        if input.len() < i {
+            return;
+        }
+        self.state[..i].copy_from_slice(&input[..i]);
+
+        // SAFETY: NEON is baseline on aarch64; slice lengths match layer geometry.
+        unsafe {
+            crate::math::gemm::gemv_4gate_avx2(
+                &self.state[..ih],
+                &self.input_hidden_weights[0..stride],
+                &self.input_hidden_weights[stride..2 * stride],
+                &self.input_hidden_weights[2 * stride..3 * stride],
+                &self.input_hidden_weights[3 * stride..4 * stride],
+                &self.bias[..4 * h],
+                &mut self.gates[..4 * h],
+                true,
+            );
+            let (gates_slice, _) = self.gates.split_at_mut(4 * h);
+            let (cell_slice, _) = self.cell_state.split_at_mut(h);
+            let (cell_err_slice, _) = self.cell_error.split_at_mut(h);
+            let hidden_slice = &mut self.state[i..];
+            crate::math::lstm::fused_lstm_gates_dyn_neon_with_precision(
+                gates_slice,
+                cell_slice,
+                cell_err_slice,
+                hidden_slice,
+                h,
+                is_hf,
+            );
+        }
+    }
+
     /// Processes a sample through the dynamic LSTM layer using AVX2+FMA+F16C.
     ///
     /// # Safety
@@ -116,7 +159,9 @@ impl LstmLayerDyn {
         // 1. Copy audio sample into the consolidated state buffer.
         self.state[..i].copy_from_slice(&input[..i]);
 
-        // 2. Prefetch state to minimise DRAM stalls during the GEMV.
+        // 2. Prefetch state to minimise DRAM stalls during the GEMV (x86_64 only;
+        // on aarch64 `_mm_prefetch` emits an inline-asm scheduling barrier).
+        #[cfg(target_arch = "x86_64")]
         _mm_prefetch::<_MM_HINT_T0>(self.state.as_ptr().cast::<i8>());
 
         // 3. Compute the 4 LSTM gates via the AVX2 GEMV kernel.
