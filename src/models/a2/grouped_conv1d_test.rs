@@ -1639,3 +1639,64 @@ fn should_panic_process_single_frame_idx_overflow() {
         conv.process_single_frame(&layer_buffer, &mut out_frame, usize::MAX, None);
     }
 }
+
+#[cfg(target_arch = "aarch64")]
+#[test]
+fn test_grouped_conv1d_block_neon_parity() {
+    let cases = [
+        // Depthwise: odd, 4-aligned, 8-aligned, non-multiple-of-4
+        (3usize, 3usize, 3usize, 6usize, 2usize, true),
+        (4, 4, 4, 6, 3, true),
+        (5, 5, 5, 15, 2, false),
+        (8, 8, 8, 6, 4, true),
+        (10, 10, 10, 6, 2, true),
+        (12, 12, 12, 3, 2, false),
+        (16, 16, 16, 6, 1, true),
+        // General grouped: partial blocks (out_per_group not multiple of 4), gated widths
+        (6, 6, 2, 6, 2, true),
+        (10, 20, 2, 6, 2, true),
+        (12, 24, 4, 3, 3, true),
+        (16, 32, 4, 6, 2, false),
+    ];
+
+    for &(in_ch, out_ch, groups, kernel, dilation, do_bias) in &cases {
+        let conv = build_conv(in_ch, out_ch, kernel, dilation, groups, 77, do_bias);
+        let lookback = (kernel - 1) * dilation;
+        let max_nf = 64usize;
+        let layer_buffer = make_layer_buffer(lookback + max_nf, in_ch, 123);
+
+        for &nf in &[1usize, 7, 8, 13, 32, 64] {
+            let mut neon_out = vec![f32::NAN; nf * out_ch];
+            let mut ref_out = vec![0.0f32; nf * out_ch];
+
+            // SAFETY: NEON is baseline on aarch64 and all buffers cover `lookback + nf` frames.
+            unsafe {
+                conv.process_block_no_mixin_neon(&layer_buffer, &mut neon_out, lookback, nf);
+            }
+            grouped_conv1d_block_ref(
+                &conv.weights,
+                &conv.bias,
+                conv.do_bias,
+                dilation,
+                in_ch,
+                out_ch,
+                kernel,
+                groups,
+                &layer_buffer,
+                lookback,
+                nf,
+                &mut ref_out,
+            );
+
+            for i in 0..nf * out_ch {
+                let diff = (neon_out[i] - ref_out[i]).abs();
+                assert!(
+                    diff < 1e-5,
+                    "block_neon parity mismatch in={in_ch} out={out_ch} g={groups} k={kernel} bias={do_bias} nf={nf} idx={i}: neon={} ref={} diff={diff}",
+                    neon_out[i],
+                    ref_out[i],
+                );
+            }
+        }
+    }
+}

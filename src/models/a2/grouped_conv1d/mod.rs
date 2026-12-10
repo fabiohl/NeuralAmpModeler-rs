@@ -523,6 +523,27 @@ impl A2GroupedConv1d {
             }
         }
     }
+
+    /// Frame-tiled (T=8) AArch64 NEON block convolution without mixin.
+    ///
+    /// # Safety
+    /// Caller must run on aarch64 (baseline NEON). All slice bounds are checked
+    /// fail-closed before raw pointer access.
+    #[cfg(target_arch = "aarch64")]
+    #[inline]
+    pub(crate) unsafe fn process_block_no_mixin_neon(
+        &self,
+        layer_buffer: &[f32],
+        z_out: &mut [f32],
+        frame_start: usize,
+        num_frames: usize,
+    ) {
+        // SAFETY: NEON is baseline on aarch64 and `simd::process_block_no_mixin_neon`
+        // validates all slice lengths and geometry fail-closed.
+        unsafe {
+            simd::process_block_no_mixin_neon(self, layer_buffer, z_out, frame_start, num_frames);
+        }
+    }
 }
 
 #[cfg(test)]
