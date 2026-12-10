@@ -960,7 +960,11 @@ mod neon {
         },
     }
 
-    #[inline(never)]
+    const FILM_NONE: u8 = 0;
+    const FILM_PRECOMPUTED: u8 = 1;
+    const FILM_LIVE_COND1: u8 = 2;
+
+    #[inline]
     #[target_feature(enable = "neon")]
     pub(super) unsafe fn layer_forward_ch3_fused_neon(
         conv: &A2Conv1dCh3,
@@ -978,6 +982,86 @@ mod neon {
         is_first: bool,
         is_last: bool,
     ) {
+        // SAFETY: NEON is baseline on aarch64 and each specialized kernel validates
+        // all slice lengths fail-closed before reading/writing.
+        unsafe {
+            match act_pre_film {
+                ActPreFilmNeon::None => layer_forward_ch3_fused_neon_impl::<FILM_NONE>(
+                    conv,
+                    mixin_w,
+                    l1x1_w,
+                    l1x1_b,
+                    act_pre_film,
+                    layer_buffer,
+                    frame_start,
+                    num_frames,
+                    input_cond,
+                    head_accum,
+                    head_col,
+                    layer_in,
+                    is_first,
+                    is_last,
+                ),
+                ActPreFilmNeon::Precomputed { .. } => {
+                    layer_forward_ch3_fused_neon_impl::<FILM_PRECOMPUTED>(
+                        conv,
+                        mixin_w,
+                        l1x1_w,
+                        l1x1_b,
+                        act_pre_film,
+                        layer_buffer,
+                        frame_start,
+                        num_frames,
+                        input_cond,
+                        head_accum,
+                        head_col,
+                        layer_in,
+                        is_first,
+                        is_last,
+                    )
+                }
+                ActPreFilmNeon::LiveCond1 { .. } => {
+                    layer_forward_ch3_fused_neon_impl::<FILM_LIVE_COND1>(
+                        conv,
+                        mixin_w,
+                        l1x1_w,
+                        l1x1_b,
+                        act_pre_film,
+                        layer_buffer,
+                        frame_start,
+                        num_frames,
+                        input_cond,
+                        head_accum,
+                        head_col,
+                        layer_in,
+                        is_first,
+                        is_last,
+                    )
+                }
+            }
+        }
+    }
+
+    #[inline(never)]
+    #[target_feature(enable = "neon")]
+    unsafe fn layer_forward_ch3_fused_neon_impl<const FILM_MODE: u8>(
+        conv: &A2Conv1dCh3,
+        mixin_w: &[f32],
+        l1x1_w: &[f32],
+        l1x1_b: &[f32],
+        act_pre_film: ActPreFilmNeon<'_>,
+        layer_buffer: &[f32],
+        frame_start: usize,
+        num_frames: usize,
+        input_cond: &[f32],
+        head_accum: &mut [f32],
+        head_col: usize,
+        layer_in: &mut [f32],
+        is_first: bool,
+        is_last: bool,
+    ) {
+        use core::arch::aarch64::{vcombine_f32, vdup_n_f32, vld1_f32};
+
         const CH: usize = 3;
         if num_frames == 0 {
             return;
@@ -1014,14 +1098,11 @@ mod neon {
             let b0 = vdupq_n_f32(*conv.bias.as_ptr());
             let b1 = vdupq_n_f32(*conv.bias.as_ptr().add(1));
             let b2 = vdupq_n_f32(*conv.bias.as_ptr().add(2));
-
             let mw0 = vdupq_n_f32(*mixin_w.as_ptr());
             let mw1 = vdupq_n_f32(*mixin_w.as_ptr().add(1));
             let mw2 = vdupq_n_f32(*mixin_w.as_ptr().add(2));
 
             let (
-                has_film,
-                is_live,
                 bsc0_s,
                 bsc1_s,
                 bsc2_s,
@@ -1034,72 +1115,56 @@ mod neon {
                 wsh0_s,
                 wsh1_s,
                 wsh2_s,
-            ) = match act_pre_film {
-                ActPreFilmNeon::None => (
-                    false, false, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
-                ),
-                ActPreFilmNeon::Precomputed { scale, shift } => (
-                    true, false, scale[0], scale[1], scale[2], shift[0], shift[1], shift[2], 0.0,
-                    0.0, 0.0, 0.0, 0.0, 0.0,
-                ),
-                ActPreFilmNeon::LiveCond1 {
-                    weights,
-                    bias,
-                    has_shift,
-                } => {
-                    let (bsh0, bsh1, bsh2, wsh0, wsh1, wsh2) = if has_shift {
-                        (
-                            bias[3], bias[4], bias[5], weights[3], weights[4], weights[5],
-                        )
-                    } else {
-                        (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
-                    };
-                    (
-                        true, true, bias[0], bias[1], bias[2], bsh0, bsh1, bsh2, weights[0],
-                        weights[1], weights[2], wsh0, wsh1, wsh2,
-                    )
+            ) = if FILM_MODE == FILM_PRECOMPUTED {
+                match act_pre_film {
+                    ActPreFilmNeon::Precomputed { scale, shift } => (
+                        scale[0], scale[1], scale[2], shift[0], shift[1], shift[2], 0.0, 0.0, 0.0,
+                        0.0, 0.0, 0.0,
+                    ),
+                    _ => return,
                 }
+            } else if FILM_MODE == FILM_LIVE_COND1 {
+                match act_pre_film {
+                    ActPreFilmNeon::LiveCond1 {
+                        weights,
+                        bias,
+                        has_shift,
+                    } => {
+                        let (bsh0, bsh1, bsh2, wsh0, wsh1, wsh2) = if has_shift {
+                            (
+                                bias[3], bias[4], bias[5], weights[3], weights[4], weights[5],
+                            )
+                        } else {
+                            (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+                        };
+                        (
+                            bias[0], bias[1], bias[2], bsh0, bsh1, bsh2, weights[0], weights[1],
+                            weights[2], wsh0, wsh1, wsh2,
+                        )
+                    }
+                    _ => return,
+                }
+            } else {
+                (1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
             };
-            let sc0 = vdupq_n_f32(bsc0_s);
-            let sc1 = vdupq_n_f32(bsc1_s);
-            let sc2 = vdupq_n_f32(bsc2_s);
-            let sh0 = vdupq_n_f32(bsh0_s);
-            let sh1 = vdupq_n_f32(bsh1_s);
-            let sh2 = vdupq_n_f32(bsh2_s);
-            let wsc0 = vdupq_n_f32(wsc0_s);
-            let wsc1 = vdupq_n_f32(wsc1_s);
-            let wsc2 = vdupq_n_f32(wsc2_s);
-            let wsh0 = vdupq_n_f32(wsh0_s);
-            let wsh1 = vdupq_n_f32(wsh1_s);
-            let wsh2 = vdupq_n_f32(wsh2_s);
-            let zero_v = vdupq_n_f32(0.0);
 
             let slope_v = vdupq_n_f32(A2_LEAKY_SLOPE);
 
             let lb0 = vdupq_n_f32(*l1x1_b.as_ptr());
             let lb1 = vdupq_n_f32(*l1x1_b.as_ptr().add(1));
             let lb2 = vdupq_n_f32(*l1x1_b.as_ptr().add(2));
-            let lw0_arr = [
-                *l1x1_w.as_ptr(),
-                *l1x1_w.as_ptr().add(1),
-                *l1x1_w.as_ptr().add(2),
-                0.0,
-            ];
-            let lw1_arr = [
-                *l1x1_w.as_ptr().add(3),
-                *l1x1_w.as_ptr().add(4),
-                *l1x1_w.as_ptr().add(5),
-                0.0,
-            ];
-            let lw2_arr = [
-                *l1x1_w.as_ptr().add(6),
-                *l1x1_w.as_ptr().add(7),
-                *l1x1_w.as_ptr().add(8),
-                0.0,
-            ];
-            let lw0 = vld1q_f32(lw0_arr.as_ptr());
-            let lw1 = vld1q_f32(lw1_arr.as_ptr());
-            let lw2 = vld1q_f32(lw2_arr.as_ptr());
+            let lw0 = vcombine_f32(
+                vld1_f32(l1x1_w.as_ptr()),
+                vdup_n_f32(*l1x1_w.as_ptr().add(2)),
+            );
+            let lw1 = vcombine_f32(
+                vld1_f32(l1x1_w.as_ptr().add(3)),
+                vdup_n_f32(*l1x1_w.as_ptr().add(5)),
+            );
+            let lw2 = vcombine_f32(
+                vld1_f32(l1x1_w.as_ptr().add(6)),
+                vdup_n_f32(*l1x1_w.as_ptr().add(8)),
+            );
 
             let n8 = num_frames & !7;
             let n4 = num_frames & !3;
@@ -1154,35 +1219,53 @@ mod neon {
                 acc_b.2 = vfmaq_f32(acc_b.2, cb, mw2);
 
                 // Optional activation_pre_film (precomputed or live cond_size == 1).
-                if has_film {
-                    if is_live {
-                        let s0a = vaddq_f32(sc0, vaddq_f32(zero_v, vmulq_f32(wsc0, ca)));
-                        let s1a = vaddq_f32(sc1, vaddq_f32(zero_v, vmulq_f32(wsc1, ca)));
-                        let s2a = vaddq_f32(sc2, vaddq_f32(zero_v, vmulq_f32(wsc2, ca)));
-                        let t0a = vaddq_f32(sh0, vaddq_f32(zero_v, vmulq_f32(wsh0, ca)));
-                        let t1a = vaddq_f32(sh1, vaddq_f32(zero_v, vmulq_f32(wsh1, ca)));
-                        let t2a = vaddq_f32(sh2, vaddq_f32(zero_v, vmulq_f32(wsh2, ca)));
-                        acc_a.0 = vfmaq_f32(t0a, acc_a.0, s0a);
-                        acc_a.1 = vfmaq_f32(t1a, acc_a.1, s1a);
-                        acc_a.2 = vfmaq_f32(t2a, acc_a.2, s2a);
+                if FILM_MODE == FILM_LIVE_COND1 {
+                    let zero_v = vdupq_n_f32(0.0);
+                    let sc0 = vdupq_n_f32(bsc0_s);
+                    let sc1 = vdupq_n_f32(bsc1_s);
+                    let sc2 = vdupq_n_f32(bsc2_s);
+                    let sh0 = vdupq_n_f32(bsh0_s);
+                    let sh1 = vdupq_n_f32(bsh1_s);
+                    let sh2 = vdupq_n_f32(bsh2_s);
+                    let wsc0 = vdupq_n_f32(wsc0_s);
+                    let wsc1 = vdupq_n_f32(wsc1_s);
+                    let wsc2 = vdupq_n_f32(wsc2_s);
+                    let wsh0 = vdupq_n_f32(wsh0_s);
+                    let wsh1 = vdupq_n_f32(wsh1_s);
+                    let wsh2 = vdupq_n_f32(wsh2_s);
 
-                        let s0b = vaddq_f32(sc0, vaddq_f32(zero_v, vmulq_f32(wsc0, cb)));
-                        let s1b = vaddq_f32(sc1, vaddq_f32(zero_v, vmulq_f32(wsc1, cb)));
-                        let s2b = vaddq_f32(sc2, vaddq_f32(zero_v, vmulq_f32(wsc2, cb)));
-                        let t0b = vaddq_f32(sh0, vaddq_f32(zero_v, vmulq_f32(wsh0, cb)));
-                        let t1b = vaddq_f32(sh1, vaddq_f32(zero_v, vmulq_f32(wsh1, cb)));
-                        let t2b = vaddq_f32(sh2, vaddq_f32(zero_v, vmulq_f32(wsh2, cb)));
-                        acc_b.0 = vfmaq_f32(t0b, acc_b.0, s0b);
-                        acc_b.1 = vfmaq_f32(t1b, acc_b.1, s1b);
-                        acc_b.2 = vfmaq_f32(t2b, acc_b.2, s2b);
-                    } else {
-                        acc_a.0 = vfmaq_f32(sh0, acc_a.0, sc0);
-                        acc_a.1 = vfmaq_f32(sh1, acc_a.1, sc1);
-                        acc_a.2 = vfmaq_f32(sh2, acc_a.2, sc2);
-                        acc_b.0 = vfmaq_f32(sh0, acc_b.0, sc0);
-                        acc_b.1 = vfmaq_f32(sh1, acc_b.1, sc1);
-                        acc_b.2 = vfmaq_f32(sh2, acc_b.2, sc2);
-                    }
+                    let s0a = vaddq_f32(sc0, vaddq_f32(zero_v, vmulq_f32(wsc0, ca)));
+                    let s1a = vaddq_f32(sc1, vaddq_f32(zero_v, vmulq_f32(wsc1, ca)));
+                    let s2a = vaddq_f32(sc2, vaddq_f32(zero_v, vmulq_f32(wsc2, ca)));
+                    let t0a = vaddq_f32(sh0, vaddq_f32(zero_v, vmulq_f32(wsh0, ca)));
+                    let t1a = vaddq_f32(sh1, vaddq_f32(zero_v, vmulq_f32(wsh1, ca)));
+                    let t2a = vaddq_f32(sh2, vaddq_f32(zero_v, vmulq_f32(wsh2, ca)));
+                    acc_a.0 = vfmaq_f32(t0a, acc_a.0, s0a);
+                    acc_a.1 = vfmaq_f32(t1a, acc_a.1, s1a);
+                    acc_a.2 = vfmaq_f32(t2a, acc_a.2, s2a);
+
+                    let s0b = vaddq_f32(sc0, vaddq_f32(zero_v, vmulq_f32(wsc0, cb)));
+                    let s1b = vaddq_f32(sc1, vaddq_f32(zero_v, vmulq_f32(wsc1, cb)));
+                    let s2b = vaddq_f32(sc2, vaddq_f32(zero_v, vmulq_f32(wsc2, cb)));
+                    let t0b = vaddq_f32(sh0, vaddq_f32(zero_v, vmulq_f32(wsh0, cb)));
+                    let t1b = vaddq_f32(sh1, vaddq_f32(zero_v, vmulq_f32(wsh1, cb)));
+                    let t2b = vaddq_f32(sh2, vaddq_f32(zero_v, vmulq_f32(wsh2, cb)));
+                    acc_b.0 = vfmaq_f32(t0b, acc_b.0, s0b);
+                    acc_b.1 = vfmaq_f32(t1b, acc_b.1, s1b);
+                    acc_b.2 = vfmaq_f32(t2b, acc_b.2, s2b);
+                } else if FILM_MODE == FILM_PRECOMPUTED {
+                    let sc0 = vdupq_n_f32(bsc0_s);
+                    let sc1 = vdupq_n_f32(bsc1_s);
+                    let sc2 = vdupq_n_f32(bsc2_s);
+                    let sh0 = vdupq_n_f32(bsh0_s);
+                    let sh1 = vdupq_n_f32(bsh1_s);
+                    let sh2 = vdupq_n_f32(bsh2_s);
+                    acc_a.0 = vfmaq_f32(sh0, acc_a.0, sc0);
+                    acc_a.1 = vfmaq_f32(sh1, acc_a.1, sc1);
+                    acc_a.2 = vfmaq_f32(sh2, acc_a.2, sc2);
+                    acc_b.0 = vfmaq_f32(sh0, acc_b.0, sc0);
+                    acc_b.1 = vfmaq_f32(sh1, acc_b.1, sc1);
+                    acc_b.2 = vfmaq_f32(sh2, acc_b.2, sc2);
                 }
 
                 // LeakyReLU(0.01).
@@ -1283,22 +1366,39 @@ mod neon {
                 acc_a.1 = vfmaq_f32(acc_a.1, ca, mw1);
                 acc_a.2 = vfmaq_f32(acc_a.2, ca, mw2);
 
-                if has_film {
-                    if is_live {
-                        let s0a = vaddq_f32(sc0, vaddq_f32(zero_v, vmulq_f32(wsc0, ca)));
-                        let s1a = vaddq_f32(sc1, vaddq_f32(zero_v, vmulq_f32(wsc1, ca)));
-                        let s2a = vaddq_f32(sc2, vaddq_f32(zero_v, vmulq_f32(wsc2, ca)));
-                        let t0a = vaddq_f32(sh0, vaddq_f32(zero_v, vmulq_f32(wsh0, ca)));
-                        let t1a = vaddq_f32(sh1, vaddq_f32(zero_v, vmulq_f32(wsh1, ca)));
-                        let t2a = vaddq_f32(sh2, vaddq_f32(zero_v, vmulq_f32(wsh2, ca)));
-                        acc_a.0 = vfmaq_f32(t0a, acc_a.0, s0a);
-                        acc_a.1 = vfmaq_f32(t1a, acc_a.1, s1a);
-                        acc_a.2 = vfmaq_f32(t2a, acc_a.2, s2a);
-                    } else {
-                        acc_a.0 = vfmaq_f32(sh0, acc_a.0, sc0);
-                        acc_a.1 = vfmaq_f32(sh1, acc_a.1, sc1);
-                        acc_a.2 = vfmaq_f32(sh2, acc_a.2, sc2);
-                    }
+                if FILM_MODE == FILM_LIVE_COND1 {
+                    let zero_v = vdupq_n_f32(0.0);
+                    let sc0 = vdupq_n_f32(bsc0_s);
+                    let sc1 = vdupq_n_f32(bsc1_s);
+                    let sc2 = vdupq_n_f32(bsc2_s);
+                    let sh0 = vdupq_n_f32(bsh0_s);
+                    let sh1 = vdupq_n_f32(bsh1_s);
+                    let sh2 = vdupq_n_f32(bsh2_s);
+                    let wsc0 = vdupq_n_f32(wsc0_s);
+                    let wsc1 = vdupq_n_f32(wsc1_s);
+                    let wsc2 = vdupq_n_f32(wsc2_s);
+                    let wsh0 = vdupq_n_f32(wsh0_s);
+                    let wsh1 = vdupq_n_f32(wsh1_s);
+                    let wsh2 = vdupq_n_f32(wsh2_s);
+                    let s0a = vaddq_f32(sc0, vaddq_f32(zero_v, vmulq_f32(wsc0, ca)));
+                    let s1a = vaddq_f32(sc1, vaddq_f32(zero_v, vmulq_f32(wsc1, ca)));
+                    let s2a = vaddq_f32(sc2, vaddq_f32(zero_v, vmulq_f32(wsc2, ca)));
+                    let t0a = vaddq_f32(sh0, vaddq_f32(zero_v, vmulq_f32(wsh0, ca)));
+                    let t1a = vaddq_f32(sh1, vaddq_f32(zero_v, vmulq_f32(wsh1, ca)));
+                    let t2a = vaddq_f32(sh2, vaddq_f32(zero_v, vmulq_f32(wsh2, ca)));
+                    acc_a.0 = vfmaq_f32(t0a, acc_a.0, s0a);
+                    acc_a.1 = vfmaq_f32(t1a, acc_a.1, s1a);
+                    acc_a.2 = vfmaq_f32(t2a, acc_a.2, s2a);
+                } else if FILM_MODE == FILM_PRECOMPUTED {
+                    let sc0 = vdupq_n_f32(bsc0_s);
+                    let sc1 = vdupq_n_f32(bsc1_s);
+                    let sc2 = vdupq_n_f32(bsc2_s);
+                    let sh0 = vdupq_n_f32(bsh0_s);
+                    let sh1 = vdupq_n_f32(bsh1_s);
+                    let sh2 = vdupq_n_f32(bsh2_s);
+                    acc_a.0 = vfmaq_f32(sh0, acc_a.0, sc0);
+                    acc_a.1 = vfmaq_f32(sh1, acc_a.1, sc1);
+                    acc_a.2 = vfmaq_f32(sh2, acc_a.2, sc2);
                 }
 
                 acc_a.0 = vmaxq_f32(acc_a.0, vmulq_f32(acc_a.0, slope_v));
@@ -1369,22 +1469,20 @@ mod neon {
                 z0 = (*mixin_w.as_ptr()).mul_add(c0, z0);
                 z1 = (*mixin_w.as_ptr().add(1)).mul_add(c0, z1);
                 z2 = (*mixin_w.as_ptr().add(2)).mul_add(c0, z2);
-                if has_film {
-                    if is_live {
-                        let s0 = bsc0_s + (0.0f32 + wsc0_s * c0);
-                        let s1 = bsc1_s + (0.0f32 + wsc1_s * c0);
-                        let s2 = bsc2_s + (0.0f32 + wsc2_s * c0);
-                        let t0 = bsh0_s + (0.0f32 + wsh0_s * c0);
-                        let t1 = bsh1_s + (0.0f32 + wsh1_s * c0);
-                        let t2 = bsh2_s + (0.0f32 + wsh2_s * c0);
-                        z0 = z0.mul_add(s0, t0);
-                        z1 = z1.mul_add(s1, t1);
-                        z2 = z2.mul_add(s2, t2);
-                    } else {
-                        z0 = z0.mul_add(bsc0_s, bsh0_s);
-                        z1 = z1.mul_add(bsc1_s, bsh1_s);
-                        z2 = z2.mul_add(bsc2_s, bsh2_s);
-                    }
+                if FILM_MODE == FILM_LIVE_COND1 {
+                    let s0 = bsc0_s + (0.0f32 + wsc0_s * c0);
+                    let s1 = bsc1_s + (0.0f32 + wsc1_s * c0);
+                    let s2 = bsc2_s + (0.0f32 + wsc2_s * c0);
+                    let t0 = bsh0_s + (0.0f32 + wsh0_s * c0);
+                    let t1 = bsh1_s + (0.0f32 + wsh1_s * c0);
+                    let t2 = bsh2_s + (0.0f32 + wsh2_s * c0);
+                    z0 = z0.mul_add(s0, t0);
+                    z1 = z1.mul_add(s1, t1);
+                    z2 = z2.mul_add(s2, t2);
+                } else if FILM_MODE == FILM_PRECOMPUTED {
+                    z0 = z0.mul_add(bsc0_s, bsh0_s);
+                    z1 = z1.mul_add(bsc1_s, bsh1_s);
+                    z2 = z2.mul_add(bsc2_s, bsh2_s);
                 }
                 if z0 < 0.0 {
                     z0 *= A2_LEAKY_SLOPE;

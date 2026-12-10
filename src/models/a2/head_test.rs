@@ -566,3 +566,47 @@ fn test_a2_head_conv_undersized_history_panics() {
 
     head.process(&undersized_history, 10, ring_mask, 8, &mut output);
 }
+
+#[test]
+fn test_a2_head_ch3_and_ch8_contiguous_boundary_and_wrap_parity() {
+    let ring_size = 128;
+    let ring_mask = ring_size - 1;
+    for ch in [3usize, 8] {
+        let (w, bias, scale) = make_test_weights(ch);
+        let head = A2HeadConv::new(w.clone(), bias, scale, ch);
+        let history = make_test_history(ch, ring_size);
+
+        // Covers:
+        // - write_pos == 0 (exact end-of-ring boundary where head_wp + nf == ring_cap)
+        // - wrapped positions (write_pos = 3, 15)
+        // - mid-ring contiguous positions (write_pos = 79, 127)
+        // - frame counts exercising T=8, T=4, and 0..3 scalar tails
+        for num_frames in [1usize, 2, 3, 4, 5, 6, 7, 8, 9, 12, 13, 15, 16, 17, 64] {
+            for write_pos in [0usize, 3, 15, 20, 79, 127] {
+                let mut actual = vec![0.0f32; num_frames];
+                let mut expected = vec![0.0f32; num_frames];
+                head.process(&history, write_pos, ring_mask, num_frames, &mut actual);
+                a2_head_block_scalar_ref(
+                    &w,
+                    bias,
+                    scale,
+                    ch,
+                    &history,
+                    write_pos,
+                    ring_mask,
+                    num_frames,
+                    &mut expected,
+                );
+                for f in 0..num_frames {
+                    let diff = (actual[f] - expected[f]).abs();
+                    assert!(
+                        diff < 1e-5,
+                        "CH={ch} nf={num_frames} wp={write_pos} frame={f}: actual={} expected={} diff={diff}",
+                        actual[f],
+                        expected[f]
+                    );
+                }
+            }
+        }
+    }
+}

@@ -55,11 +55,13 @@ impl<const CH: usize> WaveNetA2<CH> {
             return;
         }
 
-        output[..total].fill(0.0);
-
         if self.layers.is_empty() {
+            output[..total].fill(0.0);
             self.head_write_pos = (self.head_write_pos + total) & self.head_ring_mask;
             return;
+        }
+        if self.head_conv.is_none() {
+            output[..total].fill(0.0);
         }
 
         let mut pos = 0;
@@ -86,6 +88,90 @@ impl<const CH: usize> WaveNetA2<CH> {
     /// Phase 0: input rechannel pre-scaling — `input × rechannel_w_f32 → layer_in`.
     #[inline(always)]
     fn rechannel_prescale(&mut self, input: &[f32], pos: usize, nf: usize) {
+        #[cfg(target_arch = "aarch64")]
+        {
+            use core::arch::aarch64::{
+                float32x4x3_t, vdupq_n_f32, vld1q_f32, vmulq_f32, vmulq_laneq_f32, vst1q_f32,
+                vst3q_f32,
+            };
+            if CH == 8
+                && self.rechannel_w_f32.len() >= 8
+                && self.layer_in.len() >= nf * 8
+                && pos + nf <= input.len()
+            {
+                // SAFETY: all slice lengths are validated above; NEON is baseline on aarch64.
+                unsafe {
+                    let rw0 = vld1q_f32(self.rechannel_w_f32.as_ptr());
+                    let rw1 = vld1q_f32(self.rechannel_w_f32.as_ptr().add(4));
+                    let in_ptr = input.as_ptr().add(pos);
+                    let out_ptr = self.layer_in.as_mut_ptr();
+                    let n4 = nf & !3;
+                    let mut f = 0usize;
+                    while f < n4 {
+                        let xv = vld1q_f32(in_ptr.add(f));
+                        let op = out_ptr.add(f * 8);
+                        vst1q_f32(op, vmulq_laneq_f32::<0>(rw0, xv));
+                        vst1q_f32(op.add(4), vmulq_laneq_f32::<0>(rw1, xv));
+                        vst1q_f32(op.add(8), vmulq_laneq_f32::<1>(rw0, xv));
+                        vst1q_f32(op.add(12), vmulq_laneq_f32::<1>(rw1, xv));
+                        vst1q_f32(op.add(16), vmulq_laneq_f32::<2>(rw0, xv));
+                        vst1q_f32(op.add(20), vmulq_laneq_f32::<2>(rw1, xv));
+                        vst1q_f32(op.add(24), vmulq_laneq_f32::<3>(rw0, xv));
+                        vst1q_f32(op.add(28), vmulq_laneq_f32::<3>(rw1, xv));
+                        f += 4;
+                    }
+                    while f < nf {
+                        let xv = vdupq_n_f32(*in_ptr.add(f));
+                        let op = out_ptr.add(f * 8);
+                        vst1q_f32(op, vmulq_f32(rw0, xv));
+                        vst1q_f32(op.add(4), vmulq_f32(rw1, xv));
+                        f += 1;
+                    }
+                }
+                return;
+            }
+            if CH == 3
+                && self.rechannel_w_f32.len() >= 3
+                && self.layer_in.len() >= nf * 3
+                && pos + nf <= input.len()
+            {
+                // SAFETY: all slice lengths are validated above; NEON is baseline on aarch64.
+                unsafe {
+                    let rw0_s = *self.rechannel_w_f32.as_ptr();
+                    let rw1_s = *self.rechannel_w_f32.as_ptr().add(1);
+                    let rw2_s = *self.rechannel_w_f32.as_ptr().add(2);
+                    let rw0 = vdupq_n_f32(rw0_s);
+                    let rw1 = vdupq_n_f32(rw1_s);
+                    let rw2 = vdupq_n_f32(rw2_s);
+                    let in_ptr = input.as_ptr().add(pos);
+                    let out_ptr = self.layer_in.as_mut_ptr();
+                    let n4 = nf & !3;
+                    let mut f = 0usize;
+                    while f < n4 {
+                        let xv = vld1q_f32(in_ptr.add(f));
+                        vst3q_f32(
+                            out_ptr.add(f * 3),
+                            float32x4x3_t(
+                                vmulq_f32(rw0, xv),
+                                vmulq_f32(rw1, xv),
+                                vmulq_f32(rw2, xv),
+                            ),
+                        );
+                        f += 4;
+                    }
+                    while f < nf {
+                        let x = *in_ptr.add(f);
+                        let op = out_ptr.add(f * 3);
+                        *op = rw0_s * x;
+                        *op.add(1) = rw1_s * x;
+                        *op.add(2) = rw2_s * x;
+                        f += 1;
+                    }
+                }
+                return;
+            }
+        }
+
         if CH == 8 {
             use crate::arch::simd::{
                 _mm256_load_ps, _mm256_mul_ps, _mm256_set1_ps, _mm256_store_ps,
