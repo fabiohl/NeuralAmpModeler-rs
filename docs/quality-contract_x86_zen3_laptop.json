@@ -1,11 +1,11 @@
 {
   "schema_version": 1,
   "schema_notes": "Benchmarks with `batch_factor > 1` report total time for `batch_factor` blocks; the dashboard divides by `batch_factor` before comparing against threshold.",
-  "generated_at": "2026-12-09T02:16:48Z",
+  "generated_at": "2026-12-10T02:23:46Z",
   "provenance": {
-    "git_commit": "f5dfbb06316cc884bf3d7108c2417929f55c461d",
-    "git_dirty": true,
-    "run_id": "20261209T020724Z-255381",
+    "git_commit": "c412eaaaa7bfb989b32a2660719526a53eb13d5d",
+    "git_dirty": false,
+    "run_id": "20261210T021720Z-26793",
     "effective_isa": "x86-64-v3 (AVX2/FMA/F16C/BMI)",
     "cpu_model": "AMD Ryzen 7 5700U with Radeon Graphics",
     "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
@@ -347,47 +347,47 @@
     {
       "id": "RT_WaveNet_Std_CH16",
       "label": "WaveNet Standard CH16",
-      "median_latency_us": 41.74
+      "median_latency_us": 41.52
     },
     {
       "id": "RT_WaveNet_Std_CH16_FastAct",
       "label": "WaveNet Std CH16 (Fast Act)",
-      "median_latency_us": 37.25
+      "median_latency_us": 37.02
     },
     {
       "id": "RT_WaveNet_Lite_CH12",
       "label": "WaveNet Lite CH12",
-      "median_latency_us": 52.22
+      "median_latency_us": 52.81
     },
     {
       "id": "RT_WaveNet_Nano_CH4",
       "label": "WaveNet Nano CH4",
-      "median_latency_us": 12.04
+      "median_latency_us": 11.93
     },
     {
       "id": "RT_A2_Full_CH8",
       "label": "A2 Full CH8",
-      "median_latency_us": 19.25
+      "median_latency_us": 18.85
     },
     {
       "id": "RT_A2_Lite_CH3",
       "label": "A2 Lite CH3",
-      "median_latency_us": 13.98
+      "median_latency_us": 13.88
     },
     {
       "id": "RT_A2_FiLM_Full_CH8",
       "label": "A2 FiLM Full CH8",
-      "median_latency_us": 184.68
+      "median_latency_us": 186.01
     },
     {
       "id": "RT_LSTM_1x16",
       "label": "LSTM 1x16",
-      "median_latency_us": 6.51
+      "median_latency_us": 6.5
     },
     {
       "id": "RT_LSTM_2x24",
       "label": "LSTM 2x24",
-      "median_latency_us": 24.08
+      "median_latency_us": 24.02
     },
     {
       "id": "RT_Linear_Direct_RF4",
@@ -404,52 +404,52 @@
     {
       "id": "RT_ConvNet",
       "label": "ConvNet",
-      "median_latency_us": 9.44
+      "median_latency_us": 9.42
     },
     {
       "id": "RT_WaveNet_ConditionDsp",
       "label": "WaveNet Condition DSP",
-      "median_latency_us": 14.35
+      "median_latency_us": 13.92
     },
     {
       "id": "RT_WaveNet_Dyn_Free",
       "label": "WaveNet Dyn Free",
-      "median_latency_us": 17.45
+      "median_latency_us": 17.58
     },
     {
       "id": "RT_LSTM_Dyn_1x7",
       "label": "LSTM Dyn 1x7",
-      "median_latency_us": 8.2
+      "median_latency_us": 8.22
     },
     {
       "id": "RT_A2_Dyn_Gated_CH8",
       "label": "A2 Dyn Gated CH8",
-      "median_latency_us": 34.26
+      "median_latency_us": 34.27
     },
     {
       "id": "RT_A2_Dyn_Blended_CH3",
       "label": "A2 Dyn Blended CH3",
-      "median_latency_us": 24.5
+      "median_latency_us": 22.83
     },
     {
       "id": "RT_A2_Max_CH4",
       "label": "A2 Max CH4",
-      "median_latency_us": 149.95
+      "median_latency_us": 146.71
     },
     {
       "id": "RT_Container_Slimmable_A2",
       "label": "Container Slimmable A2",
-      "median_latency_us": 19.04
+      "median_latency_us": 18.83
     },
     {
       "id": "RT_Sequential_Chain",
       "label": "Sequential Linear+WaveNet",
-      "median_latency_us": 8.19
+      "median_latency_us": 8.1
     },
     {
       "id": "RT_DSP_Resampler_44k1_to_48k",
       "label": "DSP Resampler 44.1k->48k",
-      "median_latency_us": 1.31,
+      "median_latency_us": 1.3,
       "batch_factor": 64,
       "unit": "per_block_us"
     },
@@ -463,24 +463,24 @@
     {
       "id": "RT_DSP_CabSim_IR_Medium",
       "label": "DSP CabSim IR Medium",
-      "median_latency_us": 1.26,
+      "median_latency_us": 1.27,
       "batch_factor": 64,
       "unit": "per_block_us"
     },
     {
       "id": "RT_DSP_Pipeline_DualMono_CabSim",
       "label": "DSP Pipeline DualMono+CabSim",
-      "median_latency_us": 89.53
+      "median_latency_us": 88.99
     },
     {
       "id": "RT_DSP_Pipeline_HQ_4xOS",
       "label": "DSP Pipeline HQ (4x OS)",
-      "median_latency_us": 172.09
+      "median_latency_us": 171.37
     },
     {
       "id": "RT_DSP_Pipeline_AdaptiveOn",
       "label": "DSP Pipeline (Adaptive On)",
-      "median_latency_us": 29.86
+      "median_latency_us": 29.55
     }
   ],
   "monitoring_alerts": {
