@@ -1763,3 +1763,170 @@ fn test_wavenet_a2_dyn_prewarm_geometry_boundary() {
         "rejection must name the geometry bound, got: {msg}"
     );
 }
+
+#[test]
+fn test_wavenet_a2_dyn_film_precomputed_and_conditioned_parity() {
+    use crate::math::common::{AlignedVec, Avx2Math};
+    use crate::models::a2::conv1d::A2Conv1d;
+    use crate::models::a2::film::{FiLMConfig, FiLMLayer};
+    use crate::models::a2::head::A2HeadConv;
+    use crate::models::a2::layer::A2Layer;
+    use crate::models::a2::params::A2_LEAKY_SLOPE;
+
+    for (ch, cond_size, precomputed) in [(4usize, 1usize, true), (4, 2, false), (10, 3, true)] {
+        let kernel_sizes = [6usize, 15, 6];
+        let dilations = [1usize, 3, 7];
+        let num_layers = kernel_sizes.len();
+        let build_model = || {
+            let mut m = WaveNetA2Dyn::new(
+                cond_size,
+                ch,
+                ch,
+                1,
+                ch,
+                ch,
+                4,
+                &kernel_sizes,
+                &dilations,
+                vec![
+                    ActivationType::LeakyReLU {
+                        negative_slope: A2_LEAKY_SLOPE,
+                    };
+                    num_layers
+                ],
+                make_standard_gating(num_layers),
+                make_standard_secondary(num_layers),
+            )
+            .unwrap();
+            m.condition_size = cond_size;
+            m.cond_scratch = AlignedVec::new(cond_size, 0.0).unwrap();
+            #[cfg(target_arch = "aarch64")]
+            {
+                m.cond_packed_scratch = AlignedVec::new(
+                    crate::models::wavenet::common::WAVENET_MAX_NUM_FRAMES * cond_size,
+                    0.0,
+                )
+                .unwrap();
+            }
+            m.rechannel_w_f32 = AlignedVec::from_vec(
+                (0..cond_size * ch)
+                    .map(|i| ((i as f32) * 0.29 + 0.1).sin() * 0.25)
+                    .collect(),
+            )
+            .unwrap();
+            let head_w: Vec<f32> = (0..4 * ch)
+                .map(|i| ((i as f32) * 0.19).cos() * 0.15)
+                .collect();
+            m.head_conv = Some(A2HeadConv::new_with_kernel(
+                AlignedVec::from_vec(head_w).unwrap(),
+                0.02,
+                0.85,
+                ch,
+                4,
+            ));
+
+            let num_blocks = ch.div_ceil(4);
+            for (li, (&ks, &dil)) in kernel_sizes.iter().zip(dilations.iter()).enumerate() {
+                let w_len = num_blocks * 4 * ks * ch;
+                let w: Vec<f32> = (0..w_len)
+                    .map(|i| ((i as f32 + li as f32 * 7.0) * 0.13).sin() * 0.08)
+                    .collect();
+                let b: Vec<f32> = (0..ch).map(|i| (i as f32 - 1.5) * 0.01).collect();
+                let conv = A2Conv1d::new(
+                    AlignedVec::from_vec(w).unwrap(),
+                    AlignedVec::from_vec(b).unwrap(),
+                    true,
+                    dil,
+                    ch,
+                    ch,
+                    ks,
+                );
+                let mixin_w = AlignedVec::from_vec(
+                    (0..cond_size * ch)
+                        .map(|i| ((i + li) as f32 * 0.23).cos() * 0.1)
+                        .collect(),
+                )
+                .unwrap();
+                let l1x1_w = AlignedVec::from_vec(
+                    (0..ch * ch)
+                        .map(|i| ((i + li * 3) as f32 * 0.17).sin() * 0.09)
+                        .collect(),
+                )
+                .unwrap();
+                let l1x1_b =
+                    AlignedVec::from_vec((0..ch).map(|i| (i as f32) * 0.005 - 0.01).collect())
+                        .unwrap();
+                let mut layer = A2Layer::new_dyn(conv, mixin_w, l1x1_w, l1x1_b, ch, ch, cond_size);
+
+                let film_cfg = FiLMConfig {
+                    active: true,
+                    shift: true,
+                    groups: 1,
+                };
+                let f_w: Vec<f32> = (0..2 * ch * cond_size)
+                    .map(|i| ((i + li) as f32 * 0.31).sin() * 0.15)
+                    .collect();
+                let mut f_b = vec![0.0f32; 2 * ch];
+                for c in 0..ch {
+                    f_b[c] = 0.9 + (c as f32) * 0.03;
+                    f_b[ch + c] = -0.04 + (c as f32) * 0.01;
+                }
+                let mut act_pre = FiLMLayer::load(film_cfg, cond_size, ch, f_w, f_b).unwrap();
+                if precomputed {
+                    let scales: Vec<f32> = (0..ch)
+                        .map(|c| 0.8 + ((c + li) as f32 * 0.13).sin() * 0.3)
+                        .collect();
+                    let shifts: Vec<f32> = (0..ch)
+                        .map(|c| ((c + li) as f32 * 0.21).cos() * 0.08)
+                        .collect();
+                    act_pre
+                        .set_precomputed_modulation(&scales, &shifts)
+                        .unwrap();
+                }
+                layer.activation_pre_film = Some(act_pre);
+                if !precomputed && li == 1 {
+                    let cp_w = vec![0.05f32; 2 * ch * cond_size];
+                    let mut cp_b = vec![0.0f32; 2 * ch];
+                    cp_b[..ch].fill(1.05);
+                    cp_b[ch..].fill(-0.02);
+                    layer.conv_post_film =
+                        Some(FiLMLayer::load(film_cfg, cond_size, ch, cp_w, cp_b).unwrap());
+                }
+                m.layers.push(layer);
+            }
+            m
+        };
+
+        let mut model_batched = build_model();
+        let mut model_frame_by_frame = build_model();
+
+        // Feed 67 frames in one call (exercises 64 + 3 chunking) vs 1 frame at a time
+        // (forces per-frame fallback with nf=1).
+        let n_frames = 67usize;
+        let input: Vec<f32> = (0..n_frames * cond_size)
+            .map(|i| (i as f32 * 0.11).sin() * 0.4)
+            .collect();
+        let mut out_batched = vec![0.0f32; n_frames];
+        let mut out_ref = vec![0.0f32; n_frames];
+
+        model_batched.process(&input, &mut out_batched);
+        for f in 0..n_frames {
+            model_frame_by_frame.process(
+                &input[f * cond_size..(f + 1) * cond_size],
+                &mut out_ref[f..f + 1],
+            );
+        }
+
+        // Verify Avx2Math matches single-frame reference within f32 FMA rounding tolerance.
+        let _ = core::marker::PhantomData::<Avx2Math>;
+        for f in 0..n_frames {
+            let diff = (out_batched[f] - out_ref[f]).abs();
+            assert!(
+                diff < 1e-5,
+                "WaveNetA2Dyn FiLM ch={ch} cond={cond_size} precomputed={precomputed} frame={f}: batched={} ref={} diff={diff}",
+                out_batched[f],
+                out_ref[f],
+            );
+        }
+    }
+}

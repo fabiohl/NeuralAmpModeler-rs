@@ -265,12 +265,165 @@ impl FiLMLayer {
         }
     }
 
+    /// Returns `(scale, shift)` slices when host-precomputed modulation is active
+    /// and the scratch buffer covers both vectors.
+    #[cfg(target_arch = "aarch64")]
+    #[inline]
+    pub(crate) fn precomputed_scale_shift(&self) -> Option<(&[f32], &[f32])> {
+        if !self.precomputed_modulation || self.channels == 0 {
+            return None;
+        }
+        let needed = self.channels.checked_mul(2)?;
+        if self.scale_shift_buf.len() < needed {
+            return None;
+        }
+        Some((
+            &self.scale_shift_buf[..self.channels],
+            &self.scale_shift_buf[self.channels..needed],
+        ))
+    }
+
+    /// Chunk-batched AArch64 NEON FiLM application over `nf` contiguous frames
+    /// of width `ch` (`data[..nf * ch]`).
+    ///
+    /// When host-precomputed modulation is active, hoists the constant `scale`
+    /// and `shift` vectors into NEON registers once for the entire chunk.
+    ///
+    /// # Safety
+    /// Caller must run on aarch64 (baseline NEON). Slice lengths are checked
+    /// fail-closed before raw pointer access.
+    #[cfg(target_arch = "aarch64")]
+    #[target_feature(enable = "neon")]
+    pub(crate) unsafe fn process_block_neon(
+        &mut self,
+        data: &mut [f32],
+        cond_buf: &[f32],
+        nf: usize,
+        ch: usize,
+    ) {
+        use core::arch::aarch64::{
+            vdupq_n_f32, vfmaq_f32, vld1q_f32, vld3q_f32, vst1q_f32, vst3q_f32,
+        };
+
+        let total = match nf.checked_mul(ch) {
+            Some(n) if n > 0 && n <= data.len() => n,
+            _ => return,
+        };
+        if ch > self.channels || self.scale_shift_buf.len() < self.channels * 2 {
+            return;
+        }
+
+        if self.precomputed_modulation {
+            let scale = self.scale_shift_buf.as_ptr();
+            let shift = scale.wrapping_add(self.channels);
+            let dst = data.as_mut_ptr();
+            // SAFETY: `total == nf * ch <= data.len()`, `ch <= self.channels`, and
+            // `self.scale_shift_buf.len() >= self.channels * 2`, so every scale/shift
+            // and frame access below stays in bounds.
+            unsafe {
+                if ch == 3 {
+                    let sc0 = vdupq_n_f32(*scale);
+                    let sc1 = vdupq_n_f32(*scale.add(1));
+                    let sc2 = vdupq_n_f32(*scale.add(2));
+                    let sh0 = vdupq_n_f32(*shift);
+                    let sh1 = vdupq_n_f32(*shift.add(1));
+                    let sh2 = vdupq_n_f32(*shift.add(2));
+                    let n4 = nf & !3;
+                    let mut f = 0usize;
+                    while f < n4 {
+                        let p = dst.add(f * 3);
+                        let mut v = vld3q_f32(p);
+                        v.0 = vfmaq_f32(sh0, v.0, sc0);
+                        v.1 = vfmaq_f32(sh1, v.1, sc1);
+                        v.2 = vfmaq_f32(sh2, v.2, sc2);
+                        vst3q_f32(p, v);
+                        f += 4;
+                    }
+                    let s0 = *scale;
+                    let s1 = *scale.add(1);
+                    let s2 = *scale.add(2);
+                    let b0 = *shift;
+                    let b1 = *shift.add(1);
+                    let b2 = *shift.add(2);
+                    for f in n4..nf {
+                        let p = dst.add(f * 3);
+                        *p = (*p).mul_add(s0, b0);
+                        *p.add(1) = (*p.add(1)).mul_add(s1, b1);
+                        *p.add(2) = (*p.add(2)).mul_add(s2, b2);
+                    }
+                } else if ch == 4 {
+                    let sc = vld1q_f32(scale);
+                    let sh = vld1q_f32(shift);
+                    let n4 = nf & !3;
+                    let mut f = 0usize;
+                    while f < n4 {
+                        let p0 = dst.add(f * 4);
+                        let p1 = p0.add(4);
+                        let p2 = p0.add(8);
+                        let p3 = p0.add(12);
+                        vst1q_f32(p0, vfmaq_f32(sh, vld1q_f32(p0), sc));
+                        vst1q_f32(p1, vfmaq_f32(sh, vld1q_f32(p1), sc));
+                        vst1q_f32(p2, vfmaq_f32(sh, vld1q_f32(p2), sc));
+                        vst1q_f32(p3, vfmaq_f32(sh, vld1q_f32(p3), sc));
+                        f += 4;
+                    }
+                    for f in n4..nf {
+                        let p = dst.add(f * 4);
+                        vst1q_f32(p, vfmaq_f32(sh, vld1q_f32(p), sc));
+                    }
+                } else if ch == 8 {
+                    let sc0 = vld1q_f32(scale);
+                    let sc1 = vld1q_f32(scale.add(4));
+                    let sh0 = vld1q_f32(shift);
+                    let sh1 = vld1q_f32(shift.add(4));
+                    for f in 0..nf {
+                        let p = dst.add(f * 8);
+                        vst1q_f32(p, vfmaq_f32(sh0, vld1q_f32(p), sc0));
+                        vst1q_f32(p.add(4), vfmaq_f32(sh1, vld1q_f32(p.add(4)), sc1));
+                    }
+                } else {
+                    for f in 0..nf {
+                        let p = dst.add(f * ch);
+                        let mut c = 0usize;
+                        while c + 4 <= ch {
+                            let v = vld1q_f32(p.add(c));
+                            let sc = vld1q_f32(scale.add(c));
+                            let sh = vld1q_f32(shift.add(c));
+                            vst1q_f32(p.add(c), vfmaq_f32(sh, v, sc));
+                            c += 4;
+                        }
+                        while c < ch {
+                            *p.add(c) = (*p.add(c)).mul_add(*scale.add(c), *shift.add(c));
+                            c += 1;
+                        }
+                    }
+                }
+            }
+            return;
+        }
+
+        let cond_size = self.cond_size;
+        let needed_cond = match nf.checked_mul(cond_size) {
+            Some(n) if n <= cond_buf.len() => n,
+            _ => return,
+        };
+        let _ = needed_cond;
+        for (f, frame) in data[..total].chunks_exact_mut(ch).enumerate() {
+            let cond_slice = &cond_buf[f * cond_size..(f + 1) * cond_size];
+            // SAFETY: `cond_slice` has length `self.cond_size` and `frame` has length `ch <= self.channels`.
+            unsafe {
+                self.cond_to_scale_shift(cond_slice);
+                self.apply_modulation(frame);
+            }
+        }
+    }
+
     // ── Per-channel modulation ────────────────────────────────────────
 
-    /// `input[c] *= scale[c]; input[c] += shift[c]` — AVX2, 8-wide.
+    /// `input[c] *= scale[c]; input[c] += shift[c]` — AVX2 8-wide on x86-64, NEON 4-wide on aarch64.
     ///
     /// Uses [`as_chunks_mut`](core::slice::slice::as_chunks_mut) for the SIMD
-    /// block, yielding `&mut [[f32; 8]]` with compile-time guaranteed width.
+    /// block, yielding fixed-width chunks with compile-time guaranteed width.
     /// The remainder tail uses safe indexing — bounds are guaranteed by the
     /// chunk decomposition.
     #[inline(always)]
@@ -279,31 +432,56 @@ impl FiLMLayer {
         let shift = &self.scale_shift_buf[self.channels..self.channels * 2];
         let limit = input.len().min(self.channels);
 
-        let (in_chunks, in_rem) = input[..limit].as_chunks_mut::<8>();
-        let (scale_chunks, _) = scale[..limit].as_chunks::<8>();
-        let (shift_chunks, _) = shift[..limit].as_chunks::<8>();
-
-        for i in 0..in_chunks.len() {
-            // SAFETY: `in_chunks`, `scale_chunks`, and `shift_chunks` all have
-            // `limit / 8` elements of exactly 8 f32 lanes, so each load reads 8
-            // initialized values and the store targets the same 8-lane mutable
-            // chunk. `loadu`/`storeu` accept unaligned addresses. ISA: callers must
-            // use an x86-64-v3-compatible CPU (AVX2+FMA); aarch64 maps to baseline
-            // NEON. This function does not runtime-check CPU support.
-            unsafe {
-                let v_in = _mm256_loadu_ps(in_chunks[i].as_ptr());
-                let v_scale = _mm256_loadu_ps(scale_chunks[i].as_ptr());
-                let v_shift = _mm256_loadu_ps(shift_chunks[i].as_ptr());
-                _mm256_storeu_ps(
-                    in_chunks[i].as_mut_ptr(),
-                    _mm256_fmadd_ps(v_in, v_scale, v_shift),
-                );
+        #[cfg(target_arch = "aarch64")]
+        {
+            use core::arch::aarch64::{vfmaq_f32, vld1q_f32, vst1q_f32};
+            let (in_chunks, in_rem) = input[..limit].as_chunks_mut::<4>();
+            let (scale_chunks, _) = scale[..limit].as_chunks::<4>();
+            let (shift_chunks, _) = shift[..limit].as_chunks::<4>();
+            for i in 0..in_chunks.len() {
+                // SAFETY: `in_chunks`, `scale_chunks`, and `shift_chunks` all hold
+                // `limit / 4` initialized 4-f32 chunks; NEON is baseline on aarch64.
+                unsafe {
+                    let v_in = vld1q_f32(in_chunks[i].as_ptr());
+                    let v_scale = vld1q_f32(scale_chunks[i].as_ptr());
+                    let v_shift = vld1q_f32(shift_chunks[i].as_ptr());
+                    vst1q_f32(in_chunks[i].as_mut_ptr(), vfmaq_f32(v_shift, v_in, v_scale));
+                }
+            }
+            let off = in_chunks.len() * 4;
+            for c in 0..in_rem.len() {
+                input[off + c] = input[off + c].mul_add(scale[off + c], shift[off + c]);
             }
         }
 
-        let off = in_chunks.len() * 8;
-        for c in 0..in_rem.len() {
-            input[off + c] = input[off + c] * scale[off + c] + shift[off + c];
+        #[cfg(not(target_arch = "aarch64"))]
+        {
+            let (in_chunks, in_rem) = input[..limit].as_chunks_mut::<8>();
+            let (scale_chunks, _) = scale[..limit].as_chunks::<8>();
+            let (shift_chunks, _) = shift[..limit].as_chunks::<8>();
+
+            for i in 0..in_chunks.len() {
+                // SAFETY: `in_chunks`, `scale_chunks`, and `shift_chunks` all have
+                // `limit / 8` elements of exactly 8 f32 lanes, so each load reads 8
+                // initialized values and the store targets the same 8-lane mutable
+                // chunk. `loadu`/`storeu` accept unaligned addresses. ISA: callers must
+                // use an x86-64-v3-compatible CPU (AVX2+FMA). This function does not
+                // runtime-check CPU support.
+                unsafe {
+                    let v_in = _mm256_loadu_ps(in_chunks[i].as_ptr());
+                    let v_scale = _mm256_loadu_ps(scale_chunks[i].as_ptr());
+                    let v_shift = _mm256_loadu_ps(shift_chunks[i].as_ptr());
+                    _mm256_storeu_ps(
+                        in_chunks[i].as_mut_ptr(),
+                        _mm256_fmadd_ps(v_in, v_scale, v_shift),
+                    );
+                }
+            }
+
+            let off = in_chunks.len() * 8;
+            for c in 0..in_rem.len() {
+                input[off + c] = input[off + c] * scale[off + c] + shift[off + c];
+            }
         }
     }
 }

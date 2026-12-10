@@ -936,3 +936,123 @@ fn test_ch8_simdmath_matches_block_no_film_and_with_film() {
         }
     }
 }
+
+#[test]
+fn test_ch8_precomputed_act_pre_film_parity_vs_scalar() {
+    const CH: usize = 8;
+    for kernel in [6usize, 15] {
+        let dilation = if kernel == 6 { 41 } else { 13 };
+        let (raw_w, bias) = make_random_weights(kernel, 53 + kernel as u32);
+        let conv = A2Conv1dCh8::new(&raw_w, CH, CH, kernel, dilation, &bias)
+            .expect("construction should succeed");
+        let max_lookback = (kernel - 1) * dilation;
+        let mixin_w: Vec<f32> = (0..CH).map(|i| ((i as f32) * 0.5).cos() * 0.25).collect();
+        let l1x1_w: Vec<f32> = (0..CH * CH)
+            .map(|i| ((i as f32) * 0.37).sin() * 0.12)
+            .collect();
+        let l1x1_b: Vec<f32> = (0..CH).map(|i| (i as f32 - 3.5) * 0.01).collect();
+        let scales: Vec<f32> = (0..CH).map(|i| 0.7 + (i as f32) * 0.11).collect();
+        let shifts: Vec<f32> = (0..CH).map(|i| -0.15 + (i as f32) * 0.04).collect();
+
+        for (num_frames, is_first, is_last) in [
+            (1usize, true, false),
+            (7, false, false),
+            (17, true, false),
+            (64, false, true),
+        ] {
+            let history = make_history(max_lookback + num_frames + 4, 89);
+            let frame_start = max_lookback;
+            let cond: Vec<f32> = (0..num_frames)
+                .map(|i| (i as f32 * 0.31).sin() * 0.6)
+                .collect();
+
+            let mut head_simd = vec![0.35f32; (num_frames + 8) * CH];
+            let mut head_ref = head_simd.clone();
+            let mut lin_simd = vec![-0.2f32; num_frames * CH];
+            let mut lin_ref = lin_simd.clone();
+
+            let mut film_simd = make_film_identity_8(1);
+            film_simd
+                .set_precomputed_modulation(&scales, &shifts)
+                .unwrap();
+
+            let mut fb_simd = FilmBlock {
+                activation_pre_film: Some(&mut film_simd),
+                ..FilmBlock::empty()
+            };
+
+            // SAFETY: buffers cover the layer contract for `frame_start` and `num_frames`.
+            unsafe {
+                layer_forward_ch8_block(
+                    &conv,
+                    &mixin_w,
+                    &l1x1_w,
+                    &l1x1_b,
+                    &mut fb_simd,
+                    false,
+                    &history,
+                    frame_start,
+                    num_frames,
+                    &cond,
+                    &mut head_simd,
+                    2,
+                    &mut lin_simd,
+                    is_first,
+                    is_last,
+                );
+            }
+
+            // Pure scalar reference for conv + mixin + precomputed FiLM + LeakyReLU + head + l1x1.
+            for f in 0..num_frames {
+                let mut z = [0.0f32; CH];
+                conv1d_ch8_single_frame_ref(
+                    &conv.weights,
+                    &conv.bias,
+                    dilation,
+                    kernel,
+                    &history,
+                    frame_start + f,
+                    &mut z,
+                );
+                for c in 0..CH {
+                    let mut v = (z[c] + mixin_w[c] * cond[f]) * scales[c] + shifts[c];
+                    if v < 0.0 {
+                        v *= crate::models::a2::params::A2_LEAKY_SLOPE;
+                    }
+                    z[c] = v;
+                }
+                let h_off = (2 + f) * CH;
+                if is_first {
+                    head_ref[h_off..h_off + CH].copy_from_slice(&z);
+                } else {
+                    for c in 0..CH {
+                        head_ref[h_off + c] += z[c];
+                    }
+                }
+                if !is_last {
+                    let l_off = f * CH;
+                    for c in 0..CH {
+                        let mut sum = l1x1_b[c];
+                        for u in 0..CH {
+                            sum += l1x1_w[u * CH + c] * z[u];
+                        }
+                        lin_ref[l_off + c] += sum;
+                    }
+                }
+            }
+
+            for i in 0..num_frames * CH {
+                let h_diff = (head_simd[2 * CH + i] - head_ref[2 * CH + i]).abs();
+                assert!(
+                    h_diff < 1e-5,
+                    "CH=8 precomputed FiLM head[{i}] k={kernel} nf={num_frames} diff={h_diff}"
+                );
+                let l_diff = (lin_simd[i] - lin_ref[i]).abs();
+                assert!(
+                    l_diff < 1e-5,
+                    "CH=8 precomputed FiLM lin[{i}] k={kernel} nf={num_frames} diff={l_diff}"
+                );
+            }
+        }
+    }
+}
