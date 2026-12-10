@@ -375,6 +375,7 @@ mod audit_tests {
             l: conv_l,
             r: conv_r,
             sample_rate: 44_100,
+            ir_is_mono: true,
         };
 
         let mut resamp_out_l = vec![0.0f32; BUF];

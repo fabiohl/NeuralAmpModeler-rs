@@ -180,6 +180,7 @@ fn pair_from_ir(ir: &[f32]) -> Box<CabSimPair> {
         l: Box::new(make()),
         r: Box::new(make()),
         sample_rate: NAM_RATE,
+        ir_is_mono: true,
     })
 }
 

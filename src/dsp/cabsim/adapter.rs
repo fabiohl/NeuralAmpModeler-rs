@@ -470,6 +470,12 @@ pub struct CabSimPair {
     pub r: Box<CabSimAdapter>,
     /// Sample rate both IRs are calibrated to (insertion-point rate).
     pub sample_rate: u32,
+    /// `true` when both channels convolve the exact same IR (bit-identical
+    /// after any policy/resample applied at build time). Mono-IR pairs may
+    /// legally take the fused mono path (process L, mirror to R); pairs with
+    /// distinct L/R IRs must run both adapters. Computed once at build time
+    /// (off-RT) from the post-policy kernels; never mutated on the RT path.
+    pub ir_is_mono: bool,
 }
 
 impl CabSimPair {

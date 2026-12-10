@@ -220,6 +220,7 @@ fn pair_from_ir(ir_l: &[f32], ir_r: &[f32]) -> Box<CabSimPair> {
         l: Box::new(adapter_from_ir(ir_l)),
         r: Box::new(adapter_from_ir(ir_r)),
         sample_rate: SAMPLE_RATE,
+        ir_is_mono: ir_l == ir_r,
     })
 }
 

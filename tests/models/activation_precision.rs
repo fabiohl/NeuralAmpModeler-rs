@@ -39,8 +39,8 @@ use neural_amp_modeler_rs::loader::nam_json::parse::parse_nam_json;
 use neural_amp_modeler_rs::math::activations::{ActivationPrecision, set_activation_tls};
 use neural_amp_modeler_rs::models::NamModel;
 use neural_amp_modeler_rs::testing::reference_oracle::{
-    ActivationMode, PrecisionConfig, WeightPrecision, compute_esr_f64, esr_to_db_f64,
-    oracle_forward,
+    ActivationMode, PrecisionConfig, WeightPrecision, esr_to_db_f64, oracle_forward,
+    try_compute_esr_f64,
 };
 use neural_amp_modeler_rs::testing::stress::generate_stress_signal_v2_default;
 
@@ -96,7 +96,8 @@ fn measure_esr_activation_delta(
     let oracle_exact = oracle_forward(md, input_f64, &config_exact);
     let oracle_pade = oracle_forward(md, input_f64, &config_pade);
 
-    let esr = compute_esr_f64(&oracle_exact, &oracle_pade);
+    let esr = try_compute_esr_f64(&oracle_exact, &oracle_pade)
+        .expect("oracle Exact vs Padé: ESR inputs mismatch or non-finite");
     let esr_db = esr_to_db_f64(esr);
     (esr, esr_db)
 }
@@ -260,12 +261,14 @@ fn test_a_weighted_esr() {
         let prod_f32 = run_f32_inference(&md, &input_f32);
         let prod_f64: Vec<f64> = prod_f32.iter().map(|&x| x as f64).collect();
 
-        let esr_flat = compute_esr_f64(&oracle, &prod_f64);
+        let esr_flat = try_compute_esr_f64(&oracle, &prod_f64)
+            .expect("activation precision: oracle vs production output");
         let esr_flat_db = esr_to_db_f64(esr_flat);
 
         let oracle_aw = apply_a_weighting(&oracle);
         let prod_aw = apply_a_weighting(&prod_f64);
-        let esr_aw = compute_esr_f64(&oracle_aw, &prod_aw);
+        let esr_aw = try_compute_esr_f64(&oracle_aw, &prod_aw)
+            .expect("activation precision: A-weighted oracle vs production");
         let esr_aw_db = esr_to_db_f64(esr_aw);
 
         println!(

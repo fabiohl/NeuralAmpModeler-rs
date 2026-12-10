@@ -18,6 +18,7 @@ Minor feature release adding allocation-free runtime weight updates, host-precom
 
 ### Added [4.1.0]
 
+- **Fail-closed f64 ESR API:** Added `testing::reference_oracle::{try_compute_esr_f64, EsrError}` to reject length mismatches, empty inputs, and non-finite samples before threshold comparisons.
 - **`testing`-gated `RtBenchEntry` report accessors:** `RtBenchEntry::display_label()` and `RtBenchEntry::is_micro_batch()` expose the RT quality-report metadata without adding public fields, preserving the `4.0.0` struct layout so downstream literal construction keeps compiling (no SemVer exception required; see `docs/semver-evolution.md` §2). The struct itself is unchanged (`bench_label`, `contract_id`, `fixture`).
 - **Allocation-free runtime A2 weight updates ([`docs/a2-runtime-weight-updates.md`](docs/a2-runtime-weight-updates.md)):** Added in-place `update_weights` across `WaveNetA2::<3>`, `WaveNetA2::<8>`, `WaveNetA2Dyn`, and `WaveNetA2Cascade` (plus `runtime_weight_count` and typed `#[non_exhaustive]` `A2WeightUpdateError`), validating count and finiteness atomically while preserving causal streaming state and ring cursors.
 - **Host-precomputed FiLM modulation ([`docs/precomputed-film.md`](docs/precomputed-film.md)):** Added allocation-free block-rate FiLM override APIs on `FiLMLayer` (`set_precomputed_modulation`, `has_precomputed_modulation`, `use_conditioned_modulation`) and atomic model-level helpers on `WaveNetA2<CH>`, `WaveNetA2Dyn`, and `WaveNetA2Cascade` (`activation_modulation_size`, `set_activation_modulation`, `resume_activation_conditioning`, and `#[non_exhaustive]` `FiLMModulationError`).
@@ -30,6 +31,7 @@ Minor feature release adding allocation-free runtime weight updates, host-precom
 
 ### Changed [4.1.0]
 
+- **Generic f64 Linear oracle is mono-only:** `oracle_domain` and `try_oracle_forward` now reject multichannel Linear geometry with `OracleError::UnsupportedTopology`; use `oracle_linear_multichannel` for 1→N, N→1, and N→N models.
 - **`LoadError::InvalidTopology` `Display` renders the documented code:** the message now embeds `NamErrorCode`'s documented `Display` (e.g. `[E1309 SEQUENTIAL_SAMPLE_RATE_MISMATCH] …`) instead of the `Debug` variant name.
 - **Release-state-neutral pre-release wording:** the README and `src/lib.rs` notes no longer assert that a specific version is unpublished (they now direct readers to crates.io for the installed release); `docs/testing.md` points at `docs/semver-evolution.md` for the `4.1.0` baseline audit. `utils/consumer-smoke.sh` now additionally compiles the exact `no_run` snippets from the packaged `README.md` and `src/lib.rs` against the extracted `.crate` (default with and without default features).
 - **Zero-allocation RT `ContainerModel::set_slimmable_size`:** Real-time calls (`rt_status = Some(...)`) now perform incremental split-prewarm (`Preparing -> Crossfading`) with per-sample linear crossfade ramps and replacement queuing instead of synchronous child `reset()`, leaving `RT_STATUS_SLIMMABLE_RESET_FAILED` reserved; off-RT calls (`rt_status = None`) retain synchronous reset semantics.

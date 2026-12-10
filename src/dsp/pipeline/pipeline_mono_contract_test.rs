@@ -79,6 +79,7 @@ impl MonoFixture {
                 l: Box::new(make()),
                 r: Box::new(make()),
                 sample_rate: 48_000,
+                ir_is_mono: true,
             }
         });
 

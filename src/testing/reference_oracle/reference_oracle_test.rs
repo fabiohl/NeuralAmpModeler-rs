@@ -516,3 +516,189 @@ fn lstm_oracle_rejects_misaligned_input() {
         .expect_err("input not a multiple of in_channels must be rejected");
     assert!(matches!(err, OracleError::UnsupportedTopology { .. }));
 }
+// ── try_compute_esr_f64 (fail-closed ESR) ───────────────────────────
+
+#[test]
+fn try_esr_identical_is_zero() {
+    let x = [1.0, -2.5, 3.25, 0.0];
+    assert_eq!(try_compute_esr_f64(&x, &x).unwrap(), 0.0);
+}
+
+#[test]
+fn try_esr_known_value() {
+    let reference = [1.0, 0.0];
+    let test = [0.9, 0.0];
+    let esr = try_compute_esr_f64(&reference, &test).unwrap();
+    assert!((esr - 0.01).abs() < 1e-12, "expected 0.01, got {esr}");
+}
+
+#[test]
+fn try_esr_rejects_prefix_truncation() {
+    let reference = [1.0, 2.0, 3.0, 4.0];
+    let test = [1.0, 2.0];
+    assert_eq!(
+        try_compute_esr_f64(&reference, &test),
+        Err(EsrError::LengthMismatch {
+            reference: 4,
+            test: 2,
+        })
+    );
+    assert_eq!(
+        try_compute_esr_f64(&test, &reference),
+        Err(EsrError::LengthMismatch {
+            reference: 2,
+            test: 4,
+        })
+    );
+}
+
+#[test]
+fn try_esr_rejects_empty_inputs() {
+    assert_eq!(try_compute_esr_f64(&[], &[]), Err(EsrError::Empty));
+    assert_eq!(
+        try_compute_esr_f64(&[1.0], &[]),
+        Err(EsrError::LengthMismatch {
+            reference: 1,
+            test: 0,
+        })
+    );
+    assert_eq!(
+        try_compute_esr_f64(&[], &[1.0]),
+        Err(EsrError::LengthMismatch {
+            reference: 0,
+            test: 1,
+        })
+    );
+}
+
+#[test]
+fn try_esr_rejects_non_finite_samples() {
+    let nan_ref = [1.0, f64::NAN, 3.0];
+    let ok = [1.0, 2.0, 3.0];
+    assert_eq!(
+        try_compute_esr_f64(&nan_ref, &ok),
+        Err(EsrError::NonFinite { index: 1 })
+    );
+    let inf_test = [1.0, 2.0, f64::INFINITY];
+    assert_eq!(
+        try_compute_esr_f64(&ok, &inf_test),
+        Err(EsrError::NonFinite { index: 2 })
+    );
+    let neg_inf_ref = [f64::NEG_INFINITY, 1.0];
+    assert_eq!(
+        try_compute_esr_f64(&neg_inf_ref, &[0.5, 1.0]),
+        Err(EsrError::NonFinite { index: 0 })
+    );
+}
+
+#[test]
+fn try_esr_zero_reference_semantics() {
+    // Zero reference with zero noise is a perfect match; with non-zero noise it is infinite.
+    assert_eq!(try_compute_esr_f64(&[0.0, 0.0], &[0.0, 0.0]).unwrap(), 0.0);
+    assert_eq!(
+        try_compute_esr_f64(&[0.0, 0.0], &[0.0, 1.0]).unwrap(),
+        f64::INFINITY
+    );
+}
+
+#[test]
+fn try_esr_matches_legacy_on_wellformed_inputs() {
+    let reference = [0.5, -1.25, 3.0, -0.125];
+    let test = [0.25, -1.0, 2.5, 0.0];
+    let legacy = compute_esr_f64(&reference, &test);
+    let checked = try_compute_esr_f64(&reference, &test).expect("well-formed inputs");
+    assert_eq!(legacy.to_bits(), checked.to_bits());
+}
+
+#[test]
+fn esr_error_implements_standard_error_traits() {
+    let error = EsrError::LengthMismatch {
+        reference: 3,
+        test: 2,
+    };
+    assert_eq!(
+        error.to_string(),
+        "ESR length mismatch: reference has 3 samples, test has 2"
+    );
+    let _: &dyn std::error::Error = &error;
+}
+
+// ── Linear geometry fail-closed ─────────────────────────────────────
+
+fn linear_fixture(name: &str) -> crate::loader::nam_json::model::NamModelData {
+    load_fixture(name)
+}
+
+#[test]
+fn linear_mono_accepted_by_generic_path() {
+    let model = linear_fixture("linear_test.nam");
+    let input = [0.5, -0.25, 0.125, 0.75];
+    let via_generic = try_oracle_forward(&model, &input, &PrecisionConfig::default())
+        .expect("mono Linear must stay in the oracle domain");
+    let direct = oracle_linear_forward(&model, &input, &PrecisionConfig::default());
+    assert_eq!(via_generic, direct);
+    assert!(via_generic.iter().all(|v| v.is_finite()));
+}
+
+#[test]
+fn linear_1_to_n_rejected_by_generic_path() {
+    let model = linear_fixture("linear_1x2.nam");
+    let input = [0.5, -0.25, 0.125, 0.75];
+    match try_oracle_forward(&model, &input, &PrecisionConfig::default()) {
+        Err(OracleError::UnsupportedTopology { architecture, .. }) => {
+            assert_eq!(architecture, "Linear")
+        }
+        other => panic!("expected UnsupportedTopology for 1->2 Linear, got {other:?}"),
+    }
+    assert!(matches!(
+        super::oracle_domain(&model),
+        Err(OracleError::UnsupportedTopology {
+            architecture: "Linear",
+            ..
+        })
+    ));
+}
+
+#[test]
+fn linear_n_to_1_rejected_by_generic_path() {
+    let model = linear_fixture("linear_2x1.nam");
+    let input = [0.5, -0.25, 0.125, 0.75];
+    match try_oracle_forward(&model, &input, &PrecisionConfig::default()) {
+        Err(OracleError::UnsupportedTopology { architecture, .. }) => {
+            assert_eq!(architecture, "Linear")
+        }
+        other => panic!("expected UnsupportedTopology for 2->1 Linear, got {other:?}"),
+    }
+}
+
+#[test]
+fn linear_n_to_n_rejected_by_generic_path_but_supported_multichannel() {
+    let model = linear_fixture("linear_2x2_shared.nam");
+    let input = vec![
+        vec![0.5, -0.25, 0.125, 0.75],
+        vec![0.25, 0.5, -0.125, 0.125],
+    ];
+    match try_oracle_forward(&model, &input.concat(), &PrecisionConfig::default()) {
+        Err(OracleError::UnsupportedTopology { architecture, .. }) => {
+            assert_eq!(architecture, "Linear")
+        }
+        other => panic!("expected UnsupportedTopology for 2->2 Linear, got {other:?}"),
+    }
+    let out = oracle_linear_multichannel(&model, &input);
+    assert_eq!(out.len(), 2);
+    assert!(out.iter().all(|ch| ch.len() == input[0].len()));
+    assert!(out.iter().flatten().all(|v| v.is_finite()));
+    let any_nonzero = out.iter().flatten().any(|&v| v != 0.0);
+    assert!(
+        any_nonzero,
+        "non-zero input must not yield a silent zero vector"
+    );
+}
+
+#[test]
+#[should_panic(expected = "mono Linear models only")]
+fn linear_forward_panics_on_multichannel() {
+    let model = linear_fixture("linear_2x2_shared.nam");
+    let input = [0.5, -0.25, 0.125, 0.75];
+    let _ = oracle_linear_forward(&model, &input, &PrecisionConfig::default());
+}

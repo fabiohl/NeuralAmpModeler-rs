@@ -343,6 +343,7 @@ impl PipelineBenchHarness {
                 l: Box::new(make_adapter()),
                 r: Box::new(make_adapter()),
                 sample_rate,
+                ir_is_mono: true,
             })
         });
 

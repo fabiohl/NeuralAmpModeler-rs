@@ -3447,7 +3447,7 @@ fn measure_a2_max_snr_vs_golden(golden_filename: &str) {
 fn test_h0_triple_decomposition() {
     use neural_amp_modeler_rs::testing::diagnostics::DiagnosticConfig;
     use neural_amp_modeler_rs::testing::reference_oracle::{
-        PrecisionConfig, compute_esr_f64, esr_to_db_f64, oracle_forward,
+        PrecisionConfig, esr_to_db_f64, oracle_forward, try_compute_esr_f64,
     };
 
     let golden_path =
@@ -3559,9 +3559,12 @@ fn test_h0_triple_decomposition() {
     let prod_output_f64: Vec<f64> = prod_output.iter().map(|&x| x as f64).collect();
     let expected_f64: Vec<f64> = expected.iter().map(|&x| x as f64).collect();
 
-    let esr_prod_cpp = compute_esr_f64(&expected_f64, &prod_output_f64);
-    let esr_prod_f64 = compute_esr_f64(&oracle_output, &prod_output_f64);
-    let esr_f64_cpp = compute_esr_f64(&expected_f64, &oracle_output);
+    let esr_prod_cpp = try_compute_esr_f64(&expected_f64, &prod_output_f64)
+        .expect("triple decomposition: expected vs production");
+    let esr_prod_f64 = try_compute_esr_f64(&oracle_output, &prod_output_f64)
+        .expect("triple decomposition: f64 oracle vs production");
+    let esr_f64_cpp = try_compute_esr_f64(&expected_f64, &oracle_output)
+        .expect("triple decomposition: expected vs f64 oracle");
 
     let snr = |esr: f64| -> f64 {
         if esr == 0.0 {
@@ -3684,7 +3687,7 @@ fn test_tr2b2_condition_dsp_contract() {
     use neural_amp_modeler_rs::models::StaticModel;
     use neural_amp_modeler_rs::testing::diagnostics::DiagnosticConfig;
     use neural_amp_modeler_rs::testing::reference_oracle::{
-        PrecisionConfig, compute_esr_f64, esr_to_db_f64, oracle_forward,
+        PrecisionConfig, esr_to_db_f64, oracle_forward, try_compute_esr_f64,
     };
 
     let nam_path = model_path("wavenet_a2_max.nam");
@@ -3852,7 +3855,8 @@ fn test_tr2b2_condition_dsp_contract() {
         }
     }
 
-    let agg_esr = compute_esr_f64(&oracle_cmp, &prod_cmp);
+    let agg_esr = try_compute_esr_f64(&oracle_cmp, &prod_cmp)
+        .expect("condition_dsp aggregate: oracle vs production");
     println!(
         "// Measured: condition_dsp prod×f64 ESR = {agg_esr:.6e} ({:.1} dB) | {compare_frames} frames, {} channels",
         esr_to_db_f64(agg_esr),
@@ -3886,7 +3890,8 @@ fn test_tr2b2_condition_dsp_contract() {
             })
             .collect();
 
-        let esr = compute_esr_f64(&oracle_block, &prod_block);
+        let esr = try_compute_esr_f64(&oracle_block, &prod_block)
+            .expect("condition_dsp sub-block: oracle vs production");
         println!(
             "{:<12} {:<18.6e} {:<18.1} {:<12}",
             format!("b{}", i),

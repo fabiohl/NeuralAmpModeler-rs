@@ -258,6 +258,11 @@ name = "synthetic_model"
 path = "examples/synthetic_model.rs"
 required-features = []
 
+[[example]]
+name = "dsp_algorithm_metrics"
+path = "examples/dsp_algorithm_metrics.rs"
+required-features = ["testing"]
+
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = [
     'cfg(loom)',

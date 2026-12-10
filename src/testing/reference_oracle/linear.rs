@@ -14,6 +14,13 @@ use super::PrecisionConfig;
 use crate::loader::nam_json::model::NamModelData;
 
 /// Computes the forward pass of a mono Linear model in double precision (f64).
+///
+/// Mono only: multichannel geometries are rejected by the generic f64 oracle
+/// path (`try_oracle_forward` returns `UnsupportedTopology`). This function
+/// panics on multichannel geometry instead of returning a silent zero vector;
+/// use [`oracle_linear_multichannel`] for those models.
+///
+/// [`oracle_linear_multichannel`]: oracle_linear_multichannel
 pub fn oracle_linear_forward(
     model_data: &NamModelData,
     input: &[f64],
@@ -26,7 +33,9 @@ pub fn oracle_linear_forward(
         let mc_out = oracle_linear_multichannel(model_data, &mc_in);
         mc_out.into_iter().next().unwrap_or_default()
     } else {
-        vec![0.0; input.len()]
+        panic!(
+            "oracle_linear_forward supports mono Linear models only (got {in_channels}->{out_channels}); use oracle_linear_multichannel"
+        )
     }
 }
 

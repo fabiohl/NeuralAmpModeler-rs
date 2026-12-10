@@ -104,6 +104,10 @@ pub enum OracleError {
 /// - A1 WaveNet with fewer or more than two arrays, because the A1 oracle
 ///   evaluates exactly two arrays.
 /// - `Linear` as a `condition_dsp` sub-model.
+/// - `Linear` with channel counts other than 1→1 in the generic mono path;
+///   use [`oracle_linear_multichannel`] for those geometries.
+///
+/// [`oracle_linear_multichannel`]: linear::oracle_linear_multichannel
 pub fn oracle_domain(model_data: &NamModelData) -> Result<(), OracleError> {
     validate_domain(model_data)
 }
@@ -112,7 +116,19 @@ fn validate_domain(model_data: &NamModelData) -> Result<(), OracleError> {
     match model_data.architecture.as_str() {
         "WaveNet" => validate_wavenet_domain(model_data),
         "LSTM" => validate_lstm_domain(model_data),
-        "ConvNet" | "Linear" => Ok(()),
+        "ConvNet" => Ok(()),
+        "Linear" => {
+            let in_channels = model_data.config.in_channels.unwrap_or(1);
+            let out_channels = model_data.config.out_channels.unwrap_or(1);
+            if in_channels == 1 && out_channels == 1 {
+                Ok(())
+            } else {
+                Err(OracleError::UnsupportedTopology {
+                    architecture: "Linear",
+                    reason: "multichannel Linear is outside the mono generic path; use oracle_linear_multichannel",
+                })
+            }
+        }
         other => Err(OracleError::UnsupportedArchitecture {
             architecture: other.to_string(),
         }),
@@ -438,7 +454,41 @@ fn mul_add_f64(a: f64, b: f64, c: f64, mode: AccumulationMode) -> f64 {
 // ESR
 // =============================================================================
 
+/// Error returned when an ESR comparison is not well-formed.
+///
+/// Fail-closed companion to [`compute_esr_f64`]: rejects length mismatches,
+/// empty inputs and non-finite samples instead of scoring the common prefix.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum EsrError {
+    /// `reference` and `test` have different lengths.
+    #[error("ESR length mismatch: reference has {reference} samples, test has {test}")]
+    LengthMismatch {
+        /// Length of the reference signal.
+        reference: usize,
+        /// Length of the test signal.
+        test: usize,
+    },
+    /// At least one of the inputs is empty.
+    #[error("ESR requires at least one sample; got an empty input")]
+    Empty,
+    /// A `NaN` or infinite sample was found at `index`.
+    #[error("ESR input contains a non-finite value at index {index}")]
+    NonFinite {
+        /// Index of the first non-finite sample.
+        index: usize,
+    },
+}
+
 /// Computes Error-to-Signal Ratio (`sum((ref - test)^2) / sum(ref^2)`) in `f64`.
+///
+/// This is the lossy compatibility entry point: it compares only the common
+/// prefix of the two slices and returns `0.0` for empty inputs, which can make
+/// a truncated or empty output look like a perfect match. Callers feeding
+/// threshold comparisons should use [`try_compute_esr_f64`] instead.
+///
+/// A zero reference yields `0.0` when the test signal is also exactly zero,
+/// otherwise `+inf`.
 pub fn compute_esr_f64(reference: &[f64], test: &[f64]) -> f64 {
     let len = reference.len().min(test.len());
     if len == 0 {
@@ -455,6 +505,55 @@ pub fn compute_esr_f64(reference: &[f64], test: &[f64]) -> f64 {
         if noise == 0.0 { 0.0 } else { f64::INFINITY }
     } else {
         noise / signal
+    }
+}
+
+/// Fail-closed form of [`compute_esr_f64`].
+///
+/// Rejects the inputs that would silently pass as a perfect match under
+/// [`compute_esr_f64`]:
+///
+/// - length mismatch → [`EsrError::LengthMismatch`];
+/// - either input empty → [`EsrError::Empty`];
+/// - any `NaN` or infinite sample in either input → [`EsrError::NonFinite`]
+///   with the index of the first non-finite sample (reference scanned first).
+///
+/// As in [`compute_esr_f64`], a zero reference yields `Ok(0.0)` when the test
+/// signal is also exactly zero and `Ok(f64::INFINITY)` otherwise; callers that
+/// gate on thresholds must treat `+inf` as a failure.
+pub fn try_compute_esr_f64(reference: &[f64], test: &[f64]) -> Result<f64, EsrError> {
+    if reference.len() != test.len() {
+        return Err(EsrError::LengthMismatch {
+            reference: reference.len(),
+            test: test.len(),
+        });
+    }
+    if reference.is_empty() {
+        return Err(EsrError::Empty);
+    }
+    for (index, (&r, &t)) in reference.iter().zip(test.iter()).enumerate() {
+        if !r.is_finite() {
+            return Err(EsrError::NonFinite { index });
+        }
+        if !t.is_finite() {
+            return Err(EsrError::NonFinite { index });
+        }
+    }
+    let mut noise = 0.0f64;
+    let mut signal = 0.0f64;
+    for i in 0..reference.len() {
+        let diff = reference[i] - test[i];
+        noise += diff * diff;
+        signal += reference[i] * reference[i];
+    }
+    if signal == 0.0 {
+        if noise == 0.0 {
+            Ok(0.0)
+        } else {
+            Ok(f64::INFINITY)
+        }
+    } else {
+        Ok(noise / signal)
     }
 }
 
@@ -697,27 +796,34 @@ pub fn run_decomposition(
     let oracle_cfg = PrecisionConfig::default();
 
     let oracle_out = oracle_forward(model_data, input_signal, &oracle_cfg);
-    let esr_f32_vs_f64 = compute_esr_f64(&oracle_out, production_output);
+    // Decomposition values feed release-blocking threshold assertions in tests;
+    // a silently truncated prefix comparison would fabricate a pass.
+    let esr_f32_vs_f64 = try_compute_esr_f64(&oracle_out, production_output)
+        .unwrap_or_else(|err| panic!("f64 reference oracle ESR is ill-formed: {err}"));
 
     let mut cfg_f16c = oracle_cfg;
     cfg_f16c.weight_precision = WeightPrecision::F16C;
     let out_f16c = oracle_forward(model_data, input_signal, &cfg_f16c);
-    let esr_f16c = compute_esr_f64(&oracle_out, &out_f16c);
+    let esr_f16c = try_compute_esr_f64(&oracle_out, &out_f16c)
+        .unwrap_or_else(|err| panic!("f64 reference oracle ESR is ill-formed: {err}"));
 
     let mut cfg_bf16 = oracle_cfg;
     cfg_bf16.weight_precision = WeightPrecision::BF16;
     let out_bf16 = oracle_forward(model_data, input_signal, &cfg_bf16);
-    let esr_bf16 = compute_esr_f64(&oracle_out, &out_bf16);
+    let esr_bf16 = try_compute_esr_f64(&oracle_out, &out_bf16)
+        .unwrap_or_else(|err| panic!("f64 reference oracle ESR is ill-formed: {err}"));
 
     let mut cfg_act = oracle_cfg;
     cfg_act.activation = ActivationMode::PadeMinimax;
     let out_act = oracle_forward(model_data, input_signal, &cfg_act);
-    let esr_act = compute_esr_f64(&oracle_out, &out_act);
+    let esr_act = try_compute_esr_f64(&oracle_out, &out_act)
+        .unwrap_or_else(|err| panic!("f64 reference oracle ESR is ill-formed: {err}"));
 
     let mut cfg_acc = oracle_cfg;
     cfg_acc.accumulation = AccumulationMode::F32Plain;
     let out_acc = oracle_forward(model_data, input_signal, &cfg_acc);
-    let esr_acc = compute_esr_f64(&oracle_out, &out_acc);
+    let esr_acc = try_compute_esr_f64(&oracle_out, &out_acc)
+        .unwrap_or_else(|err| panic!("f64 reference oracle ESR is ill-formed: {err}"));
 
     let combined_cfg = PrecisionConfig {
         weight_precision: WeightPrecision::F16C,
@@ -725,7 +831,8 @@ pub fn run_decomposition(
         accumulation: AccumulationMode::F32Plain,
     };
     let out_combined = oracle_forward(model_data, input_signal, &combined_cfg);
-    let esr_combined = compute_esr_f64(&oracle_out, &out_combined);
+    let esr_combined = try_compute_esr_f64(&oracle_out, &out_combined)
+        .unwrap_or_else(|err| panic!("f64 reference oracle ESR is ill-formed: {err}"));
 
     DecompositionResult {
         label: label.to_string(),

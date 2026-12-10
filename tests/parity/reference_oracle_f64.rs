@@ -40,8 +40,8 @@ use neural_amp_modeler_rs::math::activations::{
 };
 use neural_amp_modeler_rs::models::NamModel;
 use neural_amp_modeler_rs::testing::reference_oracle::{
-    AccumulationMode, ActivationMode, PrecisionConfig, WeightPrecision, compute_esr_f64,
-    esr_to_db_f64, oracle_forward, run_decomposition,
+    AccumulationMode, ActivationMode, PrecisionConfig, WeightPrecision, esr_to_db_f64,
+    oracle_forward, run_decomposition, try_compute_esr_f64,
 };
 
 fn models_dir() -> PathBuf {
@@ -194,7 +194,8 @@ fn test_oracle_vs_python_anchor_wavenet() {
     let anchor = load_f64_binary(&anchors_dir().join("wavenet_official_256_f64.bin"));
 
     let oracle = oracle_forward(&md, &input_f64, &PrecisionConfig::default());
-    let esr = compute_esr_f64(&oracle, &anchor);
+    let esr = try_compute_esr_f64(&oracle, &anchor)
+        .expect("oracle vs NumPy f64 anchor: ESR inputs mismatch or non-finite");
 
     println!(
         "WaveNet Official: ESR(Rust oracle vs NumPy f64) = {:.2e} ({:.1} dB)",
@@ -217,7 +218,8 @@ fn test_oracle_vs_python_anchor_condition_dsp() {
     let anchor = load_f64_binary(&anchors_dir().join("wavenet_condition_dsp_256_f64.bin"));
 
     let oracle = oracle_forward(&md, &input_f64, &PrecisionConfig::default());
-    let esr = compute_esr_f64(&oracle, &anchor);
+    let esr = try_compute_esr_f64(&oracle, &anchor)
+        .expect("oracle vs NumPy f64 anchor: ESR inputs mismatch or non-finite");
 
     println!(
         "Condition DSP: ESR(Rust oracle vs NumPy f64) = {:.2e} ({:.1} dB)",
@@ -240,7 +242,8 @@ fn test_oracle_vs_python_anchor_condition_lstm() {
     let anchor = load_f64_binary(&anchors_dir().join("wavenet_condition_lstm_256_f64.bin"));
 
     let oracle = oracle_forward(&md, &input_f64, &PrecisionConfig::default());
-    let esr = compute_esr_f64(&oracle, &anchor);
+    let esr = try_compute_esr_f64(&oracle, &anchor)
+        .expect("oracle vs NumPy f64 anchor: ESR inputs mismatch or non-finite");
 
     println!(
         "Condition DSP LSTM: ESR(Rust oracle vs NumPy f64) = {:.2e} ({:.1} dB)",
@@ -269,7 +272,8 @@ fn test_oracle_vs_python_anchor_lstm_multichannel_1x3() {
         256 * 3,
         "expected interleaved 3-channel output"
     );
-    let esr = compute_esr_f64(&oracle, &anchor);
+    let esr = try_compute_esr_f64(&oracle, &anchor)
+        .expect("oracle vs NumPy f64 anchor: ESR inputs mismatch or non-finite");
 
     println!(
         "LSTM Multichannel 1x3: ESR(Rust oracle vs NumPy f64) = {:.2e} ({:.1} dB)",
@@ -298,7 +302,8 @@ fn test_oracle_vs_python_anchor_lstm_multichannel_2x2() {
         256 * 2,
         "expected interleaved 2-channel output"
     );
-    let esr = compute_esr_f64(&oracle, &anchor);
+    let esr = try_compute_esr_f64(&oracle, &anchor)
+        .expect("oracle vs NumPy f64 anchor: ESR inputs mismatch or non-finite");
 
     println!(
         "LSTM Multichannel 2x2 (2-layer, stereo in): ESR(Rust oracle vs NumPy f64) = {:.2e} ({:.1} dB)",
@@ -323,7 +328,8 @@ fn test_oracle_vs_python_anchor_condition_lstm_valid() {
     let anchor = load_f64_binary(&anchors_dir().join("wavenet_condition_lstm_valid_256_f64.bin"));
 
     let oracle = oracle_forward(&md, &input_f64, &PrecisionConfig::default());
-    let esr = compute_esr_f64(&oracle, &anchor);
+    let esr = try_compute_esr_f64(&oracle, &anchor)
+        .expect("oracle vs NumPy f64 anchor: ESR inputs mismatch or non-finite");
 
     println!(
         "Condition DSP LSTM (valid, 3ch): ESR(Rust oracle vs NumPy f64) = {:.2e} ({:.1} dB)",
@@ -346,7 +352,8 @@ fn test_oracle_vs_python_anchor_lstm() {
     let anchor = load_f64_binary(&anchors_dir().join("lstm_256_f64.bin"));
 
     let oracle = oracle_forward(&md, &input_f64, &PrecisionConfig::default());
-    let esr = compute_esr_f64(&oracle, &anchor);
+    let esr = try_compute_esr_f64(&oracle, &anchor)
+        .expect("oracle vs NumPy f64 anchor: ESR inputs mismatch or non-finite");
 
     println!(
         "LSTM H=3: ESR(Rust oracle vs NumPy f64) = {:.2e} ({:.1} dB)",
@@ -369,7 +376,8 @@ fn test_oracle_vs_python_anchor_a2() {
     let anchor = load_f64_binary(&anchors_dir().join("a2_lite_256_f64.bin"));
 
     let oracle = oracle_forward(&md, &input_f64, &PrecisionConfig::default());
-    let esr = compute_esr_f64(&oracle, &anchor);
+    let esr = try_compute_esr_f64(&oracle, &anchor)
+        .expect("oracle vs NumPy f64 anchor: ESR inputs mismatch or non-finite");
 
     println!(
         "A2 Lite: ESR(Rust oracle vs NumPy f64) = {:.2e} ({:.1} dB)",
@@ -394,7 +402,8 @@ fn test_oracle_vs_python_anchor_a2_film_lite() {
     let anchor = load_f64_binary(&anchors_dir().join("wavenet_a2_film_lite_256_f64.bin"));
 
     let oracle = oracle_forward(&md, &input_f64, &PrecisionConfig::default());
-    let esr = compute_esr_f64(&oracle, &anchor);
+    let esr = try_compute_esr_f64(&oracle, &anchor)
+        .expect("oracle vs NumPy f64 anchor: ESR inputs mismatch or non-finite");
 
     println!(
         "A2-FiLM-Lite: ESR(Rust oracle vs NumPy f64) = {:.2e} ({:.1} dB)",
@@ -417,7 +426,8 @@ fn test_oracle_vs_python_anchor_a2_film_full() {
     let anchor = load_f64_binary(&anchors_dir().join("wavenet_a2_film_full_256_f64.bin"));
 
     let oracle = oracle_forward(&md, &input_f64, &PrecisionConfig::default());
-    let esr = compute_esr_f64(&oracle, &anchor);
+    let esr = try_compute_esr_f64(&oracle, &anchor)
+        .expect("oracle vs NumPy f64 anchor: ESR inputs mismatch or non-finite");
 
     println!(
         "A2-FiLM-Full: ESR(Rust oracle vs NumPy f64) = {:.2e} ({:.1} dB)",
@@ -441,7 +451,8 @@ fn test_oracle_vs_python_anchor_a2_film_input_mixin_pre() {
         load_f64_binary(&anchors_dir().join("wavenet_a2_film_input_mixin_pre_256_f64.bin"));
 
     let oracle = oracle_forward(&md, &input_f64, &PrecisionConfig::default());
-    let esr = compute_esr_f64(&oracle, &anchor);
+    let esr = try_compute_esr_f64(&oracle, &anchor)
+        .expect("oracle vs NumPy f64 anchor: ESR inputs mismatch or non-finite");
 
     println!(
         "A2-FiLM-InputMixinPre: ESR(Rust oracle vs NumPy f64) = {:.2e} ({:.1} dB)",
@@ -464,7 +475,8 @@ fn test_oracle_vs_python_anchor_a2_gated() {
     let anchor = load_f64_binary(&anchors_dir().join("a2_dynamic_gated_ch8_256_f64.bin"));
 
     let oracle = oracle_forward(&md, &input_f64, &PrecisionConfig::default());
-    let esr = compute_esr_f64(&oracle, &anchor);
+    let esr = try_compute_esr_f64(&oracle, &anchor)
+        .expect("oracle vs NumPy f64 anchor: ESR inputs mismatch or non-finite");
 
     println!(
         "A2-Dyn-Gated: ESR(Rust oracle vs NumPy f64) = {:.2e} ({:.1} dB)",
@@ -487,7 +499,8 @@ fn test_oracle_vs_python_anchor_a2_blended() {
     let anchor = load_f64_binary(&anchors_dir().join("a2_dynamic_blended_ch3_256_f64.bin"));
 
     let oracle = oracle_forward(&md, &input_f64, &PrecisionConfig::default());
-    let esr = compute_esr_f64(&oracle, &anchor);
+    let esr = try_compute_esr_f64(&oracle, &anchor)
+        .expect("oracle vs NumPy f64 anchor: ESR inputs mismatch or non-finite");
 
     println!(
         "A2-Dyn-Blended: ESR(Rust oracle vs NumPy f64) = {:.2e} ({:.1} dB)",
@@ -540,7 +553,8 @@ fn run_oracle_esr_paired(model_filename: &str, label: &str) -> f64 {
     let prod_last_f64: Vec<f64> = prod_output[24_000..].iter().map(|&x| x as f64).collect();
     let oracle_last = &oracle[24_000..];
 
-    let esr = compute_esr_f64(oracle_last, &prod_last_f64);
+    let esr = try_compute_esr_f64(oracle_last, &prod_last_f64)
+        .expect("prewarm-paired ESR: oracle tail vs production tail");
     let verbose = std::env::var("NAM_ORACLE_VERBOSE").is_ok_and(|v| {
         let v = v.trim();
         v == "1" || v.eq_ignore_ascii_case("true")
@@ -773,27 +787,32 @@ fn run_decomposition_paired(
     let oracle_out = oracle_forward(model_data, input_signal, &oracle_cfg);
     let oracle_paired = &oracle_out[warmup_len..];
     let prod_paired = &production_output[warmup_len..];
-    let esr_f32_vs_f64 = compute_esr_f64(oracle_paired, prod_paired);
+    let esr_f32_vs_f64 = try_compute_esr_f64(oracle_paired, prod_paired)
+        .expect("decomposition: oracle vs production (paired window)");
 
     let mut cfg_f16c = oracle_cfg;
     cfg_f16c.weight_precision = WeightPrecision::F16C;
     let out_f16c = oracle_forward(model_data, input_signal, &cfg_f16c);
-    let esr_f16c = compute_esr_f64(oracle_paired, &out_f16c[warmup_len..]);
+    let esr_f16c = try_compute_esr_f64(oracle_paired, &out_f16c[warmup_len..])
+        .expect("decomposition: oracle vs F16C-weight oracle (paired window)");
 
     let mut cfg_bf16 = oracle_cfg;
     cfg_bf16.weight_precision = WeightPrecision::BF16;
     let out_bf16 = oracle_forward(model_data, input_signal, &cfg_bf16);
-    let esr_bf16 = compute_esr_f64(oracle_paired, &out_bf16[warmup_len..]);
+    let esr_bf16 = try_compute_esr_f64(oracle_paired, &out_bf16[warmup_len..])
+        .expect("decomposition: oracle vs BF16-weight oracle (paired window)");
 
     let mut cfg_act = oracle_cfg;
     cfg_act.activation = ActivationMode::PadeMinimax;
     let out_act = oracle_forward(model_data, input_signal, &cfg_act);
-    let esr_act = compute_esr_f64(oracle_paired, &out_act[warmup_len..]);
+    let esr_act = try_compute_esr_f64(oracle_paired, &out_act[warmup_len..])
+        .expect("decomposition: oracle vs Pade-activation oracle (paired window)");
 
     let mut cfg_acc = oracle_cfg;
     cfg_acc.accumulation = AccumulationMode::F32Plain;
     let out_acc = oracle_forward(model_data, input_signal, &cfg_acc);
-    let esr_acc = compute_esr_f64(oracle_paired, &out_acc[warmup_len..]);
+    let esr_acc = try_compute_esr_f64(oracle_paired, &out_acc[warmup_len..])
+        .expect("decomposition: oracle vs f32-accumulation oracle (paired window)");
 
     let combined_cfg = PrecisionConfig {
         weight_precision: WeightPrecision::F16C,
@@ -801,7 +820,8 @@ fn run_decomposition_paired(
         accumulation: AccumulationMode::F32Plain,
     };
     let out_combined = oracle_forward(model_data, input_signal, &combined_cfg);
-    let esr_combined = compute_esr_f64(oracle_paired, &out_combined[warmup_len..]);
+    let esr_combined = try_compute_esr_f64(oracle_paired, &out_combined[warmup_len..])
+        .expect("decomposition: oracle vs combined-sim oracle (paired window)");
 
     neural_amp_modeler_rs::testing::reference_oracle::DecompositionResult {
         label: label.to_string(),
@@ -1094,8 +1114,10 @@ fn run_combined_paired_test(model_filename: &str, label: &str) {
     let combined_last = &combined[24_000..];
     let oracle_last = &oracle[24_000..];
 
-    let esr_combined_vs_oracle = compute_esr_f64(oracle_last, combined_last);
-    let esr_combined_vs_prod = compute_esr_f64(combined_last, &prod_last_f64);
+    let esr_combined_vs_oracle = try_compute_esr_f64(oracle_last, combined_last)
+        .expect("combined simulation vs oracle (prewarm-paired tail)");
+    let esr_combined_vs_prod = try_compute_esr_f64(combined_last, &prod_last_f64)
+        .expect("combined simulation vs production (prewarm-paired tail)");
 
     println!(
         "{} CombinedSim (prewarm-paired):\n  \
@@ -1253,7 +1275,8 @@ fn test_oracle_vs_python_anchor_convnet() {
     let anchor = load_f64_binary(&anchors_dir().join("convnet_256_f64.bin"));
 
     let oracle = oracle_forward(&md, &input_f64, &PrecisionConfig::default());
-    let esr = compute_esr_f64(&oracle, &anchor);
+    let esr = try_compute_esr_f64(&oracle, &anchor)
+        .expect("oracle vs NumPy f64 anchor: ESR inputs mismatch or non-finite");
 
     println!(
         "ConvNet: ESR(Rust oracle vs NumPy f64) = {:.2e} ({:.1} dB)",
@@ -1342,7 +1365,8 @@ fn test_oracle_vs_python_anchor_a2_generic() {
     let anchor = load_f64_binary(&anchor_path);
 
     let oracle = oracle_forward(&md, &input_f64, &PrecisionConfig::default());
-    let esr = compute_esr_f64(&oracle, &anchor);
+    let esr = try_compute_esr_f64(&oracle, &anchor)
+        .expect("oracle vs NumPy f64 anchor: ESR inputs mismatch or non-finite");
 
     println!(
         "A2 Generic: ESR(Rust oracle vs NumPy f64) = {:.2e} ({:.1} dB)",
@@ -1464,7 +1488,8 @@ fn test_oracle_a2_max_standalone() {
         accumulation: AccumulationMode::F32Plain,
     };
     let oracle_f32sim = oracle_forward(&md, &input_f64, &f32_cfg);
-    let esr_f64_vs_f32sim = compute_esr_f64(&oracle[24_000..], &oracle_f32sim[24_000..]);
+    let esr_f64_vs_f32sim = try_compute_esr_f64(&oracle[24_000..], &oracle_f32sim[24_000..])
+        .expect("f64 oracle vs f32-simulated oracle (prewarm-paired tail)");
 
     println!(
         "A2 Max oracle standalone: ESR(f64 vs F32-sim, prewarm-paired) = {:.2e} ({:.1} dB)",
@@ -1516,11 +1541,13 @@ fn run_warmup_paired_test(model_filename: &str, label: &str, original_esr: f64) 
     let prod_last_f64: Vec<f64> = prod_output[24_000..].iter().map(|&x| x as f64).collect();
     let oracle_last = &oracle[24_000..];
 
-    let esr_full = compute_esr_f64(
+    let esr_full = try_compute_esr_f64(
         &oracle,
         &prod_output.iter().map(|&x| x as f64).collect::<Vec<f64>>(),
-    );
-    let esr_warmed = compute_esr_f64(oracle_last, &prod_last_f64);
+    )
+    .expect("warmup diagnostic: full oracle vs production output");
+    let esr_warmed = try_compute_esr_f64(oracle_last, &prod_last_f64)
+        .expect("warmup diagnostic: prewarm-paired oracle vs production");
 
     let ratio = esr_warmed / esr_full;
     let verdict = if !esr_warmed.is_finite() || !esr_full.is_finite() || esr_full <= 0.0 {
@@ -2073,7 +2100,8 @@ fn test_s4_lstm_pade_activation_cost() {
                 let prod = run_prod_with_activation(&md, signal, mode);
 
                 let prod_tail_f64: Vec<f64> = prod[S4_WARMUP..].iter().map(|&x| x as f64).collect();
-                let esr = compute_esr_f64(&oracle[S4_WARMUP..], &prod_tail_f64);
+                let esr = try_compute_esr_f64(&oracle[S4_WARMUP..], &prod_tail_f64)
+                    .expect("S4 activation cost: oracle vs production tail");
                 let snr_db = -esr_to_db_f64(esr);
 
                 let win = S4_MRSTFT_WINDOW.min(prod.len());

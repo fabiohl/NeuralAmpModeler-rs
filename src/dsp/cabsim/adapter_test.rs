@@ -734,6 +734,7 @@ fn pair_crosstalk_delta_l_only_r_exactly_silent() {
         l: Box::new(adapter_from_ir(&ir, partition)),
         r: Box::new(adapter_from_ir(&ir, partition)),
         sample_rate: 48000,
+        ir_is_mono: true,
     };
     assert_eq!(pair.partition_size(), partition);
 
@@ -786,6 +787,7 @@ fn pair_process_in_place_stereo_matches_individual_adapters() {
         l: Box::new(adapter_from_ir(&ir, partition)),
         r: Box::new(adapter_from_ir(&ir, partition)),
         sample_rate: 48000,
+        ir_is_mono: true,
     };
     let mut mono_l = adapter_from_ir(&ir, partition);
     let mut mono_r = adapter_from_ir(&ir, partition);
@@ -1018,6 +1020,7 @@ fn pair_bit_exact_vs_two_mono_adapters() {
         l: Box::new(adapter_from_ir(&ir, partition)),
         r: Box::new(adapter_from_ir(&ir, partition)),
         sample_rate: 48000,
+        ir_is_mono: true,
     };
     let mut mono_l = adapter_from_ir(&ir, partition);
     let mut mono_r = adapter_from_ir(&ir, partition);
@@ -1375,6 +1378,7 @@ fn pair_process_block_stereo_matches_individual_adapters() {
         l: Box::new(adapter_from_ir(&ir, partition)),
         r: Box::new(adapter_from_ir(&ir, partition)),
         sample_rate: 48000,
+        ir_is_mono: true,
     };
     let mut mono_l = adapter_from_ir(&ir, partition);
     let mut mono_r = adapter_from_ir(&ir, partition);

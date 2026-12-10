@@ -21,7 +21,7 @@ use neural_amp_modeler_rs::loader::nam_json::parse::parse_nam_json;
 use neural_amp_modeler_rs::loader::nam_json::{WavenetTopologyResult, get_wavenet_topology};
 use neural_amp_modeler_rs::models::NamModel;
 use neural_amp_modeler_rs::testing::reference_oracle::{
-    PrecisionConfig, compute_esr_f64, esr_to_db_f64, oracle_forward,
+    PrecisionConfig, esr_to_db_f64, oracle_forward, try_compute_esr_f64,
 };
 use neural_amp_modeler_rs::testing::wav::{read_wav_f32, write_wav_f32};
 
@@ -121,7 +121,8 @@ fn test_post_stack_head_engine_matches_f64_anchor() {
 
         let anchor = load_f64_binary(&anchors_dir().join(format!("{name}_256_f64.bin")));
         let output_f64: Vec<f64> = output.iter().map(|&v| v as f64).collect();
-        let esr = compute_esr_f64(&output_f64, &anchor);
+        let esr = try_compute_esr_f64(&output_f64, &anchor)
+            .expect("engine f32 output vs NumPy f64 anchor");
         eprintln!(
             "[PostHead] {name}: engine f32 vs NumPy f64 ESR={esr:.3e} ({:.1} dB)",
             esr_to_db_f64(esr)
@@ -140,7 +141,7 @@ fn test_post_stack_head_rust_oracle_matches_python_anchor() {
             parse_nam_json(&fs::read_to_string(&path).expect("read model")).expect("parse model");
         let oracle = oracle_forward(&data, &input, &PrecisionConfig::default());
         let anchor = load_f64_binary(&anchors_dir().join(format!("{name}_256_f64.bin")));
-        let esr = compute_esr_f64(&oracle, &anchor);
+        let esr = try_compute_esr_f64(&oracle, &anchor).expect("f64 oracle vs NumPy f64 anchor");
         eprintln!(
             "[PostHead] {name}: Rust f64 oracle vs NumPy anchor ESR={esr:.3e} ({:.1} dB)",
             esr_to_db_f64(esr)

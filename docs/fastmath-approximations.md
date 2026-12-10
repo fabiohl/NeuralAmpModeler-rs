@@ -29,7 +29,7 @@ Thread-local state is managed through:
 | Precision Mode | Tanh Kernel                                  | Sigmoid Kernel                         | SiLU Kernel ($x \cdot \sigma(x)$)                                                                                                 | Max Absolute Error (vs `f32` ref)                                                | Throughput (256 elem, AVX2)       | Status                                       |
 |:-------------- |:-------------------------------------------- |:-------------------------------------- |:--------------------------------------------------------------------------------------------------------------------------------- |:--------------------------------------------------------------------------------:|:---------------------------------:|:-------------------------------------------- |
 | **`Standard`** | Degree-6 Taylor minimax exp ($u = e^x, u^2$) | Degree-6 Taylor minimax exp ($e^{-x}$) | Polynomial exp sigmoid ([`silu_poly_slice_avx2`](../src/math/activations/silu.rs) / [`silu_hf`](../src/math/activations/silu.rs)) | $\le 2.4 \times 10^{-7}$ ($\tanh$) $\le 2.1 \times 10^{-7}$ ($\sigma$)           | ~110 ns                           | **Universal Default** across all models      |
-| **`Fast`**     | Padé [5,4] rational approximant              | Degree-17 Lawson minimax polynomial    | Minimax sigmoid multiplication ([`silu_slice_avx2`](../src/math/activations/silu.rs) / [`silu`](../src/math/activations/silu.rs)) | $\approx 2.32 \times 10^{-3}$ ($\tanh$) $\approx 4.09 \times 10^{-4}$ ($\sigma$) | **~54 ns** (dual) ~63 ns (single) | Opt-in via `ActivationPrecision::Fast` / TLS |
+| **`Fast`**     | Padé [5,4] rational approximant              | Degree-17 Lawson minimax polynomial    | Minimax sigmoid multiplication ([`silu_slice_avx2`](../src/math/activations/silu.rs) / [`silu`](../src/math/activations/silu.rs)) | $\approx 2.32 \times 10^{-3}$ ($\tanh$) $\approx 4.77 \times 10^{-4}$ ($\sigma$, worst on $[4, 8]$) | **~54 ns** (dual) ~63 ns (single) | Opt-in via `ActivationPrecision::Fast` / TLS |
 
 ```text
                               ┌──────────────────────────────────┐
@@ -127,7 +127,7 @@ Evaluated using Horner's scheme on $t = x^2$:
 - Numerator: $N(x) = x \cdot ((t + 105) \cdot t + 945)$
 - Denominator: $D(x) = (15t + 420) \cdot t + 945$
 
-The input is clamped to $[-4, 4]$ and the output is clamped to $[-1, 1]$.
+The input is clamped to $[-4, 4]$ and the output is clamped to $[-1, 1]$. The $2.32 \times 10^{-3}$ bound below describes $[-4, 4]$ only. Offline measurement of the maximum absolute error per band (`cargo run --example dsp_algorithm_metrics --features testing`): $6.3 \times 10^{-8}$ on $[0, 0.5]$, $1.6 \times 10^{-7}$ on $[0.5, 1]$, $2.1 \times 10^{-5}$ on $[1, 2]$, $1.36 \times 10^{-3}$ on $[2, 4]$ and $6.7 \times 10^{-4}$ on $[4, 8]$. Beyond $|x| = 4$ the error equals $1 - \tanh(4)$ because of the input clamp.
 
 #### Implementation & Architecture
 
@@ -168,6 +168,8 @@ Implemented in [`src/math/activations/sigmoid/production.rs`](../src/math/activa
 | **Max Absolute Error** | $\approx 6.80 \times 10^{-4}$ | **$\approx 4.09 \times 10^{-4}$** (1.67× lower error) |
 | **SIMD Operations**    | 16 ops (including division)   | **15 ops** (pure Horner FMA, zero division)           |
 | **Output Bounds**      | $[0, 1]$                      | $[0, 1]$                                              |
+
+Offline measurement of the same polynomial (maximum absolute error per band): $4.03 \times 10^{-4}$ on $[0, 0.5]$, $4.08 \times 10^{-4}$ on $[0.5, 4]$ and $4.77 \times 10^{-4}$ on $[4, 8]$. The $4.09 \times 10^{-4}$ figure holds on $[0, 4]$ and is exceeded on $[4, 8]$; the input domain is $[-8, 8]$.
 
 ---
 

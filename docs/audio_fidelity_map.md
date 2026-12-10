@@ -115,9 +115,9 @@ The following dynamic models and container architectures serve as permanent regr
 
 - **Configuration:** 256 phases × 64 taps, Kaiser window ($\beta = 12$), minimum-phase filter by default (linear-phase variant available for offline renderers).
 - **Bypass:** When host rate equals 48 kHz, a zero-cost bypass path forwards audio buffers directly with zero latency and zero copying.
-- **Passband Ripple:** $< 0.05\text{ dB}$ (from 0 to $0.45 \times \text{Nyquist}$).
-- **Stopband Attenuation:** Filter design attenuation $\ge 105\text{ dB}$; passband multitone SNR $51.5\text{--}79.2\text{ dB}$ vs. `libsoxr` (minimum-phase default; $58.0\text{--}124.0\text{ dB}$ linear-phase; gate $\ge 25\text{ dB}$ — see [`benchmarks.md §13.2`](benchmarks.md#132-passband-multitone-snr-vs-soxr-db-higher--better)).
-- **High-Frequency Rolloff:** $< 0.05\text{ dB}$ at 20 kHz (under 44.1 kHz host rate).
+- **Passband Ripple:** $< 0.05\text{ dB}$ (from 0 to $0.45 \times \text{Nyquist}$). Offline roundtrip measurement (48 kHz → host → 48 kHz, minimum-phase, `cargo run --example dsp_algorithm_metrics --features testing`): peak-to-peak ripple `0.042 dB` over 20 Hz–16 kHz at a 96 kHz host and `0.048 dB` at a 44.1 kHz host, the latter with a thin margin to the `0.05 dB` declaration. Over 20 Hz–20 kHz the roundtrip ripple is `0.44 dB` (96 kHz host) and `2.18 dB` (44.1 kHz host), outside the declared band.
+- **Stopband Attenuation:** The `$\ge 105\text{ dB}$` design figure applies only above about 30 kHz at a 96 kHz host. Measured minimum-phase attenuation of `-32.9 dB` at 26 kHz, `-78.9 dB` at 28 kHz and `-122.5 dB` at 30 kHz (linear-phase: `-32.9`, `-78.8`, `-122.3 dB`). Frequencies between the 24 kHz output Nyquist and about 29 kHz lie in the transition band and are not rejected to `105 dB`. Passband multitone SNR $51.5\text{--}79.2\text{ dB}$ vs. `libsoxr` (minimum-phase default; $58.0\text{--}124.0\text{ dB}$ linear-phase; gate $\ge 25\text{ dB}$ — see [`benchmarks.md §13.2`](benchmarks.md#132-passband-multitone-snr-vs-soxr-db-higher--better)).
+- **High-Frequency Rolloff:** Not supported by the offline roundtrip measurement. Under a 44.1 kHz host the gain at 20 kHz is `-2.17 dB` (minimum-phase) and `-2.11 dB` (linear-phase), not $< 0.05\text{ dB}$. The one-way 44.1 → 48 kHz leg was not measured separately. The declared passband edge of $0.45 \times \text{Nyquist}$ (about 9.9 kHz at 44.1 kHz) is the claim that applies.
 
 ### Rejected Alternative: 32-Tap Resampling Mode
 
