@@ -6,6 +6,7 @@
 use super::layer::LstmLayer;
 use crate::math::activations::{ActivationPrecision, activation_precision};
 
+#[cfg(not(target_arch = "aarch64"))]
 macro_rules! define_lstm2_process_pipelined {
     (
         $fn_name:ident,
@@ -108,18 +109,47 @@ impl<const H: usize, const H1_IH: usize, const H2_IH: usize, const H_H4: usize>
             prewarm_pending: 0,
         }
     }
+    #[cfg(not(target_arch = "aarch64"))]
     define_lstm2_process_pipelined!(
         process_avx2,
-        [
-            cfg_attr(
-                target_arch = "x86_64",
-                target_feature(enable = "avx2,fma,f16c")
-            ),
-            cfg_attr(target_arch = "aarch64", target_feature(enable = "neon")),
-        ],
+        [cfg_attr(
+            target_arch = "x86_64",
+            target_feature(enable = "avx2,fma,f16c")
+        )],
         process_sample_avx2_hf,
         process_sample_avx2_std,
     );
+
+    #[cfg(target_arch = "aarch64")]
+    #[target_feature(enable = "neon")]
+    unsafe fn process_avx2(&mut self, input: &[f32], output: &mut [f32]) {
+        let is_hf = activation_precision() == ActivationPrecision::Standard;
+        let head_bias = self.head_bias;
+        // SAFETY: NEON is baseline on aarch64; `input` and `output` are equal
+        // length (clamped in `process`), and `layer1`/`layer2` are disjoint fields.
+        unsafe {
+            if is_hf {
+                for (&val, out) in input.iter().zip(output.iter_mut()) {
+                    self.layer1.process_sample_neon_with_precision(&[val], true);
+                    let h1 = self.layer1.get_hidden_state();
+                    self.layer2.process_sample_neon_with_precision(h1, true);
+                    let h2 = self.layer2.get_hidden_state();
+                    *out = super::head_projection::dot_product_neon(h2, &self.head_weights_f32)
+                        + head_bias;
+                }
+            } else {
+                for (&val, out) in input.iter().zip(output.iter_mut()) {
+                    self.layer1
+                        .process_sample_neon_with_precision(&[val], false);
+                    let h1 = self.layer1.get_hidden_state();
+                    self.layer2.process_sample_neon_with_precision(h1, false);
+                    let h2 = self.layer2.get_hidden_state();
+                    *out = super::head_projection::dot_product_neon(h2, &self.head_weights_f32)
+                        + head_bias;
+                }
+            }
+        }
+    }
 
     #[cfg(nam_avx512)]
     define_lstm2_process_pipelined!(
