@@ -243,11 +243,31 @@ impl DynamicHysteresis {
         }
     }
 
+    /// Creates a new instance in the initial Closed state (multiplier 0.0, no ramp).
+    #[inline]
+    pub fn new_closed() -> Self {
+        Self {
+            state: GateState::Closed,
+            hold_counter: 0,
+            fade_counter: 0,
+            current_multiplier: 0.0,
+            ramp_start_multiplier: 0.0,
+            ramp_samples: 0,
+        }
+    }
+
     /// Resets the FSM to its initial Open state (multiplier 1.0, no ramp),
     /// as if freshly constructed. RT-safe: zero allocations.
     #[inline(always)]
     pub fn reset(&mut self) {
         *self = Self::new();
+    }
+
+    /// Resets the FSM to the Closed state (multiplier 0.0, no ramp).
+    /// RT-safe: zero allocations.
+    #[inline(always)]
+    pub fn reset_closed(&mut self) {
+        *self = Self::new_closed();
     }
 
     /// Returns the current state of the FSM.

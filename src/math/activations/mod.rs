@@ -20,7 +20,7 @@
 //! Sigmoid coefficients: Lawson-weighted minimax on [-8, 8].
 //!
 //! # Features
-//! - **FastMath**: Approximations that prioritize speed while keeping error < 5e-3 (FP16-compatible).
+//! - **FastMath**: Approximations that prioritize speed while keeping the tested sigmoid error < 5e-3 on [-10, 10] (see `activations_test.rs`).
 //! - **Branchless**: Zero branches — only SIMD masks (max/min/blend).
 //! - **Dispatch**: Automatic kernel selection (AVX2, AVX-512) via CPUID.
 //! - **Zero-Alloc**: Operations strictly safe for use in real-time threads.

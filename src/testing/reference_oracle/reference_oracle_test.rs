@@ -702,3 +702,125 @@ fn linear_forward_panics_on_multichannel() {
     let input = [0.5, -0.25, 0.125, 0.75];
     let _ = oracle_linear_forward(&model, &input, &PrecisionConfig::default());
 }
+
+#[test]
+fn try_esr_tiny_reference_is_not_reported_as_perfect() {
+    // Measured: 1e-200 squared underflows f64; the error equals the full reference energy.
+    let esr = try_compute_esr_f64(&[1e-200], &[0.0]).expect("finite inputs");
+    assert!((esr - 1.0).abs() < 1e-12, "expected 1.0, got {esr}");
+}
+
+#[test]
+fn try_esr_tiny_reference_keeps_relative_error() {
+    let reference = [1e-200, -2e-200];
+    let test = [0.9e-200, -1.8e-200];
+    let esr = try_compute_esr_f64(&reference, &test).expect("finite inputs");
+    assert!((esr - 0.01).abs() < 1e-12, "expected 0.01, got {esr}");
+}
+
+#[test]
+fn try_esr_huge_values_stay_finite() {
+    // Measured: squared differences of 2e200 overflow f64 on the direct path.
+    let esr = try_compute_esr_f64(&[1e200, -1e200], &[-1e200, 1e200]).expect("finite inputs");
+    assert!((esr - 4.0).abs() < 1e-12, "expected 4.0, got {esr}");
+    let esr = try_compute_esr_f64(&[1e300], &[0.9e300]).expect("finite inputs");
+    assert!((esr - 0.01).abs() < 1e-12, "expected 0.01, got {esr}");
+}
+
+#[test]
+fn try_esr_zero_reference_with_tiny_test_is_infinite() {
+    assert_eq!(
+        try_compute_esr_f64(&[0.0, 0.0], &[0.0, 1e-200]).expect("finite inputs"),
+        f64::INFINITY
+    );
+}
+
+#[test]
+fn try_esr_exact_ratio_across_magnitudes_never_nan_or_zero() {
+    let expected = 0.0725 / 1.3125;
+    for exp in (-250..=300).step_by(7) {
+        let scale = 10f64.powi(exp);
+        let reference = [scale, -0.5 * scale, 0.25 * scale];
+        let test = [0.9 * scale, -0.5 * scale, 0.0];
+        let esr = try_compute_esr_f64(&reference, &test).expect("finite inputs");
+        assert!(
+            esr.is_finite(),
+            "scale 1e{exp}: ESR must be finite, got {esr}"
+        );
+        assert!(
+            (esr - expected).abs() < 1e-9,
+            "scale 1e{exp}: expected {expected}, got {esr}"
+        );
+    }
+}
+
+#[test]
+fn legacy_esr_shares_extreme_range_numerics_and_prefix_contract() {
+    let tiny = compute_esr_f64(&[1e-200], &[0.0]);
+    assert!(
+        (tiny - 1.0).abs() < 1e-12,
+        "legacy ESR must not report 0.0 for 1e-200, got {tiny}"
+    );
+    assert_eq!(compute_esr_f64(&[], &[]), 0.0);
+    assert_eq!(compute_esr_f64(&[1.0, 2.0, 3.0], &[1.0]), 0.0);
+}
+
+#[test]
+fn linear_mono_matches_hand_expanded_fir_with_bias() {
+    // Fixture kernel [0.125, 0.25, 0.5, 1.0] (receptive_field 4) and bias 0.1 (f32, widened).
+    let model = linear_fixture("linear_test.nam");
+    let input = [0.5, -0.25, 0.125, 0.75];
+    let b = f64::from(0.1f32);
+    let expected = [
+        b + 0.125 * 0.5,
+        b + 0.125 * -0.25 + 0.25 * 0.5,
+        b + 0.125 * 0.125 + 0.25 * -0.25 + 0.5 * 0.5,
+        b + 0.125 * 0.75 + 0.25 * 0.125 + 0.5 * -0.25 + 1.0 * 0.5,
+    ];
+    let out = oracle_linear_forward(&model, &input, &PrecisionConfig::default());
+    assert_eq!(out.len(), expected.len());
+    for (i, (o, e)) in out.iter().zip(expected.iter()).enumerate() {
+        assert!((o - e).abs() < 1e-15, "sample {i}: expected {e}, got {o}");
+    }
+}
+
+#[test]
+fn linear_n_to_n_shared_kernel_matches_hand_values() {
+    // Fixture: receptive_field 8, shared kernel w[0..8], bias w[8] (f32 widened).
+    let model = linear_fixture("linear_2x2_shared.nam");
+    let w: Vec<f64> = model.weights.iter().map(|&x| f64::from(x)).collect();
+    let bias = w[8];
+    let x0 = [0.5, -0.25, 0.125, 0.75];
+    let x1 = [0.25, 0.5, -0.125, 0.125];
+    let out = oracle_linear_multichannel(&model, &[x0.to_vec(), x1.to_vec()]);
+    assert_eq!(out.len(), 2);
+
+    let y00 = bias + w[0] * x0[0];
+    let y10 = bias + w[0] * x1[0];
+    assert!(
+        (out[0][0] - y00).abs() < 1e-12,
+        "ch0[0]: expected {y00}, got {}",
+        out[0][0]
+    );
+    assert!(
+        (out[1][0] - y10).abs() < 1e-12,
+        "ch1[0]: expected {y10}, got {}",
+        out[1][0]
+    );
+
+    for (ch, x) in [x0, x1].iter().enumerate() {
+        for i in 0..x.len() {
+            let mut acc = bias;
+            for k in 0..8 {
+                if i >= k {
+                    acc += w[k] * x[i - k];
+                }
+            }
+            assert!(
+                (out[ch][i] - acc).abs() < 1e-12,
+                "ch{ch}[{i}]: expected {acc}, got {}",
+                out[ch][i]
+            );
+        }
+    }
+}

@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
 
 use super::*;
+use crate::testing::reference_oracle::try_compute_esr_f64;
 
 // ── Reference direct convolution ──
 
@@ -24,22 +25,26 @@ fn direct_convolve(ir: &[f32], input: &[f32]) -> Vec<f32> {
     output
 }
 
-/// Error-to-Signal Ratio: ESR = Σ(err²) / Σ(ref²).
+/// Error-to-Signal Ratio: ESR = Σ(err²) / Σ(ref²), evaluated by the fail-closed
+/// engine oracle (`try_compute_esr_f64`).
 ///
+/// `computed` must cover the whole `reference` (signal plus IR tail): a streaming
+/// output that ends early fails instead of being compared on a truncated prefix.
+/// Samples of `computed` beyond `reference.len()` are not part of the comparison.
 /// ESR < 1e-5 means the error energy is < 0.001% of the reference energy.
 fn compute_esr(reference: &[f32], computed: &[f32]) -> f64 {
-    assert_eq!(reference.len(), computed.len());
-    let mut ref_energy = 0.0f64;
-    let mut err_energy = 0.0f64;
-    for (r, c) in reference.iter().zip(computed.iter()) {
-        let diff = *r as f64 - *c as f64;
-        ref_energy += (*r as f64) * (*r as f64);
-        err_energy += diff * diff;
-    }
-    if ref_energy < 1e-30 {
-        return 0.0; // All zeros: err is also zero if computed is zero
-    }
-    err_energy / ref_energy
+    assert!(
+        computed.len() >= reference.len(),
+        "streaming output ({}) is shorter than the full convolution ({})",
+        computed.len(),
+        reference.len()
+    );
+    let reference_f64: Vec<f64> = reference.iter().map(|&x| f64::from(x)).collect();
+    let computed_f64: Vec<f64> = computed[..reference.len()]
+        .iter()
+        .map(|&x| f64::from(x))
+        .collect();
+    try_compute_esr_f64(&reference_f64, &computed_f64).expect("ESR inputs must be well-formed")
 }
 
 // ── Helpers ──
@@ -208,8 +213,7 @@ fn impulse_response_is_identity_with_latency() {
     // UPOLS has block_size latency: the first block_size samples of output
     // should be ~0 (algorithmic delay). The remainder should match the
     // reference (which is just the signal without the block delay).
-    let min_len = ref_full.len().min(upols_out.len());
-    let esr = compute_esr(&ref_full[..min_len], &upols_out[..min_len]);
+    let esr = compute_esr(&ref_full, &upols_out);
     assert!(
         esr < 1e-5,
         "ESR = {:.2e} exceeds 1e-5 for dirac delta IR",
@@ -251,10 +255,8 @@ fn esr_parity_short_ir() {
 
     // The UPOLS output has latency of block_size, and the tail extends by (ir.len() - 1)
     // after the signal ends (flushed by zero blocks).
-    // Total UPOLS output length should match ref_full length.
-    // Trim to common length for ESR comparison.
-    let min_len = ref_full.len().min(upols_out.len());
-    let esr = compute_esr(&ref_full[..min_len], &upols_out[..min_len]);
+    // The streaming output must cover ref_full (checked by compute_esr).
+    let esr = compute_esr(&ref_full, &upols_out);
 
     assert!(
         esr < 1e-5,
@@ -285,8 +287,7 @@ fn esr_parity_medium_ir() {
 
     let upols_out = process_full_signal(&mut engine, &signal);
 
-    let min_len = ref_full.len().min(upols_out.len());
-    let esr = compute_esr(&ref_full[..min_len], &upols_out[..min_len]);
+    let esr = compute_esr(&ref_full, &upols_out);
 
     assert!(
         esr < 1e-5,
@@ -315,8 +316,7 @@ fn esr_parity_long_ir() {
 
     let upols_out = process_full_signal(&mut engine, &signal);
 
-    let min_len = ref_full.len().min(upols_out.len());
-    let esr = compute_esr(&ref_full[..min_len], &upols_out[..min_len]);
+    let esr = compute_esr(&ref_full, &upols_out);
 
     assert!(
         esr < 1e-5,
@@ -338,8 +338,7 @@ fn single_sample_ir() {
 
     // Reference: direct convolution
     let ref_full = direct_convolve(&ir, &signal);
-    let min_len = ref_full.len().min(output.len());
-    let esr = compute_esr(&ref_full[..min_len], &output[..min_len]);
+    let esr = compute_esr(&ref_full, &output);
 
     assert!(esr < 1e-5, "ESR = {:.2e} for single-sample IR", esr);
 }
@@ -356,8 +355,7 @@ fn block_size_one() {
 
     let output = process_full_signal(&mut engine, &signal);
     let ref_full = direct_convolve(&ir, &signal);
-    let min_len = ref_full.len().min(output.len());
-    let esr = compute_esr(&ref_full[..min_len], &output[..min_len]);
+    let esr = compute_esr(&ref_full, &output);
 
     assert!(esr < 1e-5, "ESR = {:.2e} for block_size=1", esr);
 }
@@ -375,8 +373,7 @@ fn non_power_of_two_block_size() {
 
     let output = process_full_signal(&mut engine, &signal);
     let ref_full = direct_convolve(&ir, &signal);
-    let min_len = ref_full.len().min(output.len());
-    let esr = compute_esr(&ref_full[..min_len], &output[..min_len]);
+    let esr = compute_esr(&ref_full, &output);
 
     assert!(
         esr < 1e-5,
@@ -446,21 +443,19 @@ fn direct_convolve_f64(ir: &[f32], input: &[f32]) -> Vec<f64> {
     output
 }
 
-/// ESR: f32 UPOLS output vs f64 oracle reference.
+/// ESR: f32 UPOLS output vs f64 oracle reference, with the same full-coverage rule as [`compute_esr`].
 fn compute_esr_f64_oracle(reference_f64: &[f64], computed_f32: &[f32]) -> f64 {
-    assert_eq!(reference_f64.len(), computed_f32.len());
-    let mut ref_energy = 0.0f64;
-    let mut err_energy = 0.0f64;
-    for (r, c) in reference_f64.iter().zip(computed_f32.iter()) {
-        let c_f64 = *c as f64;
-        let diff = *r - c_f64;
-        ref_energy += *r * *r;
-        err_energy += diff * diff;
-    }
-    if ref_energy < 1e-60 {
-        return 0.0;
-    }
-    err_energy / ref_energy
+    assert!(
+        computed_f32.len() >= reference_f64.len(),
+        "streaming output ({}) is shorter than the f64 reference ({})",
+        computed_f32.len(),
+        reference_f64.len()
+    );
+    let computed_f64: Vec<f64> = computed_f32[..reference_f64.len()]
+        .iter()
+        .map(|&x| f64::from(x))
+        .collect();
+    try_compute_esr_f64(reference_f64, &computed_f64).expect("ESR inputs must be well-formed")
 }
 
 fn run_f64_oracle_test(ir_len: usize, partition_size: usize, signal_len: usize) {
@@ -480,8 +475,7 @@ fn run_f64_oracle_test(ir_len: usize, partition_size: usize, signal_len: usize) 
         .expect("construction should succeed for test-sized buffers");
     let upols_out = process_full_signal(&mut engine, &signal);
 
-    let min_len = ref_f64.len().min(upols_out.len());
-    let esr = compute_esr_f64_oracle(&ref_f64[..min_len], &upols_out[..min_len]);
+    let esr = compute_esr_f64_oracle(&ref_f64, &upols_out);
     assert!(
         esr < 1e-10,
         "ESR = {:.2e} exceeds 1e-10 — IR={ir_len} taps, P={partition_size}, signal={signal_len}",

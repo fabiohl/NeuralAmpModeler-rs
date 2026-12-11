@@ -488,21 +488,57 @@ pub enum EsrError {
 /// threshold comparisons should use [`try_compute_esr_f64`] instead.
 ///
 /// A zero reference yields `0.0` when the test signal is also exactly zero,
-/// otherwise `+inf`.
+/// otherwise `+inf`. Energies whose squares would underflow or overflow `f64`
+/// are evaluated on a rescaled copy, so tiny or huge references never collapse
+/// to a false `0.0` or `NaN`.
 pub fn compute_esr_f64(reference: &[f64], test: &[f64]) -> f64 {
     let len = reference.len().min(test.len());
     if len == 0 {
         return 0.0;
     }
+    esr_ratio(&reference[..len], &test[..len])
+}
+
+/// Energies at or above this bound are summed directly; smaller non-zero
+/// energies may have lost terms to `f64` underflow and are rescaled first.
+const ESR_DIRECT_ENERGY_MIN: f64 = 1e-280;
+
+fn esr_ratio(reference: &[f64], test: &[f64]) -> f64 {
+    if reference.iter().all(|&r| r == 0.0) {
+        return if test.iter().all(|&t| t == 0.0) {
+            0.0
+        } else {
+            f64::INFINITY
+        };
+    }
     let mut noise = 0.0f64;
     let mut signal = 0.0f64;
-    for i in 0..len {
-        let diff = reference[i] - test[i];
+    for (&r, &t) in reference.iter().zip(test.iter()) {
+        let diff = r - t;
         noise += diff * diff;
-        signal += reference[i] * reference[i];
+        signal += r * r;
+    }
+    if noise.is_finite() && signal.is_finite() && signal >= ESR_DIRECT_ENERGY_MIN {
+        return noise / signal;
+    }
+    esr_ratio_rescaled(reference, test)
+}
+
+fn esr_ratio_rescaled(reference: &[f64], test: &[f64]) -> f64 {
+    let scale = reference
+        .iter()
+        .chain(test.iter())
+        .fold(0.0f64, |m, &x| m.max(x.abs()));
+    let mut noise = 0.0f64;
+    let mut signal = 0.0f64;
+    for (&r, &t) in reference.iter().zip(test.iter()) {
+        let rs = r / scale;
+        let diff = rs - t / scale;
+        noise += diff * diff;
+        signal += rs * rs;
     }
     if signal == 0.0 {
-        if noise == 0.0 { 0.0 } else { f64::INFINITY }
+        f64::INFINITY
     } else {
         noise / signal
     }
@@ -520,7 +556,10 @@ pub fn compute_esr_f64(reference: &[f64], test: &[f64]) -> f64 {
 ///
 /// As in [`compute_esr_f64`], a zero reference yields `Ok(0.0)` when the test
 /// signal is also exactly zero and `Ok(f64::INFINITY)` otherwise; callers that
-/// gate on thresholds must treat `+inf` as a failure.
+/// gate on thresholds must treat `+inf` as a failure. Extreme magnitudes are
+/// evaluated on a rescaled copy: the result is finite and matches the exact
+/// ratio, or it is `+inf` when the reference energy is below `f64` resolution
+/// relative to the test signal. It is never `NaN` for finite inputs.
 pub fn try_compute_esr_f64(reference: &[f64], test: &[f64]) -> Result<f64, EsrError> {
     if reference.len() != test.len() {
         return Err(EsrError::LengthMismatch {
@@ -539,22 +578,7 @@ pub fn try_compute_esr_f64(reference: &[f64], test: &[f64]) -> Result<f64, EsrEr
             return Err(EsrError::NonFinite { index });
         }
     }
-    let mut noise = 0.0f64;
-    let mut signal = 0.0f64;
-    for i in 0..reference.len() {
-        let diff = reference[i] - test[i];
-        noise += diff * diff;
-        signal += reference[i] * reference[i];
-    }
-    if signal == 0.0 {
-        if noise == 0.0 {
-            Ok(0.0)
-        } else {
-            Ok(f64::INFINITY)
-        }
-    } else {
-        Ok(noise / signal)
-    }
+    Ok(esr_ratio(reference, test))
 }
 
 /// Converts a linear ESR value to decibels (`10 * log10(esr)`), returning `-inf` for `<= 0`.

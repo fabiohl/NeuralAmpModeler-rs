@@ -694,4 +694,29 @@ mod tests {
         assert_eq!(dh.multiplier(), 0.0);
         assert!(dh.multiplier().is_finite());
     }
+
+    #[test]
+    fn test_new_closed_and_reset_closed_behavior() {
+        let params = GateParams::default();
+        let mut dh = DynamicHysteresis::new_closed();
+        assert_eq!(dh.state(), GateState::Closed);
+        assert_eq!(dh.multiplier(), 0.0);
+        assert!(dh.is_steady());
+
+        // Below threshold_open remains Closed immediately (no hold countdown).
+        dh.update(0.0, 1e-4, 0.9e-4, &params, 256);
+        assert_eq!(dh.state(), GateState::Closed);
+        assert_eq!(dh.multiplier(), 0.0);
+
+        // Above threshold_open begins opening immediately.
+        dh.update(0.1, 1e-4, 0.9e-4, &params, 512);
+        assert_eq!(dh.state(), GateState::Open);
+        assert_eq!(dh.multiplier(), 1.0);
+
+        // reset_closed returns cleanly to Closed without hold delay.
+        dh.reset_closed();
+        assert_eq!(dh.state(), GateState::Closed);
+        assert_eq!(dh.multiplier(), 0.0);
+        assert!(dh.is_steady());
+    }
 }

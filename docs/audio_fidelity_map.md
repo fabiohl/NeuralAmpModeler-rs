@@ -18,7 +18,7 @@ The upstream `.nam` and `.namb` specifications define only: network topology (Wa
 | **1** | **Native f32 Weights**      | ❌    | ✅ Yes                           | ❌ No         | Unquantized FP32 matching NAMCore; eliminates quantization drift and L1 cache decompression penalty.                        | ✅ Active           |
 | **2** | **Activation Precision**    | ❌    | ✅ Default (Standard)            | ✅ Host / API | Standard (exact polynomial): ~103–150 dB SNR; Fast (Padé): −53 dB error (WaveNet) / recurrent drift (LSTM).                 | ✅ Active           |
 | **3** | **LSTM State Precision**    | ❌    | ✅ Yes                           | ❌ No         | Interop ESR $\sim 10^{-11} \text{ to } 10^{-13}$ vs NAMCore; tracks f64 oracle to $\sim 10^{-12} \text{ to } 10^{-13}$.     | ✅ Active           |
-| **4** | **Polyphase Resampler**     | ❌    | ✅ When $f_s \neq 48\text{ kHz}$ | ❌ No         | 64-tap minimum-phase sinc FIR; passband ripple $< 0.05\text{ dB}$; stopband attenuation $\ge 105\text{ dB}$. 48 kHz bypass. | ✅ Active           |
+| **4** | **Polyphase Resampler**     | ❌    | ✅ When $f_s \neq 48\text{ kHz}$ | ❌ No         | 64-tap minimum-phase sinc FIR; measured passband ripple $0.042$–$0.048\text{ dB}$ (20 Hz–16 kHz, 48 kHz roundtrip); stopband design target $\ge 105\text{ dB}$ above the transition band (see line 119). 48 kHz bypass. | ✅ Active           |
 | **5** | **Neural Oversampling**     | ❌    | ❌ Off by default                | ✅ Host / API | Multi-stage Kaiser half-band FIR; suppresses aliasing; adds 12/18 samples latency; recurrent time-constant shift in LSTMs.  | ✅ Active           |
 | **6** | **Denormal Prevention**     | ❌    | ✅ Yes                           | ❌ No         | Hardware MXCSR/FPCR FTZ/DAZ is reasserted per callback; no fixed DC dither enters the nonlinear model.                      | ✅ Active           |
 | **7** | **Adaptive Compute**        | ❌    | ✅ Default (Auto)                | ✅ Host / API | Graceful fallback FSM (Full → Reduced → Minimal) under CPU spikes to prevent xruns.                                         | ✅ Active           |
@@ -130,7 +130,7 @@ Upstream NAMCore v0.6.0 introduced impulse response tap resampling via cubic Her
 - **Measured Fidelity Gap:**
   - Resampling an IR from 44.1 kHz to 48.0 kHz using cubic Hermite interpolation limits time-domain convolution SNR to **$33.34\text{ dB}$** (256 taps, $\text{ESR} = 4.63 \times 10^{-4}$) and **$31.34\text{ dB}$** (2048 taps, $\text{ESR} = 7.34 \times 10^{-4}$).
   - Frequency response analysis reveals up to **$32.1\text{ dB}$** peak deviation near Nyquist due to cubic interpolation roll-off and imaging artifacts.
-- **Engine Invariant:** Audio-domain polyphase sinc filtering preserves $>105\text{ dB}$ stopband rejection and $<0.05\text{ dB}$ passband ripple, protecting the acoustic signature of captured cabinets and analog preamplifiers. See [`cpp_parity_map.md §6.2.2`](cpp_parity_map.md#622-decision-dec-02--sample-rate-adaptation-of-linear-models).
+- **Engine Invariant:** Audio-domain polyphase sinc filtering targets $>105\text{ dB}$ stopband rejection above the transition band; measured passband ripple in 48 kHz roundtrips is $0.042$–$0.048\text{ dB}$ over 20 Hz–16 kHz, with the exclusions listed above. See [`cpp_parity_map.md §6.2.2`](cpp_parity_map.md#622-decision-dec-02--sample-rate-adaptation-of-linear-models).
 
 **Implementation:** [`src/dsp/resampler/mod.rs`](../src/dsp/resampler/mod.rs), [`src/dsp/sinc_kernel.rs`](../src/dsp/sinc_kernel.rs).
 
