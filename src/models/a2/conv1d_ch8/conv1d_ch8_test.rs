@@ -1056,3 +1056,155 @@ fn test_ch8_precomputed_act_pre_film_parity_vs_scalar() {
         }
     }
 }
+
+#[test]
+fn test_ch8_live_cond1_act_pre_film_parity_vs_scalar() {
+    const CH: usize = 8;
+    for has_shift in [true, false] {
+        for kernel in [6usize, 15] {
+            let dilation = if kernel == 6 { 41 } else { 13 };
+            let (raw_w, bias) = make_random_weights(kernel, 71 + kernel as u32);
+            let conv = A2Conv1dCh8::new(&raw_w, CH, CH, kernel, dilation, &bias)
+                .expect("construction should succeed");
+            let max_lookback = (kernel - 1) * dilation;
+            let mixin_w: Vec<f32> = (0..CH).map(|i| ((i as f32) * 0.43).cos() * 0.25).collect();
+            let l1x1_w: Vec<f32> = (0..CH * CH)
+                .map(|i| ((i as f32) * 0.29).sin() * 0.12)
+                .collect();
+            let l1x1_b: Vec<f32> = (0..CH).map(|i| (i as f32 - 3.5) * 0.01).collect();
+            let film_len = if has_shift { CH * 2 } else { CH };
+            let film_w: Vec<f32> = (0..film_len)
+                .map(|i| ((i as f32) * 0.37).sin() * 0.18)
+                .collect();
+            let film_b: Vec<f32> = (0..film_len)
+                .map(|i| {
+                    if i < CH {
+                        0.8 + (i as f32) * 0.06
+                    } else {
+                        -0.08 + ((i - CH) as f32) * 0.025
+                    }
+                })
+                .collect();
+
+            for (num_frames, is_first, is_last) in [
+                (1usize, true, false),
+                (3, false, false),
+                (4, true, false),
+                (5, false, false),
+                (6, true, false),
+                (7, false, false),
+                (10, true, false),
+                (11, false, false),
+                (64, false, true),
+            ] {
+                let history = make_history(max_lookback + num_frames + 4, 103);
+                let frame_start = max_lookback;
+                let cond: Vec<f32> = (0..num_frames)
+                    .map(|i| (i as f32 * 0.27).sin() * 0.7)
+                    .collect();
+
+                let mut head_simd = vec![0.25f32; (num_frames + 8) * CH];
+                let mut head_ref = head_simd.clone();
+                let mut lin_simd = vec![-0.15f32; num_frames * CH];
+                let mut lin_ref = lin_simd.clone();
+
+                let mut film_simd = crate::models::a2::film::FiLMLayer::load(
+                    crate::models::a2::film::FiLMConfig {
+                        active: true,
+                        shift: has_shift,
+                        groups: 1,
+                    },
+                    1,
+                    CH,
+                    film_w.clone(),
+                    film_b.clone(),
+                )
+                .expect("FiLM load should succeed");
+
+                let mut fb_simd = FilmBlock {
+                    activation_pre_film: Some(&mut film_simd),
+                    ..FilmBlock::empty()
+                };
+
+                // SAFETY: buffers cover the layer contract for `frame_start` and `num_frames`.
+                unsafe {
+                    layer_forward_ch8_block(
+                        &conv,
+                        &mixin_w,
+                        &l1x1_w,
+                        &l1x1_b,
+                        &mut fb_simd,
+                        false,
+                        &history,
+                        frame_start,
+                        num_frames,
+                        &cond,
+                        &mut head_simd,
+                        2,
+                        &mut lin_simd,
+                        is_first,
+                        is_last,
+                    );
+                }
+
+                for f in 0..num_frames {
+                    let mut z = [0.0f32; CH];
+                    conv1d_ch8_single_frame_ref(
+                        &conv.weights,
+                        &conv.bias,
+                        dilation,
+                        kernel,
+                        &history,
+                        frame_start + f,
+                        &mut z,
+                    );
+                    let c_val = cond[f];
+                    for c in 0..CH {
+                        let scale = film_b[c] + film_w[c] * c_val;
+                        let shift = if has_shift {
+                            film_b[CH + c] + film_w[CH + c] * c_val
+                        } else {
+                            0.0
+                        };
+                        let mut v = (z[c] + mixin_w[c] * c_val) * scale + shift;
+                        if v < 0.0 {
+                            v *= crate::models::a2::params::A2_LEAKY_SLOPE;
+                        }
+                        z[c] = v;
+                    }
+                    let h_off = (2 + f) * CH;
+                    if is_first {
+                        head_ref[h_off..h_off + CH].copy_from_slice(&z);
+                    } else {
+                        for c in 0..CH {
+                            head_ref[h_off + c] += z[c];
+                        }
+                    }
+                    if !is_last {
+                        let l_off = f * CH;
+                        for c in 0..CH {
+                            let mut sum = l1x1_b[c];
+                            for u in 0..CH {
+                                sum += l1x1_w[u * CH + c] * z[u];
+                            }
+                            lin_ref[l_off + c] += sum;
+                        }
+                    }
+                }
+
+                for i in 0..num_frames * CH {
+                    let h_diff = (head_simd[2 * CH + i] - head_ref[2 * CH + i]).abs();
+                    assert!(
+                        h_diff < 1e-5,
+                        "CH=8 live FiLM head[{i}] shift={has_shift} k={kernel} nf={num_frames} diff={h_diff}"
+                    );
+                    let l_diff = (lin_simd[i] - lin_ref[i]).abs();
+                    assert!(
+                        l_diff < 1e-5,
+                        "CH=8 live FiLM lin[{i}] shift={has_shift} k={kernel} nf={num_frames} diff={l_diff}"
+                    );
+                }
+            }
+        }
+    }
+}

@@ -212,31 +212,50 @@ pub unsafe fn layer_forward_ch8_block(
         const M_ACT_PRE_ONLY: u8 = 1 << 3;
         if mask == M_ACT_PRE_ONLY
             && let Some(ref act_pre) = film.activation_pre_film
-            && let Some((scale, shift)) = act_pre.precomputed_scale_shift()
-            && scale.len() >= 8
-            && shift.len() >= 8
         {
-            // SAFETY: NEON is baseline on aarch64, `scale`/`shift` cover 8 channels,
-            // and `layer_forward_ch8_fused_neon` validates remaining buffer bounds fail-closed.
-            unsafe {
-                neon::layer_forward_ch8_fused_neon(
-                    conv,
-                    mixin_w,
-                    l1x1_w,
-                    l1x1_b,
-                    Some((scale, shift)),
-                    layer_buffer,
-                    frame_start,
-                    num_frames,
-                    input_cond,
-                    head_accum,
-                    head_col,
-                    layer_in,
-                    is_first,
-                    is_last,
-                );
+            let film_mode = if let Some((scale, shift)) = act_pre.precomputed_scale_shift()
+                && scale.len() >= 8
+                && shift.len() >= 8
+            {
+                Some(neon::ActPreFilmNeon::Precomputed { scale, shift })
+            } else if act_pre.cond_size == 1 && act_pre.channels == 8 && act_pre.config.groups == 1
+            {
+                let needed = if act_pre.config.shift { 16 } else { 8 };
+                if act_pre.weights.len() >= needed && act_pre.bias.len() >= needed {
+                    Some(neon::ActPreFilmNeon::LiveCond1 {
+                        weights: &act_pre.weights,
+                        bias: &act_pre.bias,
+                        has_shift: act_pre.config.shift,
+                    })
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            if let Some(mode) = film_mode {
+                // SAFETY: NEON is baseline on aarch64, `mode` slices are validated above,
+                // and `layer_forward_ch8_fused_neon` validates remaining buffer bounds fail-closed.
+                unsafe {
+                    neon::layer_forward_ch8_fused_neon(
+                        conv,
+                        mixin_w,
+                        l1x1_w,
+                        l1x1_b,
+                        mode,
+                        layer_buffer,
+                        frame_start,
+                        num_frames,
+                        input_cond,
+                        head_accum,
+                        head_col,
+                        layer_in,
+                        is_first,
+                        is_last,
+                    );
+                }
+                return;
             }
-            return;
         }
     }
 
@@ -455,7 +474,7 @@ pub unsafe fn layer_forward_ch8_block_no_film(
                 mixin_w,
                 l1x1_w,
                 l1x1_b,
-                None,
+                neon::ActPreFilmNeon::None,
                 layer_buffer,
                 frame_start,
                 num_frames,
@@ -953,10 +972,64 @@ mod neon {
         }
     }
 
+    pub(super) enum ActPreFilmNeon<'a> {
+        None,
+        Precomputed {
+            scale: &'a [f32],
+            shift: &'a [f32],
+        },
+        LiveCond1 {
+            weights: &'a [f32],
+            bias: &'a [f32],
+            has_shift: bool,
+        },
+    }
+
+    const FILM_NONE: u8 = 0;
+    const FILM_PRECOMPUTED: u8 = 1;
+    const FILM_LIVE_COND1: u8 = 2;
+
+    #[inline]
+    #[target_feature(enable = "neon")]
+    unsafe fn l1x1_tile3_ch8_neon(
+        z: [[float32x4_t; 2]; 3],
+        l1x1_w: *const f32,
+        lb0: float32x4_t,
+        lb1: float32x4_t,
+        lin: *mut f32,
+    ) {
+        use core::arch::aarch64::vaddq_f32;
+        let mut out: [[float32x4_t; 2]; 3] = [[lb0, lb1]; 3];
+        macro_rules! step_half {
+            ($half:literal, $u_base:literal, $lane:literal) => {{
+                let w0 = vld1q_f32(l1x1_w.add(($u_base + $lane) * 8));
+                let w1 = vld1q_f32(l1x1_w.add(($u_base + $lane) * 8 + 4));
+                for j in 0..3 {
+                    out[j][0] = vfmaq_laneq_f32::<$lane>(out[j][0], w0, z[j][$half]);
+                    out[j][1] = vfmaq_laneq_f32::<$lane>(out[j][1], w1, z[j][$half]);
+                }
+            }};
+        }
+        step_half!(0, 0, 0);
+        step_half!(0, 0, 1);
+        step_half!(0, 0, 2);
+        step_half!(0, 0, 3);
+        step_half!(1, 4, 0);
+        step_half!(1, 4, 1);
+        step_half!(1, 4, 2);
+        step_half!(1, 4, 3);
+
+        for (j, o) in out.iter().enumerate() {
+            let p = lin.add(j * 8);
+            vst1q_f32(p, vaddq_f32(vld1q_f32(p), o[0]));
+            vst1q_f32(p.add(4), vaddq_f32(vld1q_f32(p.add(4)), o[1]));
+        }
+    }
+
     #[inline]
     #[target_feature(enable = "neon")]
     unsafe fn l1x1_tile4_ch8_neon(
-        z: &[[float32x4_t; 2]; 4],
+        z: [[float32x4_t; 2]; 4],
         l1x1_w: *const f32,
         lb0: float32x4_t,
         lb1: float32x4_t,
@@ -990,18 +1063,96 @@ mod neon {
         }
     }
 
-    /// Fused AArch64 NEON T=8 CH=8 layer forward pass:
-    /// dilated conv → mixin → optional precomputed `activation_pre_film` →
-    /// LeakyReLU(0.01) → head accumulate → L1x1 residual, completely in registers
-    /// with zero intermediate `z_buf` stack allocation or memory traffic.
-    #[inline(never)]
+    /// Fused AArch64 NEON CH=8 layer forward pass:
+    /// dilated conv → mixin → optional `activation_pre_film` (precomputed or
+    /// live `cond_size == 1`) → LeakyReLU(0.01) → head accumulate → L1x1 residual,
+    /// completely in registers with zero intermediate `z_buf` memory traffic.
+    #[inline]
     #[target_feature(enable = "neon")]
     pub(super) unsafe fn layer_forward_ch8_fused_neon(
         conv: &super::A2Conv1dCh8,
         mixin_w: &[f32],
         l1x1_w: &[f32],
         l1x1_b: &[f32],
-        precomputed_act_pre_film: Option<(&[f32], &[f32])>,
+        act_pre_film: ActPreFilmNeon<'_>,
+        layer_buffer: &[f32],
+        frame_start: usize,
+        num_frames: usize,
+        input_cond: &[f32],
+        head_accum: &mut [f32],
+        head_col: usize,
+        layer_in: &mut [f32],
+        is_first: bool,
+        is_last: bool,
+    ) {
+        // SAFETY: NEON is baseline on aarch64 and each specialized kernel validates
+        // all slice lengths fail-closed before reading/writing.
+        unsafe {
+            match act_pre_film {
+                ActPreFilmNeon::None => layer_forward_ch8_fused_neon_impl::<FILM_NONE>(
+                    conv,
+                    mixin_w,
+                    l1x1_w,
+                    l1x1_b,
+                    act_pre_film,
+                    layer_buffer,
+                    frame_start,
+                    num_frames,
+                    input_cond,
+                    head_accum,
+                    head_col,
+                    layer_in,
+                    is_first,
+                    is_last,
+                ),
+                ActPreFilmNeon::Precomputed { .. } => {
+                    layer_forward_ch8_fused_neon_impl::<FILM_PRECOMPUTED>(
+                        conv,
+                        mixin_w,
+                        l1x1_w,
+                        l1x1_b,
+                        act_pre_film,
+                        layer_buffer,
+                        frame_start,
+                        num_frames,
+                        input_cond,
+                        head_accum,
+                        head_col,
+                        layer_in,
+                        is_first,
+                        is_last,
+                    )
+                }
+                ActPreFilmNeon::LiveCond1 { .. } => {
+                    layer_forward_ch8_fused_neon_impl::<FILM_LIVE_COND1>(
+                        conv,
+                        mixin_w,
+                        l1x1_w,
+                        l1x1_b,
+                        act_pre_film,
+                        layer_buffer,
+                        frame_start,
+                        num_frames,
+                        input_cond,
+                        head_accum,
+                        head_col,
+                        layer_in,
+                        is_first,
+                        is_last,
+                    )
+                }
+            }
+        }
+    }
+
+    #[inline(never)]
+    #[target_feature(enable = "neon")]
+    unsafe fn layer_forward_ch8_fused_neon_impl<const FILM_MODE: u8>(
+        conv: &super::A2Conv1dCh8,
+        mixin_w: &[f32],
+        l1x1_w: &[f32],
+        l1x1_b: &[f32],
+        act_pre_film: ActPreFilmNeon<'_>,
         layer_buffer: &[f32],
         frame_start: usize,
         num_frames: usize,
@@ -1022,7 +1173,8 @@ mod neon {
             return;
         }
         let kernel = conv.kernel;
-        let dilation = conv.dilation as isize;
+        let dilation = conv.dilation;
+        let dilation_i = dilation as isize;
         let k_i = kernel as isize;
         if conv.weights.len() < kernel * 64
             || conv.bias.len() < CH
@@ -1044,8 +1196,15 @@ mod neon {
         let lin_ptr = layer_in.as_mut_ptr();
         let l1x1_w_ptr = l1x1_w.as_ptr();
 
-        // SAFETY: all slice lengths are validated above; `tap0` is defensively clamped
-        // to `>= 0` and stays `<= frame_start + f`, keeping every load/store in bounds.
+        let lookback_opt = kernel
+            .checked_sub(1)
+            .and_then(|km1| km1.checked_mul(dilation));
+        let unclamped = matches!(lookback_opt, Some(lb) if frame_start >= lb);
+        let lookback = lookback_opt.unwrap_or(0);
+
+        // SAFETY: all slice lengths are validated above; `unclamped` guarantees
+        // `frame_start >= (kernel - 1) * dilation`, and the clamped path defensively
+        // clamps `tap >= 0`, keeping every load/store strictly in bounds.
         unsafe {
             let bias_pair = [
                 vld1q_f32(conv.bias.as_ptr()),
@@ -1057,87 +1216,205 @@ mod neon {
             let lb0 = vld1q_f32(l1x1_b.as_ptr());
             let lb1 = vld1q_f32(l1x1_b.as_ptr().add(4));
 
-            let has_film = precomputed_act_pre_film.is_some();
-            let (sc0, sc1, sh0, sh1) = if let Some((scale, shift)) = precomputed_act_pre_film {
-                (
-                    vld1q_f32(scale.as_ptr()),
-                    vld1q_f32(scale.as_ptr().add(4)),
-                    vld1q_f32(shift.as_ptr()),
-                    vld1q_f32(shift.as_ptr().add(4)),
-                )
+            let (sc_ptr, sh_ptr, wsc_ptr, wsh_ptr, has_shift) = if FILM_MODE == FILM_PRECOMPUTED {
+                match act_pre_film {
+                    ActPreFilmNeon::Precomputed { scale, shift } => (
+                        scale.as_ptr(),
+                        shift.as_ptr(),
+                        core::ptr::null::<f32>(),
+                        core::ptr::null::<f32>(),
+                        true,
+                    ),
+                    _ => return,
+                }
+            } else if FILM_MODE == FILM_LIVE_COND1 {
+                match act_pre_film {
+                    ActPreFilmNeon::LiveCond1 {
+                        weights,
+                        bias,
+                        has_shift,
+                    } => (
+                        bias.as_ptr(),
+                        if has_shift {
+                            bias.as_ptr().add(CH)
+                        } else {
+                            core::ptr::null()
+                        },
+                        weights.as_ptr(),
+                        if has_shift {
+                            weights.as_ptr().add(CH)
+                        } else {
+                            core::ptr::null()
+                        },
+                        has_shift,
+                    ),
+                    _ => return,
+                }
             } else {
-                let one = vdupq_n_f32(1.0);
-                let zero = vdupq_n_f32(0.0);
-                (one, one, zero, zero)
+                (
+                    core::ptr::null(),
+                    core::ptr::null(),
+                    core::ptr::null(),
+                    core::ptr::null(),
+                    false,
+                )
             };
 
-            let n8 = num_frames & !7;
             let mut f = 0usize;
-            while f < n8 {
-                let frame0 = (frame_start + f) as isize;
-                let mut acc: [[float32x4_t; 2]; 8] = [bias_pair; 8];
 
-                for k in 0..kernel {
-                    let taps_back = k_i - 1 - k as isize;
-                    let tap0 = (frame0 - dilation * taps_back).max(0);
-                    let hb = buf.offset(tap0 * 8);
-                    let wk = w_ptr.add(k * 64);
+            // T=6 main loop: 12 acc + 12 history + 2 weight = 26 Q-regs (zero spills
+            // even when LLVM pairs low+high loads into `ldp`), with unclamped pointer
+            // stepping and by-value L1x1 halves.
+            while f + 6 <= num_frames {
+                let mut acc: [[float32x4_t; 2]; 6] = [bias_pair; 6];
 
-                    macro_rules! input_channel {
-                        ($h:ident, $cp:literal, $lane:literal) => {{
-                            let w0 = vld1q_f32(wk.add($cp * 8));
-                            let w1 = vld1q_f32(wk.add($cp * 8 + 4));
-                            for j in 0..8 {
-                                acc[j][0] = vfmaq_laneq_f32::<$lane>(acc[j][0], w0, $h[j]);
-                                acc[j][1] = vfmaq_laneq_f32::<$lane>(acc[j][1], w1, $h[j]);
-                            }
-                        }};
+                if unclamped {
+                    let mut hb = buf.add((frame_start + f - lookback) * CH);
+                    let mut wk = w_ptr;
+                    let step_h = dilation * CH;
+                    for _ in 0..kernel {
+                        macro_rules! input_channel6 {
+                            ($h:ident, $cp:literal, $lane:literal) => {{
+                                let w0 = vld1q_f32(wk.add($cp * 8));
+                                let w1 = vld1q_f32(wk.add($cp * 8 + 4));
+                                for j in 0..6 {
+                                    acc[j][0] = vfmaq_laneq_f32::<$lane>(acc[j][0], w0, $h[j]);
+                                    acc[j][1] = vfmaq_laneq_f32::<$lane>(acc[j][1], w1, $h[j]);
+                                }
+                            }};
+                        }
+                        let low: [float32x4_t; 6] =
+                            core::array::from_fn(|j| vld1q_f32(hb.add(j * 8)));
+                        input_channel6!(low, 0, 0);
+                        input_channel6!(low, 1, 1);
+                        input_channel6!(low, 2, 2);
+                        input_channel6!(low, 3, 3);
+                        let high: [float32x4_t; 6] =
+                            core::array::from_fn(|j| vld1q_f32(hb.add(j * 8 + 4)));
+                        input_channel6!(high, 4, 0);
+                        input_channel6!(high, 5, 1);
+                        input_channel6!(high, 6, 2);
+                        input_channel6!(high, 7, 3);
+                        hb = hb.add(step_h);
+                        wk = wk.add(64);
                     }
-                    let low: [float32x4_t; 8] = core::array::from_fn(|j| vld1q_f32(hb.add(j * 8)));
-                    input_channel!(low, 0, 0);
-                    input_channel!(low, 1, 1);
-                    input_channel!(low, 2, 2);
-                    input_channel!(low, 3, 3);
-                    let high: [float32x4_t; 8] =
-                        core::array::from_fn(|j| vld1q_f32(hb.add(j * 8 + 4)));
-                    input_channel!(high, 4, 0);
-                    input_channel!(high, 5, 1);
-                    input_channel!(high, 6, 2);
-                    input_channel!(high, 7, 3);
+                } else {
+                    let frame0 = (frame_start + f) as isize;
+                    for k in 0..kernel {
+                        let taps_back = k_i - 1 - k as isize;
+                        let tap0 = (frame0 - dilation_i * taps_back).max(0);
+                        let hb = buf.offset(tap0 * 8);
+                        let wk = w_ptr.add(k * 64);
+                        macro_rules! input_channel6c {
+                            ($h:ident, $cp:literal, $lane:literal) => {{
+                                let w0 = vld1q_f32(wk.add($cp * 8));
+                                let w1 = vld1q_f32(wk.add($cp * 8 + 4));
+                                for j in 0..6 {
+                                    acc[j][0] = vfmaq_laneq_f32::<$lane>(acc[j][0], w0, $h[j]);
+                                    acc[j][1] = vfmaq_laneq_f32::<$lane>(acc[j][1], w1, $h[j]);
+                                }
+                            }};
+                        }
+                        let low: [float32x4_t; 6] =
+                            core::array::from_fn(|j| vld1q_f32(hb.add(j * 8)));
+                        input_channel6c!(low, 0, 0);
+                        input_channel6c!(low, 1, 1);
+                        input_channel6c!(low, 2, 2);
+                        input_channel6c!(low, 3, 3);
+                        let high: [float32x4_t; 6] =
+                            core::array::from_fn(|j| vld1q_f32(hb.add(j * 8 + 4)));
+                        input_channel6c!(high, 4, 0);
+                        input_channel6c!(high, 5, 1);
+                        input_channel6c!(high, 6, 2);
+                        input_channel6c!(high, 7, 3);
+                    }
                 }
 
                 // Mixin (cond_size == 1): separate mul + add to stay bit-identical with
                 // `layer_forward_ch8_block`'s isolated mixin path.
-                let c_lo = vld1q_f32(cond_ptr.add(f));
-                let c_hi = vld1q_f32(cond_ptr.add(f + 4));
-                macro_rules! mixin_lane {
-                    ($j:literal, $c:ident, $lane:literal) => {{
-                        acc[$j][0] = vaddq_f32(acc[$j][0], vmulq_laneq_f32::<$lane>(mw0, $c));
-                        acc[$j][1] = vaddq_f32(acc[$j][1], vmulq_laneq_f32::<$lane>(mw1, $c));
+                let c0 = vld1q_f32(cond_ptr.add(f));
+                let c4 = vdupq_n_f32(*cond_ptr.add(f + 4));
+                let c5 = vdupq_n_f32(*cond_ptr.add(f + 5));
+                macro_rules! mixin_lane6 {
+                    ($j:literal, $lane:literal) => {{
+                        acc[$j][0] = vaddq_f32(acc[$j][0], vmulq_laneq_f32::<$lane>(mw0, c0));
+                        acc[$j][1] = vaddq_f32(acc[$j][1], vmulq_laneq_f32::<$lane>(mw1, c0));
                     }};
                 }
-                mixin_lane!(0, c_lo, 0);
-                mixin_lane!(1, c_lo, 1);
-                mixin_lane!(2, c_lo, 2);
-                mixin_lane!(3, c_lo, 3);
-                mixin_lane!(4, c_hi, 0);
-                mixin_lane!(5, c_hi, 1);
-                mixin_lane!(6, c_hi, 2);
-                mixin_lane!(7, c_hi, 3);
+                mixin_lane6!(0, 0);
+                mixin_lane6!(1, 1);
+                mixin_lane6!(2, 2);
+                mixin_lane6!(3, 3);
+                acc[4][0] = vaddq_f32(acc[4][0], vmulq_f32(mw0, c4));
+                acc[4][1] = vaddq_f32(acc[4][1], vmulq_f32(mw1, c4));
+                acc[5][0] = vaddq_f32(acc[5][0], vmulq_f32(mw0, c5));
+                acc[5][1] = vaddq_f32(acc[5][1], vmulq_f32(mw1, c5));
 
-                // Optional precomputed activation_pre_film + LeakyReLU(0.01).
-                if has_film {
+                // Optional activation_pre_film + LeakyReLU(0.01).
+                if FILM_MODE == FILM_PRECOMPUTED {
+                    let sc0 = vld1q_f32(sc_ptr);
+                    let sc1 = vld1q_f32(sc_ptr.add(4));
+                    let sh0 = vld1q_f32(sh_ptr);
+                    let sh1 = vld1q_f32(sh_ptr.add(4));
                     for a in &mut acc {
                         a[0] = vfmaq_f32(sh0, a[0], sc0);
                         a[1] = vfmaq_f32(sh1, a[1], sc1);
-                        a[0] = vmaxq_f32(a[0], vmulq_f32(a[0], slope_v));
-                        a[1] = vmaxq_f32(a[1], vmulq_f32(a[1], slope_v));
                     }
-                } else {
-                    for a in &mut acc {
-                        a[0] = vmaxq_f32(a[0], vmulq_f32(a[0], slope_v));
-                        a[1] = vmaxq_f32(a[1], vmulq_f32(a[1], slope_v));
+                } else if FILM_MODE == FILM_LIVE_COND1 {
+                    let zero_v = vdupq_n_f32(0.0);
+                    let bsc0 = vld1q_f32(sc_ptr);
+                    let bsc1 = vld1q_f32(sc_ptr.add(4));
+                    let wsc0 = vld1q_f32(wsc_ptr);
+                    let wsc1 = vld1q_f32(wsc_ptr.add(4));
+                    let (bsh0, bsh1, wsh0, wsh1) = if has_shift {
+                        (
+                            vld1q_f32(sh_ptr),
+                            vld1q_f32(sh_ptr.add(4)),
+                            vld1q_f32(wsh_ptr),
+                            vld1q_f32(wsh_ptr.add(4)),
+                        )
+                    } else {
+                        (zero_v, zero_v, zero_v, zero_v)
+                    };
+                    macro_rules! live_film_lane6 {
+                        ($j:literal, $lane:literal) => {{
+                            let s0 = vaddq_f32(
+                                bsc0,
+                                vaddq_f32(zero_v, vmulq_laneq_f32::<$lane>(wsc0, c0)),
+                            );
+                            let s1 = vaddq_f32(
+                                bsc1,
+                                vaddq_f32(zero_v, vmulq_laneq_f32::<$lane>(wsc1, c0)),
+                            );
+                            let t0 = vaddq_f32(
+                                bsh0,
+                                vaddq_f32(zero_v, vmulq_laneq_f32::<$lane>(wsh0, c0)),
+                            );
+                            let t1 = vaddq_f32(
+                                bsh1,
+                                vaddq_f32(zero_v, vmulq_laneq_f32::<$lane>(wsh1, c0)),
+                            );
+                            acc[$j][0] = vfmaq_f32(t0, acc[$j][0], s0);
+                            acc[$j][1] = vfmaq_f32(t1, acc[$j][1], s1);
+                        }};
                     }
+                    live_film_lane6!(0, 0);
+                    live_film_lane6!(1, 1);
+                    live_film_lane6!(2, 2);
+                    live_film_lane6!(3, 3);
+                    for (j, cv) in [(4usize, c4), (5usize, c5)] {
+                        let s0 = vaddq_f32(bsc0, vaddq_f32(zero_v, vmulq_f32(wsc0, cv)));
+                        let s1 = vaddq_f32(bsc1, vaddq_f32(zero_v, vmulq_f32(wsc1, cv)));
+                        let t0 = vaddq_f32(bsh0, vaddq_f32(zero_v, vmulq_f32(wsh0, cv)));
+                        let t1 = vaddq_f32(bsh1, vaddq_f32(zero_v, vmulq_f32(wsh1, cv)));
+                        acc[j][0] = vfmaq_f32(t0, acc[j][0], s0);
+                        acc[j][1] = vfmaq_f32(t1, acc[j][1], s1);
+                    }
+                }
+
+                for a in &mut acc {
+                    a[0] = vmaxq_f32(a[0], vmulq_f32(a[0], slope_v));
+                    a[1] = vmaxq_f32(a[1], vmulq_f32(a[1], slope_v));
                 }
 
                 // Head accumulate.
@@ -1155,25 +1432,182 @@ mod neon {
                     }
                 }
 
-                // L1x1 residual: two register-resident T=4 halves (zero z_buf memory traffic).
+                // L1x1 residual: two register-resident T=3 halves passed by value.
                 if !is_last {
-                    let lo_half = [acc[0], acc[1], acc[2], acc[3]];
-                    let hi_half = [acc[4], acc[5], acc[6], acc[7]];
-                    l1x1_tile4_ch8_neon(&lo_half, l1x1_w_ptr, lb0, lb1, lin_ptr.add(f * CH));
-                    l1x1_tile4_ch8_neon(&hi_half, l1x1_w_ptr, lb0, lb1, lin_ptr.add((f + 4) * CH));
+                    let lo_half = [acc[0], acc[1], acc[2]];
+                    let hi_half = [acc[3], acc[4], acc[5]];
+                    l1x1_tile3_ch8_neon(lo_half, l1x1_w_ptr, lb0, lb1, lin_ptr.add(f * CH));
+                    l1x1_tile3_ch8_neon(hi_half, l1x1_w_ptr, lb0, lb1, lin_ptr.add((f + 3) * CH));
                 }
 
-                f += 8;
+                f += 6;
             }
 
-            // Vectorized single-frame tail (`num_frames % 8`).
-            for f in n8..num_frames {
+            // T=4 remainder (handles 64 % 6 == 4 with zero scalar tail for 64/128-frame blocks).
+            if f + 4 <= num_frames {
+                let mut acc: [[float32x4_t; 2]; 4] = [bias_pair; 4];
+
+                if unclamped {
+                    let mut hb = buf.add((frame_start + f - lookback) * CH);
+                    let mut wk = w_ptr;
+                    let step_h = dilation * CH;
+                    for _ in 0..kernel {
+                        macro_rules! input_channel4 {
+                            ($h:ident, $cp:literal, $lane:literal) => {{
+                                let w0 = vld1q_f32(wk.add($cp * 8));
+                                let w1 = vld1q_f32(wk.add($cp * 8 + 4));
+                                for j in 0..4 {
+                                    acc[j][0] = vfmaq_laneq_f32::<$lane>(acc[j][0], w0, $h[j]);
+                                    acc[j][1] = vfmaq_laneq_f32::<$lane>(acc[j][1], w1, $h[j]);
+                                }
+                            }};
+                        }
+                        let low: [float32x4_t; 4] =
+                            core::array::from_fn(|j| vld1q_f32(hb.add(j * 8)));
+                        input_channel4!(low, 0, 0);
+                        input_channel4!(low, 1, 1);
+                        input_channel4!(low, 2, 2);
+                        input_channel4!(low, 3, 3);
+                        let high: [float32x4_t; 4] =
+                            core::array::from_fn(|j| vld1q_f32(hb.add(j * 8 + 4)));
+                        input_channel4!(high, 4, 0);
+                        input_channel4!(high, 5, 1);
+                        input_channel4!(high, 6, 2);
+                        input_channel4!(high, 7, 3);
+                        hb = hb.add(step_h);
+                        wk = wk.add(64);
+                    }
+                } else {
+                    let frame0 = (frame_start + f) as isize;
+                    for k in 0..kernel {
+                        let taps_back = k_i - 1 - k as isize;
+                        let tap0 = (frame0 - dilation_i * taps_back).max(0);
+                        let hb = buf.offset(tap0 * 8);
+                        let wk = w_ptr.add(k * 64);
+                        macro_rules! input_channel4c {
+                            ($h:ident, $cp:literal, $lane:literal) => {{
+                                let w0 = vld1q_f32(wk.add($cp * 8));
+                                let w1 = vld1q_f32(wk.add($cp * 8 + 4));
+                                for j in 0..4 {
+                                    acc[j][0] = vfmaq_laneq_f32::<$lane>(acc[j][0], w0, $h[j]);
+                                    acc[j][1] = vfmaq_laneq_f32::<$lane>(acc[j][1], w1, $h[j]);
+                                }
+                            }};
+                        }
+                        let low: [float32x4_t; 4] =
+                            core::array::from_fn(|j| vld1q_f32(hb.add(j * 8)));
+                        input_channel4c!(low, 0, 0);
+                        input_channel4c!(low, 1, 1);
+                        input_channel4c!(low, 2, 2);
+                        input_channel4c!(low, 3, 3);
+                        let high: [float32x4_t; 4] =
+                            core::array::from_fn(|j| vld1q_f32(hb.add(j * 8 + 4)));
+                        input_channel4c!(high, 4, 0);
+                        input_channel4c!(high, 5, 1);
+                        input_channel4c!(high, 6, 2);
+                        input_channel4c!(high, 7, 3);
+                    }
+                }
+
+                let c0 = vld1q_f32(cond_ptr.add(f));
+                macro_rules! mixin_lane4 {
+                    ($j:literal, $lane:literal) => {{
+                        acc[$j][0] = vaddq_f32(acc[$j][0], vmulq_laneq_f32::<$lane>(mw0, c0));
+                        acc[$j][1] = vaddq_f32(acc[$j][1], vmulq_laneq_f32::<$lane>(mw1, c0));
+                    }};
+                }
+                mixin_lane4!(0, 0);
+                mixin_lane4!(1, 1);
+                mixin_lane4!(2, 2);
+                mixin_lane4!(3, 3);
+
+                if FILM_MODE == FILM_PRECOMPUTED {
+                    let sc0 = vld1q_f32(sc_ptr);
+                    let sc1 = vld1q_f32(sc_ptr.add(4));
+                    let sh0 = vld1q_f32(sh_ptr);
+                    let sh1 = vld1q_f32(sh_ptr.add(4));
+                    for a in &mut acc {
+                        a[0] = vfmaq_f32(sh0, a[0], sc0);
+                        a[1] = vfmaq_f32(sh1, a[1], sc1);
+                    }
+                } else if FILM_MODE == FILM_LIVE_COND1 {
+                    let zero_v = vdupq_n_f32(0.0);
+                    let bsc0 = vld1q_f32(sc_ptr);
+                    let bsc1 = vld1q_f32(sc_ptr.add(4));
+                    let wsc0 = vld1q_f32(wsc_ptr);
+                    let wsc1 = vld1q_f32(wsc_ptr.add(4));
+                    let (bsh0, bsh1, wsh0, wsh1) = if has_shift {
+                        (
+                            vld1q_f32(sh_ptr),
+                            vld1q_f32(sh_ptr.add(4)),
+                            vld1q_f32(wsh_ptr),
+                            vld1q_f32(wsh_ptr.add(4)),
+                        )
+                    } else {
+                        (zero_v, zero_v, zero_v, zero_v)
+                    };
+                    macro_rules! live_film_lane4 {
+                        ($j:literal, $lane:literal) => {{
+                            let s0 = vaddq_f32(
+                                bsc0,
+                                vaddq_f32(zero_v, vmulq_laneq_f32::<$lane>(wsc0, c0)),
+                            );
+                            let s1 = vaddq_f32(
+                                bsc1,
+                                vaddq_f32(zero_v, vmulq_laneq_f32::<$lane>(wsc1, c0)),
+                            );
+                            let t0 = vaddq_f32(
+                                bsh0,
+                                vaddq_f32(zero_v, vmulq_laneq_f32::<$lane>(wsh0, c0)),
+                            );
+                            let t1 = vaddq_f32(
+                                bsh1,
+                                vaddq_f32(zero_v, vmulq_laneq_f32::<$lane>(wsh1, c0)),
+                            );
+                            acc[$j][0] = vfmaq_f32(t0, acc[$j][0], s0);
+                            acc[$j][1] = vfmaq_f32(t1, acc[$j][1], s1);
+                        }};
+                    }
+                    live_film_lane4!(0, 0);
+                    live_film_lane4!(1, 1);
+                    live_film_lane4!(2, 2);
+                    live_film_lane4!(3, 3);
+                }
+
+                for a in &mut acc {
+                    a[0] = vmaxq_f32(a[0], vmulq_f32(a[0], slope_v));
+                    a[1] = vmaxq_f32(a[1], vmulq_f32(a[1], slope_v));
+                }
+
+                if is_first {
+                    for (j, a) in acc.iter().enumerate() {
+                        let hp = head_ptr.add((head_col + f + j) * CH);
+                        vst1q_f32(hp, a[0]);
+                        vst1q_f32(hp.add(4), a[1]);
+                    }
+                } else {
+                    for (j, a) in acc.iter().enumerate() {
+                        let hp = head_ptr.add((head_col + f + j) * CH);
+                        vst1q_f32(hp, vaddq_f32(vld1q_f32(hp), a[0]));
+                        vst1q_f32(hp.add(4), vaddq_f32(vld1q_f32(hp.add(4)), a[1]));
+                    }
+                }
+
+                if !is_last {
+                    l1x1_tile4_ch8_neon(acc, l1x1_w_ptr, lb0, lb1, lin_ptr.add(f * CH));
+                }
+
+                f += 4;
+            }
+
+            // Vectorized single-frame tail (`0..3` remaining frames).
+            while f < num_frames {
                 let frame_idx = (frame_start + f) as isize;
                 let mut a0 = bias_pair[0];
                 let mut a1 = bias_pair[1];
                 for k in 0..kernel {
                     let taps_back = k_i - 1 - k as isize;
-                    let tap = (frame_idx - dilation * taps_back).max(0);
+                    let tap = (frame_idx - dilation_i * taps_back).max(0);
                     let hb = buf.offset(tap * 8);
                     let wk = w_ptr.add(k * 64);
                     let h_lo = vld1q_f32(hb);
@@ -1197,9 +1631,31 @@ mod neon {
                 let cv = vdupq_n_f32(*cond_ptr.add(f));
                 a0 = vaddq_f32(a0, vmulq_f32(mw0, cv));
                 a1 = vaddq_f32(a1, vmulq_f32(mw1, cv));
-                if has_film {
-                    a0 = vfmaq_f32(sh0, a0, sc0);
-                    a1 = vfmaq_f32(sh1, a1, sc1);
+                if FILM_MODE == FILM_PRECOMPUTED {
+                    a0 = vfmaq_f32(vld1q_f32(sh_ptr), a0, vld1q_f32(sc_ptr));
+                    a1 = vfmaq_f32(vld1q_f32(sh_ptr.add(4)), a1, vld1q_f32(sc_ptr.add(4)));
+                } else if FILM_MODE == FILM_LIVE_COND1 {
+                    let zero_v = vdupq_n_f32(0.0);
+                    let bsc0 = vld1q_f32(sc_ptr);
+                    let bsc1 = vld1q_f32(sc_ptr.add(4));
+                    let wsc0 = vld1q_f32(wsc_ptr);
+                    let wsc1 = vld1q_f32(wsc_ptr.add(4));
+                    let (bsh0, bsh1, wsh0, wsh1) = if has_shift {
+                        (
+                            vld1q_f32(sh_ptr),
+                            vld1q_f32(sh_ptr.add(4)),
+                            vld1q_f32(wsh_ptr),
+                            vld1q_f32(wsh_ptr.add(4)),
+                        )
+                    } else {
+                        (zero_v, zero_v, zero_v, zero_v)
+                    };
+                    let s0 = vaddq_f32(bsc0, vaddq_f32(zero_v, vmulq_f32(wsc0, cv)));
+                    let s1 = vaddq_f32(bsc1, vaddq_f32(zero_v, vmulq_f32(wsc1, cv)));
+                    let t0 = vaddq_f32(bsh0, vaddq_f32(zero_v, vmulq_f32(wsh0, cv)));
+                    let t1 = vaddq_f32(bsh1, vaddq_f32(zero_v, vmulq_f32(wsh1, cv)));
+                    a0 = vfmaq_f32(t0, a0, s0);
+                    a1 = vfmaq_f32(t1, a1, s1);
                 }
                 a0 = vmaxq_f32(a0, vmulq_f32(a0, slope_v));
                 a1 = vmaxq_f32(a1, vmulq_f32(a1, slope_v));
@@ -1242,6 +1698,7 @@ mod neon {
                     vst1q_f32(lp, vaddq_f32(vld1q_f32(lp), o0));
                     vst1q_f32(lp.add(4), vaddq_f32(vld1q_f32(lp.add(4)), o1));
                 }
+                f += 1;
             }
         }
     }
