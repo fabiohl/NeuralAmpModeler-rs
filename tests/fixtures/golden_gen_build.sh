@@ -74,7 +74,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 BUILD_DIR="$PROJECT_ROOT/build/namcore_render"
-LOGS_DIR="$BUILD_DIR/logs"
+LOGS_DIR="$PROJECT_ROOT/target/logs"
 MODELS_DIR="$SCRIPT_DIR/models"
 FIXTURES_DIR="$SCRIPT_DIR"
 mkdir -p "$LOGS_DIR"

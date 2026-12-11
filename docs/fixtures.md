@@ -239,7 +239,7 @@ The impulse response cabsim engine ([`src/dsp/cabsim/conv.rs`](../src/dsp/cabsim
 > Reproduce at any time with `bash utils/render-a2-dumps.sh` (tracked
 > [`utils/namcore-a2-dumps.patch`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/utils/namcore-a2-dumps.patch) instruments
 > a disposable clone of the C++ revision selected by `variables.env` (currently
-> Core v0.6.1) in `target/vendor-a2-dumps/<sha>/`,
+> Core v0.6.2) in `target/vendor-a2-dumps/<sha>/`,
 > leaving `third-party/` untouched; it touches `NAM/dsp.cpp` and the split WaveNet
 > implementation `NAM/wavenet/model.cpp`; CMake `NAM_A2_DUMPS` gate defaults OFF; runtime capture
 > needs `NAM_A2_DUMP_DIR`; offline-only). The script regenerates

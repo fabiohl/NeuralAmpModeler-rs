@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
 
-//  Live C++ v0.6.1 cross-validation of the `Sequential` architecture (NC-3.4).
+//  Live C++ v0.6.2 cross-validation of the `Sequential` architecture (NC-3.4).
 //
 //  ## What is validated
 //  1. Whole-chain engine parity: Rust `SequentialModel` vs the C++ NAMcore
-//     `render` tool (v0.6.1 vendor mirror, pinned commit in `variables.env`)
+//     `render` tool (v0.6.2 vendor mirror, pinned commit in `variables.env`)
 //     over the committed deterministic
 //     fixtures — `sequential_linear2.nam` (Linear→Linear), `sequential_nested.nam`
 //     (recursion), `sequential_multichannel.nam` (1→2→1 interior, NC-2), and
@@ -25,7 +25,7 @@
 //
 //  ## Prewarm count arithmetic (why the transients are expected identical)
 //  C++ counts: Linear = receptive field (`linear.h`, PR #352, pinned in
-//  v0.6.1); WaveNet = 1 + Σ array receptive
+//  v0.6.1+); WaveNet = 1 + Σ array receptive
 //  fields (wavenet/model.cpp:656-660); LSTM = 0.5·declared rate
 //  (lstm.cpp:127-133). The Rust chain mirror reproduces them (RF-sum for
 //  WaveNet; declared-rate 0.5·rate for LSTM) and sums them exactly. C++
@@ -35,7 +35,7 @@
 //  response stream:
 //  - stateless children (Linear) — the zero response is the bias constant
 //    (ring tails identical for any feeding depth ≥ RF). Verified frame-zero:
-//    against the v0.6.1 render the first RF-1 frames of the Linear-chain
+//    against the v0.6.1+ render the first RF-1 frames of the Linear-chain
 //    fixtures match exactly (max |diff| = 0.0), so no warm-up frames are
 //    excluded from the comparison.
 //  - WaveNet — dilated tap lines keep the last RF fed values, likewise
@@ -417,7 +417,7 @@ fn run_sequential_mono_parity(
     let oracle_f32 = oracle_chain_with_warm(children, chain_prewarm_samples, &signal, &cfg);
 
     // ── Metrics ──────────────────────────────────────────────────────────
-    // Frame-zero comparison: the pinned NAMCore v0.6.1 renderer (PR #352,
+    // Frame-zero comparison: the pinned NAMCore renderer (PR #352,
     // `Linear::GetPrewarmSamples() == receptive_field`) matches the Rust chain
     // from the first frame (measured max |diff| = 0.0 over the previously
     // skipped RF-1 frames on all Linear-chain fixtures; see module header).
