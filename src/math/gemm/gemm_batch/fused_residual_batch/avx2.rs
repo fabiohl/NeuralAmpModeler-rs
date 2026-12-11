@@ -42,18 +42,17 @@ pub unsafe fn fused_gemm_residual_batch_avx2(
     if num_frames == 0 {
         return;
     }
-    debug_assert_eq!(in_frames.len() % num_frames, 0);
-    debug_assert_eq!(in_frames.len() % num_frames, 0);
-    debug_assert_eq!(out_frames.len() % num_frames, 0);
-    debug_assert_eq!(residual.len() % num_frames, 0);
+    assert_eq!(in_frames.len() % num_frames, 0);
+    assert_eq!(out_frames.len() % num_frames, 0);
+    assert_eq!(residual.len() % num_frames, 0);
     let in_len = in_frames.len() / num_frames;
     let out_len = out_frames.len() / num_frames;
-    debug_assert_eq!(in_frames.len(), num_frames * in_len);
-    debug_assert_eq!(out_frames.len(), num_frames * out_len);
-    debug_assert!(weights.len() >= in_len * out_len);
-    debug_assert!(residual.len() >= num_frames * out_len);
+    assert_eq!(in_frames.len(), num_frames * in_len);
+    assert_eq!(out_frames.len(), num_frames * out_len);
+    assert!(weights.len() >= in_len * out_len);
+    assert!(residual.len() >= num_frames * out_len);
     if do_bias {
-        debug_assert!(bias.len() >= out_len);
+        assert!(bias.len() >= out_len);
     }
 
     let mut f = 0;
@@ -69,8 +68,7 @@ pub unsafe fn fused_gemm_residual_batch_avx2(
                     // SAFETY: the caller `# Safety` contract requires exact
                     // `num_frames` multiples (so `in_len`/`out_len` are exact),
                     // `weights.len() >= in_len * out_len`, and `bias.len() >=
-                    // out_len` when `do_bias`; the `debug_assert!`s above only
-                    // re-check these in debug builds. The macro guards
+                    // out_len` when `do_bias`; the `assert!`s above enforce these bounds in release. The macro guards
                     // (`f + 4 <= num_frames`, `out_c + 8 <= out_len`,
                     // `in_c + 2 <= in_len`) bound every residual/bias/weight/out
                     // index. ISA: caller must provide x86-64-v3 (AVX2+FMA) or
@@ -189,7 +187,7 @@ pub unsafe fn fused_gemm_residual_batch_avx2(
                     // SAFETY: `frame_idx < f + 4` and `out_c < out_len`; the
                     // residual/out/bias/weight extents are guaranteed by the
                     // caller contract (exact multiples + weight/bias lengths),
-                    // not by the debug-only `debug_assert!`s. ISA: caller must
+                    // and re-checked at entry by the `assert!`s. ISA: caller must
                     // provide x86-64-v3 (AVX2+FMA) or aarch64 NEON; no runtime
                     // ISA check is performed here.
                     unsafe {
@@ -274,17 +272,17 @@ pub unsafe fn fused_gemm_residual_batch_f32_avx2(
     if num_frames == 0 {
         return;
     }
-    debug_assert_eq!(in_frames.len() % num_frames, 0);
-    debug_assert_eq!(out_frames.len() % num_frames, 0);
-    debug_assert_eq!(residual.len() % num_frames, 0);
+    assert_eq!(in_frames.len() % num_frames, 0);
+    assert_eq!(out_frames.len() % num_frames, 0);
+    assert_eq!(residual.len() % num_frames, 0);
     let in_len = in_frames.len() / num_frames;
     let out_len = out_frames.len() / num_frames;
-    debug_assert_eq!(in_frames.len(), num_frames * in_len);
-    debug_assert_eq!(out_frames.len(), num_frames * out_len);
-    debug_assert!(weights.len() >= in_len * out_len);
-    debug_assert!(residual.len() >= num_frames * out_len);
+    assert_eq!(in_frames.len(), num_frames * in_len);
+    assert_eq!(out_frames.len(), num_frames * out_len);
+    assert!(weights.len() >= in_len * out_len);
+    assert!(residual.len() >= num_frames * out_len);
     if do_bias {
-        debug_assert!(bias.len() >= out_len);
+        assert!(bias.len() >= out_len);
     }
 
     let mut f = 0;
@@ -300,8 +298,7 @@ pub unsafe fn fused_gemm_residual_batch_f32_avx2(
                     // SAFETY: the caller `# Safety` contract requires exact
                     // `num_frames` multiples (so `in_len`/`out_len` are exact),
                     // `weights.len() >= in_len * out_len`, and `bias.len() >=
-                    // out_len` when `do_bias`; the `debug_assert!`s above only
-                    // re-check these in debug builds. The macro guards
+                    // out_len` when `do_bias`; the `assert!`s above enforce these bounds in release. The macro guards
                     // (`f + 4 <= num_frames`, `out_c + 8 <= out_len`,
                     // `in_c + 2 <= in_len`) bound every residual/bias/weight/out
                     // index. ISA: caller must provide x86-64-v3 (AVX2+FMA) or
@@ -420,7 +417,7 @@ pub unsafe fn fused_gemm_residual_batch_f32_avx2(
                     // SAFETY: `frame_idx < f + 4` and `out_c < out_len`; the
                     // residual/out/bias/weight extents are guaranteed by the
                     // caller contract (exact multiples + weight/bias lengths),
-                    // not by the debug-only `debug_assert!`s. ISA: caller must
+                    // and re-checked at entry by the `assert!`s. ISA: caller must
                     // provide x86-64-v3 (AVX2+FMA) or aarch64 NEON; no runtime
                     // ISA check is performed here.
                     unsafe {
@@ -509,12 +506,12 @@ pub unsafe fn fused_gemm_residual_batch_f32_const<const IN: usize, const OUT: us
     if num_frames == 0 {
         return;
     }
-    debug_assert_eq!(in_frames.len(), num_frames * IN);
-    debug_assert_eq!(out_frames.len(), num_frames * OUT);
-    debug_assert_eq!(residual.len(), num_frames * OUT);
-    debug_assert!(weights.len() >= IN * OUT);
+    assert_eq!(in_frames.len(), num_frames * IN);
+    assert_eq!(out_frames.len(), num_frames * OUT);
+    assert_eq!(residual.len(), num_frames * OUT);
+    assert!(weights.len() >= IN * OUT);
     if do_bias {
-        debug_assert!(bias.len() >= OUT);
+        assert!(bias.len() >= OUT);
     }
 
     let mut f = 0;
@@ -526,8 +523,7 @@ pub unsafe fn fused_gemm_residual_batch_f32_const<const IN: usize, const OUT: us
             // SAFETY: the caller contract (exact `num_frames` multiples and
             // weight/bias minimums) establishes the frame and weight extents;
             // the macro/loop guards bound `f + 3`, `out_c + 8`, and
-            // `out_c + 4`. The `debug_assert!`s above only re-check in debug
-            // builds. ISA: caller must provide x86-64-v3 (AVX2+FMA) or aarch64
+            // `out_c + 4`. The `assert!`s above enforce these bounds in release. ISA: caller must provide x86-64-v3 (AVX2+FMA) or aarch64
             // NEON; `#[target_feature]` does not check CPU support.
             unsafe {
                 let mut out_c = 0;
@@ -870,12 +866,12 @@ pub unsafe fn fused_gemm_residual_batch_f32_12x12(
     if num_frames == 0 {
         return;
     }
-    debug_assert_eq!(in_frames.len(), num_frames * 12);
-    debug_assert_eq!(out_frames.len(), num_frames * 12);
-    debug_assert_eq!(residual.len(), num_frames * 12);
-    debug_assert!(weights.len() >= 144);
+    assert_eq!(in_frames.len(), num_frames * 12);
+    assert_eq!(out_frames.len(), num_frames * 12);
+    assert_eq!(residual.len(), num_frames * 12);
+    assert!(weights.len() >= 144);
     if do_bias {
-        debug_assert!(bias.len() >= 12);
+        assert!(bias.len() >= 12);
     }
 
     use crate::arch::simd::{
@@ -889,7 +885,7 @@ pub unsafe fn fused_gemm_residual_batch_f32_12x12(
         // SAFETY: `f + 4 <= num_frames`; the caller contract requires exact
         // 12-wide frame rows (`in_frames`/`out_frames`/`residual` hold
         // `num_frames * 12` elements) and `weights >= 144`, `bias >= 12` when
-        // `do_bias`. The `debug_assert!`s above only re-check in debug builds;
+        // `do_bias`. The `assert!`s above enforce these bounds in release;
         // slices guarantee initialized data and an exclusive output. `loadu` /
         // `storeu` permit unaligned access. ISA: caller must provide x86-64-v3 (AVX2+FMA) or aarch64 NEON;
         // the target-feature attribute is not a runtime CPU check.
@@ -964,8 +960,7 @@ pub unsafe fn fused_gemm_residual_batch_f32_12x12(
     while f < num_frames {
         // SAFETY: `f < num_frames`; all loads/stores and the outlined pair-tail
         // call use pointers within the `num_frames * 12` / `144` / `12` extents
-        // established by the caller contract (the `debug_assert!`s above only
-        // re-check in debug builds). ISA: caller must provide x86-64-v3
+        // established by the caller contract (the `assert!`s above enforce these bounds in release). ISA: caller must provide x86-64-v3
         // (AVX2+FMA) or aarch64 NEON; target-feature is not a runtime check.
         unsafe {
             if f + 2 == num_frames {

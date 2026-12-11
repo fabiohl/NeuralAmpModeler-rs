@@ -61,20 +61,20 @@ use neural_amp_modeler_rs::math::activations::{
 };
 use neural_amp_modeler_rs::models::NamModel;
 
-/// Runs the standard 64-sample block bench over an already-built model.
+/// Runs a `$block`-sample bench over an already-built model.
 ///
 /// `$model` must evaluate to a `StaticModel`; the output buffer is sized for
 /// the model's channel count (ConvNet and Sequential may emit more than one channel).
-macro_rules! regression_bench_model {
-    ($c:expr, $label:expr, $model:expr) => {
+macro_rules! regression_bench_model_block {
+    ($c:expr, $label:expr, $model:expr, $block:expr) => {
         let mut model = $model;
         let out_channels = match &model {
             neural_amp_modeler_rs::models::StaticModel::ConvNet(c) => c.out_channels(),
             neural_amp_modeler_rs::models::StaticModel::Sequential(s) => s.out_channels(),
             _ => 1,
         };
-        let input = common::generate_sine_440hz(64);
-        let mut output = vec![0.0f32; 64 * out_channels];
+        let input = common::generate_sine_440hz($block);
+        let mut output = vec![0.0f32; $block * out_channels];
         $c.bench_function($label, |b| {
             b.iter(|| {
                 model.process(
@@ -86,10 +86,24 @@ macro_rules! regression_bench_model {
     };
 }
 
+/// Runs the standard 64-sample block bench over an already-built model.
+macro_rules! regression_bench_model {
+    ($c:expr, $label:expr, $model:expr) => {
+        regression_bench_model_block!($c, $label, $model, 64);
+    };
+}
+
 /// Loads a required fixture file and benches it via [`regression_bench_model!`].
 macro_rules! regression_bench {
     ($c:expr, $label:expr, $file:expr) => {
         regression_bench_model!($c, $label, common::load_and_prewarm_required($file));
+    };
+}
+
+/// Loads a required fixture file and benches it with a 32-sample low-latency block.
+macro_rules! regression_bench_block32 {
+    ($c:expr, $label:expr, $file:expr) => {
+        regression_bench_model_block!($c, $label, common::load_and_prewarm_required($file), 32);
     };
 }
 
@@ -197,6 +211,27 @@ fn bench_container_slimmable_a2(c: &mut Criterion) {
 
 fn bench_sequential_chain(c: &mut Criterion) {
     regression_bench!(c, "RT_Sequential_Chain", "sequential_linear_wavenet.nam");
+}
+
+// ── Low-Latency Block Coverage (32 samples) ──────────────────────────────────
+//
+// Separate Criterion group: the 64-sample labels above are the frozen contract
+// for `quality-contract_x86_zen3_laptop.json` and must not be renamed or reshaped.
+
+fn bench_block32_wavenet_standard(c: &mut Criterion) {
+    regression_bench_block32!(c, "RT_Block32_WaveNet_Standard", "BossWN-standard.nam");
+}
+
+fn bench_block32_a2_full(c: &mut Criterion) {
+    regression_bench_block32!(c, "RT_Block32_A2_Full", "wavenet_a2_full.nam");
+}
+
+fn bench_block32_a2_dyn_gated(c: &mut Criterion) {
+    regression_bench_block32!(c, "RT_Block32_A2_Dyn_Gated_CH8", "a2_dynamic_gated_ch8.nam");
+}
+
+fn bench_block32_lstm_1x16(c: &mut Criterion) {
+    regression_bench_block32!(c, "RT_Block32_LSTM_1x16", "BossLSTM-1x16.nam");
 }
 
 // ── DSP Infrastructure ───────────────────────────────────────────────────────
@@ -546,8 +581,23 @@ criterion_group!(
         bench_dsp_pipeline_adaptive_on,
 );
 
+criterion_group!(
+    name = block32_low_latency;
+    config = Criterion::default()
+        .sample_size(100)
+        .measurement_time(std::time::Duration::from_secs(5))
+        .warm_up_time(std::time::Duration::from_secs(1))
+        .noise_threshold(0.05);
+    targets =
+        bench_block32_wavenet_standard,
+        bench_block32_a2_full,
+        bench_block32_a2_dyn_gated,
+        bench_block32_lstm_1x16,
+);
+
 fn main() {
     let _guard = neural_amp_modeler_rs::testing::ForceAvx2Guard::new();
     regression_gates();
+    block32_low_latency();
     Criterion::default().configure_from_args().final_summary();
 }

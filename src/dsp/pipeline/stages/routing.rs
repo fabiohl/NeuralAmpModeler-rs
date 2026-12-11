@@ -62,6 +62,10 @@ pub(crate) fn model_process_stereo_with_os(
                 fail_closed_routing(n, native_out_l, native_out_r, rt_status);
                 return;
             }
+            let Some(m) = active_model_l.as_deref_mut() else {
+                fail_closed_routing(n, native_out_l, native_out_r, rt_status);
+                return;
+            };
             let factor = os_l.factor().multiplier();
             let need_os = !os_l.is_bypass();
             let os_ok = os_l.factor() == os_r.factor()
@@ -77,14 +81,13 @@ pub(crate) fn model_process_stereo_with_os(
                 && (in_ch < 2 || process_mono || model_in_r.len() >= n);
             let max_ok = n
                 .checked_mul(factor)
-                .is_some_and(|req| m_l.max_process_frames().is_none_or(|max_f| req <= max_f));
+                .is_some_and(|req| m.max_process_frames().is_none_or(|max_f| req <= max_f));
 
             if !os_ok || !io_ok || !max_ok {
                 fail_closed_routing(n, native_out_l, native_out_r, rt_status);
                 return;
             }
 
-            let m = active_model_l.as_deref_mut().expect("checked Some");
             if !need_os {
                 let mut in_ptrs = [core::ptr::null::<f32>(); 2];
                 let mut out_ptrs = [core::ptr::null_mut::<f32>(); 2];

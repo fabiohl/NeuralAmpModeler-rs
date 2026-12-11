@@ -38,15 +38,15 @@ pub unsafe fn fused_gemm_residual_batch_avx512(
     if num_frames == 0 {
         return;
     }
-    debug_assert_eq!(in_frames.len() % num_frames, 0);
-    debug_assert_eq!(out_frames.len() % num_frames, 0);
-    debug_assert_eq!(residual.len() % num_frames, 0);
+    assert_eq!(in_frames.len() % num_frames, 0);
+    assert_eq!(out_frames.len() % num_frames, 0);
+    assert_eq!(residual.len() % num_frames, 0);
     let in_len = in_frames.len() / num_frames;
     let out_len = out_frames.len() / num_frames;
-    debug_assert!(weights.len() >= in_len * out_len);
-    debug_assert!(residual.len() >= out_frames.len());
+    assert!(weights.len() >= in_len * out_len);
+    assert!(residual.len() >= out_frames.len());
     if do_bias {
-        debug_assert!(bias.len() >= out_len);
+        assert!(bias.len() >= out_len);
     }
 
     let mut f = 0;
@@ -56,8 +56,7 @@ pub unsafe fn fused_gemm_residual_batch_avx512(
             // SAFETY: `out_c + 16 <= out_len`, `f + 8 <= num_frames`, and the
             // caller contract (exact `num_frames` multiples, `weights.len() >=
             // in_len * out_len`, `bias.len() >= out_len` when `do_bias`) fixes
-            // the residual/weight/bias/out extents; the `debug_assert!`s above
-            // only re-check in debug builds. Every load/store/`get_unchecked`
+            // the residual/weight/bias/out extents; the `assert!`s above enforce these bounds in release. Every load/store/`get_unchecked`
             // below is bounded by those indices; slices provide initialized
             // f32 values, `loadu`/`storeu` allow unaligned pointers, and the
             // exclusive `out_frames` borrow prevents aliasing. ISA: AVX-512F+VL, reachable
@@ -146,7 +145,7 @@ pub unsafe fn fused_gemm_residual_batch_avx512(
         while out_c < out_len {
             // SAFETY: `frame_idx < f + 8 <= num_frames` and `out_c < out_len`;
             // the buffer extents come from the caller contract (the
-            // `debug_assert!`s above only re-check in debug builds). ISA:
+            // `assert!`s above enforce these bounds in release). ISA:
             // AVX-512F+VL dispatch guarantee as above.
             unsafe {
                 for i in 0..8 {
@@ -171,7 +170,7 @@ pub unsafe fn fused_gemm_residual_batch_avx512(
         // SAFETY: the slice ranges and `get_unchecked` indices below are bounded
         // by `in_len`/`out_len` derived from the slice lengths; `weights`,
         // `bias`, and `residual` extents come from the caller contract (the
-        // `debug_assert!`s above only re-check in debug builds). ISA: AVX-512F+VL
+        // `assert!`s above enforce these bounds in release). ISA: AVX-512F+VL
         // as above; no runtime ISA check at this site.
         unsafe {
             let in_frame = &in_frames[f * in_len..(f + 1) * in_len];
@@ -225,15 +224,15 @@ pub unsafe fn fused_gemm_residual_batch_f32_avx512(
     if num_frames == 0 {
         return;
     }
-    debug_assert_eq!(in_frames.len() % num_frames, 0);
-    debug_assert_eq!(out_frames.len() % num_frames, 0);
-    debug_assert_eq!(residual.len() % num_frames, 0);
+    assert_eq!(in_frames.len() % num_frames, 0);
+    assert_eq!(out_frames.len() % num_frames, 0);
+    assert_eq!(residual.len() % num_frames, 0);
     let in_len = in_frames.len() / num_frames;
     let out_len = out_frames.len() / num_frames;
-    debug_assert!(weights.len() >= in_len * out_len);
-    debug_assert!(residual.len() >= out_frames.len());
+    assert!(weights.len() >= in_len * out_len);
+    assert!(residual.len() >= out_frames.len());
     if do_bias {
-        debug_assert!(bias.len() >= out_len);
+        assert!(bias.len() >= out_len);
     }
 
     let mut f = 0;
@@ -243,8 +242,7 @@ pub unsafe fn fused_gemm_residual_batch_f32_avx512(
             // SAFETY: `out_c + 16 <= out_len`, `f + 8 <= num_frames`, and the
             // caller contract (exact `num_frames` multiples, `weights.len() >=
             // in_len * out_len`, `bias.len() >= out_len` when `do_bias`) fixes
-            // the residual/weight/bias/out extents; the `debug_assert!`s above
-            // only re-check in debug builds. Every load/store/`get_unchecked`
+            // the residual/weight/bias/out extents; the `assert!`s above enforce these bounds in release. Every load/store/`get_unchecked`
             // below is bounded by those indices; slices provide initialized
             // f32 values, `loadu`/`storeu` allow unaligned pointers, and the
             // exclusive `out_frames` borrow prevents aliasing. ISA: AVX-512F+VL, reachable
@@ -333,7 +331,7 @@ pub unsafe fn fused_gemm_residual_batch_f32_avx512(
         while out_c < out_len {
             // SAFETY: `frame_idx < f + 8 <= num_frames` and `out_c < out_len`;
             // the buffer extents come from the caller contract (the
-            // `debug_assert!`s above only re-check in debug builds). ISA:
+            // `assert!`s above enforce these bounds in release). ISA:
             // AVX-512F+VL dispatch guarantee as above.
             unsafe {
                 for i in 0..8 {
@@ -358,7 +356,7 @@ pub unsafe fn fused_gemm_residual_batch_f32_avx512(
         // SAFETY: the slice ranges and `get_unchecked` indices below are bounded
         // by `in_len`/`out_len` derived from the slice lengths; `weights`,
         // `bias`, and `residual` extents come from the caller contract (the
-        // `debug_assert!`s above only re-check in debug builds). ISA: AVX-512F+VL
+        // `assert!`s above enforce these bounds in release). ISA: AVX-512F+VL
         // as above; no runtime ISA check at this site.
         unsafe {
             let in_frame = &in_frames[f * in_len..(f + 1) * in_len];

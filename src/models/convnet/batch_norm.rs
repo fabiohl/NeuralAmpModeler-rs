@@ -193,16 +193,18 @@ impl BatchNorm1D {
             data.len(),
             needed
         );
-        // SAFETY: caller guarantees `data.len()` matches the frame×channel
-        // layout. The dispatch macro selects an ISA-specific `process_simd`
-        // implementation whose safety contract is the same.
-        unsafe { crate::math::common::dispatch_simd!(self, process_simd, data, num_frames) };
+        // SAFETY: the assertion above establishes `data.len() >= num_frames * num_channels`,
+        // the precondition of `process_simd_unchecked`; `dispatch_simd!` selects the ISA backend.
+        unsafe {
+            crate::math::common::dispatch_simd!(self, process_simd_unchecked, data, num_frames)
+        };
     }
 
-    /// Monomorphized batch normalization affine transform.
+    /// Monomorphized batch normalization affine transform with frame×channel validation.
     ///
-    /// Delegates directly to `M::batch_norm_process` for compile-time
-    /// dispatch with no dynamic ISA lookup.
+    /// Validates the layout once and then delegates to `process_simd_unchecked`.
+    /// `process` performs the same validation and dispatches `process_simd_unchecked`
+    /// directly, so the validation is not repeated on its path.
     ///
     /// # Safety
     /// `data.len() >= num_frames * self.num_channels`.
@@ -217,11 +219,24 @@ impl BatchNorm1D {
             data.len(),
             needed
         );
-        // SAFETY: caller guarantees the frame×channel layout invariant
-        // (data.len >= num_frames * num_channels). scale and offset each
-        // have `num_channels` elements, validated at construction time.
-        // `M::batch_norm_process` uses these pre-validated buffers without
-        // additional bounds checks.
+        // SAFETY: the assertion above establishes the layout precondition of
+        // `process_simd_unchecked`.
+        unsafe { self.process_simd_unchecked::<M>(data, num_frames) };
+    }
+
+    /// Monomorphized batch normalization kernel without layout validation.
+    ///
+    /// Delegates directly to `M::batch_norm_process` for compile-time dispatch
+    /// with no dynamic ISA lookup.
+    ///
+    /// # Safety
+    /// `data.len() >= num_frames * self.num_channels`, verified by the caller.
+    #[inline(always)]
+    unsafe fn process_simd_unchecked<M: SimdMath>(&self, data: &mut [f32], num_frames: usize) {
+        // SAFETY: the caller guarantees `data.len() >= num_frames * num_channels`.
+        // scale and offset each have `num_channels` elements, validated at
+        // construction time. `M::batch_norm_process` uses these pre-validated
+        // buffers without additional bounds checks.
         unsafe {
             M::batch_norm_process(
                 data,

@@ -637,7 +637,10 @@ fn test_denormal_stability_silence() {
     // --- WaveNet Standard ---
     let wn_path = model_path("BossWN-standard.nam");
     if !wn_path.exists() {
-        eprintln!("SKIP: BossWN-standard.nam not found. Skipping denormal silence WaveNet.");
+        neural_amp_modeler_rs::testing::report_skip(
+            "nam_infer_test::test_denormal_stability_silence",
+            "fixture_not_found:BossWN-standard.nam",
+        );
     } else {
         let json_data =
             fs::read_to_string(&wn_path).expect("Failed to read WaveNet model for denormal test");
@@ -710,7 +713,10 @@ fn test_denormal_stability_silence() {
     // --- LSTM 1×16 ---
     let lstm_path = model_path("BossLSTM-1x16.nam");
     if !lstm_path.exists() {
-        eprintln!("SKIP: BossLSTM-1x16.nam not found. Skipping denormal silence LSTM.");
+        neural_amp_modeler_rs::testing::report_skip(
+            "nam_infer_test::test_denormal_stability_silence",
+            "fixture_not_found:BossLSTM-1x16.nam",
+        );
     } else {
         let json_data =
             fs::read_to_string(&lstm_path).expect("Failed to read LSTM model for denormal test");
