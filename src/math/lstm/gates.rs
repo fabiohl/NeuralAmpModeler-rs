@@ -301,133 +301,11 @@ unsafe fn fused_lstm_gates_neon_hf(
     core::arch::aarch64::float32x4_t,
 ) {
     use crate::math::activations::tanh::high_fidelity::simd_tanh_poly_neon;
-    use crate::math::constants::{
-        POLY_ACTIVATION_CLAMP, POLY_EXP_C2, POLY_EXP_C3, POLY_EXP_C4, POLY_EXP_C5, POLY_EXP_C6,
-        POLY_LN2, POLY_LOG2_E,
-    };
-    use core::arch::aarch64::{
-        vaddq_f32, vaddq_s32, vcvtq_s32_f32, vdupq_n_f32, vdupq_n_s32, vfmaq_f32, vfmsq_f32,
-        vmaxq_f32, vminq_f32, vmulq_f32, vnegq_f32, vrecpeq_f32, vrecpsq_f32,
-        vreinterpretq_f32_s32, vrndnq_f32, vshlq_n_s32, vsubq_f32,
-    };
+    use core::arch::aarch64::vmulq_f32;
 
-    let clamp_lo = vdupq_n_f32(-POLY_ACTIVATION_CLAMP);
-    let clamp_hi = vdupq_n_f32(POLY_ACTIVATION_CLAMP);
-    let one = vdupq_n_f32(1.0);
-    let zero = vdupq_n_f32(0.0);
-    let neg_one = vdupq_n_f32(-1.0);
-
-    // Clamp all 4 gate inputs and negate the 3 sigmoid arguments.
-    let xf = vnegq_f32(vmaxq_f32(clamp_lo, vminq_f32(clamp_hi, gf)));
-    let xi = vnegq_f32(vmaxq_f32(clamp_lo, vminq_f32(clamp_hi, gi)));
-    let xo = vnegq_f32(vmaxq_f32(clamp_lo, vminq_f32(clamp_hi, go)));
-    let xg = vmaxq_f32(clamp_lo, vminq_f32(clamp_hi, gg));
-
-    // 4-way interleaved degree-6 Taylor exp(x) with Estrin evaluation.
-    let log2e = vdupq_n_f32(POLY_LOG2_E);
-    let ln2 = vdupq_n_f32(POLY_LN2);
-    let c6 = vdupq_n_f32(POLY_EXP_C6);
-    let c5 = vdupq_n_f32(POLY_EXP_C5);
-    let c4 = vdupq_n_f32(POLY_EXP_C4);
-    let c3 = vdupq_n_f32(POLY_EXP_C3);
-    let c2 = vdupq_n_f32(POLY_EXP_C2);
-    let bias = vdupq_n_s32(127);
-
-    let kf = vrndnq_f32(vmulq_f32(xf, log2e));
-    let ki = vrndnq_f32(vmulq_f32(xi, log2e));
-    let ko = vrndnq_f32(vmulq_f32(xo, log2e));
-    let kg = vrndnq_f32(vmulq_f32(xg, log2e));
-
-    let rf = vfmsq_f32(xf, kf, ln2);
-    let ri = vfmsq_f32(xi, ki, ln2);
-    let ro = vfmsq_f32(xo, ko, ln2);
-    let rg = vfmsq_f32(xg, kg, ln2);
-
-    let r2f = vmulq_f32(rf, rf);
-    let r2i = vmulq_f32(ri, ri);
-    let r2o = vmulq_f32(ro, ro);
-    let r2g = vmulq_f32(rg, rg);
-
-    let r4f = vmulq_f32(r2f, r2f);
-    let r4i = vmulq_f32(r2i, r2i);
-    let r4o = vmulq_f32(r2o, r2o);
-    let r4g = vmulq_f32(r2g, r2g);
-
-    let p01f = vaddq_f32(one, rf);
-    let p01i = vaddq_f32(one, ri);
-    let p01o = vaddq_f32(one, ro);
-    let p01g = vaddq_f32(one, rg);
-
-    let p23f = vfmaq_f32(c2, c3, rf);
-    let p23i = vfmaq_f32(c2, c3, ri);
-    let p23o = vfmaq_f32(c2, c3, ro);
-    let p23g = vfmaq_f32(c2, c3, rg);
-
-    let p45f = vfmaq_f32(c4, c5, rf);
-    let p45i = vfmaq_f32(c4, c5, ri);
-    let p45o = vfmaq_f32(c4, c5, ro);
-    let p45g = vfmaq_f32(c4, c5, rg);
-
-    let p0123f = vfmaq_f32(p01f, p23f, r2f);
-    let p0123i = vfmaq_f32(p01i, p23i, r2i);
-    let p0123o = vfmaq_f32(p01o, p23o, r2o);
-    let p0123g = vfmaq_f32(p01g, p23g, r2g);
-
-    let p456f = vfmaq_f32(p45f, c6, r2f);
-    let p456i = vfmaq_f32(p45i, c6, r2i);
-    let p456o = vfmaq_f32(p45o, c6, r2o);
-    let p456g = vfmaq_f32(p45g, c6, r2g);
-
-    let pf = vfmaq_f32(p0123f, p456f, r4f);
-    let pi = vfmaq_f32(p0123i, p456i, r4i);
-    let po = vfmaq_f32(p0123o, p456o, r4o);
-    let pg = vfmaq_f32(p0123g, p456g, r4g);
-
-    let sf = vreinterpretq_f32_s32(vshlq_n_s32::<23>(vaddq_s32(vcvtq_s32_f32(kf), bias)));
-    let si = vreinterpretq_f32_s32(vshlq_n_s32::<23>(vaddq_s32(vcvtq_s32_f32(ki), bias)));
-    let so = vreinterpretq_f32_s32(vshlq_n_s32::<23>(vaddq_s32(vcvtq_s32_f32(ko), bias)));
-    let sg = vreinterpretq_f32_s32(vshlq_n_s32::<23>(vaddq_s32(vcvtq_s32_f32(kg), bias)));
-
-    let ef = vmulq_f32(pf, sf);
-    let ei = vmulq_f32(pi, si);
-    let eo = vmulq_f32(po, so);
-    let eg = vmulq_f32(pg, sg);
-
-    let u2g = vmulq_f32(eg, eg);
-    let df = vaddq_f32(one, ef);
-    let di = vaddq_f32(one, ei);
-    let do_ = vaddq_f32(one, eo);
-    let dg = vaddq_f32(u2g, one);
-    let num_g = vsubq_f32(u2g, one);
-
-    // 4-way interleaved 2-step Newton-Raphson reciprocals.
-    let mut rec_f = vrecpeq_f32(df);
-    let mut rec_i = vrecpeq_f32(di);
-    let mut rec_o = vrecpeq_f32(do_);
-    let mut rec_g = vrecpeq_f32(dg);
-
-    rec_f = vmulq_f32(rec_f, vrecpsq_f32(df, rec_f));
-    rec_i = vmulq_f32(rec_i, vrecpsq_f32(di, rec_i));
-    rec_o = vmulq_f32(rec_o, vrecpsq_f32(do_, rec_o));
-    rec_g = vmulq_f32(rec_g, vrecpsq_f32(dg, rec_g));
-
-    rec_f = vmulq_f32(rec_f, vrecpsq_f32(df, rec_f));
-    rec_i = vmulq_f32(rec_i, vrecpsq_f32(di, rec_i));
-    rec_o = vmulq_f32(rec_o, vrecpsq_f32(do_, rec_o));
-    rec_g = vmulq_f32(rec_g, vrecpsq_f32(dg, rec_g));
-
-    let sig_f = vmaxq_f32(zero, vminq_f32(one, rec_f));
-    let sig_i = vmaxq_f32(zero, vminq_f32(one, rec_i));
-    let sig_o = vmaxq_f32(zero, vminq_f32(one, rec_o));
-    let tanh_g = vmaxq_f32(neg_one, vminq_f32(one, vmulq_f32(num_g, rec_g)));
-
-    let f_cs = vmulq_f32(sig_f, cs);
-    let f_err = vmulq_f32(sig_f, cs_err);
-    let i_g = vmulq_f32(sig_i, tanh_g);
-    let y = vsubq_f32(i_g, f_err);
-    let new_cs = vaddq_f32(f_cs, y);
-    let new_cs_err = vsubq_f32(vsubq_f32(new_cs, f_cs), y);
-
+    let (sig_o, new_cs, new_cs_err) =
+        // SAFETY: NEON is baseline on aarch64.
+        unsafe { fused_lstm_gates_neon_hf_cell(gf, gi, gg, go, cs, cs_err) };
     // SAFETY: NEON is baseline on aarch64.
     let hidden = vmulq_f32(sig_o, unsafe { simd_tanh_poly_neon(new_cs) });
     (new_cs, new_cs_err, hidden)
@@ -475,6 +353,244 @@ unsafe fn fused_lstm_gates_neon_std(
     (new_cs, new_cs_err, hidden)
 }
 
+/// 2-way interleaved 4-wide NEON `tanh(x)` polynomial (Standard precision).
+///
+/// Interleaves two independent 4-lane vectors through the Estrin degree-6
+/// `exp(x)` polynomial and 2-step Newton-Raphson reciprocal, hiding Cortex-A72
+/// FMA and `vrecps` pipeline latency on the final `tanh(c_t)` step.
+#[cfg(target_arch = "aarch64")]
+#[inline]
+#[target_feature(enable = "neon")]
+unsafe fn simd_tanh_poly_neon_x2(
+    x0: core::arch::aarch64::float32x4_t,
+    x1: core::arch::aarch64::float32x4_t,
+) -> (
+    core::arch::aarch64::float32x4_t,
+    core::arch::aarch64::float32x4_t,
+) {
+    use crate::math::constants::{
+        POLY_ACTIVATION_CLAMP, POLY_EXP_C2, POLY_EXP_C3, POLY_EXP_C4, POLY_EXP_C5, POLY_EXP_C6,
+        POLY_LN2, POLY_LOG2_E,
+    };
+    use core::arch::aarch64::{
+        vaddq_f32, vaddq_s32, vcvtq_s32_f32, vdupq_n_f32, vdupq_n_s32, vfmaq_f32, vfmsq_f32,
+        vmaxq_f32, vminq_f32, vmulq_f32, vrecpeq_f32, vrecpsq_f32, vreinterpretq_f32_s32,
+        vrndnq_f32, vshlq_n_s32, vsubq_f32,
+    };
+
+    let lo = vdupq_n_f32(-POLY_ACTIVATION_CLAMP);
+    let hi = vdupq_n_f32(POLY_ACTIVATION_CLAMP);
+    let log2e = vdupq_n_f32(POLY_LOG2_E);
+    let ln2 = vdupq_n_f32(POLY_LN2);
+    let one = vdupq_n_f32(1.0);
+    let neg_one = vdupq_n_f32(-1.0);
+    let c2 = vdupq_n_f32(POLY_EXP_C2);
+    let c3 = vdupq_n_f32(POLY_EXP_C3);
+    let c4 = vdupq_n_f32(POLY_EXP_C4);
+    let c5 = vdupq_n_f32(POLY_EXP_C5);
+    let c6 = vdupq_n_f32(POLY_EXP_C6);
+    let bias = vdupq_n_s32(127);
+
+    let a0 = vmaxq_f32(lo, vminq_f32(hi, x0));
+    let a1 = vmaxq_f32(lo, vminq_f32(hi, x1));
+
+    let k0 = vrndnq_f32(vmulq_f32(a0, log2e));
+    let k1 = vrndnq_f32(vmulq_f32(a1, log2e));
+
+    let r0 = vfmsq_f32(a0, k0, ln2);
+    let r1 = vfmsq_f32(a1, k1, ln2);
+
+    let r2_0 = vmulq_f32(r0, r0);
+    let r2_1 = vmulq_f32(r1, r1);
+
+    let p01_0 = vaddq_f32(one, r0);
+    let p01_1 = vaddq_f32(one, r1);
+    let p23_0 = vfmaq_f32(c2, c3, r0);
+    let p23_1 = vfmaq_f32(c2, c3, r1);
+    let p45_0 = vfmaq_f32(c4, c5, r0);
+    let p45_1 = vfmaq_f32(c4, c5, r1);
+
+    let p0123_0 = vfmaq_f32(p01_0, p23_0, r2_0);
+    let p0123_1 = vfmaq_f32(p01_1, p23_1, r2_1);
+    let p456_0 = vfmaq_f32(p45_0, c6, r2_0);
+    let p456_1 = vfmaq_f32(p45_1, c6, r2_1);
+
+    let r4_0 = vmulq_f32(r2_0, r2_0);
+    let r4_1 = vmulq_f32(r2_1, r2_1);
+
+    let p0 = vfmaq_f32(p0123_0, p456_0, r4_0);
+    let p1 = vfmaq_f32(p0123_1, p456_1, r4_1);
+
+    let s0 = vreinterpretq_f32_s32(vshlq_n_s32::<23>(vaddq_s32(vcvtq_s32_f32(k0), bias)));
+    let s1 = vreinterpretq_f32_s32(vshlq_n_s32::<23>(vaddq_s32(vcvtq_s32_f32(k1), bias)));
+
+    let e0 = vmulq_f32(p0, s0);
+    let e1 = vmulq_f32(p1, s1);
+
+    let u2_0 = vmulq_f32(e0, e0);
+    let u2_1 = vmulq_f32(e1, e1);
+
+    let d0 = vaddq_f32(u2_0, one);
+    let d1 = vaddq_f32(u2_1, one);
+    let n0 = vsubq_f32(u2_0, one);
+    let n1 = vsubq_f32(u2_1, one);
+
+    let mut rec0 = vrecpeq_f32(d0);
+    let mut rec1 = vrecpeq_f32(d1);
+    rec0 = vmulq_f32(rec0, vrecpsq_f32(d0, rec0));
+    rec1 = vmulq_f32(rec1, vrecpsq_f32(d1, rec1));
+    rec0 = vmulq_f32(rec0, vrecpsq_f32(d0, rec0));
+    rec1 = vmulq_f32(rec1, vrecpsq_f32(d1, rec1));
+
+    let t0 = vmaxq_f32(neg_one, vminq_f32(one, vmulq_f32(n0, rec0)));
+    let t1 = vmaxq_f32(neg_one, vminq_f32(one, vmulq_f32(n1, rec1)));
+    (t0, t1)
+}
+
+/// Evaluates the 4-way interleaved gate activations and Kahan cell update for 4
+/// lanes (`Standard` precision), returning `(sig_o, new_cs, new_cs_err)` so
+/// pairs of chunks can interleave the final `tanh(new_cs)`.
+#[cfg(target_arch = "aarch64")]
+#[inline]
+#[target_feature(enable = "neon")]
+unsafe fn fused_lstm_gates_neon_hf_cell(
+    gf: core::arch::aarch64::float32x4_t,
+    gi: core::arch::aarch64::float32x4_t,
+    gg: core::arch::aarch64::float32x4_t,
+    go: core::arch::aarch64::float32x4_t,
+    cs: core::arch::aarch64::float32x4_t,
+    cs_err: core::arch::aarch64::float32x4_t,
+) -> (
+    core::arch::aarch64::float32x4_t,
+    core::arch::aarch64::float32x4_t,
+    core::arch::aarch64::float32x4_t,
+) {
+    use crate::math::constants::{
+        POLY_ACTIVATION_CLAMP, POLY_EXP_C2, POLY_EXP_C3, POLY_EXP_C4, POLY_EXP_C5, POLY_EXP_C6,
+        POLY_LN2, POLY_LOG2_E,
+    };
+    use core::arch::aarch64::{
+        vaddq_f32, vaddq_s32, vcvtq_s32_f32, vdupq_n_f32, vdupq_n_s32, vfmaq_f32, vfmsq_f32,
+        vmaxq_f32, vminq_f32, vmulq_f32, vnegq_f32, vrecpeq_f32, vrecpsq_f32,
+        vreinterpretq_f32_s32, vrndnq_f32, vshlq_n_s32, vsubq_f32,
+    };
+
+    let clamp_lo = vdupq_n_f32(-POLY_ACTIVATION_CLAMP);
+    let clamp_hi = vdupq_n_f32(POLY_ACTIVATION_CLAMP);
+    let log2e = vdupq_n_f32(POLY_LOG2_E);
+    let ln2 = vdupq_n_f32(POLY_LN2);
+    let c2 = vdupq_n_f32(POLY_EXP_C2);
+    let c3 = vdupq_n_f32(POLY_EXP_C3);
+    let c4 = vdupq_n_f32(POLY_EXP_C4);
+    let c5 = vdupq_n_f32(POLY_EXP_C5);
+    let c6 = vdupq_n_f32(POLY_EXP_C6);
+    let bias = vdupq_n_s32(127);
+    let one = vdupq_n_f32(1.0);
+    let zero = vdupq_n_f32(0.0);
+    let neg_one = vdupq_n_f32(-1.0);
+
+    let af = vnegq_f32(vmaxq_f32(clamp_lo, vminq_f32(clamp_hi, gf)));
+    let ai = vnegq_f32(vmaxq_f32(clamp_lo, vminq_f32(clamp_hi, gi)));
+    let ao = vnegq_f32(vmaxq_f32(clamp_lo, vminq_f32(clamp_hi, go)));
+    let ag = vmaxq_f32(clamp_lo, vminq_f32(clamp_hi, gg));
+
+    let kf = vrndnq_f32(vmulq_f32(af, log2e));
+    let ki = vrndnq_f32(vmulq_f32(ai, log2e));
+    let ko = vrndnq_f32(vmulq_f32(ao, log2e));
+    let kg = vrndnq_f32(vmulq_f32(ag, log2e));
+
+    let rf = vfmsq_f32(af, kf, ln2);
+    let ri = vfmsq_f32(ai, ki, ln2);
+    let ro = vfmsq_f32(ao, ko, ln2);
+    let rg = vfmsq_f32(ag, kg, ln2);
+
+    let r2f = vmulq_f32(rf, rf);
+    let r2i = vmulq_f32(ri, ri);
+    let r2o = vmulq_f32(ro, ro);
+    let r2g = vmulq_f32(rg, rg);
+
+    let p01f = vaddq_f32(one, rf);
+    let p01i = vaddq_f32(one, ri);
+    let p01o = vaddq_f32(one, ro);
+    let p01g = vaddq_f32(one, rg);
+
+    let p23f = vfmaq_f32(c2, c3, rf);
+    let p23i = vfmaq_f32(c2, c3, ri);
+    let p23o = vfmaq_f32(c2, c3, ro);
+    let p23g = vfmaq_f32(c2, c3, rg);
+
+    let p45f = vfmaq_f32(c4, c5, rf);
+    let p45i = vfmaq_f32(c4, c5, ri);
+    let p45o = vfmaq_f32(c4, c5, ro);
+    let p45g = vfmaq_f32(c4, c5, rg);
+
+    let p0123f = vfmaq_f32(p01f, p23f, r2f);
+    let p0123i = vfmaq_f32(p01i, p23i, r2i);
+    let p0123o = vfmaq_f32(p01o, p23o, r2o);
+    let p0123g = vfmaq_f32(p01g, p23g, r2g);
+
+    let p456f = vfmaq_f32(p45f, c6, r2f);
+    let p456i = vfmaq_f32(p45i, c6, r2i);
+    let p456o = vfmaq_f32(p45o, c6, r2o);
+    let p456g = vfmaq_f32(p45g, c6, r2g);
+
+    let r4f = vmulq_f32(r2f, r2f);
+    let r4i = vmulq_f32(r2i, r2i);
+    let r4o = vmulq_f32(r2o, r2o);
+    let r4g = vmulq_f32(r2g, r2g);
+
+    let pf = vfmaq_f32(p0123f, p456f, r4f);
+    let pi = vfmaq_f32(p0123i, p456i, r4i);
+    let po = vfmaq_f32(p0123o, p456o, r4o);
+    let pg = vfmaq_f32(p0123g, p456g, r4g);
+
+    let sf = vreinterpretq_f32_s32(vshlq_n_s32::<23>(vaddq_s32(vcvtq_s32_f32(kf), bias)));
+    let si = vreinterpretq_f32_s32(vshlq_n_s32::<23>(vaddq_s32(vcvtq_s32_f32(ki), bias)));
+    let so = vreinterpretq_f32_s32(vshlq_n_s32::<23>(vaddq_s32(vcvtq_s32_f32(ko), bias)));
+    let sg = vreinterpretq_f32_s32(vshlq_n_s32::<23>(vaddq_s32(vcvtq_s32_f32(kg), bias)));
+
+    let ef = vmulq_f32(pf, sf);
+    let ei = vmulq_f32(pi, si);
+    let eo = vmulq_f32(po, so);
+    let eg = vmulq_f32(pg, sg);
+
+    let u2g = vmulq_f32(eg, eg);
+    let df = vaddq_f32(one, ef);
+    let di = vaddq_f32(one, ei);
+    let do_ = vaddq_f32(one, eo);
+    let dg = vaddq_f32(u2g, one);
+    let num_g = vsubq_f32(u2g, one);
+
+    let mut rec_f = vrecpeq_f32(df);
+    let mut rec_i = vrecpeq_f32(di);
+    let mut rec_o = vrecpeq_f32(do_);
+    let mut rec_g = vrecpeq_f32(dg);
+
+    rec_f = vmulq_f32(rec_f, vrecpsq_f32(df, rec_f));
+    rec_i = vmulq_f32(rec_i, vrecpsq_f32(di, rec_i));
+    rec_o = vmulq_f32(rec_o, vrecpsq_f32(do_, rec_o));
+    rec_g = vmulq_f32(rec_g, vrecpsq_f32(dg, rec_g));
+
+    rec_f = vmulq_f32(rec_f, vrecpsq_f32(df, rec_f));
+    rec_i = vmulq_f32(rec_i, vrecpsq_f32(di, rec_i));
+    rec_o = vmulq_f32(rec_o, vrecpsq_f32(do_, rec_o));
+    rec_g = vmulq_f32(rec_g, vrecpsq_f32(dg, rec_g));
+
+    let sig_f = vmaxq_f32(zero, vminq_f32(one, rec_f));
+    let sig_i = vmaxq_f32(zero, vminq_f32(one, rec_i));
+    let sig_o = vmaxq_f32(zero, vminq_f32(one, rec_o));
+    let tanh_g = vmaxq_f32(neg_one, vminq_f32(one, vmulq_f32(num_g, rec_g)));
+
+    let f_cs = vmulq_f32(sig_f, cs);
+    let f_err = vmulq_f32(sig_f, cs_err);
+    let i_g = vmulq_f32(sig_i, tanh_g);
+    let y = vsubq_f32(i_g, f_err);
+    let new_cs = vaddq_f32(f_cs, y);
+    let new_cs_err = vsubq_f32(vsubq_f32(new_cs, f_cs), y);
+
+    (sig_o, new_cs, new_cs_err)
+}
+
 /// Fused kernel for dynamic LSTM gate processing via AArch64 NEON with caller-hoisted precision.
 #[cfg(target_arch = "aarch64")]
 #[inline]
@@ -487,7 +603,7 @@ pub(crate) unsafe fn fused_lstm_gates_dyn_neon_with_precision(
     hidden_size: usize,
     is_hf: bool,
 ) {
-    use core::arch::aarch64::{vld1q_f32, vst1q_f32};
+    use core::arch::aarch64::{vld1q_f32, vmulq_f32, vst1q_f32};
     let gates_needed = match hidden_size.checked_mul(4) {
         Some(n) => n,
         None => return,
@@ -504,27 +620,71 @@ pub(crate) unsafe fn fused_lstm_gates_dyn_neon_with_precision(
     let ep = cell_error.as_mut_ptr();
     let hp = hidden_state.as_mut_ptr();
     let mut j = 0usize;
-    while j + 4 <= hidden_size {
-        // SAFETY: bounds validated above (`j + 4 <= hidden_size`).
-        unsafe {
-            let gi = vld1q_f32(gp.add(j));
-            let gf = vld1q_f32(gp.add(j + hidden_size));
-            let gg = vld1q_f32(gp.add(j + 2 * hidden_size));
-            let go = vld1q_f32(gp.add(j + 3 * hidden_size));
-            let cs = vld1q_f32(cp.add(j));
-            let cs_err = vld1q_f32(ep.add(j));
-
-            let (new_cs, new_cs_err, hidden) = if is_hf {
-                fused_lstm_gates_neon_hf(gf, gi, gg, go, cs, cs_err)
-            } else {
-                fused_lstm_gates_neon_std(gf, gi, gg, go, cs, cs_err)
-            };
-
-            vst1q_f32(cp.add(j), new_cs);
-            vst1q_f32(ep.add(j), new_cs_err);
-            vst1q_f32(hp.add(j), hidden);
+    if is_hf {
+        while j + 8 <= hidden_size {
+            // SAFETY: bounds validated above (`j + 8 <= hidden_size`).
+            unsafe {
+                let (sig_o0, new_cs0, new_ce0) = fused_lstm_gates_neon_hf_cell(
+                    vld1q_f32(gp.add(j + hidden_size)),
+                    vld1q_f32(gp.add(j)),
+                    vld1q_f32(gp.add(j + 2 * hidden_size)),
+                    vld1q_f32(gp.add(j + 3 * hidden_size)),
+                    vld1q_f32(cp.add(j)),
+                    vld1q_f32(ep.add(j)),
+                );
+                let (sig_o1, new_cs1, new_ce1) = fused_lstm_gates_neon_hf_cell(
+                    vld1q_f32(gp.add(j + 4 + hidden_size)),
+                    vld1q_f32(gp.add(j + 4)),
+                    vld1q_f32(gp.add(j + 4 + 2 * hidden_size)),
+                    vld1q_f32(gp.add(j + 4 + 3 * hidden_size)),
+                    vld1q_f32(cp.add(j + 4)),
+                    vld1q_f32(ep.add(j + 4)),
+                );
+                let (tanh0, tanh1) = simd_tanh_poly_neon_x2(new_cs0, new_cs1);
+                vst1q_f32(cp.add(j), new_cs0);
+                vst1q_f32(ep.add(j), new_ce0);
+                vst1q_f32(hp.add(j), vmulq_f32(sig_o0, tanh0));
+                vst1q_f32(cp.add(j + 4), new_cs1);
+                vst1q_f32(ep.add(j + 4), new_ce1);
+                vst1q_f32(hp.add(j + 4), vmulq_f32(sig_o1, tanh1));
+            }
+            j += 8;
         }
-        j += 4;
+        while j + 4 <= hidden_size {
+            // SAFETY: bounds validated above (`j + 4 <= hidden_size`).
+            unsafe {
+                let (new_cs, new_cs_err, hidden) = fused_lstm_gates_neon_hf(
+                    vld1q_f32(gp.add(j + hidden_size)),
+                    vld1q_f32(gp.add(j)),
+                    vld1q_f32(gp.add(j + 2 * hidden_size)),
+                    vld1q_f32(gp.add(j + 3 * hidden_size)),
+                    vld1q_f32(cp.add(j)),
+                    vld1q_f32(ep.add(j)),
+                );
+                vst1q_f32(cp.add(j), new_cs);
+                vst1q_f32(ep.add(j), new_cs_err);
+                vst1q_f32(hp.add(j), hidden);
+            }
+            j += 4;
+        }
+    } else {
+        while j + 4 <= hidden_size {
+            // SAFETY: bounds validated above (`j + 4 <= hidden_size`).
+            unsafe {
+                let (new_cs, new_cs_err, hidden) = fused_lstm_gates_neon_std(
+                    vld1q_f32(gp.add(j + hidden_size)),
+                    vld1q_f32(gp.add(j)),
+                    vld1q_f32(gp.add(j + 2 * hidden_size)),
+                    vld1q_f32(gp.add(j + 3 * hidden_size)),
+                    vld1q_f32(cp.add(j)),
+                    vld1q_f32(ep.add(j)),
+                );
+                vst1q_f32(cp.add(j), new_cs);
+                vst1q_f32(ep.add(j), new_cs_err);
+                vst1q_f32(hp.add(j), hidden);
+            }
+            j += 4;
+        }
     }
     if j < hidden_size {
         let tail_len = hidden_size - j;

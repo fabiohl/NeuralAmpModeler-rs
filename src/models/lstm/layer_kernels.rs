@@ -3,6 +3,7 @@
 
 //! LSTM layer kernel dispatch — SIMD processing paths and scalar fallback.
 
+#[cfg(not(target_arch = "aarch64"))]
 use crate::arch::simd::*;
 
 use super::layer::LstmLayer;
@@ -13,6 +14,7 @@ use crate::math::activations::sigmoid::high_fidelity::scalar_sigmoid_poly;
 use crate::math::activations::tanh::high_fidelity::scalar_tanh_poly;
 use crate::math::activations::tanh::scalar_pade_tanh;
 
+#[cfg(not(target_arch = "aarch64"))]
 macro_rules! define_lstm_process {
     (
         $fn_name:ident,
@@ -75,6 +77,7 @@ macro_rules! define_lstm_process {
 /// Shared SIMD loop body for the LSTM layer, specialized on a single
 /// fused-gate kernel (`_hf` or `_std`) so no precision branch exists
 /// inside the lane loop.
+#[cfg(not(target_arch = "aarch64"))]
 macro_rules! define_lstm_process_impl {
     (
         $fn_name:ident,
@@ -216,17 +219,15 @@ impl<const I: usize, const H: usize, const IH: usize, const H4: usize> LstmLayer
     // 1. AVX2 Specialization (Default for x86-64-v3):
     // Uses 256-bit registers (processing 8 floats in parallel) with fast
     // Tanh and Sigmoid approximators via AVX2 SIMD.
+    #[cfg(not(target_arch = "aarch64"))]
     define_lstm_process!(
         process_sample_avx2,
         process_sample_avx2_hf,
         process_sample_avx2_std,
-        [
-            cfg_attr(
-                target_arch = "x86_64",
-                target_feature(enable = "avx2,fma,f16c")
-            ),
-            cfg_attr(target_arch = "aarch64", target_feature(enable = "neon")),
-        ],
+        [cfg_attr(
+            target_arch = "x86_64",
+            target_feature(enable = "avx2,fma,f16c")
+        )],
         crate::math::gemm::gemv_4gate_avx2,
         8,
         _mm256_loadu_ps,
@@ -234,6 +235,59 @@ impl<const I: usize, const H: usize, const IH: usize, const H4: usize> LstmLayer
         crate::math::lstm::fused_lstm_gates_avx2_hf,
         crate::math::lstm::fused_lstm_gates_avx2_std,
     );
+
+    /// Native AArch64 NEON sample processor with caller-hoisted activation precision.
+    ///
+    /// Uses native 4-wide NEON `gemv_4gate` and interleaved 4-wide NEON LSTM
+    /// gates, avoiding AVX2-emulated 8-wide register pressure and stack-buffer
+    /// tails for non-multiple-of-8 hidden sizes (`H = 3, 12`, etc.).
+    ///
+    /// # Safety
+    /// Requires AArch64 NEON (baseline on `aarch64`).
+    #[cfg(target_arch = "aarch64")]
+    #[inline]
+    #[target_feature(enable = "neon")]
+    pub(crate) unsafe fn process_sample_neon_with_precision(&mut self, input: &[f32], is_hf: bool) {
+        if input.len() < I {
+            return;
+        }
+        self.state[..I].copy_from_slice(&input[..I]);
+
+        // SAFETY: NEON is baseline on aarch64 and all array dimensions match
+        // the const-generic layer geometry (`IH = I + H`, `H4 = 4 * H`).
+        unsafe {
+            crate::math::gemm::gemv_4gate_avx2(
+                &self.state.0,
+                self.input_hidden_weights[0].as_flattened(),
+                self.input_hidden_weights[1].as_flattened(),
+                self.input_hidden_weights[2].as_flattened(),
+                self.input_hidden_weights[3].as_flattened(),
+                &self.bias.0,
+                &mut self.gates.0,
+                true,
+            );
+            crate::math::lstm::fused_lstm_gates_dyn_neon_with_precision(
+                &mut self.gates.0,
+                &mut self.cell_state.0,
+                &mut self.cell_error.0,
+                &mut self.state.0[I..],
+                H,
+                is_hf,
+            );
+        }
+    }
+
+    /// Processes a sample through the LSTM layer using native AArch64 NEON.
+    ///
+    /// # Safety
+    /// Requires AArch64 NEON (baseline on `aarch64`).
+    #[cfg(target_arch = "aarch64")]
+    #[target_feature(enable = "neon")]
+    pub unsafe fn process_sample_avx2(&mut self, input: &[f32]) {
+        let is_hf = activation_precision() == ActivationPrecision::Standard;
+        // SAFETY: NEON is baseline on aarch64.
+        unsafe { self.process_sample_neon_with_precision(input, is_hf) }
+    }
 
     // 2. AVX-512 (F/VL) Specialization:
     // Uses 256-bit EVEX registers with 4-way input unrolling for 4-gate GEMV,

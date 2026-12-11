@@ -215,23 +215,7 @@ impl LstmModelDyn {
                 for c in 0..out_ch {
                     let w = &self.head_weights_f32[c * h_len..(c + 1) * h_len];
                     #[cfg(target_arch = "aarch64")]
-                    let dot = {
-                        use core::arch::aarch64::{vaddvq_f32, vdupq_n_f32, vfmaq_f32, vld1q_f32};
-                        let mut acc = vdupq_n_f32(0.0);
-                        let mut k = 0usize;
-                        let hp = h.as_ptr();
-                        let wp = w.as_ptr();
-                        while k + 4 <= h_len {
-                            acc = vfmaq_f32(acc, vld1q_f32(hp.add(k)), vld1q_f32(wp.add(k)));
-                            k += 4;
-                        }
-                        let mut sum = vaddvq_f32(acc);
-                        while k < h_len {
-                            sum = (*hp.add(k)).mul_add(*wp.add(k), sum);
-                            k += 1;
-                        }
-                        sum
-                    };
+                    let dot = super::head_projection::dot_product_neon(h, w);
                     #[cfg(not(target_arch = "aarch64"))]
                     let dot = crate::math::common::scalar_ref::dot_product_f32_native_kahan4(h, w);
                     output[s * out_ch + c] = dot + self.head_bias[c];

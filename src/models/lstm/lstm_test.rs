@@ -549,4 +549,119 @@ mod tests {
             }
         }
     }
+
+    fn fill_static_layer<const I: usize, const H: usize, const IH: usize, const H4: usize>(
+        simd: &mut crate::models::lstm::LstmLayer<I, H, IH, H4>,
+        scalar: &mut crate::models::lstm::LstmLayer<I, H, IH, H4>,
+        seed: usize,
+    ) {
+        for g in 0..4 {
+            for r in 0..IH {
+                for c in 0..H {
+                    let idx = (g * IH + r) * H + c;
+                    let w = (((idx * 17 + seed * 31) % 97) as f32 - 48.0) * 0.005;
+                    simd.input_hidden_weights[g][r][c] = w;
+                    scalar.input_hidden_weights[g][r][c] = w;
+                }
+            }
+        }
+        for i in 0..H4 {
+            let b = (((i * 13 + seed * 7) % 41) as f32 - 20.0) * 0.01;
+            simd.bias[i] = b;
+            scalar.bias[i] = b;
+        }
+    }
+
+    fn assert_static_lstm1_parity<const H: usize, const IH: usize, const H4: usize>() {
+        use crate::math::activations::{
+            ActivationPrecision, set_thread_local_activation_precision,
+        };
+
+        for precision in [ActivationPrecision::Standard, ActivationPrecision::Fast] {
+            let _guard = set_thread_local_activation_precision(Some(precision));
+            let mut simd: LstmModel1<H, IH, H4> = LstmModel1::new();
+            let mut scalar: LstmModel1<H, IH, H4> = LstmModel1::new();
+            fill_static_layer(&mut simd.layer, &mut scalar.layer, H);
+            for i in 0..H {
+                let w = ((i as f32) * 0.37).sin() * 0.25;
+                simd.head_weights_f32[i] = w;
+                scalar.head_weights_f32[i] = w;
+            }
+            simd.head_bias = 0.05;
+            scalar.head_bias = 0.05;
+
+            let input: Vec<f32> = (0..67).map(|i| ((i as f32) * 0.19).sin() * 0.6).collect();
+            let mut out_simd = vec![0.0f32; input.len()];
+            let mut out_scalar = vec![0.0f32; input.len()];
+            simd.process(&input, &mut out_simd);
+            scalar.process_scalar(&input, &mut out_scalar);
+
+            let max_err = out_simd
+                .iter()
+                .zip(&out_scalar)
+                .map(|(a, b)| (a - b).abs())
+                .fold(0.0f32, f32::max);
+            assert!(
+                max_err < 2e-5,
+                "LstmModel1<{H}> parity mismatch (precision={precision:?}): max_err={max_err:.3e}"
+            );
+        }
+    }
+
+    fn assert_static_lstm2_parity<
+        const H: usize,
+        const H1_IH: usize,
+        const H2_IH: usize,
+        const H4: usize,
+    >() {
+        use crate::math::activations::{
+            ActivationPrecision, set_thread_local_activation_precision,
+        };
+
+        for precision in [ActivationPrecision::Standard, ActivationPrecision::Fast] {
+            let _guard = set_thread_local_activation_precision(Some(precision));
+            let mut simd: LstmModel2<H, H1_IH, H2_IH, H4> = LstmModel2::new();
+            let mut scalar: LstmModel2<H, H1_IH, H2_IH, H4> = LstmModel2::new();
+            fill_static_layer(&mut simd.layer1, &mut scalar.layer1, H);
+            fill_static_layer(&mut simd.layer2, &mut scalar.layer2, H + 11);
+            for i in 0..H {
+                let w = ((i as f32) * 0.41).cos() * 0.25;
+                simd.head_weights_f32[i] = w;
+                scalar.head_weights_f32[i] = w;
+            }
+            simd.head_bias = -0.03;
+            scalar.head_bias = -0.03;
+
+            let input: Vec<f32> = (0..67).map(|i| ((i as f32) * 0.23).sin() * 0.6).collect();
+            let mut out_simd = vec![0.0f32; input.len()];
+            let mut out_scalar = vec![0.0f32; input.len()];
+            simd.process(&input, &mut out_simd);
+            scalar.process_scalar(&input, &mut out_scalar);
+
+            let max_err = out_simd
+                .iter()
+                .zip(&out_scalar)
+                .map(|(a, b)| (a - b).abs())
+                .fold(0.0f32, f32::max);
+            assert!(
+                max_err < 2e-5,
+                "LstmModel2<{H}> parity mismatch (precision={precision:?}): max_err={max_err:.3e}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_static_lstm_profiles_parity_against_scalar() {
+        assert_static_lstm1_parity::<3, 4, 12>();
+        assert_static_lstm1_parity::<8, 9, 32>();
+        assert_static_lstm1_parity::<12, 13, 48>();
+        assert_static_lstm1_parity::<16, 17, 64>();
+        assert_static_lstm1_parity::<24, 25, 96>();
+        assert_static_lstm1_parity::<40, 41, 160>();
+
+        assert_static_lstm2_parity::<8, 9, 16, 32>();
+        assert_static_lstm2_parity::<12, 13, 24, 48>();
+        assert_static_lstm2_parity::<16, 17, 32, 64>();
+        assert_static_lstm2_parity::<24, 25, 48, 96>();
+    }
 }

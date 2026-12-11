@@ -387,6 +387,13 @@ mod neon {
             }
 
             let mut out_c = 0usize;
+            while out_c + 16 <= out_len {
+                gemv_4gate_strip::<4>(
+                    in_ptr, in_len, w0_ptr, w1_ptr, w2_ptr, w3_ptr, bias_ptr, out_ptr, out_c,
+                    out_len, do_bias,
+                );
+                out_c += 16;
+            }
             while out_c + 8 <= out_len {
                 gemv_4gate_strip::<2>(
                     in_ptr, in_len, w0_ptr, w1_ptr, w2_ptr, w3_ptr, bias_ptr, out_ptr, out_c,
