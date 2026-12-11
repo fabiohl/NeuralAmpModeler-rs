@@ -16,13 +16,14 @@
 use core::arch::aarch64::{
     float32x2_t, float32x4_t, vadd_f32, vaddq_f32, vdup_n_f32, vdupq_n_f32, vfma_f32,
     vfma_lane_f32, vfma_laneq_f32, vfmaq_f32, vfmaq_lane_f32, vfmaq_laneq_f32, vld1_dup_f32,
-    vld1_f32, vld1q_dup_f32, vld1q_f32, vld3q_f32, vmax_f32, vmaxq_f32, vmul_f32, vmulq_f32,
-    vreinterpretq_f32_f64, vreinterpretq_f64_f32, vst1_f32, vst1q_f32, vst3q_f32, vtrn1q_f32,
-    vtrn1q_f64, vtrn2q_f32, vtrn2q_f64,
+    vld1_f32, vld1q_dup_f32, vld1q_f32, vld3q_f32, vmax_f32, vmaxq_f32, vminq_f32, vmul_f32,
+    vmulq_f32, vreinterpretq_f32_f64, vreinterpretq_f64_f32, vst1_f32, vst1q_f32, vst3q_f32,
+    vsubq_f32, vtrn1q_f32, vtrn1q_f64, vtrn2q_f32, vtrn2q_f64,
 };
 
 use crate::math::common::SimdMath;
 use crate::models::a2::activations::ActivationType;
+use crate::models::a2::gating::{BlendingActivationConfig, GatingActivationConfig};
 use crate::models::a2::layer::A2Layer;
 
 /// Transposes complete 4-frame condition tiles `[nf][cond_size]` into
@@ -113,9 +114,9 @@ pub(crate) unsafe fn pack_condition_tiles_neon(
     n_tiled
 }
 
-/// Runs the complete post-conv pipeline for one dense, ungated layer (optionally
-/// with `conv_post_film`, `activation_pre_film`, and/or `activation_post_film`)
-/// across all `nf` frames in `z_block`.
+/// Runs the complete post-conv pipeline for one dense layer (ungated, gated, or
+/// blended; optionally with `conv_post_film`, `activation_pre_film`, and/or
+/// `activation_post_film`) across all `nf` frames in `z_block`.
 #[expect(
     clippy::too_many_arguments,
     reason = "NEON chunk post-conv kernel taking pre-validated model buffers without struct indirection"
@@ -131,6 +132,10 @@ pub(crate) unsafe fn layer_post_conv_block_neon<M: SimdMath>(
     cond_packed: &[f32],
     cond_packed_frames: usize,
     activation: &ActivationType,
+    use_gating: bool,
+    use_blending: bool,
+    gating_config: Option<&GatingActivationConfig>,
+    blending_config: Option<&mut BlendingActivationConfig>,
     nf: usize,
     channels: usize,
     bottleneck: usize,
@@ -140,17 +145,31 @@ pub(crate) unsafe fn layer_post_conv_block_neon<M: SimdMath>(
     is_last: bool,
     is_hf: bool,
 ) {
-    let total_z = match nf.checked_mul(bottleneck) {
+    let z_out_ch = if use_gating || use_blending {
+        match bottleneck.checked_mul(2) {
+            Some(n) => n,
+            None => return,
+        }
+    } else {
+        bottleneck
+    };
+    let total_z_in = match nf.checked_mul(z_out_ch) {
+        Some(n) if n > 0 && n <= z_block.len() => n,
+        _ => return,
+    };
+    let total_z_out = match nf.checked_mul(bottleneck) {
         Some(n) if n > 0 && n <= z_block.len() => n,
         _ => return,
     };
     let head_off = head_wp * bottleneck;
-    if head_off + total_z > head_accum.len() {
+    if head_off + total_z_out > head_accum.len() {
         return;
     }
 
-    // Fast fused single-pass pipelines for non-FiLM LeakyReLU conditioned layers (CH=3, CH=8, CH=10).
-    if layer.conv_post_film.is_none()
+    // Fast fused single-pass pipelines for ungated non-FiLM LeakyReLU conditioned layers (CH=3, CH=8, CH=10).
+    if !use_gating
+        && !use_blending
+        && layer.conv_post_film.is_none()
         && layer.activation_pre_film.is_none()
         && layer.activation_post_film.is_none()
         && cond_size > 1
@@ -174,11 +193,11 @@ pub(crate) unsafe fn layer_post_conv_block_neon<M: SimdMath>(
                 // `l1x1_w`, `l1x1_b`, `cond_buf`, `cond_packed`) are validated above.
                 unsafe {
                     fused_post_conv_ch3_neon(
-                        &z_block[..total_z],
+                        &z_block[..total_z_out],
                         &layer.mixin_w,
                         &layer.l1x1_w,
                         &layer.l1x1_b,
-                        &mut head_accum[head_off..head_off + total_z],
+                        &mut head_accum[head_off..head_off + total_z_out],
                         layer_in,
                         cond_buf,
                         cond_packed,
@@ -195,11 +214,11 @@ pub(crate) unsafe fn layer_post_conv_block_neon<M: SimdMath>(
                 // SAFETY: all slice bounds are validated above.
                 unsafe {
                     fused_post_conv_ch8_neon(
-                        &z_block[..total_z],
+                        &z_block[..total_z_out],
                         &layer.mixin_w,
                         &layer.l1x1_w,
                         &layer.l1x1_b,
-                        &mut head_accum[head_off..head_off + total_z],
+                        &mut head_accum[head_off..head_off + total_z_out],
                         layer_in,
                         cond_buf,
                         cond_packed,
@@ -216,9 +235,9 @@ pub(crate) unsafe fn layer_post_conv_block_neon<M: SimdMath>(
                 // SAFETY: all slice bounds are validated above.
                 unsafe {
                     fused_mixin_leaky_head_ch10_neon(
-                        &mut z_block[..total_z],
+                        &mut z_block[..total_z_out],
                         &layer.mixin_w,
-                        &mut head_accum[head_off..head_off + total_z],
+                        &mut head_accum[head_off..head_off + total_z_out],
                         cond_buf,
                         cond_packed,
                         nf,
@@ -229,7 +248,7 @@ pub(crate) unsafe fn layer_post_conv_block_neon<M: SimdMath>(
                     );
                     if !is_last {
                         l1x1_residual_block_neon(
-                            &z_block[..total_z],
+                            &z_block[..total_z_out],
                             &layer.l1x1_w,
                             &layer.l1x1_b,
                             &mut layer_in[..nf * 10],
@@ -244,108 +263,151 @@ pub(crate) unsafe fn layer_post_conv_block_neon<M: SimdMath>(
         }
     }
 
-    // 0. Optional post-conv FiLM.
+    // 0. Optional post-conv FiLM (width `z_out_ch`).
     if let Some(ref mut film) = layer.conv_post_film {
         // SAFETY: NEON is enabled and `process_block_neon` checks all slice lengths fail-closed.
         unsafe {
-            film.process_block_neon(&mut z_block[..total_z], cond_buf, nf, bottleneck);
+            film.process_block_neon(&mut z_block[..total_z_in], cond_buf, nf, z_out_ch);
         }
     }
 
-    // 1. Batched input mixin directly into `z_block[..total_z]`.
+    // 1. Batched input mixin directly into `z_block[..total_z_in]` (width `z_out_ch`).
     if cond_size > 0
         && cond_buf.len() >= nf * cond_size
-        && layer.mixin_w.len() >= cond_size * bottleneck
+        && layer.mixin_w.len() >= cond_size * z_out_ch
     {
         // SAFETY: length checks above guarantee `z_block`, `mixin_w`, and `cond_buf`
         // cover all indexed lanes; `cond_packed` is validated inside `mixin_block_neon`.
         unsafe {
             mixin_block_neon(
-                &mut z_block[..total_z],
+                &mut z_block[..total_z_in],
                 &layer.mixin_w,
                 cond_buf,
                 cond_packed,
                 cond_packed_frames,
                 nf,
-                bottleneck,
+                z_out_ch,
                 cond_size,
             );
         }
     }
 
-    // 2. Optional pre-activation FiLM + whole-chunk activation over `z_block[..total_z]`.
-    let pre_film_fused = match (layer.activation_pre_film.as_ref(), activation) {
-        (Some(film), ActivationType::LeakyReLU { negative_slope })
-            if (0.0..=1.0).contains(negative_slope) =>
-        {
-            if let Some((scale, shift)) = film.precomputed_scale_shift() {
-                if scale.len() >= bottleneck && shift.len() >= bottleneck {
-                    // SAFETY: `z_block[..total_z]` covers `nf * bottleneck`, and `scale`/`shift`
-                    // each cover at least `bottleneck` elements.
-                    unsafe {
-                        film_precomputed_leaky_relu_block_neon(
-                            &mut z_block[..total_z],
-                            scale,
-                            shift,
-                            nf,
-                            bottleneck,
-                            *negative_slope,
-                        );
-                    }
-                    true
-                } else {
-                    false
-                }
-            } else {
-                false
-            }
-        }
-        _ => false,
-    };
-
-    if !pre_film_fused {
+    // 2. Optional pre-activation FiLM + activation / gating / blending.
+    if use_gating {
         if let Some(ref mut film) = layer.activation_pre_film {
             // SAFETY: NEON is enabled and `process_block_neon` validates slice lengths.
             unsafe {
-                film.process_block_neon(&mut z_block[..total_z], cond_buf, nf, bottleneck);
+                film.process_block_neon(&mut z_block[..total_z_in], cond_buf, nf, z_out_ch);
             }
         }
-
-        match activation {
-            ActivationType::LeakyReLU { negative_slope }
+        if let Some(gc) = gating_config {
+            // SAFETY: `z_block[..total_z_in]` holds `nf * (2 * bottleneck)` floats and `M`
+            // matches the dispatched CPU ISA.
+            unsafe {
+                gating_compact_block_neon::<M>(
+                    &mut z_block[..total_z_in],
+                    nf,
+                    bottleneck,
+                    gc,
+                    is_hf,
+                );
+            }
+        }
+    } else if use_blending {
+        if let Some(ref mut film) = layer.activation_pre_film {
+            // SAFETY: NEON is enabled and `process_block_neon` validates slice lengths.
+            unsafe {
+                film.process_block_neon(&mut z_block[..total_z_in], cond_buf, nf, z_out_ch);
+            }
+        }
+        if let Some(bc) = blending_config {
+            // SAFETY: `z_block[..total_z_in]` holds `nf * (2 * bottleneck)` floats and `M`
+            // matches the dispatched CPU ISA.
+            unsafe {
+                blending_compact_block_neon::<M>(
+                    &mut z_block[..total_z_in],
+                    nf,
+                    bottleneck,
+                    bc,
+                    is_hf,
+                );
+            }
+        }
+    } else {
+        let pre_film_fused = match (layer.activation_pre_film.as_ref(), activation) {
+            (Some(film), ActivationType::LeakyReLU { negative_slope })
                 if (0.0..=1.0).contains(negative_slope) =>
             {
-                // SAFETY: `z_block[..total_z]` is a valid mutable slice and NEON is enabled.
-                unsafe {
-                    leaky_relu_block_neon(&mut z_block[..total_z], *negative_slope);
+                if let Some((scale, shift)) = film.precomputed_scale_shift() {
+                    if scale.len() >= bottleneck && shift.len() >= bottleneck {
+                        // SAFETY: `z_block[..total_z_out]` covers `nf * bottleneck`, and `scale`/`shift`
+                        // each cover at least `bottleneck` elements.
+                        unsafe {
+                            film_precomputed_leaky_relu_block_neon(
+                                &mut z_block[..total_z_out],
+                                scale,
+                                shift,
+                                nf,
+                                bottleneck,
+                                *negative_slope,
+                            );
+                        }
+                        true
+                    } else {
+                        false
+                    }
+                } else {
+                    false
                 }
             }
-            _ => {
-                // SAFETY: `M` matches the dispatched CPU ISA and `z_block[..total_z]` is valid.
+            _ => false,
+        };
+
+        if !pre_film_fused {
+            if let Some(ref mut film) = layer.activation_pre_film {
+                // SAFETY: NEON is enabled and `process_block_neon` validates slice lengths.
                 unsafe {
-                    activation.apply_simd_with_precision::<M>(&mut z_block[..total_z], is_hf);
+                    film.process_block_neon(&mut z_block[..total_z_out], cond_buf, nf, bottleneck);
+                }
+            }
+
+            match activation {
+                ActivationType::LeakyReLU { negative_slope }
+                    if (0.0..=1.0).contains(negative_slope) =>
+                {
+                    // SAFETY: `z_block[..total_z_out]` is a valid mutable slice and NEON is enabled.
+                    unsafe {
+                        leaky_relu_block_neon(&mut z_block[..total_z_out], *negative_slope);
+                    }
+                }
+                _ => {
+                    // SAFETY: `M` matches the dispatched CPU ISA and `z_block[..total_z_out]` is valid.
+                    unsafe {
+                        activation
+                            .apply_simd_with_precision::<M>(&mut z_block[..total_z_out], is_hf);
+                    }
                 }
             }
         }
     }
 
-    // 2b. Optional post-activation FiLM.
+    // 2b. Optional post-activation FiLM (width `bottleneck`).
     if let Some(ref mut film) = layer.activation_post_film {
         // SAFETY: NEON is enabled and `process_block_neon` validates slice lengths.
         unsafe {
-            film.process_block_neon(&mut z_block[..total_z], cond_buf, nf, bottleneck);
+            film.process_block_neon(&mut z_block[..total_z_out], cond_buf, nf, bottleneck);
         }
     }
 
     // 3. Whole-chunk head accumulation (`bottleneck == head_accum_size`).
     if is_first {
-        head_accum[head_off..head_off + total_z].copy_from_slice(&z_block[..total_z]);
+        head_accum[head_off..head_off + total_z_out].copy_from_slice(&z_block[..total_z_out]);
     } else {
-        // SAFETY: `head_off + total_z <= head_accum.len()` verified above.
+        // SAFETY: `head_off + total_z_out <= head_accum.len()` verified above.
         unsafe {
             add_slice_neon(
-                &mut head_accum[head_off..head_off + total_z],
-                &z_block[..total_z],
+                &mut head_accum[head_off..head_off + total_z_out],
+                &z_block[..total_z_out],
             );
         }
     }
@@ -360,7 +422,7 @@ pub(crate) unsafe fn layer_post_conv_block_neon<M: SimdMath>(
         // SAFETY: all slice bounds (`z_block`, `layer_in`, `l1x1_w`, `l1x1_b`) are checked above.
         unsafe {
             l1x1_residual_block_neon(
-                &z_block[..total_z],
+                &z_block[..total_z_out],
                 &layer.l1x1_w,
                 &layer.l1x1_b,
                 &mut layer_in[..nf * channels],
@@ -368,6 +430,228 @@ pub(crate) unsafe fn layer_post_conv_block_neon<M: SimdMath>(
                 bottleneck,
                 channels,
             );
+        }
+    }
+}
+
+#[inline]
+fn is_neon_fast_activation(act: &ActivationType) -> bool {
+    match act {
+        ActivationType::Tanh
+        | ActivationType::Sigmoid
+        | ActivationType::SiLU
+        | ActivationType::ReLU
+        | ActivationType::HardTanh => true,
+        ActivationType::LeakyReLU { negative_slope } => (0.0..=1.0).contains(negative_slope),
+        _ => false,
+    }
+}
+
+#[inline]
+#[target_feature(enable = "neon")]
+unsafe fn apply_act_vec4_neon(v: float32x4_t, act: &ActivationType, is_hf: bool) -> float32x4_t {
+    use crate::math::activations::sigmoid::high_fidelity::simd_sigmoid_poly_neon;
+    use crate::math::activations::sigmoid::production::simd_sigmoid_neon;
+    use crate::math::activations::tanh::high_fidelity::simd_tanh_poly_neon;
+    use crate::math::activations::tanh::production::simd_tanh_neon;
+
+    // SAFETY: NEON is baseline on aarch64.
+    unsafe {
+        match *act {
+            ActivationType::Tanh => {
+                if is_hf {
+                    simd_tanh_poly_neon(v)
+                } else {
+                    simd_tanh_neon(v)
+                }
+            }
+            ActivationType::Sigmoid => {
+                if is_hf {
+                    simd_sigmoid_poly_neon(v)
+                } else {
+                    simd_sigmoid_neon(v)
+                }
+            }
+            ActivationType::SiLU => {
+                let sig = if is_hf {
+                    simd_sigmoid_poly_neon(v)
+                } else {
+                    simd_sigmoid_neon(v)
+                };
+                vmulq_f32(v, sig)
+            }
+            ActivationType::LeakyReLU { negative_slope } => {
+                let sv = vdupq_n_f32(negative_slope);
+                vmaxq_f32(v, vmulq_f32(v, sv))
+            }
+            ActivationType::ReLU => vmaxq_f32(v, vdupq_n_f32(0.0)),
+            ActivationType::HardTanh => {
+                vmaxq_f32(vdupq_n_f32(-1.0), vminq_f32(vdupq_n_f32(1.0), v))
+            }
+            _ => v,
+        }
+    }
+}
+
+/// Chunk-batched AArch64 NEON gating with in-place compaction `[nf][2*b]` → `[nf][b]`.
+#[target_feature(enable = "neon")]
+unsafe fn gating_compact_block_neon<M: SimdMath>(
+    z_block: &mut [f32],
+    nf: usize,
+    b: usize,
+    gc: &GatingActivationConfig,
+    is_hf: bool,
+) {
+    let z_ch = b * 2;
+    if z_block.len() < nf * z_ch || b == 0 {
+        return;
+    }
+
+    if is_neon_fast_activation(&gc.input_activation)
+        && is_neon_fast_activation(&gc.gating_activation)
+    {
+        let z_ptr = z_block.as_mut_ptr();
+        // SAFETY: for every `f in 0..nf`, output range `[f * b .. f * b + b]` never overlaps
+        // any unread input range `[f' * 2b .. f' * 2b + 2b]` (`f' >= f`), and all indices stay
+        // within `nf * 2b <= z_block.len()`.
+        unsafe {
+            for f in 0..nf {
+                let in_ptr = z_ptr.add(f * z_ch);
+                let gate_ptr = in_ptr.add(b);
+                let out_ptr = z_ptr.add(f * b);
+
+                let mut c = 0usize;
+                while c + 4 <= b {
+                    let vin =
+                        apply_act_vec4_neon(vld1q_f32(in_ptr.add(c)), &gc.input_activation, is_hf);
+                    let vgt = apply_act_vec4_neon(
+                        vld1q_f32(gate_ptr.add(c)),
+                        &gc.gating_activation,
+                        is_hf,
+                    );
+                    vst1q_f32(out_ptr.add(c), vmulq_f32(vin, vgt));
+                    c += 4;
+                }
+                if c < b {
+                    let rem = b - c;
+                    let mut tmp_in = [0.0f32; 4];
+                    let mut tmp_gt = [0.0f32; 4];
+                    let mut tmp_out = [0.0f32; 4];
+                    for k in 0..rem {
+                        tmp_in[k] = *in_ptr.add(c + k);
+                        tmp_gt[k] = *gate_ptr.add(c + k);
+                    }
+                    let vin = apply_act_vec4_neon(
+                        vld1q_f32(tmp_in.as_ptr()),
+                        &gc.input_activation,
+                        is_hf,
+                    );
+                    let vgt = apply_act_vec4_neon(
+                        vld1q_f32(tmp_gt.as_ptr()),
+                        &gc.gating_activation,
+                        is_hf,
+                    );
+                    vst1q_f32(tmp_out.as_mut_ptr(), vmulq_f32(vin, vgt));
+                    for (k, &val) in tmp_out.iter().enumerate().take(rem) {
+                        *out_ptr.add(c + k) = val;
+                    }
+                }
+            }
+        }
+        return;
+    }
+
+    for f in 0..nf {
+        let src_start = f * z_ch;
+        // SAFETY: `z_block[src_start..src_start + z_ch]` has even length `2 * b` and `M` matches CPU ISA.
+        unsafe {
+            gc.apply_gating_simd_with_precision::<M>(
+                &mut z_block[src_start..src_start + z_ch],
+                is_hf,
+            );
+        }
+        if f > 0 {
+            z_block.copy_within(src_start..src_start + b, f * b);
+        }
+    }
+}
+
+/// Chunk-batched AArch64 NEON blending with in-place compaction `[nf][2*b]` → `[nf][b]`.
+#[target_feature(enable = "neon")]
+unsafe fn blending_compact_block_neon<M: SimdMath>(
+    z_block: &mut [f32],
+    nf: usize,
+    b: usize,
+    bc: &mut BlendingActivationConfig,
+    is_hf: bool,
+) {
+    let z_ch = b * 2;
+    if z_block.len() < nf * z_ch || b == 0 {
+        return;
+    }
+
+    if is_neon_fast_activation(&bc.input_activation)
+        && is_neon_fast_activation(&bc.blending_activation)
+    {
+        let z_ptr = z_block.as_mut_ptr();
+        // SAFETY: output `[f * b .. f * b + b]` never overlaps unread input `[f' * 2b ..]`.
+        unsafe {
+            for f in 0..nf {
+                let in_ptr = z_ptr.add(f * z_ch);
+                let gate_ptr = in_ptr.add(b);
+                let out_ptr = z_ptr.add(f * b);
+
+                let mut c = 0usize;
+                while c + 4 <= b {
+                    let orig = vld1q_f32(in_ptr.add(c));
+                    let act = apply_act_vec4_neon(orig, &bc.input_activation, is_hf);
+                    let alpha = apply_act_vec4_neon(
+                        vld1q_f32(gate_ptr.add(c)),
+                        &bc.blending_activation,
+                        is_hf,
+                    );
+                    let blended = vfmaq_f32(orig, vsubq_f32(act, orig), alpha);
+                    vst1q_f32(out_ptr.add(c), blended);
+                    c += 4;
+                }
+                if c < b {
+                    let rem = b - c;
+                    let mut tmp_in = [0.0f32; 4];
+                    let mut tmp_gt = [0.0f32; 4];
+                    let mut tmp_out = [0.0f32; 4];
+                    for k in 0..rem {
+                        tmp_in[k] = *in_ptr.add(c + k);
+                        tmp_gt[k] = *gate_ptr.add(c + k);
+                    }
+                    let orig = vld1q_f32(tmp_in.as_ptr());
+                    let act = apply_act_vec4_neon(orig, &bc.input_activation, is_hf);
+                    let alpha = apply_act_vec4_neon(
+                        vld1q_f32(tmp_gt.as_ptr()),
+                        &bc.blending_activation,
+                        is_hf,
+                    );
+                    let blended = vfmaq_f32(orig, vsubq_f32(act, orig), alpha);
+                    vst1q_f32(tmp_out.as_mut_ptr(), blended);
+                    for (k, &val) in tmp_out.iter().enumerate().take(rem) {
+                        *out_ptr.add(c + k) = val;
+                    }
+                }
+            }
+        }
+        return;
+    }
+
+    for f in 0..nf {
+        let src_start = f * z_ch;
+        // SAFETY: `z_block[src_start..src_start + z_ch]` has even length `2 * b` and `M` matches CPU ISA.
+        unsafe {
+            bc.apply_blending_simd_with_precision::<M>(
+                &mut z_block[src_start..src_start + z_ch],
+                is_hf,
+            );
+        }
+        if f > 0 {
+            z_block.copy_within(src_start..src_start + b, f * b);
         }
     }
 }

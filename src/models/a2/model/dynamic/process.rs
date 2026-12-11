@@ -422,16 +422,24 @@ impl WaveNetA2Dyn {
         let tile_conditioned = cond_size > 1;
         let tile_neon = cfg!(target_arch = "aarch64") && !can_use_conv_ch;
         let min_tiled_kernel = if tile_neon { 2 } else { 6 };
+        let conv_supports_block = match self.layers[li].conv {
+            crate::models::a2::conv1d::A2Conv1d::Standard(ref conv_std) => {
+                conv_std.interleave_width == 4
+                    && conv_std.do_bias
+                    && conv_std.kernel >= min_tiled_kernel
+                    && max_lookback_cols >= (conv_std.kernel - 1) * conv_std.dilation
+            }
+            #[cfg(target_arch = "aarch64")]
+            crate::models::a2::conv1d::A2Conv1d::Grouped(ref conv_grp) => {
+                conv_grp.kernel >= min_tiled_kernel
+                    && max_lookback_cols >= (conv_grp.kernel - 1) * conv_grp.dilation
+            }
+            #[cfg(not(target_arch = "aarch64"))]
+            crate::models::a2::conv1d::A2Conv1d::Grouped(_) => false,
+        };
         if (use_gating || use_blending || tile_conditioned || tile_neon)
             && z_out_ch <= Z_BLOCK_MAX_CH
-            && matches!(
-                self.layers[li].conv,
-                crate::models::a2::conv1d::A2Conv1d::Standard(ref conv_std)
-                    if conv_std.interleave_width == 4
-                        && conv_std.do_bias
-                        && conv_std.kernel >= min_tiled_kernel
-                        && max_lookback_cols >= (conv_std.kernel - 1) * conv_std.dilation
-            )
+            && conv_supports_block
         {
             let cond_input: &[f32] = if use_cond_dsp {
                 &[]
@@ -661,9 +669,6 @@ impl WaveNetA2Dyn {
             return;
         }
         let layer = &mut self.layers[li];
-        let crate::models::a2::conv1d::A2Conv1d::Standard(ref conv_std) = layer.conv else {
-            return;
-        };
         let cond_buf: &[f32] = if use_cond_dsp {
             &self.condition_dsp_output[..nf * cond_size]
         } else {
@@ -673,10 +678,24 @@ impl WaveNetA2Dyn {
         let max_lookback_cols = lookback / channels;
         let history = &self.layer_buffers[li][bs - lookback..bs + nf * channels];
         let z_block = &mut self.z_block_scratch;
-        // SAFETY: The dispatcher checks convolution layout, bias, history and
-        // output width. The scratch buffer covers every frame in this chunk.
-        unsafe {
-            conv_std.process_block_no_mixin_4wide(history, z_block, max_lookback_cols, nf);
+        match layer.conv {
+            crate::models::a2::conv1d::A2Conv1d::Standard(ref conv_std) => {
+                // SAFETY: The dispatcher checks convolution layout, bias, history and
+                // output width. The scratch buffer covers every frame in this chunk.
+                unsafe {
+                    conv_std.process_block_no_mixin_4wide(history, z_block, max_lookback_cols, nf);
+                }
+            }
+            #[cfg(target_arch = "aarch64")]
+            crate::models::a2::conv1d::A2Conv1d::Grouped(ref conv_grp) => {
+                // SAFETY: NEON is baseline on aarch64 and `process_block_no_mixin_neon`
+                // validates all slice lengths and lookback geometry fail-closed.
+                unsafe {
+                    conv_grp.process_block_no_mixin_neon(history, z_block, max_lookback_cols, nf);
+                }
+            }
+            #[cfg(not(target_arch = "aarch64"))]
+            crate::models::a2::conv1d::A2Conv1d::Grouped(_) => return,
         }
 
         let is_hf = crate::math::activations::activation_precision()
@@ -684,18 +703,20 @@ impl WaveNetA2Dyn {
 
         #[cfg(target_arch = "aarch64")]
         {
-            let fast_block_post = !use_gating
-                && !use_blending
-                && layer.input_mixin_pre_film.is_none()
+            let fast_block_post = layer.input_mixin_pre_film.is_none()
                 && layer.input_mixin_post_film.is_none()
                 && layer.layer1x1_post_film.is_none()
                 && layer.head1x1_post_film.is_none()
                 && !layer.head1x1_active
                 && self.head_accum_size == bottleneck
                 && layer.mixin_groups <= 1
-                && layer.l1x1_groups <= 1;
+                && layer.l1x1_groups <= 1
+                && (!use_gating || self.gating_configs[li].is_some())
+                && (!use_blending || self.blending_configs[li].is_some());
             if fast_block_post {
                 let activation = &self.activations[li];
+                let gating_config = self.gating_configs[li].as_ref();
+                let blending_config = self.blending_configs[li].as_mut();
                 // SAFETY: `z_block`, `head_accum`, `layer_in`, and `cond_buf` are valid chunk
                 // buffers, `layer_post_conv_block_neon` validates lengths before raw pointer
                 // access, and `M` matches the dispatched CPU ISA.
@@ -709,6 +730,10 @@ impl WaveNetA2Dyn {
                         &self.cond_packed_scratch,
                         self.cond_packed_frames,
                         activation,
+                        use_gating,
+                        use_blending,
+                        gating_config,
+                        blending_config,
                         nf,
                         channels,
                         bottleneck,

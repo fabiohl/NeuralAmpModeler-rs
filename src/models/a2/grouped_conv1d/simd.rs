@@ -747,3 +747,434 @@ unsafe fn neon_store_acc(
         }
     }
 }
+
+/// Frame-tiled (T=8) AArch64 NEON block convolution for grouped and depthwise
+/// dilated causal Conv1D (`mixin = None`).
+///
+/// Reuses every weight vector across 8 consecutive output frames (`8×` lower
+/// weight load traffic and tap address arithmetic than single-frame dispatch)
+/// and feeds directly into `WaveNetA2Dyn`'s chunk-batched NEON post-conv.
+///
+/// Fail-closed on any out-of-bounds buffer or invalid geometry (zero panics
+/// in the RT hot path).
+#[cfg(target_arch = "aarch64")]
+#[inline(never)]
+#[target_feature(enable = "neon")]
+pub(crate) unsafe fn process_block_no_mixin_neon(
+    conv: &A2GroupedConv1d,
+    layer_buffer: &[f32],
+    z_out: &mut [f32],
+    frame_start: usize,
+    num_frames: usize,
+) {
+    let in_ch = conv.in_ch;
+    let out_ch = conv.out_ch;
+    let kernel = conv.kernel;
+    let dilation = conv.dilation;
+    if num_frames == 0 || in_ch == 0 || out_ch == 0 || kernel == 0 || kernel > MAX_KERNEL {
+        return;
+    }
+    let lookback = match kernel.checked_sub(1).and_then(|k| k.checked_mul(dilation)) {
+        Some(lb) if frame_start >= lb => lb,
+        _ => return,
+    };
+    let _ = lookback;
+    let total_frames = match frame_start.checked_add(num_frames) {
+        Some(n) => n,
+        None => return,
+    };
+    let needed_buf = match total_frames.checked_mul(in_ch) {
+        Some(n) => n,
+        None => return,
+    };
+    let needed_out = match num_frames.checked_mul(out_ch) {
+        Some(n) => n,
+        None => return,
+    };
+    if layer_buffer.len() < needed_buf
+        || z_out.len() < needed_out
+        || (conv.do_bias && conv.bias.len() < out_ch)
+    {
+        return;
+    }
+
+    if conv.groups == in_ch && conv.groups == out_ch {
+        // SAFETY: slice bounds validated above; depthwise SoA extent validated inside.
+        unsafe {
+            process_block_depthwise_t8_neon(conv, layer_buffer, z_out, frame_start, num_frames);
+        }
+    } else {
+        // SAFETY: slice bounds validated above; interleaved weight extent validated inside.
+        unsafe {
+            process_block_grouped_t8_neon(conv, layer_buffer, z_out, frame_start, num_frames);
+        }
+    }
+}
+
+/// T=8 frame-tiled AArch64 NEON depthwise Conv1D (`groups == in_ch == out_ch`).
+#[cfg(target_arch = "aarch64")]
+#[target_feature(enable = "neon")]
+unsafe fn process_block_depthwise_t8_neon(
+    conv: &A2GroupedConv1d,
+    layer_buffer: &[f32],
+    z_out: &mut [f32],
+    frame_start: usize,
+    num_frames: usize,
+) {
+    use core::arch::aarch64::{
+        float32x2_t, float32x4_t, vdup_n_f32, vdupq_n_f32, vfma_f32, vfmaq_f32, vld1_f32,
+        vld1q_f32, vst1_f32, vst1q_f32,
+    };
+
+    let ch = conv.in_ch;
+    let kernel = conv.kernel;
+    let d = conv.dilation as isize;
+    let k_i = kernel as isize;
+    let soa_base = match conv
+        .total_blocks
+        .checked_mul(4)
+        .and_then(|v| v.checked_mul(conv.in_per_group))
+        .and_then(|v| v.checked_mul(kernel))
+    {
+        Some(v) => v,
+        None => return,
+    };
+    let soa_end = match kernel.checked_mul(ch).and_then(|v| soa_base.checked_add(v)) {
+        Some(v) if v <= conv.weights.len() => v,
+        _ => return,
+    };
+    let _ = soa_end;
+
+    // SAFETY: `layer_buffer`, `z_out`, `bias`, and depthwise SoA weights are bounds-checked above.
+    unsafe {
+        let buf = layer_buffer.as_ptr();
+        let w_ptr = conv.weights.as_ptr().add(soa_base);
+        let bias_ptr = conv.bias.as_ptr();
+        let z_ptr = z_out.as_mut_ptr();
+        let do_bias = conv.do_bias;
+
+        const T: usize = 8;
+        let n_tiled = num_frames & !7;
+
+        let mut f = 0usize;
+        while f < n_tiled {
+            let frame0 = (frame_start + f) as isize;
+            let mut c = 0usize;
+
+            while c + 8 <= ch {
+                let (b_lo, b_hi) = if do_bias {
+                    (vld1q_f32(bias_ptr.add(c)), vld1q_f32(bias_ptr.add(c + 4)))
+                } else {
+                    (vdupq_n_f32(0.0), vdupq_n_f32(0.0))
+                };
+                let mut a_lo: [float32x4_t; T] = [b_lo; T];
+                let mut a_hi: [float32x4_t; T] = [b_hi; T];
+
+                for k in 0..kernel {
+                    let tap0 = (frame0 - d * (k_i - 1 - k as isize)) as usize;
+                    let hb = buf.add(tap0 * ch + c);
+                    let w_lo = vld1q_f32(w_ptr.add(k * ch + c));
+                    let w_hi = vld1q_f32(w_ptr.add(k * ch + c + 4));
+                    for j in 0..T {
+                        let p = hb.add(j * ch);
+                        a_lo[j] = vfmaq_f32(a_lo[j], w_lo, vld1q_f32(p));
+                        a_hi[j] = vfmaq_f32(a_hi[j], w_hi, vld1q_f32(p.add(4)));
+                    }
+                }
+                for j in 0..T {
+                    let dst = z_ptr.add((f + j) * ch + c);
+                    vst1q_f32(dst, a_lo[j]);
+                    vst1q_f32(dst.add(4), a_hi[j]);
+                }
+                c += 8;
+            }
+
+            while c + 4 <= ch {
+                let b0 = if do_bias {
+                    vld1q_f32(bias_ptr.add(c))
+                } else {
+                    vdupq_n_f32(0.0)
+                };
+                let mut a: [float32x4_t; T] = [b0; T];
+                for k in 0..kernel {
+                    let tap0 = (frame0 - d * (k_i - 1 - k as isize)) as usize;
+                    let hb = buf.add(tap0 * ch + c);
+                    let wv = vld1q_f32(w_ptr.add(k * ch + c));
+                    for (j, acc) in a.iter_mut().enumerate() {
+                        *acc = vfmaq_f32(*acc, wv, vld1q_f32(hb.add(j * ch)));
+                    }
+                }
+                for (j, &acc) in a.iter().enumerate() {
+                    vst1q_f32(z_ptr.add((f + j) * ch + c), acc);
+                }
+                c += 4;
+            }
+
+            if c + 2 <= ch {
+                let b0 = if do_bias {
+                    vld1_f32(bias_ptr.add(c))
+                } else {
+                    vdup_n_f32(0.0)
+                };
+                let mut a: [float32x2_t; T] = [b0; T];
+                for k in 0..kernel {
+                    let tap0 = (frame0 - d * (k_i - 1 - k as isize)) as usize;
+                    let hb = buf.add(tap0 * ch + c);
+                    let wv = vld1_f32(w_ptr.add(k * ch + c));
+                    for (j, acc) in a.iter_mut().enumerate() {
+                        *acc = vfma_f32(*acc, wv, vld1_f32(hb.add(j * ch)));
+                    }
+                }
+                for (j, &acc) in a.iter().enumerate() {
+                    vst1_f32(z_ptr.add((f + j) * ch + c), acc);
+                }
+                c += 2;
+            }
+
+            if c < ch {
+                let b0 = if do_bias { *bias_ptr.add(c) } else { 0.0 };
+                let mut a = [b0; T];
+                for k in 0..kernel {
+                    let tap0 = (frame0 - d * (k_i - 1 - k as isize)) as usize;
+                    let hb = buf.add(tap0 * ch + c);
+                    let ws = *w_ptr.add(k * ch + c);
+                    for (j, acc) in a.iter_mut().enumerate() {
+                        *acc = ws.mul_add(*hb.add(j * ch), *acc);
+                    }
+                }
+                for (j, &acc) in a.iter().enumerate() {
+                    *z_ptr.add((f + j) * ch + c) = acc;
+                }
+            }
+
+            f += T;
+        }
+
+        // Remainder frames (`num_frames % 8`).
+        for f in n_tiled..num_frames {
+            let frame_idx = (frame_start + f) as isize;
+            let dst = z_ptr.add(f * ch);
+            let mut c = 0usize;
+            while c + 4 <= ch {
+                let mut acc = if do_bias {
+                    vld1q_f32(bias_ptr.add(c))
+                } else {
+                    vdupq_n_f32(0.0)
+                };
+                for k in 0..kernel {
+                    let tap = (frame_idx - d * (k_i - 1 - k as isize)) as usize;
+                    let wv = vld1q_f32(w_ptr.add(k * ch + c));
+                    let sv = vld1q_f32(buf.add(tap * ch + c));
+                    acc = vfmaq_f32(acc, wv, sv);
+                }
+                vst1q_f32(dst.add(c), acc);
+                c += 4;
+            }
+            while c < ch {
+                let mut acc = if do_bias { *bias_ptr.add(c) } else { 0.0 };
+                for k in 0..kernel {
+                    let tap = (frame_idx - d * (k_i - 1 - k as isize)) as usize;
+                    acc = (*w_ptr.add(k * ch + c)).mul_add(*buf.add(tap * ch + c), acc);
+                }
+                *dst.add(c) = acc;
+                c += 1;
+            }
+        }
+    }
+}
+
+/// T=8 frame-tiled AArch64 NEON general grouped Conv1D (`groups > 1`, non-depthwise).
+#[cfg(target_arch = "aarch64")]
+#[target_feature(enable = "neon")]
+unsafe fn process_block_grouped_t8_neon(
+    conv: &A2GroupedConv1d,
+    layer_buffer: &[f32],
+    z_out: &mut [f32],
+    frame_start: usize,
+    num_frames: usize,
+) {
+    use core::arch::aarch64::{
+        float32x2_t, float32x4_t, vdupq_n_f32, vfmaq_f32, vfmaq_lane_f32, vfmaq_laneq_f32,
+        vld1_f32, vld1q_dup_f32, vld1q_f32, vst1_f32, vst1q_f32, vst1q_lane_f32,
+    };
+
+    let in_ch = conv.in_ch;
+    let out_ch = conv.out_ch;
+    let kernel = conv.kernel;
+    let groups = conv.groups;
+    let in_pg = conv.in_per_group;
+    let out_pg = conv.out_per_group;
+    let num_blocks = conv.num_blocks_per_group;
+    let d = conv.dilation as isize;
+    let k_i = kernel as isize;
+
+    let total_w = match conv
+        .total_blocks
+        .checked_mul(4)
+        .and_then(|v| v.checked_mul(in_pg))
+        .and_then(|v| v.checked_mul(kernel))
+    {
+        Some(v) if v <= conv.weights.len() => v,
+        _ => return,
+    };
+    let _ = total_w;
+
+    #[inline]
+    #[target_feature(enable = "neon")]
+    unsafe fn load_group_bias(
+        bias_ptr: *const f32,
+        out_c: usize,
+        valid: usize,
+        do_bias: bool,
+    ) -> float32x4_t {
+        if !do_bias {
+            return vdupq_n_f32(0.0);
+        }
+        // SAFETY: caller ensures `out_c + valid <= out_ch <= bias.len()`.
+        unsafe {
+            if valid == 4 {
+                vld1q_f32(bias_ptr.add(out_c))
+            } else {
+                let mut tmp = [0.0f32; 4];
+                for (lane, slot) in tmp.iter_mut().enumerate().take(valid) {
+                    *slot = *bias_ptr.add(out_c + lane);
+                }
+                vld1q_f32(tmp.as_ptr())
+            }
+        }
+    }
+
+    #[inline]
+    #[target_feature(enable = "neon")]
+    unsafe fn store_group_lanes(dst: *mut f32, v: float32x4_t, valid: usize) {
+        // SAFETY: caller ensures `dst` has room for `valid <= 4` floats.
+        unsafe {
+            match valid {
+                4 => vst1q_f32(dst, v),
+                3 => {
+                    vst1_f32(dst, core::arch::aarch64::vget_low_f32(v));
+                    vst1q_lane_f32::<2>(dst.add(2), v);
+                }
+                2 => vst1_f32(dst, core::arch::aarch64::vget_low_f32(v)),
+                1 => vst1q_lane_f32::<0>(dst, v),
+                _ => {}
+            }
+        }
+    }
+
+    // SAFETY: all slice bounds (`layer_buffer`, `z_out`, `weights`, `bias`) are validated above.
+    unsafe {
+        let buf = layer_buffer.as_ptr();
+        let w_ptr = conv.weights.as_ptr();
+        let bias_ptr = conv.bias.as_ptr();
+        let z_ptr = z_out.as_mut_ptr();
+        let do_bias = conv.do_bias;
+        let k_stride = in_pg * 4;
+        let b_stride = kernel * k_stride;
+        let g_stride = num_blocks * b_stride;
+
+        const T: usize = 8;
+        let n_tiled = num_frames & !7;
+
+        for g in 0..groups {
+            let in_base = g * in_pg;
+            let group_out_base = g * out_pg;
+            let wg_base = w_ptr.add(g * g_stride);
+
+            for b in 0..num_blocks {
+                let out_c = group_out_base + b * 4;
+                let valid = 4.min(out_pg - b * 4);
+                let bias_v = load_group_bias(bias_ptr, out_c, valid, do_bias);
+                let wb = wg_base.add(b * b_stride);
+
+                let mut f = 0usize;
+                while f < n_tiled {
+                    let frame0 = (frame_start + f) as isize;
+                    let mut a: [float32x4_t; T] = [bias_v; T];
+
+                    for k in 0..kernel {
+                        let tap0 = (frame0 - d * (k_i - 1 - k as isize)) as usize;
+                        let hb = buf.add(tap0 * in_ch + in_base);
+                        let kw = wb.add(k * k_stride);
+
+                        let mut ic = 0usize;
+                        while ic + 4 <= in_pg {
+                            let h: [float32x4_t; T] =
+                                core::array::from_fn(|j| vld1q_f32(hb.add(j * in_ch + ic)));
+                            macro_rules! step_q {
+                                ($lane:literal) => {{
+                                    let wv = vld1q_f32(kw.add((ic + $lane) * 4));
+                                    for j in 0..T {
+                                        a[j] = vfmaq_laneq_f32::<$lane>(a[j], wv, h[j]);
+                                    }
+                                }};
+                            }
+                            step_q!(0);
+                            step_q!(1);
+                            step_q!(2);
+                            step_q!(3);
+                            ic += 4;
+                        }
+                        if ic + 2 <= in_pg {
+                            let h: [float32x2_t; T] =
+                                core::array::from_fn(|j| vld1_f32(hb.add(j * in_ch + ic)));
+                            macro_rules! step_d {
+                                ($lane:literal) => {{
+                                    let wv = vld1q_f32(kw.add((ic + $lane) * 4));
+                                    for j in 0..T {
+                                        a[j] = vfmaq_lane_f32::<$lane>(a[j], wv, h[j]);
+                                    }
+                                }};
+                            }
+                            step_d!(0);
+                            step_d!(1);
+                            ic += 2;
+                        }
+                        if ic < in_pg {
+                            let wv = vld1q_f32(kw.add(ic * 4));
+                            for (j, acc) in a.iter_mut().enumerate() {
+                                let hv = vld1q_dup_f32(hb.add(j * in_ch + ic));
+                                *acc = vfmaq_f32(*acc, wv, hv);
+                            }
+                        }
+                    }
+
+                    for (j, &acc) in a.iter().enumerate() {
+                        store_group_lanes(z_ptr.add((f + j) * out_ch + out_c), acc, valid);
+                    }
+                    f += T;
+                }
+
+                for f in n_tiled..num_frames {
+                    let frame_idx = (frame_start + f) as isize;
+                    let mut acc = bias_v;
+                    for k in 0..kernel {
+                        let tap = (frame_idx - d * (k_i - 1 - k as isize)) as usize;
+                        let hb = buf.add(tap * in_ch + in_base);
+                        let kw = wb.add(k * k_stride);
+                        let mut ic = 0usize;
+                        while ic + 4 <= in_pg {
+                            let h = vld1q_f32(hb.add(ic));
+                            acc = vfmaq_laneq_f32::<0>(acc, vld1q_f32(kw.add(ic * 4)), h);
+                            acc = vfmaq_laneq_f32::<1>(acc, vld1q_f32(kw.add((ic + 1) * 4)), h);
+                            acc = vfmaq_laneq_f32::<2>(acc, vld1q_f32(kw.add((ic + 2) * 4)), h);
+                            acc = vfmaq_laneq_f32::<3>(acc, vld1q_f32(kw.add((ic + 3) * 4)), h);
+                            ic += 4;
+                        }
+                        if ic + 2 <= in_pg {
+                            let h = vld1_f32(hb.add(ic));
+                            acc = vfmaq_lane_f32::<0>(acc, vld1q_f32(kw.add(ic * 4)), h);
+                            acc = vfmaq_lane_f32::<1>(acc, vld1q_f32(kw.add((ic + 1) * 4)), h);
+                            ic += 2;
+                        }
+                        if ic < in_pg {
+                            let hv = vld1q_dup_f32(hb.add(ic));
+                            acc = vfmaq_f32(acc, vld1q_f32(kw.add(ic * 4)), hv);
+                        }
+                    }
+                    store_group_lanes(z_ptr.add(f * out_ch + out_c), acc, valid);
+                }
+            }
+        }
+    }
+}

@@ -61,6 +61,13 @@ mod update_weights;
 pub(crate) const PREWARM_STACK_WIDTH: usize = 512;
 
 /// Maximum convolution output width for the block-tiled path.
+///
+/// On AArch64 NEON, tiled `Conv1dDyn` and `A2GroupedConv1d` plus chunk-batched
+/// post-conv handle wider gated/blended topologies (up to `CH=32` gated = `64`).
+#[cfg(target_arch = "aarch64")]
+const Z_BLOCK_MAX_CH: usize = 64;
+/// Maximum convolution output width for the block-tiled path on non-AArch64 targets.
+#[cfg(not(target_arch = "aarch64"))]
 const Z_BLOCK_MAX_CH: usize = 16;
 
 /// Runtime-dimensioned WaveNet A2 model.

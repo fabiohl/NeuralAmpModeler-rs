@@ -1930,3 +1930,253 @@ fn test_wavenet_a2_dyn_film_precomputed_and_conditioned_parity() {
         }
     }
 }
+
+#[test]
+fn test_wavenet_a2_dyn_gated_blended_wide_and_grouped_parity() {
+    use crate::models::a2::gating::{BlendingActivationConfig, GatingActivationConfig, GatingMode};
+
+    struct Case {
+        name: &'static str,
+        ch: usize,
+        cond_size: usize,
+        groups: u32,
+        gating: GatingMode,
+        act: ActivationType,
+        sec_act: Option<ActivationType>,
+    }
+
+    let cases = [
+        Case {
+            name: "wide_gated_ch10_tanh_sig",
+            ch: 10,
+            cond_size: 2,
+            groups: 1,
+            gating: GatingMode::Gated,
+            act: ActivationType::Tanh,
+            sec_act: Some(ActivationType::Sigmoid),
+        },
+        Case {
+            name: "wide_gated_ch12_silu_sig",
+            ch: 12,
+            cond_size: 3,
+            groups: 1,
+            gating: GatingMode::Gated,
+            act: ActivationType::SiLU,
+            sec_act: Some(ActivationType::Sigmoid),
+        },
+        Case {
+            name: "wide_blended_ch10_lrelu_sig",
+            ch: 10,
+            cond_size: 2,
+            groups: 1,
+            gating: GatingMode::Blended,
+            act: ActivationType::LeakyReLU {
+                negative_slope: 0.01,
+            },
+            sec_act: Some(ActivationType::Sigmoid),
+        },
+        Case {
+            name: "depthwise_ch8_lrelu",
+            ch: 8,
+            cond_size: 2,
+            groups: 8,
+            gating: GatingMode::None,
+            act: ActivationType::LeakyReLU {
+                negative_slope: 0.01,
+            },
+            sec_act: None,
+        },
+        Case {
+            name: "depthwise_ch10_tanh",
+            ch: 10,
+            cond_size: 1,
+            groups: 10,
+            gating: GatingMode::None,
+            act: ActivationType::Tanh,
+            sec_act: None,
+        },
+        Case {
+            name: "grouped_ch6_g2_lrelu",
+            ch: 6,
+            cond_size: 2,
+            groups: 2,
+            gating: GatingMode::None,
+            act: ActivationType::LeakyReLU {
+                negative_slope: 0.01,
+            },
+            sec_act: None,
+        },
+        Case {
+            name: "grouped_gated_ch12_g4_tanh_sig",
+            ch: 12,
+            cond_size: 2,
+            groups: 4,
+            gating: GatingMode::Gated,
+            act: ActivationType::Tanh,
+            sec_act: Some(ActivationType::Sigmoid),
+        },
+    ];
+
+    for case in &cases {
+        let ch = case.ch;
+        let cond_size = case.cond_size;
+        let groups = case.groups as usize;
+        let z_out = match case.gating {
+            GatingMode::None => ch,
+            GatingMode::Gated | GatingMode::Blended => ch * 2,
+        };
+        let kernels = [6usize, 3];
+        let dilations = [1usize, 2];
+
+        let build_model = || {
+            let mut m = WaveNetA2Dyn::new(
+                cond_size,
+                ch,
+                ch,
+                1,
+                ch,
+                1,
+                64,
+                &kernels,
+                &dilations,
+                vec![case.act.clone(); 2],
+                vec![case.gating; 2],
+                vec![case.sec_act.clone(); 2],
+            )
+            .unwrap();
+            m.condition_size = cond_size;
+            m.cond_scratch = AlignedVec::new(cond_size, 0.0).unwrap();
+            #[cfg(target_arch = "aarch64")]
+            {
+                m.cond_packed_scratch = AlignedVec::new(
+                    crate::models::wavenet::common::WAVENET_MAX_NUM_FRAMES * cond_size,
+                    0.0,
+                )
+                .unwrap();
+            }
+            m.groups_input = case.groups;
+            m.prewarm_on_reset = false;
+            m.rechannel_w_f32
+                .iter_mut()
+                .enumerate()
+                .for_each(|(i, v)| *v = ((i % 7) as f32 - 3.0) * 0.08 + 0.1);
+            m.layers.clear();
+
+            for (li, (&k, &d)) in kernels.iter().zip(&dilations).enumerate() {
+                let raw_b: Vec<f32> = (0..z_out)
+                    .map(|i| ((i + li) as f32 * 0.13).sin() * 0.04)
+                    .collect();
+                let conv = if groups > 1 {
+                    let raw_w: Vec<f32> = (0..(z_out * ch / groups) * k)
+                        .map(|i| (((i * 19 + li * 11) % 37) as f32 - 18.0) * 0.015)
+                        .collect();
+                    crate::models::a2::conv1d::A2Conv1d::Grouped(
+                        crate::models::a2::grouped_conv1d::A2GroupedConv1d::new(
+                            &raw_w, &raw_b, true, d, ch, z_out, k, groups,
+                        )
+                        .unwrap(),
+                    )
+                } else {
+                    let num_blocks = z_out.div_ceil(4);
+                    let w_len = num_blocks * 4 * k * ch;
+                    let w: Vec<f32> = (0..w_len)
+                        .map(|i| (((i * 19 + li * 11) % 37) as f32 - 18.0) * 0.015)
+                        .collect();
+                    crate::models::a2::conv1d::A2Conv1d::new(
+                        AlignedVec::from_vec(w).unwrap(),
+                        AlignedVec::from_vec(raw_b).unwrap(),
+                        true,
+                        d,
+                        ch,
+                        z_out,
+                        k,
+                    )
+                };
+                let mixin_w = AlignedVec::from_vec(
+                    (0..cond_size * z_out)
+                        .map(|i| (((i * 7 + li * 5) % 23) as f32 - 11.0) * 0.02)
+                        .collect(),
+                )
+                .unwrap();
+                let l1x1_w = AlignedVec::from_vec(
+                    (0..ch * ch)
+                        .map(|i| (((i * 13 + li * 3) % 29) as f32 - 14.0) * 0.015)
+                        .collect(),
+                )
+                .unwrap();
+                let l1x1_b =
+                    AlignedVec::from_vec((0..ch).map(|i| (i as f32 - 2.0) * 0.01).collect())
+                        .unwrap();
+                let layer = crate::models::a2::layer::A2Layer::new_dyn(
+                    conv, mixin_w, l1x1_w, l1x1_b, ch, ch, cond_size,
+                );
+                m.layers.push(layer);
+            }
+
+            if case.gating == GatingMode::Gated {
+                let gc =
+                    GatingActivationConfig::new(case.act.clone(), case.sec_act.clone().unwrap());
+                m.gating_configs = vec![Some(gc.clone()), Some(gc)];
+            } else if case.gating == GatingMode::Blended {
+                let bc0 = BlendingActivationConfig::new(
+                    case.act.clone(),
+                    case.sec_act.clone().unwrap(),
+                    ch,
+                )
+                .unwrap();
+                let bc1 = bc0.clone();
+                m.blending_configs = vec![Some(bc0), Some(bc1)];
+            }
+
+            let head_w =
+                AlignedVec::from_vec((0..ch).map(|i| ((i as f32) * 0.31).cos() * 0.25).collect())
+                    .unwrap();
+            m.head_conv = Some(crate::models::a2::head::A2HeadConv::new_with_kernel(
+                head_w, 0.03, 1.0, ch, 1,
+            ));
+            m
+        };
+
+        let mut batched = build_model();
+        let mut frame_by_frame = build_model();
+
+        let n_frames = 67usize;
+        let input: Vec<f32> = (0..n_frames * cond_size)
+            .map(|i| ((i as f32) * 0.17).sin() * 0.55)
+            .collect();
+        let mut out_batched = vec![0.0f32; n_frames];
+        let mut out_ref = vec![0.0f32; n_frames];
+
+        batched.z_block_scratch.fill(f32::NAN);
+        batched.process(&input, &mut out_batched);
+        for f in 0..n_frames {
+            frame_by_frame.process(
+                &input[f * cond_size..(f + 1) * cond_size],
+                &mut out_ref[f..f + 1],
+            );
+        }
+
+        #[cfg(target_arch = "aarch64")]
+        assert!(
+            batched.z_block_scratch[..3 * ch]
+                .iter()
+                .all(|v| v.is_finite()),
+            "{}: expected tiled z_block_scratch path on aarch64",
+            case.name
+        );
+
+        let max_abs = out_batched.iter().map(|v| v.abs()).fold(0.0f32, f32::max);
+        assert!(max_abs > 1e-4, "{}: output unexpectedly zero", case.name);
+
+        for f in 0..n_frames {
+            let diff = (out_batched[f] - out_ref[f]).abs();
+            assert!(
+                diff < 1e-5,
+                "{} frame={f}: batched={} ref={} diff={diff}",
+                case.name,
+                out_batched[f],
+                out_ref[f],
+            );
+        }
+    }
+}
