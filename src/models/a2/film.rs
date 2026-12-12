@@ -1143,6 +1143,192 @@ impl FiLMLayer {
             }
         }
     }
+
+    /// Chunk-batched x86-64-v3 (AVX2+FMA) FiLM application over `nf` contiguous frames
+    /// of width `ch` (`data[..nf * ch]`); x86 counterpart of [`Self::process_block_neon`].
+    ///
+    /// - Host-precomputed modulation: scale/shift are loaded into YMM registers once per
+    ///   8-channel chunk and reused across all `nf` frames; `scale_shift_buf` is not mutated.
+    /// - Live `groups == 1 && cond_size == 1`: projection and modulation are fused per
+    ///   frame in registers, with no `scale_shift_buf` traffic.
+    /// - Other live shapes: per-frame `cond_to_scale_shift` followed by `apply_modulation`.
+    ///
+    /// # Safety
+    /// The CPU must support AVX2+FMA (x86-64-v3); `#[target_feature]` does not check it.
+    /// Slice lengths are validated fail-closed before raw pointer access.
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2,fma")]
+    pub(crate) unsafe fn process_block_avx2(
+        &mut self,
+        data: &mut [f32],
+        cond_buf: &[f32],
+        nf: usize,
+        ch: usize,
+    ) {
+        let total = match nf.checked_mul(ch) {
+            Some(n) if n > 0 && n <= data.len() => n,
+            _ => return,
+        };
+        if ch > self.channels || self.scale_shift_buf.len() < self.channels * 2 {
+            return;
+        }
+
+        if self.precomputed_modulation {
+            let scale = self.scale_shift_buf.as_ptr();
+            let shift = scale.wrapping_add(self.channels);
+            // SAFETY: `total == nf * ch <= data.len()`, `ch <= self.channels`, and
+            // `scale_shift_buf` covers `2 * channels`, so every scale/shift/frame access
+            // stays in bounds.
+            unsafe {
+                modulate_precomputed_avx2(data.as_mut_ptr(), nf, ch, scale, shift);
+            }
+            return;
+        }
+
+        let cond_size = self.cond_size;
+        match nf.checked_mul(cond_size) {
+            Some(n) if n <= cond_buf.len() => {}
+            _ => return,
+        }
+
+        let out_rows = if self.config.shift {
+            self.channels.checked_mul(2)
+        } else {
+            Some(self.channels)
+        };
+        if let Some(out_rows) = out_rows
+            && self.config.groups == 1
+            && cond_size == 1
+            && self.weights.len() >= out_rows
+            && self.bias.len() >= out_rows
+        {
+            // SAFETY: `nf <= cond_buf.len()` (`cond_size == 1`), `data` covers `nf * ch`,
+            // `weights`/`bias` cover `out_rows`, and `ch <= self.channels`.
+            unsafe {
+                self.process_block_live_cond1_avx2(data.as_mut_ptr(), cond_buf.as_ptr(), nf, ch);
+            }
+            return;
+        }
+
+        for (f, frame) in data[..total].chunks_exact_mut(ch).enumerate() {
+            let cond_slice = &cond_buf[f * cond_size..(f + 1) * cond_size];
+            // SAFETY: `cond_slice` has length `self.cond_size` and `frame` has length `ch <= self.channels`.
+            unsafe {
+                self.cond_to_scale_shift(cond_slice);
+                self.apply_modulation(frame);
+            }
+        }
+    }
+
+    /// Fused live `cond_size == 1`, `groups == 1` x86-64-v3 kernel: per 8-channel chunk the
+    /// scale/shift weights and biases stay in YMM registers while `nf` frames are modulated.
+    ///
+    /// # Safety
+    /// AVX2+FMA must be available. `dst` covers `nf * ch` values (row stride `ch`),
+    /// `cond_ptr` covers `nf` values, `weights`/`bias` cover `2 * channels` when shifting
+    /// (`channels` otherwise), and `ch <= channels`.
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2,fma")]
+    unsafe fn process_block_live_cond1_avx2(
+        &self,
+        dst: *mut f32,
+        cond_ptr: *const f32,
+        nf: usize,
+        ch: usize,
+    ) {
+        let w_ptr = self.weights.as_ptr();
+        let b_ptr = self.bias.as_ptr();
+        let has_shift = self.config.shift;
+        let full_ch = self.channels;
+
+        // SAFETY: the caller's extents cover every weight, bias, condition, and frame
+        // element accessed below (`full_ch + c < 2 * full_ch` only when `has_shift`).
+        unsafe {
+            let zero = _mm256_setzero_ps();
+            let mut c = 0usize;
+            while c + 8 <= ch {
+                let ws = _mm256_loadu_ps(w_ptr.add(c));
+                let bs = _mm256_loadu_ps(b_ptr.add(c));
+                let (wt, bt) = if has_shift {
+                    (
+                        _mm256_loadu_ps(w_ptr.add(full_ch + c)),
+                        _mm256_loadu_ps(b_ptr.add(full_ch + c)),
+                    )
+                } else {
+                    (zero, zero)
+                };
+                for f in 0..nf {
+                    let cv = _mm256_set1_ps(*cond_ptr.add(f));
+                    let sc = _mm256_fmadd_ps(ws, cv, bs);
+                    let sh = if has_shift {
+                        _mm256_fmadd_ps(wt, cv, bt)
+                    } else {
+                        zero
+                    };
+                    let p = dst.add(f * ch + c);
+                    _mm256_storeu_ps(p, _mm256_fmadd_ps(_mm256_loadu_ps(p), sc, sh));
+                }
+                c += 8;
+            }
+            while c < ch {
+                let ws = *w_ptr.add(c);
+                let bs = *b_ptr.add(c);
+                let (wt, bt) = if has_shift {
+                    (*w_ptr.add(full_ch + c), *b_ptr.add(full_ch + c))
+                } else {
+                    (0.0, 0.0)
+                };
+                for f in 0..nf {
+                    let cv = *cond_ptr.add(f);
+                    let sc = bs + ws * cv;
+                    let sh = if has_shift { bt + wt * cv } else { 0.0 };
+                    let p = dst.add(f * ch + c);
+                    *p = *p * sc + sh;
+                }
+                c += 1;
+            }
+        }
+    }
+}
+
+/// Applies `dst[f][c] = dst[f][c] * scale[c] + shift[c]` for `nf` frames of width `ch`,
+/// holding each 8-channel scale/shift pair in YMM registers across all frames.
+///
+/// # Safety
+/// AVX2+FMA must be available. `dst` covers `nf * ch` values (row stride `ch`), and
+/// `scale`/`shift` each cover `ch` values.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2,fma")]
+#[inline]
+unsafe fn modulate_precomputed_avx2(
+    dst: *mut f32,
+    nf: usize,
+    ch: usize,
+    scale: *const f32,
+    shift: *const f32,
+) {
+    // SAFETY: the caller's extents cover every frame, scale and shift lane accessed below.
+    unsafe {
+        let mut c = 0usize;
+        while c + 8 <= ch {
+            let sc = _mm256_loadu_ps(scale.add(c));
+            let sh = _mm256_loadu_ps(shift.add(c));
+            for f in 0..nf {
+                let p = dst.add(f * ch + c);
+                _mm256_storeu_ps(p, _mm256_fmadd_ps(_mm256_loadu_ps(p), sc, sh));
+            }
+            c += 8;
+        }
+        while c < ch {
+            let sc = *scale.add(c);
+            let sh = *shift.add(c);
+            for f in 0..nf {
+                let p = dst.add(f * ch + c);
+                *p = *p * sc + sh;
+            }
+            c += 1;
+        }
+    }
 }
 
 // ── FilmBlock: mutable FiLM references for block-level dispatch ──────────

@@ -1640,6 +1640,116 @@ fn should_panic_process_single_frame_idx_overflow() {
     }
 }
 
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn test_grouped_conv1d_block_avx2_parity() {
+    let cases = [
+        // Depthwise: odd, 4-aligned, 8-aligned, non-multiple-of-4, wide
+        (3usize, 3usize, 3usize, 6usize, 2usize, true),
+        (4, 4, 4, 6, 3, true),
+        (5, 5, 5, 15, 2, false),
+        (8, 8, 8, 6, 4, true),
+        (10, 10, 10, 6, 2, true),
+        (12, 12, 12, 3, 2, false),
+        (16, 16, 16, 6, 1, true),
+        (24, 24, 24, 2, 1, true),
+        // General grouped: even/odd block counts (paired and tail blocks), partial lanes
+        (6, 6, 2, 6, 2, true),
+        (10, 20, 2, 6, 2, true),
+        (12, 24, 4, 3, 3, true),
+        (16, 32, 4, 6, 2, false),
+        (8, 8, 2, 2, 1, true),
+        (12, 24, 2, 3, 2, true),
+        (9, 18, 3, 4, 1, true),
+        (6, 10, 2, 5, 1, false),
+    ];
+
+    for &(in_ch, out_ch, groups, kernel, dilation, do_bias) in &cases {
+        let conv = build_conv(in_ch, out_ch, kernel, dilation, groups, 77, do_bias);
+        let lookback = (kernel - 1) * dilation;
+        let max_nf = 64usize;
+        let layer_buffer = make_layer_buffer(lookback + max_nf, in_ch, 123);
+
+        for &nf in &[1usize, 3, 7, 8, 9, 16, 64] {
+            let mut avx_out = vec![f32::NAN; nf * out_ch];
+            let mut ref_out = vec![0.0f32; nf * out_ch];
+            let mut single_out = vec![0.0f32; nf * out_ch];
+
+            // SAFETY: `layer_buffer` covers `lookback + nf` frames and `avx_out` covers
+            // `nf * out_ch`; AVX2+FMA is available on the x86-64-v3 test host.
+            unsafe {
+                conv.process_block_no_mixin_avx2(&layer_buffer, &mut avx_out, lookback, nf);
+            }
+            grouped_conv1d_block_ref(
+                &conv.weights,
+                &conv.bias,
+                conv.do_bias,
+                dilation,
+                in_ch,
+                out_ch,
+                kernel,
+                groups,
+                &layer_buffer,
+                lookback,
+                nf,
+                &mut ref_out,
+            );
+            for f in 0..nf {
+                // SAFETY: `frame_idx = lookback + f` keeps every tap row inside `layer_buffer`.
+                unsafe {
+                    conv.process_single_frame(
+                        &layer_buffer,
+                        &mut single_out[f * out_ch..(f + 1) * out_ch],
+                        lookback + f,
+                        None,
+                    );
+                }
+            }
+
+            for i in 0..nf * out_ch {
+                let diff_ref = (avx_out[i] - ref_out[i]).abs();
+                assert!(
+                    diff_ref < 1e-5,
+                    "block_avx2 vs f64 oracle mismatch in={in_ch} out={out_ch} g={groups} k={kernel} d={dilation} bias={do_bias} nf={nf} idx={i}: avx={} ref={} diff={diff_ref}",
+                    avx_out[i],
+                    ref_out[i],
+                );
+                let diff_single = (avx_out[i] - single_out[i]).abs();
+                assert!(
+                    diff_single < 1e-5,
+                    "block_avx2 vs process_single_frame mismatch in={in_ch} out={out_ch} g={groups} k={kernel} d={dilation} bias={do_bias} nf={nf} idx={i}: avx={} single={} diff={diff_single}",
+                    avx_out[i],
+                    single_out[i],
+                );
+            }
+        }
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn test_grouped_conv1d_block_avx2_fail_closed_leaves_output_untouched() {
+    for &(in_ch, groups) in &[(8usize, 1usize), (8, 8)] {
+        let conv = build_conv(in_ch, in_ch, 3, 2, groups, 5, true);
+        let lookback = 2 * 2;
+        let layer_buffer = make_layer_buffer(lookback + 4, in_ch, 9);
+        let mut out = vec![7.0f32; 4 * in_ch];
+
+        // SAFETY: each call deliberately violates one bound; the kernel must return
+        // before any raw pointer access, leaving `out` untouched.
+        unsafe {
+            conv.process_block_no_mixin_avx2(&layer_buffer, &mut out[..in_ch], lookback, 4);
+            assert!(out.iter().all(|&v| v == 7.0));
+            conv.process_block_no_mixin_avx2(&layer_buffer, &mut out, lookback - 1, 4);
+            assert!(out.iter().all(|&v| v == 7.0));
+            conv.process_block_no_mixin_avx2(&layer_buffer[..in_ch], &mut out, lookback, 4);
+            assert!(out.iter().all(|&v| v == 7.0));
+            conv.process_block_no_mixin_avx2(&layer_buffer, &mut out, lookback, 0);
+            assert!(out.iter().all(|&v| v == 7.0));
+        }
+    }
+}
+
 #[cfg(target_arch = "aarch64")]
 #[test]
 fn test_grouped_conv1d_block_neon_parity() {

@@ -777,7 +777,86 @@ fn test_film_live_multi_shape_and_block_parity() {
                     );
                 }
             }
+            // Block AVX2 path on x86-64-v3.
+            #[cfg(target_arch = "x86_64")]
+            {
+                let mut actual_block = orig.clone();
+                // SAFETY: AVX2+FMA is the x86-64-v3 test-host contract; lengths match `nf`, `ch_slice`, `cond_size`.
+                unsafe {
+                    film_block.process_block_avx2(&mut actual_block, &cond, nf, ch_slice);
+                }
+                for i in 0..orig.len() {
+                    let diff = (actual_block[i] - expected[i]).abs();
+                    assert!(
+                        diff < 1e-5,
+                        "FiLM process_block_avx2 mismatch (c={cond_size}, ch={channels}/{ch_slice}, g={groups}, shift={shift}, nf={nf}, i={i}): actual={} expected={} diff={diff}",
+                        actual_block[i],
+                        expected[i]
+                    );
+                }
+            }
             let _ = &mut film_block;
+        }
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn test_film_process_block_avx2_precomputed_parity() {
+    for (channels, ch) in [
+        (3usize, 3usize),
+        (8, 8),
+        (12, 12),
+        (16, 16),
+        (5, 4),
+        (10, 9),
+    ] {
+        let scales: Vec<f32> = (0..channels).map(|i| 0.8 + (i as f32) * 0.05).collect();
+        let shifts: Vec<f32> = (0..channels).map(|i| -0.2 + (i as f32) * 0.03).collect();
+        let mut film = FiLMLayer::load(
+            FiLMConfig {
+                active: true,
+                shift: true,
+                groups: 1,
+            },
+            1,
+            channels,
+            vec![0.1; channels * 2],
+            vec![0.2; channels * 2],
+        )
+        .unwrap();
+        film.set_precomputed_modulation(&scales, &shifts).unwrap();
+        let scale_shift_before = film.scale_shift_buf.to_vec();
+
+        for nf in [1usize, 3, 4, 5, 7, 16, 33] {
+            let cond = vec![0.0f32; nf];
+            let orig: Vec<f32> = (0..nf * ch)
+                .map(|i| ((i as f32) * 0.23).sin() * 0.9)
+                .collect();
+
+            let mut expected = orig.clone();
+            for f in 0..nf {
+                // SAFETY: `cond` has `cond_size == 1` lanes and each frame slice has `ch <= channels`.
+                unsafe {
+                    film.process(&mut expected[f * ch..(f + 1) * ch], &cond[f..f + 1]);
+                }
+            }
+
+            let mut actual = orig.clone();
+            // SAFETY: AVX2+FMA is the x86-64-v3 test-host contract; `actual` covers `nf * ch`.
+            unsafe {
+                film.process_block_avx2(&mut actual, &cond, nf, ch);
+            }
+            for i in 0..orig.len() {
+                let diff = (actual[i] - expected[i]).abs();
+                assert!(
+                    diff < 1e-5,
+                    "FiLM precomputed process_block_avx2 mismatch (ch={channels}/{ch}, nf={nf}, i={i}): actual={} expected={} diff={diff}",
+                    actual[i],
+                    expected[i]
+                );
+            }
+            assert_eq!(&film.scale_shift_buf[..], &scale_shift_before[..]);
         }
     }
 }

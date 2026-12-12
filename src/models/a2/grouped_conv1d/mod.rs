@@ -544,6 +544,28 @@ impl A2GroupedConv1d {
             simd::process_block_no_mixin_neon(self, layer_buffer, z_out, frame_start, num_frames);
         }
     }
+
+    /// Frame-tiled (T=8) x86-64-v3 block convolution without mixin.
+    ///
+    /// # Safety
+    /// Caller must run on a CPU with AVX2+FMA (x86-64-v3). All slice bounds are checked
+    /// fail-closed before raw pointer access.
+    #[cfg(target_arch = "x86_64")]
+    #[inline]
+    pub(crate) unsafe fn process_block_no_mixin_avx2(
+        &self,
+        layer_buffer: &[f32],
+        z_out: &mut [f32],
+        frame_start: usize,
+        num_frames: usize,
+    ) {
+        // SAFETY: AVX2+FMA is the x86-64-v3 caller contract and
+        // `simd::process_block_no_mixin_avx2` validates all slice lengths and geometry
+        // fail-closed.
+        unsafe {
+            simd::process_block_no_mixin_avx2(self, layer_buffer, z_out, frame_start, num_frames);
+        }
+    }
 }
 
 #[cfg(test)]

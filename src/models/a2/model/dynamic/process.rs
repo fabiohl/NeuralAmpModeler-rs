@@ -375,7 +375,15 @@ impl WaveNetA2Dyn {
                         film.process_block_neon(buf, cond_buf, nf, channels);
                     }
                 }
-                #[cfg(not(target_arch = "aarch64"))]
+                #[cfg(target_arch = "x86_64")]
+                {
+                    // SAFETY: AVX2+FMA is the x86-64-v3 build contract; `process_block_avx2`
+                    // checks all slice lengths fail-closed before raw pointer access.
+                    unsafe {
+                        film.process_block_avx2(buf, cond_buf, nf, channels);
+                    }
+                }
+                #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
                 for f in 0..nf {
                     let cond_slice = &cond_buf[f * cond_size..(f + 1) * cond_size];
                     // SAFETY: `cond_slice` has length exactly `cond_size`, matching this
@@ -418,10 +426,17 @@ impl WaveNetA2Dyn {
         // The tiled kernel reuses each weight across frames, which beats the
         // per-frame loop on both x86-64-v3 (AVX2/FMA) and aarch64 (NEON) for
         // ungated layers with multiple conditioning inputs. On NEON, also tile
-        // any remaining non-`conv_ch` layer down to `kernel >= 2`.
+        // any remaining non-`conv_ch` layer down to `kernel >= 2`. On x86-64, grouped
+        // convolutions are tiled the same way (`kernel >= 2`) through the AVX2 block kernel.
         let tile_conditioned = cond_size > 1;
         let tile_neon = cfg!(target_arch = "aarch64") && !can_use_conv_ch;
-        let min_tiled_kernel = if tile_neon { 2 } else { 6 };
+        let tile_grouped_x86 = cfg!(target_arch = "x86_64")
+            && !can_use_conv_ch
+            && matches!(
+                self.layers[li].conv,
+                crate::models::a2::conv1d::A2Conv1d::Grouped(_)
+            );
+        let min_tiled_kernel = if tile_neon || tile_grouped_x86 { 2 } else { 6 };
         let conv_supports_block = match self.layers[li].conv {
             crate::models::a2::conv1d::A2Conv1d::Standard(ref conv_std) => {
                 conv_std.interleave_width == 4
@@ -429,15 +444,17 @@ impl WaveNetA2Dyn {
                     && conv_std.kernel >= min_tiled_kernel
                     && max_lookback_cols >= (conv_std.kernel - 1) * conv_std.dilation
             }
-            #[cfg(target_arch = "aarch64")]
+            #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
             crate::models::a2::conv1d::A2Conv1d::Grouped(ref conv_grp) => {
                 conv_grp.kernel >= min_tiled_kernel
                     && max_lookback_cols >= (conv_grp.kernel - 1) * conv_grp.dilation
+                    && conv_grp.in_ch == channels
+                    && conv_grp.out_ch == z_out_ch
             }
-            #[cfg(not(target_arch = "aarch64"))]
+            #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
             crate::models::a2::conv1d::A2Conv1d::Grouped(_) => false,
         };
-        if (use_gating || use_blending || tile_conditioned || tile_neon)
+        if (use_gating || use_blending || tile_conditioned || tile_neon || tile_grouped_x86)
             && z_out_ch <= Z_BLOCK_MAX_CH
             && conv_supports_block
         {
@@ -694,7 +711,16 @@ impl WaveNetA2Dyn {
                     conv_grp.process_block_no_mixin_neon(history, z_block, max_lookback_cols, nf);
                 }
             }
-            #[cfg(not(target_arch = "aarch64"))]
+            #[cfg(target_arch = "x86_64")]
+            crate::models::a2::conv1d::A2Conv1d::Grouped(ref conv_grp) => {
+                // SAFETY: AVX2+FMA is the x86-64-v3 build contract and
+                // `process_block_no_mixin_avx2` validates all slice lengths and lookback
+                // geometry fail-closed.
+                unsafe {
+                    conv_grp.process_block_no_mixin_avx2(history, z_block, max_lookback_cols, nf);
+                }
+            }
+            #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
             crate::models::a2::conv1d::A2Conv1d::Grouped(_) => return,
         }
 
