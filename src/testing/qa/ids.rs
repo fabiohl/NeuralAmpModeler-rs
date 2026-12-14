@@ -199,6 +199,18 @@ const RT_BENCH_METADATA: &[(&str, &str, bool)] = &[
         "DSP Pipeline (Adaptive On)",
         false,
     ),
+    (
+        "RT_Block32_WaveNet_Standard",
+        "Block32 WaveNet Std CH16",
+        false,
+    ),
+    ("RT_Block32_A2_Full", "Block32 A2 Full CH8", false),
+    (
+        "RT_Block32_A2_Dyn_Gated_CH8",
+        "Block32 A2 Dyn Gated CH8",
+        false,
+    ),
+    ("RT_Block32_LSTM_1x16", "Block32 LSTM 1x16", false),
 ];
 
 /// Explicit `RT_*` table of `benches/regression_gate.rs` — the canonical
@@ -334,6 +346,26 @@ pub static RT_BENCH_TABLE: &[RtBenchEntry] = &[
         bench_label: "RT_DSP_Pipeline_AdaptiveOn",
         contract_id: "RT_DSP_Pipeline_AdaptiveOn",
         fixture: Some("BossWN-standard.nam"),
+    },
+    RtBenchEntry {
+        bench_label: "RT_Block32_WaveNet_Standard",
+        contract_id: "RT_Block32_WaveNet_Standard",
+        fixture: Some("BossWN-standard.nam"),
+    },
+    RtBenchEntry {
+        bench_label: "RT_Block32_A2_Full",
+        contract_id: "RT_Block32_A2_Full",
+        fixture: Some("wavenet_a2_full.nam"),
+    },
+    RtBenchEntry {
+        bench_label: "RT_Block32_A2_Dyn_Gated_CH8",
+        contract_id: "RT_Block32_A2_Dyn_Gated_CH8",
+        fixture: Some("a2_dynamic_gated_ch8.nam"),
+    },
+    RtBenchEntry {
+        bench_label: "RT_Block32_LSTM_1x16",
+        contract_id: "RT_Block32_LSTM_1x16",
+        fixture: Some("BossLSTM-1x16.nam"),
     },
 ];
 

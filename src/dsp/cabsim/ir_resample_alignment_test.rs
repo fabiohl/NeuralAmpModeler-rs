@@ -216,3 +216,31 @@ fn cab_sim_loaded_ir_preserves_aligned_impulse_energy_and_peak() {
         );
     }
 }
+
+#[test]
+fn output_frame_capacity_bounds_worst_case_parser_ir() {
+    use super::super::ir_parse::MAX_IR_LENGTH;
+    let upsampled = output_frame_capacity(MAX_IR_LENGTH, 4_000, 384_000).expect("4k to 384k");
+    assert_eq!(upsampled, 18_432_000 + 256);
+    let downsampled = output_frame_capacity(MAX_IR_LENGTH, 384_000, 4_000).expect("384k to 4k");
+    assert_eq!(downsampled, 2_000 + 256);
+    assert_eq!(output_frame_capacity(1, 48_000, 48_000).expect("unit"), 257);
+}
+
+#[test]
+fn output_frame_capacity_rejects_zero_rates_and_overflow_without_allocating() {
+    assert!(output_frame_capacity(8, 0, 48_000).is_err());
+    assert!(output_frame_capacity(8, 48_000, 0).is_err());
+    assert!(output_frame_capacity(usize::MAX, 4_000, 384_000).is_err());
+    assert!(validate_channel_output_capacity(&[8, usize::MAX], 4_000, 384_000).is_err());
+    assert!(validate_channel_output_capacity(&[8, 8], 4_000, 384_000).is_ok());
+}
+
+#[test]
+fn resample_rejects_zero_rates_without_panicking() {
+    let input = [0.25f32; 8];
+    assert!(resample(&input, 0, 48_000).is_err());
+    assert!(resample(&input, 48_000, 0).is_err());
+    assert!(resample_ir_aligned(&input, 0, 48_000).is_err());
+    assert!(resample_ir_aligned(&input, 48_000, 0).is_err());
+}

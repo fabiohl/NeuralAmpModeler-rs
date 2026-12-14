@@ -93,7 +93,9 @@ WaveNet_Standard_CH16_64samp_48kHz
 
 The canonical source of truth for the bare-metal `x86-64-v3` performance baseline is [`docs/quality-contract_x86_zen3_laptop.json`](quality-contract_x86_zen3_laptop.json) (cloud VM tracking uses [`docs/quality-contract_aarch64_graviton4_c8g.json`](quality-contract_aarch64_graviton4_c8g.json) for AWS `c8g.4xlarge` ARM64/NEON and [`docs/quality-contract_x86_avx2_c8i.json`](quality-contract_x86_avx2_c8i.json) for AWS `c8i.4xlarge` x86-64 AVX2 without `avx512`; see [§3.1](#31-cross-architecture-cloud-vm-baselines-c8i4xlarge--c8g4xlarge) and [testing.md §10.3](testing.md#103-platform--cloud-vm-contracts-c8g4xlarge--c8i4xlarge)).
 
-Below is the committed reference baseline measured on release builds under an isolated x86-64-v3 environment (AMD Ryzen 7 5700U, `core 8`, `performance` governor, AVX2/FMA, `rustc 1.100.1`, commit `a2183e3`, 64-sample blocks @ 48 kHz) across the 26 canonical `RT_BENCH_TABLE` targets:
+> **Historical snapshot, not the current contract.** The table below was captured at commit `a2183e3` and was not regenerated from the current contract. The authoritative bare-metal contract is [`quality-contract_x86_zen3_laptop.json`](quality-contract_x86_zen3_laptop.json), which records `git_commit` `c412eaa…` with `git_dirty: false`. The numbers below must not be read as reproducible at `c412eaa`; compare new captures against the contract only through `utils/quality-dashboard.sh --check`.
+
+Below is the committed historical reference snapshot measured on release builds under an isolated x86-64-v3 environment (AMD Ryzen 7 5700U, `core 8`, `performance` governor, AVX2/FMA, `rustc 1.100.1`, commit `a2183e3`, 64-sample blocks @ 48 kHz) across the 26 canonical `RT_BENCH_TABLE` targets:
 
 | Target ID                         | Description                                      | Median Latency    | % of 1.33 ms RT Budget |
 |:--------------------------------- |:------------------------------------------------ |:----------------- |:---------------------- |
@@ -757,6 +759,8 @@ Real-time resource updates (model swaps, IR reloading, oversampling mode changes
 | `Gc_Cascade_Tier2_ParkingLot`          | Audio Thread  | Fixed 16-slot parking lot fallback           | **~370 ns**    |
 | `Gc_Cascade_Tier3_Overflow`            | Audio Thread  | Lock-free linked list overflow queue         | **~1.79 µs**   |
 | `Gc_Drain_Housekeeping_AllTiers`       | Off-RT Thread | Sweeps and deallocates payloads              | **~1.53 µs**   |
+
+> **Measurement-window change (`Gc_Cascade_Tier1_Spsc`, `Gc_Cascade_Tier2_ParkingLot`, `Gc_Cascade_Tier3_Overflow`, `Gc_Drain_Housekeeping_AllTiers`).** The IDs are unchanged, but the series no longer measure the same thing. Previously the three tier routines dropped their SPSC consumer, parking lot, and overflow buffer inside the timed closure, so heap frees were charged to the cascade. The four benchmarks now use `iter_batched_ref`: each fixture (producer, consumer, parking lot, overflow buffer, status flags, and the pending item) stays alive in the batch and is dropped only after the timer stops, so the window contains the measured call alone. Setup asserts every fill, and a one-time check before each benchmark asserts the tier reached or the number of items drained. In `Gc_Drain_Housekeeping_AllTiers`, the item drops performed by `drain_gc_channels` stay in the window, because that work is the measured operation; the containers are dropped outside it. Values in the table above predate this change and must not be compared with new captures; label the new series as a separate window. No speed-up is implied by the change in measurement scope. Measurements are operator-only on isolated CPU.
 
 *Real-time guarantees:* All queue operations on the audio thread complete in under 2 µs even under extreme saturation, with zero heap allocations or system calls.
 

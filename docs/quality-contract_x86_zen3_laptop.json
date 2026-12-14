@@ -481,6 +481,26 @@
       "id": "RT_DSP_Pipeline_AdaptiveOn",
       "label": "DSP Pipeline (Adaptive On)",
       "median_latency_us": 29.55
+    },
+    {
+      "id": "RT_Block32_WaveNet_Standard",
+      "label": "Block32 WaveNet Std CH16",
+      "median_latency_us": 21.77
+    },
+    {
+      "id": "RT_Block32_A2_Full",
+      "label": "Block32 A2 Full CH8",
+      "median_latency_us": 10.52
+    },
+    {
+      "id": "RT_Block32_A2_Dyn_Gated_CH8",
+      "label": "Block32 A2 Dyn Gated CH8",
+      "median_latency_us": 18.61
+    },
+    {
+      "id": "RT_Block32_LSTM_1x16",
+      "label": "Block32 LSTM 1x16",
+      "median_latency_us": 3.31
     }
   ],
   "monitoring_alerts": {

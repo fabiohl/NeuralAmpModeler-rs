@@ -4,6 +4,7 @@
 //! Machine-readable test execution receipts, skip classification, and audit reporting.
 
 pub mod capability;
+pub mod jitter_state;
 pub mod log_parser;
 pub mod long_audit;
 pub mod long_phase;

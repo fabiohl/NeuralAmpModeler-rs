@@ -292,3 +292,169 @@ fn test_panic_report_suppression_guard_lifecycle() {
 
     assert!(!PANIC_REPORT_SUPPRESSED.with(|c| c.get()));
 }
+
+fn unique_test_dir(label: &str) -> std::path::PathBuf {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    std::env::temp_dir().join(format!("nam-panic-{label}-{}-{nanos}", std::process::id()))
+}
+
+fn count_crash_files(dir: &std::path::Path) -> usize {
+    std::fs::read_dir(dir)
+        .map(|iter| {
+            iter.filter_map(|e| e.ok())
+                .filter(|e| {
+                    e.file_name()
+                        .to_str()
+                        .is_some_and(|n| n.starts_with("crash-") && n.ends_with(".txt"))
+                })
+                .count()
+        })
+        .unwrap_or(0)
+}
+
+#[test]
+fn test_deferred_slots_saturate_and_flush_persists_once() {
+    let dir = unique_test_dir("slots");
+    let _env = EnvVarGuard::set("NAM_CRASH_DIR", &dir);
+
+    for _ in 0..DEFERRED_SLOTS {
+        assert!(defer_report("rt-slot-test", 1_700_000_000, b"report body"));
+    }
+    assert!(
+        !defer_report("rt-slot-test", 1_700_000_001, b"overflow"),
+        "a full deferred table must refuse new reports instead of blocking or allocating"
+    );
+    assert_eq!(count_crash_files(&dir), 0, "deferral must not touch disk");
+
+    assert_eq!(flush_deferred_panic_reports(), DEFERRED_SLOTS);
+    assert_eq!(count_crash_files(&dir), DEFERRED_SLOTS);
+    assert_eq!(
+        flush_deferred_panic_reports(),
+        0,
+        "flush must drain the table"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn test_rt_thread_panic_defers_disk_io_until_flush() {
+    if std::env::var_os("NAM_PANIC_RT_CHILD").is_some() {
+        rt_panic_child_body();
+        return;
+    }
+
+    let dir = unique_test_dir("rt-child");
+    let exe = std::env::current_exe().expect("test binary path");
+    let status = std::process::Command::new(exe)
+        .args([
+            "--exact",
+            "common::panic_hook::tests::test_rt_thread_panic_defers_disk_io_until_flush",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env("NAM_PANIC_RT_CHILD", "1")
+        .env("NAM_CRASH_DIR", &dir)
+        .status()
+        .expect("spawn isolated child test");
+    assert!(status.success(), "isolated RT panic child failed: {status}");
+    assert_eq!(count_crash_files(&dir), 1, "exactly one report after flush");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn rt_panic_child_body() {
+    install_panic_hook("rt-child-test");
+    let dir = std::env::var_os("NAM_CRASH_DIR")
+        .map(std::path::PathBuf::from)
+        .expect("crash dir");
+
+    let handle = std::thread::Builder::new()
+        .name("rt-audio-test".into())
+        .spawn(move || {
+            set_current_thread_realtime(true);
+            let caught = std::panic::catch_unwind(|| panic!("injected RT panic"));
+            assert!(caught.is_err());
+            assert_eq!(
+                count_crash_files(&dir),
+                0,
+                "RT-marked thread must not write crash files synchronously"
+            );
+            set_current_thread_realtime(false);
+        })
+        .expect("spawn RT-marked thread");
+    handle.join().expect("RT-marked thread completed");
+
+    assert_eq!(deferred_panic_reports_dropped(), 0);
+    assert_eq!(flush_deferred_panic_reports(), 1);
+}
+
+#[test]
+fn test_rt_panic_skips_previous_hook_and_defers() {
+    if std::env::var_os("NAM_PANIC_RT_HOOK_CHILD").is_some() {
+        rt_hook_skip_child_body();
+        return;
+    }
+
+    let dir = unique_test_dir("rt-hook-skip");
+    let exe = std::env::current_exe().expect("test binary path");
+    let status = std::process::Command::new(exe)
+        .args([
+            "--exact",
+            "common::panic_hook::tests::test_rt_panic_skips_previous_hook_and_defers",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env("NAM_PANIC_RT_HOOK_CHILD", "1")
+        .env("NAM_CRASH_DIR", &dir)
+        .status()
+        .expect("spawn isolated child test");
+    assert!(
+        status.success(),
+        "isolated RT hook-skip child failed: {status}"
+    );
+    // One file from the deferred RT report (explicit flush) plus one from the
+    // non-RT control panic (persisted directly).
+    assert_eq!(
+        count_crash_files(&dir),
+        2,
+        "one deferred + one direct report"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn rt_hook_skip_child_body() {
+    static SENTINEL: AtomicU64 = AtomicU64::new(0);
+    std::panic::set_hook(Box::new(|_| {
+        SENTINEL.fetch_add(1, Ordering::SeqCst);
+    }));
+    install_panic_hook("rt-hook-skip-child");
+
+    set_current_thread_realtime(true);
+    let caught = std::panic::catch_unwind(|| panic!("injected RT panic for hook test"));
+    assert!(caught.is_err());
+    assert_eq!(
+        SENTINEL.load(Ordering::SeqCst),
+        0,
+        "RT panic must not chain to the previous hook"
+    );
+    set_current_thread_realtime(false);
+
+    assert_eq!(
+        flush_deferred_panic_reports(),
+        1,
+        "RT panic must be deferred exactly once"
+    );
+
+    let caught = std::panic::catch_unwind(|| panic!("injected non-RT panic for hook test"));
+    assert!(caught.is_err());
+    assert_eq!(
+        SENTINEL.load(Ordering::SeqCst),
+        1,
+        "non-RT panic must chain to the previous hook"
+    );
+}

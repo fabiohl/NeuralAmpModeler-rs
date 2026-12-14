@@ -29,7 +29,7 @@ use crate::cli::{
     DEFAULT_BASELINE_DIR, DEFAULT_RECEIPT, Flags, HELP_REQUEST, default_criterion_root, parse_f64,
     parse_flags_full, run_error, usage_error,
 };
-use crate::receipt::append_phase_receipt;
+use crate::receipt::{PhaseReceiptRecord, append_phase_receipt, append_phase_receipts};
 
 struct RunCtx {
     baseline_dir: String,
@@ -361,7 +361,7 @@ fn fail_check_with_receipt(
     reason: &str,
     run_id: &str,
 ) -> ! {
-    let _ = append_phase_receipt(
+    if let Err(e) = append_phase_receipt(
         receipt_path,
         phase_id,
         "FAIL",
@@ -370,7 +370,9 @@ fn fail_check_with_receipt(
         expected,
         reason,
         run_id,
-    );
+    ) {
+        eprintln!("nam_perf_gate: failed to append FAIL receipt for phase {phase_id}: {e}");
+    }
     exit(exit_code);
 }
 
@@ -584,6 +586,16 @@ fn run_bootstrap(ctx: &RunCtx, bench_exe: Option<&Path>) -> ! {
             ctx.baseline, ctx.criterion_root
         )),
         Ok(count) => {
+            let manifest_p = ctx.manifest.as_deref().map(Path::new);
+            let expected_count = expected_bench_ids_for_suite(&ctx.suite, manifest_p)
+                .unwrap_or_else(|e| run_error(e))
+                .len();
+            if count != expected_count {
+                run_error(format!(
+                    "baseline series count mismatch for suite '{}': persisted {count} != expected {expected_count} (fail-closed)",
+                    ctx.suite
+                ));
+            }
             eprintln!(
                 "  ✓ Persisted {count} baseline series to {}",
                 ctx.baseline_dir
@@ -770,43 +782,53 @@ fn verify_coverage_and_verdict(ctx: &RunCtx, dur_str: &str) -> ! {
         eprintln!(
             "\n❌ BENCHMARK COVERAGE MISMATCH — observed {executed_count} != expected {expected_count}"
         );
+        let reason = if executed_count > expected_count {
+            "UNEXPECTED_BENCHMARK_SURPLUS"
+        } else {
+            "EXPECTED_BENCHMARK_MISSING"
+        };
         fail_check_with_receipt(
             &ctx.receipt_path,
             "regression_baseline_coverage",
             1,
             executed_count as u32,
             expected_count as u32,
-            "EXPECTED_BENCHMARK_MISSING",
+            reason,
             &ctx.run_id,
         );
     }
 
-    let _ = append_phase_receipt(
-        &ctx.receipt_path,
-        "regression_baseline_coverage",
-        "PASS",
-        0,
-        executed_count as u32,
-        expected_count as u32,
-        "",
-        &ctx.run_id,
-    );
+    let pair = [
+        PhaseReceiptRecord {
+            phase_id: "regression_baseline_coverage",
+            status: "PASS",
+            exit_code: 0,
+            observed_records: executed_count as u32,
+            expected_records: expected_count as u32,
+            reason: "",
+            run_id: &ctx.run_id,
+        },
+        PhaseReceiptRecord {
+            phase_id: "regression_check",
+            status: "PASS",
+            exit_code: 0,
+            observed_records: 1,
+            expected_records: 1,
+            reason: "",
+            run_id: &ctx.run_id,
+        },
+    ];
+    if let Err(source) = append_phase_receipts(&ctx.receipt_path, &pair) {
+        run_error(format!(
+            "cannot publish regression receipt pair to {}: {source}",
+            ctx.receipt_path
+        ));
+    }
 
     eprintln!(
         "  ✓ Coverage cross-check: all {executed_count} executed benchmark(s) have baseline series."
     );
     eprintln!("  ✓ No performance regression detected in {dur_str} (machine verdict).");
-
-    let _ = append_phase_receipt(
-        &ctx.receipt_path,
-        "regression_check",
-        "PASS",
-        0,
-        1,
-        1,
-        "",
-        &ctx.run_id,
-    );
 
     println!("\n================================================================================");
     println!("  Performance Gate Artifacts saved:");

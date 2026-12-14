@@ -3,7 +3,7 @@
 # Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
 # tests-long.sh — long-duration audit, stress, and verification suite. Classe B.
 # Uso: utils/tests-long.sh [--strict] [--only <fase>[,<fase>]]
-# Orçamento: 375         # +10: verificação do marcador RT_JITTER measured na fase rt-jitter
+# Orçamento: 385         # +20: estado tipado da fase rt-jitter (nam_long_receipt jitter-state), sem grep
 set -x; PS4='+ ${BASH_SOURCE##*/}:${LINENO}: '
 set -o pipefail
 cd "$(dirname "$0")/.."
@@ -311,12 +311,15 @@ run_phase_rt_jitter() {
     fi
     export NAM_BENCH_CORE="$core"
   fi
+  rm -f "$LOG_DIR/rt-jitter-state-${NAM_RUN_ID}.json"
   run_cmd cargo test --locked --release --features testing,pinned --test rt_pinned rt_jitter:: -- --include-ignored --nocapture || return $?
-  if ! sed -E 's/\x1b\[[0-9;]*[a-zA-Z]//g' "$LOG_DIR/long-rt-jitter.log" 2>/dev/null | grep -qE '\[STATUS\] RT_JITTER measured blocks=[1-9][0-9]*'; then
-    PHASE_GAP=rt-jitter-not-measured
-    [ "$STRICT" -eq 1 ] && return 1
-  fi
-  return 0
+  local jit_rc=0
+  run_cmd "$LONG_RECEIPT_BIN" jitter-state --run-id "$NAM_RUN_ID" || jit_rc=$?
+  case "$jit_rc" in
+    0) return 0 ;;
+    3) PHASE_GAP=rt-jitter-not-measured; [ "$STRICT" -eq 1 ] && return 1; return 0 ;;
+    *) return 1 ;;
+  esac
 }
 exec_phase "phase6" "rt-jitter" 300 1 run_phase_rt_jitter
 
@@ -333,7 +336,7 @@ run_phase_perf() {
   [ "$STRICT" -eq 1 ] && pick_args+=("--strict")
   local core
   core=$(run_cmd "$PERF_GATE_BIN" pick-core "${pick_args[@]}") || return $?
-  local perf_args=(run --check docs/quality-contract_x86_zen3_laptop.json)
+  local perf_args=(run --check)
   [ "$core" != "GAP" ] && perf_args+=(--bench-core "$core")
   [ "$STRICT" -eq 1 ] && perf_args+=(--strict)
   run_cmd "$PERF_GATE_BIN" "${perf_args[@]}"

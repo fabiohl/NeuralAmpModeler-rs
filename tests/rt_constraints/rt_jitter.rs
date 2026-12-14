@@ -83,6 +83,7 @@ use neural_amp_modeler_rs::dsp::telemetry::LatencyHistogram;
 use neural_amp_modeler_rs::loader::dispatcher::build_model;
 use neural_amp_modeler_rs::loader::nam_json::parse_nam_json;
 use neural_amp_modeler_rs::models::NamModel;
+use neural_amp_modeler_rs::testing::receipt::jitter_state::{JitterRunState, write_jitter_state};
 
 const WARMUP_BLOCKS: usize = 512;
 const MEASURE_BLOCKS: usize = 16384;
@@ -382,6 +383,17 @@ fn delta_pct(current: u64, baseline: u64) -> String {
     format!("{delta:+.1}%")
 }
 
+/// Persists the typed outcome of this run for `tests-long.sh`. Without a run
+/// id there is no consumer, so nothing is written; a failed write aborts the
+/// test so a missing record can never read as a measurement.
+fn record_jitter_state(outcome: &JitterRunState) {
+    let Ok(run_id) = std::env::var("NAM_RUN_ID") else {
+        return;
+    };
+    write_jitter_state(&run_id, outcome)
+        .unwrap_or_else(|e| panic!("cannot record rt-jitter state: {e}"));
+}
+
 fn emit_receipt(label: &str, stress_workers: usize, stats: &JitterStats) {
     println!(
         "[RECEIPT] status=CHARACTERIZED label={label} stress_workers={stress_workers} \
@@ -493,6 +505,9 @@ fn test_jitter_characterization_baseline_wavenet_standard() {
 
     match classify_jitter_preflight(preflight_ok, model_opt.is_some(), strict) {
         JitterOutcome::Fail { reason } => {
+            record_jitter_state(&JitterRunState::Error {
+                reason: reason.to_string(),
+            });
             panic!("[STRICT] rt_jitter failed under NAM_RT_STRICT=1 ({reason})");
         }
         JitterOutcome::Skip { reason } => {
@@ -500,6 +515,9 @@ fn test_jitter_characterization_baseline_wavenet_standard() {
                 "rt_jitter::test_jitter_characterization_baseline_wavenet_standard",
                 reason,
             );
+            record_jitter_state(&JitterRunState::NotMeasured {
+                reason: reason.to_string(),
+            });
             if !preflight_ok {
                 println!("[STATUS] INCONCLUSIVE — skipping jitter characterization");
                 println!("  Environment preconditions not met; jitter telemetry would be");
@@ -595,6 +613,15 @@ fn test_jitter_characterization_baseline_wavenet_standard() {
         );
     }
     println!("[STATUS] RT_JITTER measured blocks={total_measured_blocks}");
+    record_jitter_state(&if total_measured_blocks > 0 {
+        JitterRunState::Measured {
+            blocks: total_measured_blocks as u64,
+        }
+    } else {
+        JitterRunState::NotMeasured {
+            reason: "zero_measured_blocks".to_string(),
+        }
+    });
     // Every scenario (baseline, stress-1, stress-2 and
     // saturate-N, including the single-core `saturate-1`) ended its
     // section with a canonical `[RECEIPT]`/`[STATUS]` terminal line — the

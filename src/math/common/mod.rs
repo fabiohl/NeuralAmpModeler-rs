@@ -100,6 +100,8 @@ pub use utility::*;
 ///   Calls `$target.$m512(...)` for AVX-512 arms (with feature), and `$target.$m256(...)` for AVX2.
 /// - **Mode 3 (Static Associated Function):** `dispatch_simd!(method(args...))`
 ///   Calls `<Avx512Math as SimdMath>::$method(...)` (with feature) or `<Avx2Math as SimdMath>::$method(...)`.
+///   Every `SimdMath` kernel is an `unsafe fn`, and the macro does not wrap it: the caller must
+///   place the invocation in an `unsafe` block that also covers the argument expressions.
 ///
 /// # Test Overrides
 /// Checks `TEST_ISA_OVERRIDE` via [`effective_instruction_set()`] before consulting
@@ -114,9 +116,11 @@ macro_rules! dispatch_simd {
             use $crate::math::common::InstructionSet;
             let __isa = $crate::math::common::effective_instruction_set();
             #[expect(deprecated)]
-            match __isa {
-                InstructionSet::Avx512 | InstructionSet::Avx512VnniBf16 => $target.$m512($($arg),*),
-                InstructionSet::Avx2 => $target.$m256($($arg),*),
+            let __avx512 = matches!(__isa, InstructionSet::Avx512 | InstructionSet::Avx512VnniBf16);
+            if __avx512 {
+                $target.$m512($($arg),*)
+            } else {
+                $target.$m256($($arg),*)
             }
         }
     };
@@ -127,49 +131,29 @@ macro_rules! dispatch_simd {
             use $crate::math::common::InstructionSet;
             let __isa = $crate::math::common::effective_instruction_set();
             #[expect(deprecated)]
-            match __isa {
-                InstructionSet::Avx512 | InstructionSet::Avx512VnniBf16 => {
-                    $target.$method::<$crate::math::common::Avx512Math>($($arg),*)
-                }
-                InstructionSet::Avx2 => {
-                    $target.$method::<$crate::math::common::Avx2Math>($($arg),*)
-                }
+            let __avx512 = matches!(__isa, InstructionSet::Avx512 | InstructionSet::Avx512VnniBf16);
+            if __avx512 {
+                $target.$method::<$crate::math::common::Avx512Math>($($arg),*)
+            } else {
+                $target.$method::<$crate::math::common::Avx2Math>($($arg),*)
             }
         }
     };
 
-    // Mode 3: Static dispatch to SimdMath trait associated functions
+    // Mode 3: Static dispatch to SimdMath trait associated functions.
+    // The expansion is an `unsafe` call chain: the caller must be in an
+    // `unsafe` context that covers both the kernel and its arguments.
     ($method:ident ($($arg:expr),*)) => {
         {
             use $crate::math::common::InstructionSet;
             use $crate::math::common::traits::SimdMath;
             let __isa = $crate::math::common::effective_instruction_set();
-            // SAFETY: two separate obligations are met at this call.
-            // 1) ISA selection: the `Avx512` arm is reachable only when
-            //    `__isa` is `Avx512`, which `SIMD_MATH` obtained from
-            //    `detect_best_simd()` (gated on `has_full_avx512()`:
-            //    F+VL+BW+DQ) or from a test override installed through the
-            //    validated `set_test_isa_override` (which additionally checks
-            //    BF16+VNNI for `Avx512VnniBf16`). `effective_instruction_set`
-            //    only reads that cached value; it does not revalidate per call.
-            //    Safety relies on validated detection/override state; the
-            //    caller must not install unsupported raw values. The dispatch
-            //    performs no unsafe memory access; `#[target_feature]` only
-            //    enables intrinsics and is not a runtime CPU check.
-            // 2) Kernel contract: the wrapped `SimdMath` associated function's
-            //    pointer validity, bounds, alignment, aliasing, and
-            //    initialized-data preconditions remain the caller's obligation
-            //    and are neither checked nor relaxed by this dispatch.
-            #[allow(clippy::macro_metavars_in_unsafe, clippy::allow_attributes, deprecated)]
-            unsafe {
-                match __isa {
-                    InstructionSet::Avx512 | InstructionSet::Avx512VnniBf16 => {
-                        $crate::math::common::Avx512Math::$method($($arg),*)
-                    }
-                    InstructionSet::Avx2 => {
-                        $crate::math::common::Avx2Math::$method($($arg),*)
-                    }
-                }
+            #[expect(deprecated)]
+            let __avx512 = matches!(__isa, InstructionSet::Avx512 | InstructionSet::Avx512VnniBf16);
+            if __avx512 {
+                $crate::math::common::Avx512Math::$method($($arg),*)
+            } else {
+                $crate::math::common::Avx2Math::$method($($arg),*)
             }
         }
     };
@@ -197,27 +181,44 @@ macro_rules! dispatch_simd {
         }
     };
 
-    // Mode 3: Static dispatch to SimdMath trait associated functions
+    // Mode 3: Static dispatch to SimdMath trait associated functions.
+    // The expansion is an `unsafe` call: the caller must be in an `unsafe`
+    // context that covers both the kernel and its arguments.
     ($method:ident ($($arg:expr),*)) => {
         {
             use $crate::math::common::traits::SimdMath;
-            // SAFETY: two separate obligations are met at this call.
-            // 1) ISA selection: this build statically resolves to the AVX2
-            //    baseline backend; x86_64 builds target x86-64-v3 (AVX2+FMA),
-            //    which is a runtime CPU requirement, not a runtime check. The
-            //    caller/environment must provide that CPU (or aarch64 NEON,
-            //    which is baseline there). This dispatch performs no unsafe
-            //    memory access.
-            // 2) Kernel contract: the wrapped `SimdMath` associated function's
-            //    pointer validity, bounds, alignment, aliasing, and
-            //    initialized-data preconditions remain the caller's obligation
-            //    and are neither checked nor relaxed by this dispatch.
-            #[allow(clippy::macro_metavars_in_unsafe, clippy::allow_attributes)]
-            unsafe {
-                <$crate::math::common::Avx2Math as SimdMath>::$method($($arg),*)
-            }
+            <$crate::math::common::Avx2Math as SimdMath>::$method($($arg),*)
         }
     };
 }
 
+/// Mode 3 kernels are `unsafe fn`: the invocation must sit inside an `unsafe` block that also covers its
+/// arguments. Dispatch does not add an `unsafe` boundary of its own.
+///
+/// The ISA requirement is a build/runtime precondition, not a check performed per call: `x86_64`
+/// builds assume the x86-64-v3 (AVX2 + FMA) baseline, and the `avx512` selection trusts the validated
+/// detection state read by [`effective_instruction_set()`]. Pointer validity, bounds, alignment,
+/// aliasing, and initialized-data requirements of each kernel remain the caller's obligation.
+///
+/// ```compile_fail,E0133
+/// use neural_amp_modeler_rs::math::common::dispatch_simd;
+/// fn kernel_call(coeffs: *const f32, input: *const f32) -> f32 {
+///     dispatch_simd!(convolve_mono(coeffs, input, 1))
+/// }
+/// ```
+///
+/// ```compile_fail,E0133
+/// use neural_amp_modeler_rs::math::common::dispatch_simd;
+/// fn argument_call(coeffs: *const f32, input: *const f32) -> f32 {
+///     dispatch_simd!(convolve_mono(coeffs, input.add(0), 1))
+/// }
+/// ```
+///
+/// ```no_run
+/// use neural_amp_modeler_rs::math::common::dispatch_simd;
+/// fn checked_call(coeffs: *const f32, input: *const f32) -> f32 {
+///     // SAFETY: `coeffs` is 32-byte aligned and both pointers are valid for one tap.
+///     unsafe { dispatch_simd!(convolve_mono(coeffs, input.add(0), 1)) }
+/// }
+/// ```
 pub use dispatch_simd;

@@ -897,9 +897,12 @@ fn fft_butterfly_scalar_reference_n8() {
     let tw_re_ptr = tw_re.as_ptr();
     let tw_im_ptr = tw_im.as_ptr();
 
-    dispatch_simd!(fft_butterfly_stage(
-        re_ptr, im_ptr, half, tw_re_ptr, tw_im_ptr, 0, false
-    ));
+    // SAFETY: buffers hold the elements required by the butterfly stage contract, as in the scalar reference below.
+    unsafe {
+        dispatch_simd!(fft_butterfly_stage(
+            re_ptr, im_ptr, half, tw_re_ptr, tw_im_ptr, 0, false
+        ))
+    };
 
     // SAFETY: `re_scalar`/`im_scalar` hold `2 * half` elements and `tw_re`/`tw_im` hold `half` elements, satisfying the butterfly stage contract.
     unsafe {
@@ -940,9 +943,12 @@ fn fft_butterfly_scalar_reference_n16() {
     let tw_re_ptr = tw_re.as_ptr();
     let tw_im_ptr = tw_im.as_ptr();
 
-    dispatch_simd!(fft_butterfly_stage(
-        re_ptr, im_ptr, half, tw_re_ptr, tw_im_ptr, 0, false
-    ));
+    // SAFETY: buffers hold the elements required by the butterfly stage contract, as in the scalar reference below.
+    unsafe {
+        dispatch_simd!(fft_butterfly_stage(
+            re_ptr, im_ptr, half, tw_re_ptr, tw_im_ptr, 0, false
+        ))
+    };
 
     // SAFETY: `re_scalar`/`im_scalar` hold `2 * half` elements and `tw_re`/`tw_im` hold `half` elements, satisfying the butterfly stage contract.
     unsafe {
@@ -983,9 +989,12 @@ fn fft_butterfly_scalar_reference_n16_inverse() {
     let tw_re_ptr = tw_re.as_ptr();
     let tw_im_ptr = tw_im.as_ptr();
 
-    dispatch_simd!(fft_butterfly_stage(
-        re_ptr, im_ptr, half, tw_re_ptr, tw_im_ptr, 0, true
-    ));
+    // SAFETY: buffers hold the elements required by the butterfly stage contract, as in the scalar reference below.
+    unsafe {
+        dispatch_simd!(fft_butterfly_stage(
+            re_ptr, im_ptr, half, tw_re_ptr, tw_im_ptr, 0, true
+        ))
+    };
 
     // SAFETY: `re_scalar`/`im_scalar` hold `2 * half` elements and `tw_re`/`tw_im` hold `half` elements, satisfying the butterfly stage contract.
     unsafe {
@@ -1030,9 +1039,12 @@ fn fft_butterfly_scalar_reference_n32() {
     let tw_re_ptr = tw_re.as_ptr();
     let tw_im_ptr = tw_im.as_ptr();
 
-    dispatch_simd!(fft_butterfly_stage(
-        re_ptr, im_ptr, half, tw_re_ptr, tw_im_ptr, 0, false
-    ));
+    // SAFETY: buffers hold the elements required by the butterfly stage contract, as in the scalar reference below.
+    unsafe {
+        dispatch_simd!(fft_butterfly_stage(
+            re_ptr, im_ptr, half, tw_re_ptr, tw_im_ptr, 0, false
+        ))
+    };
 
     // SAFETY: `re_scalar`/`im_scalar` hold `2 * half` elements and `tw_re`/`tw_im` hold `half` elements, satisfying the butterfly stage contract.
     unsafe {
@@ -1073,9 +1085,12 @@ fn fft_butterfly_scalar_reference_n32_inverse() {
     let tw_re_ptr = tw_re.as_ptr();
     let tw_im_ptr = tw_im.as_ptr();
 
-    dispatch_simd!(fft_butterfly_stage(
-        re_ptr, im_ptr, half, tw_re_ptr, tw_im_ptr, 0, true
-    ));
+    // SAFETY: buffers hold the elements required by the butterfly stage contract, as in the scalar reference below.
+    unsafe {
+        dispatch_simd!(fft_butterfly_stage(
+            re_ptr, im_ptr, half, tw_re_ptr, tw_im_ptr, 0, true
+        ))
+    };
 
     // SAFETY: `re_scalar`/`im_scalar` hold `2 * half` elements and `tw_re`/`tw_im` hold `half` elements, satisfying the butterfly stage contract.
     unsafe {
@@ -1283,15 +1298,18 @@ fn fft_butterfly_two_groups_n16() {
     let tw_im_ptr = tw_im.as_ptr();
 
     // group 0
-    dispatch_simd!(fft_butterfly_stage(
-        re_simd.as_mut_ptr(),
-        im_simd.as_mut_ptr(),
-        half,
-        tw_re_ptr,
-        tw_im_ptr,
-        0,
-        false
-    ));
+    // SAFETY: buffers hold the elements required by the butterfly stage contract, as in the scalar reference below.
+    unsafe {
+        dispatch_simd!(fft_butterfly_stage(
+            re_simd.as_mut_ptr(),
+            im_simd.as_mut_ptr(),
+            half,
+            tw_re_ptr,
+            tw_im_ptr,
+            0,
+            false
+        ))
+    };
     // SAFETY: `re_scalar`/`im_scalar` hold `2 * half` elements and `tw_re`/`tw_im` hold `half` elements, satisfying the butterfly stage contract.
     unsafe {
         fft_butterfly_stage_scalar(

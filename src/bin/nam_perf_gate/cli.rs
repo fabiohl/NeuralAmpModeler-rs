@@ -155,11 +155,9 @@ pub(crate) fn parse_flags_full(
                 && let Some(next) = iter.peek()
                 && !next.starts_with("--")
             {
-                let val = (*next).clone();
-                let _ = iter.next();
-                map.insert("check".to_string(), "true".to_string());
-                map.insert("contract".to_string(), val);
-                continue;
+                return Err(format!(
+                    "--check takes no path (got '{next}'): it compares the Criterion baseline only; validate the quality contract with utils/quality-dashboard.sh --check"
+                ));
             }
             map.insert(name.to_string(), "true".to_string());
         } else if allowed_values.contains(&name) {

@@ -39,7 +39,8 @@ pub use peak::compute_peak_abs_stereo_avx512;
 /// The slices must have the same length. The SIMD backends use unaligned loads,
 /// so no alignment contract is imposed on the caller.
 pub unsafe fn compute_energy_stereo(l: &[f32], r: &[f32]) -> (f32, bool) {
-    crate::math::common::dispatch_simd!(compute_energy_stereo(l, r))
+    // SAFETY: the arguments satisfy this function's `# Safety` contract, forwarded unchanged to the kernel.
+    unsafe { crate::math::common::dispatch_simd!(compute_energy_stereo(l, r)) }
 }
 
 /// Computes the maximum absolute difference between two blocks via SIMD dispatch.
@@ -48,7 +49,8 @@ pub unsafe fn compute_energy_stereo(l: &[f32], r: &[f32]) -> (f32, bool) {
 /// The slices must have the same length. The SIMD backends use unaligned loads,
 /// so no alignment contract is imposed on the caller.
 pub unsafe fn compute_max_diff(a: &[f32], b: &[f32]) -> (f32, bool) {
-    crate::math::common::dispatch_simd!(compute_max_diff(a, b))
+    // SAFETY: the arguments satisfy this function's `# Safety` contract, forwarded unchanged to the kernel.
+    unsafe { crate::math::common::dispatch_simd!(compute_max_diff(a, b)) }
 }
 
 /// Computes the peak absolute value of both stereo channels via SIMD dispatch.
@@ -57,7 +59,8 @@ pub unsafe fn compute_max_diff(a: &[f32], b: &[f32]) -> (f32, bool) {
 /// The slices must have the same length. The SIMD backends use unaligned loads,
 /// so no alignment contract is imposed on the caller.
 pub unsafe fn compute_peak_abs_stereo(left: &[f32], right: &[f32]) -> (f32, f32) {
-    crate::math::common::dispatch_simd!(compute_peak_abs_stereo(left, right))
+    // SAFETY: the arguments satisfy this function's `# Safety` contract, forwarded unchanged to the kernel.
+    unsafe { crate::math::common::dispatch_simd!(compute_peak_abs_stereo(left, right)) }
 }
 
 /// Stereo convolution (used in the resampler) via SIMD dispatch.
@@ -72,7 +75,8 @@ pub unsafe fn convolve_stereo(
     input_r: *const f32,
     taps: usize,
 ) -> (f32, f32) {
-    crate::math::common::dispatch_simd!(convolve_stereo(coeffs, input_l, input_r, taps))
+    // SAFETY: the arguments satisfy this function's `# Safety` contract, forwarded unchanged to the kernel.
+    unsafe { crate::math::common::dispatch_simd!(convolve_stereo(coeffs, input_l, input_r, taps)) }
 }
 
 /// Mono convolution (used in the resampler) via SIMD dispatch.
@@ -82,7 +86,8 @@ pub unsafe fn convolve_stereo(
 /// `coeffs` and `input` must be valid pointers to at least `taps` elements.
 /// `coeffs` must be aligned according to the SIMD register.
 pub unsafe fn convolve_mono(coeffs: *const f32, input: *const f32, taps: usize) -> f32 {
-    crate::math::common::dispatch_simd!(convolve_mono(coeffs, input, taps))
+    // SAFETY: the arguments satisfy this function's `# Safety` contract, forwarded unchanged to the kernel.
+    unsafe { crate::math::common::dispatch_simd!(convolve_mono(coeffs, input, taps)) }
 }
 
 /// Dual mono convolution (used in the resampler) via SIMD dispatch.
@@ -97,5 +102,8 @@ pub unsafe fn convolve_mono_dual(
     input: *const f32,
     taps: usize,
 ) -> (f32, f32) {
-    crate::math::common::dispatch_simd!(convolve_mono_dual(coeffs0, coeffs1, input, taps))
+    // SAFETY: the arguments satisfy this function's `# Safety` contract, forwarded unchanged to the kernel.
+    unsafe {
+        crate::math::common::dispatch_simd!(convolve_mono_dual(coeffs0, coeffs1, input, taps))
+    }
 }

@@ -327,9 +327,12 @@ impl<T: FftFloat> FftPlanner<T> {
                 let im_ptr = im.as_mut_ptr() as *mut f32;
 
                 for k in (0..n).step_by(len) {
-                    dispatch_simd!(fft_butterfly_stage(
-                        re_ptr, im_ptr, half, tw_re_ptr, tw_im_ptr, k, inverse
-                    ));
+                    // SAFETY: `re`/`im` span `n` elements, `k + len <= n` for each group start `k`, and the twiddle tables hold `half` entries at `tw_offset` (see the `# Safety` contract above).
+                    unsafe {
+                        dispatch_simd!(fft_butterfly_stage(
+                            re_ptr, im_ptr, half, tw_re_ptr, tw_im_ptr, k, inverse
+                        ))
+                    };
                 }
             } else {
                 for k in (0..n).step_by(len) {

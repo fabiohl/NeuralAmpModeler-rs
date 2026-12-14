@@ -47,11 +47,20 @@ pub(crate) const MAX_CHUNKS_SCANNED: usize = 1024;
 
 /// Reads and validates the file, guarding against oversized inputs.
 ///
+/// The path is pre-checked with `metadata` (following symlinks), then opened
+/// non-blocking on Unix so a FIFO without a writer cannot stall the loader.
+/// The descriptor's file type is checked again after opening, which closes the
+/// window in which the path could be swapped for a special file. Only regular
+/// files are accepted; devices on platforms without a verified open semantics
+/// are not covered by this guarantee.
+///
 /// Uses a single file-open to avoid TOCTOU races between metadata check and read,
 /// delegating the bounded read and post-read length validation to [`read_ir_reader`].
 pub(crate) fn read_file(path: &std::path::Path) -> io::Result<Vec<u8>> {
-    let mut file = std::fs::File::open(path)?;
+    ensure_regular_file(&std::fs::metadata(path)?, path)?;
+    let mut file = open_ir_file(path)?;
     let metadata = file.metadata()?;
+    ensure_regular_file(&metadata, path)?;
     let file_size = metadata.len();
 
     if file_size == 0 {
@@ -82,6 +91,30 @@ pub(crate) fn read_file(path: &std::path::Path) -> io::Result<Vec<u8>> {
     }
 
     read_ir_reader(&mut file, Some(file_size as usize))
+}
+
+fn ensure_regular_file(metadata: &std::fs::Metadata, path: &std::path::Path) -> io::Result<()> {
+    if metadata.is_file() {
+        return Ok(());
+    }
+    Err(io::Error::new(
+        io::ErrorKind::InvalidData,
+        format!("IR WAV path is not a regular file: {}", path.display()),
+    ))
+}
+
+#[cfg(unix)]
+fn open_ir_file(path: &std::path::Path) -> io::Result<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(path)
+}
+
+#[cfg(not(unix))]
+fn open_ir_file(path: &std::path::Path) -> io::Result<std::fs::File> {
+    std::fs::File::open(path)
 }
 
 /// Reads and validates an IR WAV stream from any `io::Read` source,

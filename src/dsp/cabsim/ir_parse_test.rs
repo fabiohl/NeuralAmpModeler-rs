@@ -827,3 +827,141 @@ fn valid_pcm_and_float_fixtures_keep_impulse_convolution() {
         );
     }
 }
+
+#[cfg(unix)]
+const READ_FILE_CHILD_ENV: &str = "NAM_CABSIM_READ_FILE_CHILD";
+
+#[cfg(unix)]
+const READ_FILE_REJECTED_EXIT: i32 = 10;
+
+#[cfg(unix)]
+struct ScratchDir(std::path::PathBuf);
+
+#[cfg(unix)]
+impl ScratchDir {
+    fn new(tag: &str) -> Self {
+        static SEQ: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let path =
+            std::env::temp_dir().join(format!("nam_rs_ir_{}_{}_{}", std::process::id(), seq, tag));
+        std::fs::create_dir_all(&path).expect("scratch directory");
+        Self(path)
+    }
+}
+
+#[cfg(unix)]
+impl Drop for ScratchDir {
+    fn drop(&mut self) {
+        std::fs::remove_dir_all(&self.0).ok();
+    }
+}
+
+#[cfg(unix)]
+fn make_fifo(path: &std::path::Path) {
+    use std::os::unix::ffi::OsStrExt;
+    let c_path = std::ffi::CString::new(path.as_os_str().as_bytes()).expect("path without NUL");
+    // SAFETY: `c_path` is a valid NUL-terminated string alive for the whole call.
+    let rc = unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) };
+    assert_eq!(rc, 0, "mkfifo failed: {}", io::Error::last_os_error());
+}
+
+/// Runs `read_file` on `target` in a child process of this test binary and
+/// requires it to fail within a bounded time. On timeout the child is killed and
+/// reaped, so a regression that blocks cannot leave a stuck process behind.
+#[cfg(unix)]
+fn read_file_in_child_must_fail_fast(target: &std::path::Path) {
+    let mut child = std::process::Command::new(std::env::current_exe().expect("test binary"))
+        .args([
+            "--exact",
+            "dsp::cabsim::ir_parse::ir_parse_test::read_file_child_probe",
+            "--nocapture",
+        ])
+        .env(READ_FILE_CHILD_ENV, target)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .expect("spawn read_file child");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let status = loop {
+        if let Some(status) = child.try_wait().expect("poll read_file child") {
+            break status;
+        }
+        if std::time::Instant::now() >= deadline {
+            child.kill().ok();
+            child.wait().ok();
+            panic!("read_file blocked on {}", target.display());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    };
+    assert_eq!(
+        status.code(),
+        Some(READ_FILE_REJECTED_EXIT),
+        "read_file must reject {} with an error",
+        target.display()
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn read_file_child_probe() {
+    let Some(target) = std::env::var_os(READ_FILE_CHILD_ENV) else {
+        return;
+    };
+    let outcome = read_file(std::path::Path::new(&target));
+    std::process::exit(if outcome.is_err() {
+        READ_FILE_REJECTED_EXIT
+    } else {
+        11
+    });
+}
+
+#[cfg(unix)]
+#[test]
+fn read_file_rejects_fifo_without_writer_without_blocking() {
+    let dir = ScratchDir::new("fifo");
+    let fifo = dir.0.join("ir.wav");
+    make_fifo(&fifo);
+    read_file_in_child_must_fail_fast(&fifo);
+}
+
+#[cfg(unix)]
+#[test]
+fn read_file_rejects_symlink_to_fifo_without_blocking() {
+    let dir = ScratchDir::new("fifo_link");
+    let fifo = dir.0.join("target.fifo");
+    let link = dir.0.join("link.wav");
+    make_fifo(&fifo);
+    std::os::unix::fs::symlink(&fifo, &link).expect("symlink to fifo");
+    read_file_in_child_must_fail_fast(&link);
+}
+
+#[cfg(unix)]
+#[test]
+fn read_file_accepts_regular_file_and_symlink_with_identical_bytes() {
+    let dir = ScratchDir::new("regular");
+    let payload = [0x00u8, 0x60];
+    let wav = build_wav_with_data(WAV_FORMAT_PCM, 16, payload.len() as u32, &payload);
+    let real = dir.0.join("ir.wav");
+    let link = dir.0.join("link.wav");
+    std::fs::write(&real, &wav).expect("write regular IR");
+    std::os::unix::fs::symlink(&real, &link).expect("symlink to regular IR");
+    assert_eq!(read_file(&real).expect("regular file"), wav);
+    assert_eq!(read_file(&link).expect("symlink to regular file"), wav);
+}
+
+#[cfg(unix)]
+#[test]
+fn read_file_rejects_directory_socket_and_missing_path() {
+    let dir = ScratchDir::new("types");
+    let err = read_file(&dir.0).expect_err("directory must be rejected");
+    assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+
+    let sock = dir.0.join("ir.sock");
+    let _listener = std::os::unix::net::UnixListener::bind(&sock).expect("bind socket");
+    let err = read_file(&sock).expect_err("socket must be rejected");
+    assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+
+    let err = read_file(&dir.0.join("missing.wav")).expect_err("missing path");
+    assert_eq!(err.kind(), io::ErrorKind::NotFound);
+}

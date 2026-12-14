@@ -22,12 +22,12 @@ use crate::common::diagnostics::snapshot::{
 };
 use core::fmt::NumBuffer;
 use core::fmt::Write as FmtWrite;
-use std::cell::Cell;
+use std::cell::{Cell, UnsafeCell};
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::time::SystemTime;
 
 static SYSTEM_SNAPSHOT: OnceLock<SystemSnapshot> = OnceLock::new();
@@ -36,6 +36,7 @@ static SHUTDOWN_IN_PROGRESS: AtomicBool = AtomicBool::new(false);
 thread_local! {
     static PANIC_HOOK_ACTIVE: Cell<bool> = const { Cell::new(false) };
     static PANIC_REPORT_SUPPRESSED: Cell<bool> = const { Cell::new(false) };
+    static REALTIME_THREAD: Cell<bool> = const { Cell::new(false) };
 }
 
 /// RAII guard that suppresses writing crash report files on the current thread
@@ -108,6 +109,9 @@ impl FmtWrite for LimitWriter<'_> {
 
 /// Maximum number of crash report files retained in `~/.cache/neural-amp-modeler-rs/`.
 const MAX_CRASH_FILES: usize = 10;
+
+/// Upper bound of suffixed names tried when a crash report with the same second and component already exists.
+const MAX_REPORT_COLLISIONS: u32 = 64;
 
 /// Stack buffer size for zero-alloc crash report formatting (keeps hook frame well below 16 KiB).
 const PANIC_REPORT_BUF_SIZE: usize = 4096;
@@ -418,13 +422,19 @@ pub fn install_panic_hook(component: &'static str) {
 
     let prev_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
+        let realtime = REALTIME_THREAD.with(|c| c.get());
+
         if is_shutdown_in_progress() || PANIC_REPORT_SUPPRESSED.with(|c| c.get()) {
-            prev_hook(info);
+            if !realtime {
+                prev_hook(info);
+            }
             return;
         }
 
         if PANIC_HOOK_ACTIVE.replace(true) {
-            prev_hook(info);
+            if !realtime {
+                prev_hook(info);
+            }
             return;
         }
 
@@ -462,66 +472,213 @@ pub fn install_panic_hook(component: &'static str) {
             payload_str,
         );
 
-        if let Some(cache_dir) = crash_directory()
-            && std::fs::create_dir_all(&cache_dir).is_ok()
-        {
-            #[cfg(unix)]
-            {
-                use std::fs::Permissions;
-                use std::os::unix::fs::PermissionsExt;
-                let _ = std::fs::set_permissions(&cache_dir, Permissions::from_mode(0o700));
+        let unix_ts = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+
+        if realtime {
+            if !defer_report(component, unix_ts, &report_buf[..written]) {
+                DEFERRED_DROPPED.fetch_add(1, Ordering::Relaxed);
             }
-
-            let unix_ts = SystemTime::now()
-                .duration_since(SystemTime::UNIX_EPOCH)
-                .map(|d| d.as_secs())
-                .unwrap_or(0);
-
-            let mut ts_buf = NumBuffer::new();
-            let ts_str = unix_ts.format_into(&mut ts_buf);
-
-            let mut filename_buf = [0u8; 128];
-            let filename = {
-                let mut lw = LimitWriter::new(&mut filename_buf);
-                let _ = write!(lw, "crash-{}-{}.txt", ts_str, component);
-                let len = lw.cursor;
-                std::str::from_utf8(&filename_buf[..len]).unwrap_or("crash-unknown.txt")
-            };
-
-            let mut tmp_buf = [0u8; 128];
-            let tmp_filename = {
-                let mut lw = LimitWriter::new(&mut tmp_buf);
-                let _ = write!(lw, "crash-{}-{}.tmp", ts_str, component);
-                let len = lw.cursor;
-                std::str::from_utf8(&tmp_buf[..len]).unwrap_or("crash-unknown.tmp")
-            };
-
-            let file_path = cache_dir.join(filename);
-            let tmp_file_path = cache_dir.join(tmp_filename);
-
-            let mut options = OpenOptions::new();
-            options.write(true).create(true).truncate(true);
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::OpenOptionsExt;
-                options.mode(0o600);
-            }
-
-            if let Ok(mut file) = options.open(&tmp_file_path) {
-                if file.write_all(&report_buf[..written]).is_ok() {
-                    let _ = file.sync_all();
-                    drop(file);
-                    let _ = std::fs::rename(&tmp_file_path, &file_path);
-                    prune_old_crash_files(&cache_dir);
-                } else {
-                    let _ = std::fs::remove_file(&tmp_file_path);
-                }
-            }
+            PANIC_HOOK_ACTIVE.set(false);
+            return;
         }
 
+        persist_panic_report(component, unix_ts, &report_buf[..written]);
         PANIC_HOOK_ACTIVE.set(false);
         prev_hook(info);
     }));
+}
+
+/// Writes one rendered report to `<crash_directory>/crash-<unix_ts>-<component>.txt`
+/// through a temporary file and an atomic rename. Runs only off the RT thread.
+fn persist_panic_report(component: &str, unix_ts: u64, report: &[u8]) {
+    let Some(cache_dir) = crash_directory() else {
+        return;
+    };
+    if std::fs::create_dir_all(&cache_dir).is_err() {
+        return;
+    }
+
+    #[cfg(unix)]
+    {
+        use std::fs::Permissions;
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&cache_dir, Permissions::from_mode(0o700));
+    }
+
+    let mut ts_buf = NumBuffer::new();
+    let ts_str = unix_ts.format_into(&mut ts_buf);
+
+    let mut filename_buf = [0u8; 128];
+    let filename = {
+        let mut lw = LimitWriter::new(&mut filename_buf);
+        let _ = write!(lw, "crash-{}-{}.txt", ts_str, component);
+        let len = lw.cursor;
+        std::str::from_utf8(&filename_buf[..len]).unwrap_or("crash-unknown.txt")
+    };
+
+    let mut tmp_buf = [0u8; 128];
+    let tmp_filename = {
+        let mut lw = LimitWriter::new(&mut tmp_buf);
+        let _ = write!(lw, "crash-{}-{}.tmp", ts_str, component);
+        let len = lw.cursor;
+        std::str::from_utf8(&tmp_buf[..len]).unwrap_or("crash-unknown.tmp")
+    };
+
+    let mut file_path = cache_dir.join(filename);
+    let mut collision = 1u32;
+    while file_path.exists() && collision < MAX_REPORT_COLLISIONS {
+        file_path = cache_dir.join(format!("crash-{ts_str}-{component}-{collision}.txt"));
+        collision += 1;
+    }
+    let tmp_file_path = cache_dir.join(tmp_filename);
+
+    let mut options = OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+
+    if let Ok(mut file) = options.open(&tmp_file_path) {
+        if file.write_all(report).is_ok() {
+            let _ = file.sync_all();
+            drop(file);
+            let _ = std::fs::rename(&tmp_file_path, &file_path);
+            prune_old_crash_files(&cache_dir);
+        } else {
+            let _ = std::fs::remove_file(&tmp_file_path);
+        }
+    }
+}
+
+/// Marks or unmarks the current thread as a real-time audio thread.
+///
+/// A panic raised on a marked thread renders its report into a pre-allocated
+/// slot instead of touching the filesystem; [`flush_deferred_panic_reports`]
+/// persists it off the RT path. Hosts call this from the audio-thread setup and
+/// clear it when processing stops.
+pub fn set_current_thread_realtime(realtime: bool) {
+    REALTIME_THREAD.with(|c| c.set(realtime));
+}
+
+/// Number of deferred slots available for RT panic reports.
+const DEFERRED_SLOTS: usize = 4;
+
+/// Maximum component label retained in a deferred slot (bytes).
+const DEFERRED_COMPONENT_CAP: usize = 32;
+
+const SLOT_EMPTY: u8 = 0;
+const SLOT_WRITING: u8 = 1;
+const SLOT_READY: u8 = 2;
+const SLOT_CONSUMING: u8 = 3;
+
+struct DeferredPayload {
+    unix_ts: u64,
+    component_len: usize,
+    component: [u8; DEFERRED_COMPONENT_CAP],
+    report_len: usize,
+    report: [u8; PANIC_REPORT_BUF_SIZE],
+}
+
+struct DeferredSlot {
+    state: AtomicU8,
+    data: UnsafeCell<DeferredPayload>,
+}
+
+// SAFETY: access to `data` is serialized by `state`. A producer owns `data` only
+// after the `EMPTY -> WRITING` CAS and publishes it with `WRITING -> READY`
+// (Release); a consumer owns it only after the `READY -> CONSUMING` CAS (Acquire)
+// and returns it with `CONSUMING -> EMPTY` (Release). No transition lets two
+// parties hold `data` simultaneously.
+unsafe impl Sync for DeferredSlot {}
+
+static DEFERRED: [DeferredSlot; DEFERRED_SLOTS] = [const {
+    DeferredSlot {
+        state: AtomicU8::new(SLOT_EMPTY),
+        data: UnsafeCell::new(DeferredPayload {
+            unix_ts: 0,
+            component_len: 0,
+            component: [0u8; DEFERRED_COMPONENT_CAP],
+            report_len: 0,
+            report: [0u8; PANIC_REPORT_BUF_SIZE],
+        }),
+    }
+}; DEFERRED_SLOTS];
+
+static DEFERRED_DROPPED: AtomicU64 = AtomicU64::new(0);
+
+/// Copies a rendered report into a free deferred slot without allocating or
+/// performing I/O. Returns `false` when every slot is occupied.
+fn defer_report(component: &str, unix_ts: u64, report: &[u8]) -> bool {
+    for slot in &DEFERRED {
+        if slot
+            .state
+            .compare_exchange(
+                SLOT_EMPTY,
+                SLOT_WRITING,
+                Ordering::AcqRel,
+                Ordering::Relaxed,
+            )
+            .is_err()
+        {
+            continue;
+        }
+        // SAFETY: the `EMPTY -> WRITING` transition grants this call exclusive
+        // access to `data` until it publishes `READY` below.
+        let data = unsafe { &mut *slot.data.get() };
+        let label = component.as_bytes();
+        let label_len = label.len().min(DEFERRED_COMPONENT_CAP);
+        data.component[..label_len].copy_from_slice(&label[..label_len]);
+        data.component_len = label_len;
+        let report_len = report.len().min(PANIC_REPORT_BUF_SIZE);
+        data.report[..report_len].copy_from_slice(&report[..report_len]);
+        data.report_len = report_len;
+        data.unix_ts = unix_ts;
+        slot.state.store(SLOT_READY, Ordering::Release);
+        return true;
+    }
+    false
+}
+
+/// Persists every pending RT panic report and returns how many were written.
+///
+/// Must be called from a non-RT thread (for example the host main thread).
+/// Slots that are being written concurrently are skipped and remain for the
+/// next call.
+pub fn flush_deferred_panic_reports() -> usize {
+    let mut flushed = 0;
+    for slot in &DEFERRED {
+        if slot
+            .state
+            .compare_exchange(
+                SLOT_READY,
+                SLOT_CONSUMING,
+                Ordering::Acquire,
+                Ordering::Relaxed,
+            )
+            .is_err()
+        {
+            continue;
+        }
+        // SAFETY: the `READY -> CONSUMING` transition grants exclusive read access
+        // to `data`; producers cannot re-enter `WRITING` until `EMPTY` is published.
+        let data = unsafe { &*slot.data.get() };
+        let component =
+            core::str::from_utf8(&data.component[..data.component_len]).unwrap_or("unknown");
+        persist_panic_report(component, data.unix_ts, &data.report[..data.report_len]);
+        slot.state.store(SLOT_EMPTY, Ordering::Release);
+        flushed += 1;
+    }
+    flushed
+}
+
+/// Number of RT panic reports discarded because every deferred slot was full.
+pub fn deferred_panic_reports_dropped() -> u64 {
+    DEFERRED_DROPPED.load(Ordering::Relaxed)
 }
 
 #[cfg(test)]

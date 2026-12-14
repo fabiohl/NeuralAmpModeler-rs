@@ -179,9 +179,11 @@ pub fn activation_precision() -> ActivationPrecision {
 #[inline(always)]
 pub fn tanh_slice(data: &mut [f32]) {
     if activation_precision() == ActivationPrecision::Standard {
-        crate::math::common::dispatch_simd!(tanh_slice_hf(data));
+        // SAFETY: `data` is a valid mutable slice, the kernel's only precondition; the ISA is selected by dispatch.
+        unsafe { crate::math::common::dispatch_simd!(tanh_slice_hf(data)) };
     } else {
-        crate::math::common::dispatch_simd!(tanh_slice(data));
+        // SAFETY: `data` is a valid mutable slice, the kernel's only precondition; the ISA is selected by dispatch.
+        unsafe { crate::math::common::dispatch_simd!(tanh_slice(data)) };
     }
 }
 
@@ -189,56 +191,66 @@ pub fn tanh_slice(data: &mut [f32]) {
 #[inline(always)]
 pub fn sigmoid_slice(data: &mut [f32]) {
     if activation_precision() == ActivationPrecision::Standard {
-        crate::math::common::dispatch_simd!(sigmoid_slice_hf(data));
+        // SAFETY: `data` is a valid mutable slice, the kernel's only precondition; the ISA is selected by dispatch.
+        unsafe { crate::math::common::dispatch_simd!(sigmoid_slice_hf(data)) };
     } else {
-        crate::math::common::dispatch_simd!(sigmoid_slice(data));
+        // SAFETY: `data` is a valid mutable slice, the kernel's only precondition; the ISA is selected by dispatch.
+        unsafe { crate::math::common::dispatch_simd!(sigmoid_slice(data)) };
     }
 }
 
 /// Applies ReLU activation to a slice of f32 with automatic dispatch.
 #[inline(always)]
 pub fn relu_slice(data: &mut [f32]) {
-    crate::math::common::dispatch_simd!(relu_slice(data));
+    // SAFETY: `data` is a valid mutable slice, the kernel's only precondition; the ISA is selected by dispatch.
+    unsafe { crate::math::common::dispatch_simd!(relu_slice(data)) };
 }
 
 /// Applies PReLU activation to a slice of f32 with automatic dispatch.
 #[inline(always)]
 pub fn prelu_slice(data: &mut [f32], slopes: &[f32]) {
-    crate::math::common::dispatch_simd!(prelu_slice(data, slopes));
+    // SAFETY: `data` and `slopes` are valid slices; the kernel indexes `slopes` cyclically (empty = no-op), so any length is sound; the ISA is selected by dispatch.
+    unsafe { crate::math::common::dispatch_simd!(prelu_slice(data, slopes)) };
 }
 
 /// Applies Softsign activation to a slice of f32 with automatic dispatch.
 #[inline(always)]
 pub fn softsign_slice(data: &mut [f32]) {
-    crate::math::common::dispatch_simd!(softsign_slice(data));
+    // SAFETY: `data` is a valid mutable slice, the kernel's only precondition; the ISA is selected by dispatch.
+    unsafe { crate::math::common::dispatch_simd!(softsign_slice(data)) };
 }
 
 /// Applies SiLU activation to a slice of f32 with automatic dispatch.
 #[inline(always)]
 pub fn silu_slice(data: &mut [f32]) {
     if activation_precision() == ActivationPrecision::Standard {
-        crate::math::common::dispatch_simd!(silu_slice_hf(data));
+        // SAFETY: `data` is a valid mutable slice, the kernel's only precondition; the ISA is selected by dispatch.
+        unsafe { crate::math::common::dispatch_simd!(silu_slice_hf(data)) };
     } else {
-        crate::math::common::dispatch_simd!(silu_slice(data));
+        // SAFETY: `data` is a valid mutable slice, the kernel's only precondition; the ISA is selected by dispatch.
+        unsafe { crate::math::common::dispatch_simd!(silu_slice(data)) };
     }
 }
 
 /// Applies HardTanh activation to a slice of f32 with automatic dispatch.
 #[inline(always)]
 pub fn hard_tanh_slice(data: &mut [f32]) {
-    crate::math::common::dispatch_simd!(hard_tanh_slice(data));
+    // SAFETY: `data` is a valid mutable slice, the kernel's only precondition; the ISA is selected by dispatch.
+    unsafe { crate::math::common::dispatch_simd!(hard_tanh_slice(data)) };
 }
 
 /// Applies HardSwish activation to a slice of f32 with automatic dispatch.
 #[inline(always)]
 pub fn hard_swish_slice(data: &mut [f32]) {
-    crate::math::common::dispatch_simd!(hard_swish_slice(data));
+    // SAFETY: `data` is a valid mutable slice, the kernel's only precondition; the ISA is selected by dispatch.
+    unsafe { crate::math::common::dispatch_simd!(hard_swish_slice(data)) };
 }
 
 /// Applies FastTanh activation to a slice of f32 with automatic dispatch.
 #[inline(always)]
 pub fn fast_tanh_slice(data: &mut [f32]) {
-    crate::math::common::dispatch_simd!(fast_tanh_slice(data));
+    // SAFETY: `data` is a valid mutable slice, the kernel's only precondition; the ISA is selected by dispatch.
+    unsafe { crate::math::common::dispatch_simd!(fast_tanh_slice(data)) };
 }
 
 /// Applies LeakyHardTanh activation to a slice of f32 with automatic dispatch.
@@ -250,7 +262,10 @@ pub fn leaky_hard_tanh_slice(
     min_slope: f32,
     max_slope: f32,
 ) {
-    crate::math::common::dispatch_simd!(leaky_hard_tanh_slice(
-        data, min_val, max_val, min_slope, max_slope
-    ));
+    // SAFETY: `data` is a valid mutable slice, the kernel's only precondition; the ISA is selected by dispatch.
+    unsafe {
+        crate::math::common::dispatch_simd!(leaky_hard_tanh_slice(
+            data, min_val, max_val, min_slope, max_slope
+        ))
+    };
 }

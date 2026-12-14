@@ -33,6 +33,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, exit};
 use std::str::FromStr;
 
+use neural_amp_modeler_rs::testing::receipt::jitter_state::{
+    JitterRunState, jitter_state_path, read_jitter_state,
+};
 use neural_amp_modeler_rs::testing::receipt::{
     CANONICAL_ROSTER, LongAuditReceipt, LongPhaseReceipt, LongPhaseStatus, LongReason,
     PREFLIGHT_PHASE_IDS, count_tests_executed_from_log, detect_gap_markers, is_preflight_id,
@@ -53,6 +56,7 @@ fn main() {
         "summary" => cmd_summary(&args[1..]),
         "validate" => cmd_validate(&args[1..]),
         "count-log" => cmd_count_log(&args[1..]),
+        "jitter-state" => cmd_jitter_state(&args[1..]),
         "-h" | "--help" => {
             print_help();
             exit(0);
@@ -76,6 +80,7 @@ fn print_help() {
     println!("  nam_long_receipt summary [--out <file>] [--only <a,b,...>]");
     println!("  nam_long_receipt validate [--out <file>] [--strict] [--only <a,b,...>]");
     println!("  nam_long_receipt count-log --log <path>");
+    println!("  nam_long_receipt jitter-state --run-id <id>");
     println!();
     println!(
         "Status values: PASSED, FAILED, SKIPPED, INCONCLUSIVE, SKIP_CAPABILITY, NOT_RUN, SIMULATED"
@@ -115,6 +120,7 @@ const APPEND_FLAGS: &[&str] = &[
 const SUMMARY_FLAGS: &[&str] = &["only", "out"];
 const VALIDATE_FLAGS: &[&str] = &["strict", "only", "out"];
 const COUNT_LOG_FLAGS: &[&str] = &["log"];
+const JITTER_STATE_FLAGS: &[&str] = &["run-id"];
 
 fn parse_flags(
     args: &[String],
@@ -480,6 +486,37 @@ fn cmd_count_log(args: &[String]) {
     };
     println!("{}", count_tests_executed_from_log(&log));
     exit(0);
+}
+
+/// Exit codes: 0 measured, 3 legitimately not measured, 1 error, unreadable,
+/// absent or foreign-run state. The shell decides from the code, never from text.
+fn cmd_jitter_state(args: &[String]) {
+    let flags = match parse_flags(args, JITTER_STATE_FLAGS) {
+        Ok(f) => f,
+        Err(e) => die_usage("jitter-state", &e),
+    };
+    let run_id = match required(&flags, "run-id") {
+        Ok(v) => v.clone(),
+        Err(e) => die_usage("jitter-state", &e),
+    };
+    match read_jitter_state(&jitter_state_path(&run_id), &run_id) {
+        Ok(JitterRunState::Measured { blocks }) => {
+            println!("measured blocks={blocks}");
+            exit(0);
+        }
+        Ok(JitterRunState::NotMeasured { reason }) => {
+            println!("not_measured reason={reason}");
+            exit(3);
+        }
+        Ok(JitterRunState::Error { reason }) => {
+            println!("error reason={reason}");
+            exit(1);
+        }
+        Err(e) => {
+            println!("error reason={e}");
+            exit(1);
+        }
+    }
 }
 
 /// C++ oracle provenance recorded by `utils/ensure_namcore_render.sh` in

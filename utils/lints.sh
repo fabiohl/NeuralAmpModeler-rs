@@ -99,7 +99,9 @@ phase_policies() {
     bad=$(grep -nE 'NeuralAmpModeler-rs = ' "$f" | grep -vE "NeuralAmpModeler-rs = \"$cargo_ver(\.[0-9]+)?\"|version = \"$cargo_ver(\.[0-9]+)?\"" || true)
     [ -z "$bad" ] || { echo "$f: install snippet diverges from $cargo_ver" >&2; echo "$bad" >&2; rc=1; }
   done
-  grep -m1 '^## \[' CHANGELOG.md | grep -qF "## [$cargo_full] - " || { echo "CHANGELOG header mismatch (expected $cargo_full)" >&2; rc=1; }
+  # Accepted headers: the release header `## [<version>] - `, or the pending-major
+  # header `## [Unreleased]` used while an approved SemVer-major bump is pending.
+  grep -m1 '^## \[' CHANGELOG.md | grep -qE "^## \[($cargo_full\] - |Unreleased\])" || { echo "CHANGELOG header mismatch (expected $cargo_full or Unreleased)" >&2; rc=1; }
   grep -qE "badge/MSRV-$cargo_msrv" README.md || { echo "README MSRV mismatch" >&2; rc=1; }
   doc_cfg=$(git grep -h 'doc(cfg(' src/)
   for feat in $(grep -o -E 'feature = "[^"]+"' <<<"$doc_cfg" | sed -E 's/.*"([^"]+)".*/\1/' | sort -u); do

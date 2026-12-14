@@ -23,15 +23,19 @@ use crate::cli::{
 /// (`utils/_lib.sh:96`): `phase_id, status, exit_code, observed_records,
 /// expected_records, reason, run_id` (byte-compatible with `nam_quality`).
 #[derive(Debug, Serialize)]
-struct PhaseReceiptRecord<'a> {
-    phase_id: &'a str,
-    status: &'a str,
-    exit_code: u32,
-    observed_records: u32,
-    expected_records: u32,
-    reason: &'a str,
-    run_id: &'a str,
+pub(crate) struct PhaseReceiptRecord<'a> {
+    pub(crate) phase_id: &'a str,
+    pub(crate) status: &'a str,
+    pub(crate) exit_code: u32,
+    pub(crate) observed_records: u32,
+    pub(crate) expected_records: u32,
+    pub(crate) reason: &'a str,
+    pub(crate) run_id: &'a str,
 }
+
+/// Phases that only count as a pair: a PASS for one without the other is an
+/// incomplete publication and never a success.
+const PAIRED_PHASES: [&str; 2] = ["regression_baseline_coverage", "regression_check"];
 
 pub(crate) fn cmd_receipt(args: &[String]) {
     if args.is_empty() {
@@ -143,6 +147,7 @@ fn cmd_receipt_summary(args: &[String]) {
     };
     let mut phase_count = 0usize;
     let mut pass_count = 0usize;
+    let mut pair_seen: std::collections::BTreeMap<String, [bool; 2]> = Default::default();
     for (idx, line) in content.lines().enumerate() {
         if line.trim().is_empty() {
             continue;
@@ -162,16 +167,29 @@ fn cmd_receipt_summary(args: &[String]) {
         phase_count += 1;
         if value.get("status").and_then(Value::as_str) == Some("PASS") {
             pass_count += 1;
+            let phase = value.get("phase_id").and_then(Value::as_str).unwrap_or("");
+            let run = value
+                .get("run_id")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            if let Some(idx) = PAIRED_PHASES.iter().position(|p| *p == phase) {
+                pair_seen.entry(run).or_default()[idx] = true;
+            }
         }
     }
+    let incomplete_pairs = pair_seen.values().filter(|seen| seen[0] != seen[1]).count();
     if phase_count == 0 {
         run_error(format!("no phase entries in {out} — nothing to summarize"));
     }
-    let overall_status = if pass_count == phase_count {
+    let overall_status = if pass_count == phase_count && incomplete_pairs == 0 {
         "PASS"
     } else {
         "FAIL"
     };
+    if incomplete_pairs > 0 {
+        eprintln!("regression receipt: {incomplete_pairs} run(s) with an incomplete PASS pair");
+    }
     let overall = PhaseReceiptRecord {
         phase_id: "overall",
         status: overall_status,
@@ -191,7 +209,7 @@ fn cmd_receipt_summary(args: &[String]) {
     eprintln!(
         "regression receipt: overall {overall_status} ({pass_count}/{phase_count} phases PASS) -> {out}"
     );
-    exit(0);
+    exit(if overall_status == "PASS" { 0 } else { 1 });
 }
 
 fn append_line(out: &str, line: &str) -> io::Result<()> {
@@ -203,6 +221,38 @@ fn append_line(out: &str, line: &str) -> io::Result<()> {
     let mut file = OpenOptions::new().create(true).append(true).open(out)?;
     file.write_all(line.as_bytes())?;
     file.write_all(b"\n")
+}
+
+/// Publishes `records` as one block: a single write on an append-mode handle
+/// followed by `sync_data`. If any step fails, the file is truncated back to
+/// its previous length so no prefix of the block stays visible. Callers must
+/// announce success only after this returns `Ok`.
+pub(crate) fn append_phase_receipts(
+    out: &str,
+    records: &[PhaseReceiptRecord<'_>],
+) -> io::Result<()> {
+    let mut block = String::new();
+    for record in records {
+        block.push_str(&serde_json::to_string(record).map_err(io::Error::other)?);
+        block.push('\n');
+    }
+    if let Some(parent) = Path::new(out).parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent)?;
+    }
+    let mut file = OpenOptions::new().create(true).append(true).open(out)?;
+    let before = file.metadata()?.len();
+    let written = file
+        .write_all(block.as_bytes())
+        .and_then(|()| file.sync_data());
+    if let Err(source) = written {
+        return match file.set_len(before) {
+            Ok(()) => Err(source),
+            Err(rb) => Err(io::Error::other(format!("{source}; rollback failed: {rb}"))),
+        };
+    }
+    Ok(())
 }
 
 #[expect(clippy::too_many_arguments)]
@@ -225,6 +275,5 @@ pub(crate) fn append_phase_receipt(
         reason,
         run_id,
     };
-    let line = serde_json::to_string(&record).map_err(io::Error::other)?;
-    append_line(out, &line)
+    append_phase_receipts(out, std::slice::from_ref(&record))
 }

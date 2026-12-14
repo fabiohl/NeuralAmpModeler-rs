@@ -215,6 +215,13 @@ impl CabSimLoadedIr {
 
         let mut right = right;
         if needs_resample {
+            let mut channel_lens = vec![left.len()];
+            channel_lens.extend(right.as_ref().map(Vec::len));
+            ir_resample::validate_channel_output_capacity(
+                &channel_lens,
+                original_rate,
+                effective_rate,
+            )?;
             info!(
                 "[Loader] Policy IR resampling: {} Hz -> {} Hz (aligned)",
                 original_rate, effective_rate

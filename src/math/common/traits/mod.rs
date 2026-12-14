@@ -736,8 +736,10 @@ pub trait SimdMath {
     ///
     /// No alignment required.
     ///
+    /// Slopes are applied cyclically (`slopes[i % slopes.len()]`); empty `slopes` leaves `slice` unchanged.
+    ///
     /// # Safety
-    /// `slice` and `slopes` must be valid slices with `slopes.len() >= slice.len()`.
+    /// `slice` and `slopes` must be valid slices.
     unsafe fn prelu_slice(slice: &mut [f32], slopes: &[f32]);
 
     /// Applies Softsign element-wise to `slice`.

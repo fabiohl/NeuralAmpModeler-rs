@@ -17,7 +17,8 @@ pub use avx2::*;
 /// # Safety
 /// The buffer must be valid.
 pub unsafe fn apply_gain(data: &mut [f32], gain: f32) {
-    crate::math::common::dispatch_simd!(apply_gain(data, gain))
+    // SAFETY: the arguments satisfy this function's `# Safety` contract, forwarded unchanged to the kernel.
+    unsafe { crate::math::common::dispatch_simd!(apply_gain(data, gain)) }
 }
 
 /// Applies constant gain in stereo via SIMD dispatch.
@@ -25,7 +26,8 @@ pub unsafe fn apply_gain(data: &mut [f32], gain: f32) {
 /// # Safety
 /// The buffers must be valid and have the same size.
 pub unsafe fn apply_gain_stereo(left: &mut [f32], right: &mut [f32], gain: f32) {
-    crate::math::common::dispatch_simd!(apply_gain_stereo(left, right, gain))
+    // SAFETY: the arguments satisfy this function's `# Safety` contract, forwarded unchanged to the kernel.
+    unsafe { crate::math::common::dispatch_simd!(apply_gain_stereo(left, right, gain)) }
 }
 
 /// Applies gain and detects clipping in mono in a single pass.
@@ -34,7 +36,8 @@ pub unsafe fn apply_gain_stereo(left: &mut [f32], right: &mut [f32], gain: f32) 
 /// # Safety
 /// The buffer must be valid.
 pub unsafe fn apply_gain_and_detect_clipping_mono(data: &mut [f32], gain: f32) -> bool {
-    crate::math::common::dispatch_simd!(apply_gain_and_detect_clipping_mono(data, gain))
+    // SAFETY: the arguments satisfy this function's `# Safety` contract, forwarded unchanged to the kernel.
+    unsafe { crate::math::common::dispatch_simd!(apply_gain_and_detect_clipping_mono(data, gain)) }
 }
 
 /// Applies gain and detects clipping in stereo in a single pass.
@@ -47,7 +50,12 @@ pub unsafe fn apply_gain_and_detect_clipping_stereo(
     right: &mut [f32],
     gain: f32,
 ) -> bool {
-    crate::math::common::dispatch_simd!(apply_gain_and_detect_clipping_stereo(left, right, gain))
+    // SAFETY: the arguments satisfy this function's `# Safety` contract, forwarded unchanged to the kernel.
+    unsafe {
+        crate::math::common::dispatch_simd!(apply_gain_and_detect_clipping_stereo(
+            left, right, gain
+        ))
+    }
 }
 
 /// Subtracts dither offset, applies gain, and detects clipping in mono in a single pass via SIMD dispatch.
@@ -59,9 +67,12 @@ pub unsafe fn apply_gain_with_dither_and_detect_clipping_mono(
     gain: f32,
     dither_sub: f32,
 ) -> bool {
-    crate::math::common::dispatch_simd!(apply_gain_with_dither_and_detect_clipping_mono(
-        data, gain, dither_sub
-    ))
+    // SAFETY: the arguments satisfy this function's `# Safety` contract, forwarded unchanged to the kernel.
+    unsafe {
+        crate::math::common::dispatch_simd!(apply_gain_with_dither_and_detect_clipping_mono(
+            data, gain, dither_sub
+        ))
+    }
 }
 
 /// Subtracts dither offset, applies gain, and detects clipping in stereo in a single pass via SIMD dispatch.
@@ -74,9 +85,12 @@ pub unsafe fn apply_gain_with_dither_and_detect_clipping_stereo(
     gain: f32,
     dither_sub: f32,
 ) -> bool {
-    crate::math::common::dispatch_simd!(apply_gain_with_dither_and_detect_clipping_stereo(
-        left, right, gain, dither_sub
-    ))
+    // SAFETY: the arguments satisfy this function's `# Safety` contract, forwarded unchanged to the kernel.
+    unsafe {
+        crate::math::common::dispatch_simd!(apply_gain_with_dither_and_detect_clipping_stereo(
+            left, right, gain, dither_sub
+        ))
+    }
 }
 
 /// Copies `src` to `dst` while scaling each element by `scale` via SIMD dispatch.
@@ -84,7 +98,8 @@ pub unsafe fn apply_gain_with_dither_and_detect_clipping_stereo(
 /// # Safety
 /// The buffers must be valid.
 pub unsafe fn copy_with_scale(src: &[f32], dst: &mut [f32], scale: f32) {
-    crate::math::common::dispatch_simd!(copy_with_scale(src, dst, scale))
+    // SAFETY: the arguments satisfy this function's `# Safety` contract, forwarded unchanged to the kernel.
+    unsafe { crate::math::common::dispatch_simd!(copy_with_scale(src, dst, scale)) }
 }
 
 /// Applies linear gain ramp in stereo via SIMD dispatch.
@@ -92,7 +107,8 @@ pub unsafe fn copy_with_scale(src: &[f32], dst: &mut [f32], scale: f32) {
 /// # Safety
 /// The buffers must be valid and have the same size.
 pub unsafe fn apply_ramp_stereo(left: &mut [f32], right: &mut [f32], start: f32, step: f32) {
-    crate::math::common::dispatch_simd!(apply_ramp_stereo(left, right, start, step))
+    // SAFETY: the arguments satisfy this function's `# Safety` contract, forwarded unchanged to the kernel.
+    unsafe { crate::math::common::dispatch_simd!(apply_ramp_stereo(left, right, start, step)) }
 }
 
 /// Applies linear gain ramp to a mono buffer via SIMD dispatch.
@@ -100,7 +116,8 @@ pub unsafe fn apply_ramp_stereo(left: &mut [f32], right: &mut [f32], start: f32,
 /// # Safety
 /// The buffer must be valid.
 pub unsafe fn apply_ramp(data: &mut [f32], start: f32, step: f32) {
-    crate::math::common::dispatch_simd!(apply_ramp(data, start, step))
+    // SAFETY: the arguments satisfy this function's `# Safety` contract, forwarded unchanged to the kernel.
+    unsafe { crate::math::common::dispatch_simd!(apply_ramp(data, start, step)) }
 }
 
 /// Applies the linear gain multiplier to the buffer (safe wrapper).
@@ -135,7 +152,8 @@ pub fn apply_ramp_simd(buffer: &mut [f32], start: f32, step: f32) {
 /// # Safety
 /// The buffer must be valid.
 pub unsafe fn apply_gain_then_dither(data: &mut [f32], gain: f32, offset: f32) {
-    crate::math::common::dispatch_simd!(apply_gain_then_dither(data, gain, offset))
+    // SAFETY: the arguments satisfy this function's `# Safety` contract, forwarded unchanged to the kernel.
+    unsafe { crate::math::common::dispatch_simd!(apply_gain_then_dither(data, gain, offset)) }
 }
 
 /// Adds a broadcast constant (dither offset) to every element of a mono buffer.
@@ -143,7 +161,8 @@ pub unsafe fn apply_gain_then_dither(data: &mut [f32], gain: f32, offset: f32) {
 /// # Safety
 /// The buffer must be valid.
 pub unsafe fn apply_dither_add(data: &mut [f32], offset: f32) {
-    crate::math::common::dispatch_simd!(apply_dither_add(data, offset))
+    // SAFETY: the arguments satisfy this function's `# Safety` contract, forwarded unchanged to the kernel.
+    unsafe { crate::math::common::dispatch_simd!(apply_dither_add(data, offset)) }
 }
 
 /// Crossfade blend: `out[i] = fma(pending[i] - out[i], t, out[i])`.
@@ -151,7 +170,8 @@ pub unsafe fn apply_dither_add(data: &mut [f32], offset: f32) {
 /// # Safety
 /// Buffers must be valid and have at least `min(out.len(), pending.len())` elements.
 pub unsafe fn crossfade_blend_mono(out: &mut [f32], pending: &[f32], t: f32) {
-    crate::math::common::dispatch_simd!(crossfade_blend_mono(out, pending, t))
+    // SAFETY: the arguments satisfy this function's `# Safety` contract, forwarded unchanged to the kernel.
+    unsafe { crate::math::common::dispatch_simd!(crossfade_blend_mono(out, pending, t)) }
 }
 
 /// Safe wrapper for crossfade blend: `out[i] = fma(pending[i] - out[i], t, out[i])`.
@@ -180,7 +200,12 @@ pub unsafe fn crossfade_blend_ramp_mono(
     t_start: f32,
     t_step: f32,
 ) {
-    crate::math::common::dispatch_simd!(crossfade_blend_ramp_mono(out, pending, t_start, t_step))
+    // SAFETY: the arguments satisfy this function's `# Safety` contract, forwarded unchanged to the kernel.
+    unsafe {
+        crate::math::common::dispatch_simd!(crossfade_blend_ramp_mono(
+            out, pending, t_start, t_step
+        ))
+    }
 }
 
 /// Safe wrapper for per-sample ramped crossfade blend:

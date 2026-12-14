@@ -12,11 +12,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-## [4.1.0] - Unreleased
+## [Unreleased] — requer SemVer major (5.0.0, D01)
 
-Minor feature release adding allocation-free runtime weight updates, host-precomputed FiLM modulation, real-time incremental `ContainerModel` transitions, stricter `.namb` layout/CRC validation, and pipeline/API hygiene fixes.
+This release contains incompatible changes (notably the `dispatch_simd!` Mode 3 `unsafe` contract) and is not a minor feature release. It adds allocation-free runtime weight updates, host-precomputed FiLM modulation, real-time incremental `ContainerModel` transitions, stricter `.namb` layout/CRC validation, and pipeline/API hygiene fixes.
 
 ### Added [4.1.0]
+
+- **RT panic report deferral API (`common::panic_hook`):** Added `set_current_thread_realtime`, `flush_deferred_panic_reports`, and `deferred_panic_reports_dropped`. A panic raised on a thread marked as real-time renders its report into four pre-allocated slots instead of writing files; hosts persist the slots from a non-RT thread with `flush_deferred_panic_reports`. Additive; no existing signature changes.
 
 - **Fail-closed f64 ESR API:** Added `testing::reference_oracle::{try_compute_esr_f64, EsrError}` to reject length mismatches, empty inputs, and non-finite samples before threshold comparisons.
 - **`testing`-gated `RtBenchEntry` report accessors:** `RtBenchEntry::display_label()` and `RtBenchEntry::is_micro_batch()` expose the RT quality-report metadata without adding public fields, preserving the `4.0.0` struct layout so downstream literal construction keeps compiling (no SemVer exception required; see `docs/semver-evolution.md` §2). The struct itself is unchanged (`bench_label`, `contract_id`, `fixture`).
@@ -30,6 +32,12 @@ Minor feature release adding allocation-free runtime weight updates, host-precom
 - **Signal conditioning and output protection primitives:** Documented and hardened `ParamSmoother` gain ramps, the 5 Hz `f64` `DcBlocker`, stereo-aware `IrLevelPolicy` (`LoudnessNormalized`, `RmsNormalized`, `PeakNormalized`, `Preserved`, `LegacyNamPlugin`) and the `OutputLimiter` (`Off`, `Clamp`, `SoftClip`, `TruePeak`) as the shared contract for every host (see [`docs/gain-staging.md`](docs/gain-staging.md) and [`docs/output-protection.md`](docs/output-protection.md)).
 
 ### Changed [4.1.0]
+
+- **Panic in an RT-marked thread no longer chains the previous hook:** on a thread marked with `set_current_thread_realtime(true)`, the process-wide panic hook no longer calls the previously installed hook; the report is deferred (or counted as dropped) and the host retrieves it via `flush_deferred_panic_reports()`. Off-RT behavior is unchanged.
+- **`nam_perf_gate receipt summary` exits `1` when overall is `FAIL`:** previously it exited `0` regardless of the overall verdict; `0` is now returned only for `PASS`.
+- **`nam_perf_gate run --check` takes no path (migration):** the `--check` flag of the Criterion gate is boolean. Previously `--check <contract>` silently ignored the path; now a path is rejected with exit `2`. Validate the quality contract with `utils/quality-dashboard.sh --check <contract>`, unchanged.
+- **`rt-jitter` outcome is typed:** `tests-long.sh` reads the per-run state written by the jitter test (`nam_long_receipt jitter-state`) instead of grepping human output; a missing or foreign-run state is never a measurement.
+- **`dispatch_simd!` Mode 3 requires an explicit `unsafe` context (breaking for direct macro callers):** static `SimdMath` kernels are `unsafe fn`, and the macro no longer hides that call behind an internal `unsafe` block. Invocations such as `dispatch_simd!(kernel(args))` must sit inside an `unsafe` block that covers the arguments, with a `// SAFETY:` justification. Migration: wrap each call site in `unsafe { ... }`. Modes 1 and 2 are unchanged. Under `feature = "avx512"` the backend selection in all three modes is a conditional instead of an exhaustive `match` over the `#[non_exhaustive]` `InstructionSet`, so the macro compiles from downstream crates.
 
 - **Generic f64 Linear oracle is mono-only:** `oracle_domain` and `try_oracle_forward` now reject multichannel Linear geometry with `OracleError::UnsupportedTopology`; use `oracle_linear_multichannel` for 1→N, N→1, and N→N models.
 - **`LoadError::InvalidTopology` `Display` renders the documented code:** the message now embeds `NamErrorCode`'s documented `Display` (e.g. `[E1309 SEQUENTIAL_SAMPLE_RATE_MISMATCH] …`) instead of the `Debug` variant name.
@@ -45,6 +53,11 @@ Minor feature release adding allocation-free runtime weight updates, host-precom
 - **Host-qualified quality contract path (`docs/quality-contract_x86_zen3_laptop.json`):** Renamed `docs/quality-contract.json` to `docs/quality-contract_x86_zen3_laptop.json` and updated the default contract path in `nam_quality`, `tests-long.sh`, and CI workflows to identify the calibrated Ryzen 7 5700U baseline explicitly.
 
 ### Fixed [4.1.0]
+
+- **Panic hook performs no file I/O on marked RT threads:** the process-wide hook used to create, write, sync, and rename the crash report on the panicking thread, including the audio thread. On a thread marked by `set_current_thread_realtime` the report is now deferred to a pre-allocated slot (no allocation, no filesystem access); when all slots are occupied the report is counted by `deferred_panic_reports_dropped`. Non-RT threads keep the synchronous path. Crash files that share a second and component get a numeric suffix instead of overwriting each other. On non-RT threads the previous hook in the chain is still called as before; on threads marked as real-time it is not invoked.
+
+- **CabSim IR path opens are non-blocking and file-type checked:** `CabSimIr` / `CabSimLoadedIr` loaders reject FIFOs, sockets, and directories (including symlinks that resolve to them) before blocking on `open`, recheck the opened descriptor, and accept regular files and symlinks to regular files. A FIFO without a writer now returns an error instead of stalling the caller. Device nodes are not covered by a verified cross-platform guarantee.
+- **CabSim IR resampling bounds its allocations:** output lengths are computed with checked integer arithmetic, zero sample rates are rejected without arithmetic on them, output growth uses fallible reservation (`io::ErrorKind::OutOfMemory`), stereo output lengths are validated before the first channel is resampled, and leading null samples are dropped in place instead of by reallocation. No new IR length or aggregate-size limit is introduced; the existing 192 000-frame input bound is unchanged.
 
 - **Mono output-stage mirroring:** `apply_output_stage_inner` and `apply_output_stage_sanitized` now mirror the final processed/sanitized left channel into the right channel at the end of the output stage rather than mid-pipeline.
 - **Preserved A2 JSON metadata on `.namb` round-trip:** Implemented custom `Serialize` on `NamLayerConfig` preserving raw JSON keys (`layer_raw`) overlaid by typed fields so A2 topology keys survive `.namb` re-encoding.

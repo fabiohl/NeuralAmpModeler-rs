@@ -11,6 +11,69 @@ use crate::dsp::sinc_kernel::TAPS_PER_PHASE;
 
 use std::io;
 
+/// Slack added to the analytic output length to absorb the polyphase tail.
+const OUTPUT_TAIL_SLACK_FRAMES: u128 = 256;
+
+fn output_overflow_error(input_rate: u32, output_rate: u32) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidInput,
+        format!("IR resample output length overflows usize ({input_rate} Hz → {output_rate} Hz)"),
+    )
+}
+
+/// Returns the number of output frames a resample of `input_len` frames from
+/// `input_rate` to `output_rate` needs, including the polyphase tail slack.
+///
+/// Uses checked integer arithmetic only; rejects zero rates and lengths whose
+/// result does not fit in `usize`.
+pub(crate) fn output_frame_capacity(
+    input_len: usize,
+    input_rate: u32,
+    output_rate: u32,
+) -> io::Result<usize> {
+    if input_rate == 0 || output_rate == 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("IR resample rates must be non-zero ({input_rate} Hz → {output_rate} Hz)"),
+        ));
+    }
+    let frames = (input_len as u128)
+        .checked_mul(u128::from(output_rate))
+        .ok_or_else(|| output_overflow_error(input_rate, output_rate))?
+        .div_ceil(u128::from(input_rate))
+        .checked_add(OUTPUT_TAIL_SLACK_FRAMES)
+        .ok_or_else(|| output_overflow_error(input_rate, output_rate))?;
+    usize::try_from(frames).map_err(|_| output_overflow_error(input_rate, output_rate))
+}
+
+/// Validates the aggregate output length of every channel before any channel is
+/// resampled, so an overflowing stereo pair is rejected without partial work.
+pub(crate) fn validate_channel_output_capacity(
+    channel_lens: &[usize],
+    input_rate: u32,
+    output_rate: u32,
+) -> io::Result<()> {
+    channel_lens
+        .iter()
+        .try_fold(0usize, |acc, &len| {
+            let capacity = output_frame_capacity(len, input_rate, output_rate)?;
+            acc.checked_add(capacity)
+                .ok_or_else(|| output_overflow_error(input_rate, output_rate))
+        })
+        .map(|_| ())
+}
+
+fn push_fallible(output: &mut Vec<f32>, src: &[f32]) -> io::Result<()> {
+    output.try_reserve(src.len()).map_err(|_| {
+        io::Error::new(
+            io::ErrorKind::OutOfMemory,
+            format!("IR resample could not reserve {} output samples", src.len()),
+        )
+    })?;
+    output.extend_from_slice(src);
+    Ok(())
+}
+
 /// Resamples `input` from `input_rate` to `output_rate` using the polyphase resampler.
 ///
 /// This is a batch/offline operation: feeds the entire IR through `NamResampler`
@@ -65,7 +128,7 @@ pub fn resample_ir_aligned(
         .min(probe_peak)
         .min(output.len().saturating_sub(1));
     if skip > 0 {
-        output = output.split_off(skip);
+        output.drain(..skip);
     }
     let scale = f64::from(input_rate) / f64::from(output_rate);
     for sample in &mut output {
@@ -115,9 +178,14 @@ fn resample_impl(input: &[f32], input_rate: u32, output_rate: u32) -> io::Result
         )));
     }
 
-    let est_len =
-        ((input.len() as f64 * output_rate as f64 / input_rate as f64).ceil() as usize) + 256;
-    let mut output = Vec::with_capacity(est_len);
+    let est_len = output_frame_capacity(input.len(), input_rate, output_rate)?;
+    let mut output = Vec::new();
+    output.try_reserve_exact(est_len).map_err(|_| {
+        io::Error::new(
+            io::ErrorKind::OutOfMemory,
+            format!("IR resample could not reserve {est_len} output samples"),
+        )
+    })?;
 
     let mut in_buf = vec![0.0f32; MAX_RESAMP_BUF];
     let mut out_l = vec![0.0f32; MAX_RESAMP_BUF];
@@ -130,7 +198,7 @@ fn resample_impl(input: &[f32], input_rate: u32, output_rate: u32) -> io::Result
         let written = resampler
             .process_input_mono(&in_buf[..chunk], &mut out_l, &mut out_r)
             .samples_written;
-        output.extend_from_slice(&out_l[..written]);
+        push_fallible(&mut output, &out_l[..written])?;
         pos += chunk;
     }
 
@@ -144,7 +212,7 @@ fn resample_impl(input: &[f32], input_rate: u32, output_rate: u32) -> io::Result
     let written = resampler
         .process_input_mono(&in_buf[..flush_len], &mut out_l, &mut out_r)
         .samples_written;
-    output.extend_from_slice(&out_l[..written]);
+    push_fallible(&mut output, &out_l[..written])?;
 
     if output.is_empty() {
         return Err(io::Error::other("IR resample produced no output samples"));

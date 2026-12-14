@@ -17,8 +17,8 @@
 
 use criterion::{BatchSize, Criterion, criterion_group, criterion_main};
 use neural_amp_modeler_rs::common::spsc::{
-    CabSimSwapPayload, GcItem, GcOverflowBuffer, GcSink, RtStatusFlags, RtSwapDrain, RtSwapHandler,
-    SwapBudget, SwapTunables, drain_gc_channels, gc_cascade,
+    CabSimSwapPayload, GcItem, GcOverflowBuffer, GcSink, RT_STATUS_GC_TIER3, RtStatusFlags,
+    RtSwapDrain, RtSwapHandler, SwapBudget, SwapTunables, drain_gc_channels, gc_cascade,
 };
 use rtrb::{Consumer, Producer, RingBuffer};
 use std::hint::black_box;
@@ -223,29 +223,94 @@ fn bench_swap_drain_budget_exceeded_deferred(c: &mut Criterion) {
     });
 }
 
+fn gc_item() -> GcItem {
+    GcItem::CabSimSwap(Box::new(CabSimSwapPayload {
+        generation: 0,
+        pair: None,
+    }))
+}
+
+const GC_OVERFLOW_CAP: usize = 32;
+
+struct GcCascadeFixture {
+    producer: Producer<GcItem>,
+    consumer: Consumer<GcItem>,
+    parking_lot: [Option<GcItem>; 16],
+    overflow: GcOverflowBuffer,
+    rt_status: RtStatusFlags,
+    item: Option<GcItem>,
+}
+
+fn gc_cascade_fixture(ring_cap: usize, ring_fill: usize, parking_fill: usize) -> GcCascadeFixture {
+    let (mut producer, consumer) = RingBuffer::<GcItem>::new(ring_cap);
+    for _ in 0..ring_fill {
+        assert!(producer.push(gc_item()).is_ok(), "GC ring fill failed");
+    }
+    let mut parking_lot = DEFAULT_PARKING_LOT;
+    for slot in parking_lot.iter_mut().take(parking_fill) {
+        *slot = Some(gc_item());
+    }
+    GcCascadeFixture {
+        producer,
+        consumer,
+        parking_lot,
+        overflow: GcOverflowBuffer::new(GC_OVERFLOW_CAP),
+        rt_status: RtStatusFlags::new(),
+        item: Some(gc_item()),
+    }
+}
+
+#[inline(always)]
+fn run_gc_cascade(fixture: &mut GcCascadeFixture) {
+    gc_cascade(
+        fixture.item.take(),
+        &mut fixture.producer,
+        &mut fixture.parking_lot,
+        &fixture.overflow,
+        &fixture.rt_status,
+    );
+}
+
+#[derive(Clone, Copy)]
+enum GcTier {
+    Spsc,
+    ParkingLot,
+    Overflow,
+}
+
+fn verify_gc_cascade_tier(ring_cap: usize, ring_fill: usize, parking_fill: usize, tier: GcTier) {
+    let mut fixture = gc_cascade_fixture(ring_cap, ring_fill, parking_fill);
+    run_gc_cascade(&mut fixture);
+    let filled = fixture.consumer.slots();
+    let parked = fixture
+        .parking_lot
+        .iter()
+        .filter(|slot| slot.is_some())
+        .count();
+    let tier3 = fixture.rt_status.check_flag(RT_STATUS_GC_TIER3);
+    let free = fixture.overflow.free_slots();
+    let reached = match tier {
+        GcTier::Spsc => {
+            filled == ring_fill + 1 && parked == parking_fill && !tier3 && free == GC_OVERFLOW_CAP
+        }
+        GcTier::ParkingLot => {
+            filled == ring_fill && parked == parking_fill + 1 && !tier3 && free == GC_OVERFLOW_CAP
+        }
+        GcTier::Overflow => {
+            filled == ring_fill && parked == 16 && tier3 && free == GC_OVERFLOW_CAP - 1
+        }
+    };
+    assert!(reached, "gc_cascade did not reach the expected tier");
+}
+
 fn bench_gc_cascade_tier1_spsc(c: &mut Criterion) {
+    verify_gc_cascade_tier(64, 0, 0, GcTier::Spsc);
     c.bench_function("Gc_Cascade_Tier1_Spsc", |b| {
-        b.iter_batched(
-            || {
-                let (producer, consumer) = RingBuffer::<GcItem>::new(64);
-                let parking_lot = DEFAULT_PARKING_LOT;
-                let overflow = GcOverflowBuffer::new(32);
-                let rt_status = RtStatusFlags::new();
-                let item = GcItem::CabSimSwap(Box::new(CabSimSwapPayload {
-                    generation: 0,
-                    pair: None,
-                }));
-                (producer, consumer, parking_lot, overflow, rt_status, item)
-            },
-            |(mut producer, _consumer, mut parking_lot, overflow, rt_status, item)| {
-                gc_cascade(
-                    Some(item),
-                    &mut producer,
-                    &mut parking_lot,
-                    &overflow,
-                    &rt_status,
-                );
-                black_box((producer, parking_lot))
+        b.iter_batched_ref(
+            || gc_cascade_fixture(64, 0, 0),
+            |fixture| {
+                run_gc_cascade(fixture);
+                black_box(fixture.consumer.slots())
             },
             BatchSize::SmallInput,
         );
@@ -253,35 +318,13 @@ fn bench_gc_cascade_tier1_spsc(c: &mut Criterion) {
 }
 
 fn bench_gc_cascade_tier2_parking_lot(c: &mut Criterion) {
+    verify_gc_cascade_tier(4, 4, 0, GcTier::ParkingLot);
     c.bench_function("Gc_Cascade_Tier2_ParkingLot", |b| {
-        b.iter_batched(
-            || {
-                let (mut producer, consumer) = RingBuffer::<GcItem>::new(4);
-                // Fill the SPSC ring completely so Tier 1 fails
-                for _ in 0..4 {
-                    let _ = producer.push(GcItem::CabSimSwap(Box::new(CabSimSwapPayload {
-                        generation: 0,
-                        pair: None,
-                    })));
-                }
-                let parking_lot = DEFAULT_PARKING_LOT;
-                let overflow = GcOverflowBuffer::new(32);
-                let rt_status = RtStatusFlags::new();
-                let item = GcItem::CabSimSwap(Box::new(CabSimSwapPayload {
-                    generation: 0,
-                    pair: None,
-                }));
-                (producer, consumer, parking_lot, overflow, rt_status, item)
-            },
-            |(mut producer, _consumer, mut parking_lot, overflow, rt_status, item)| {
-                gc_cascade(
-                    Some(item),
-                    &mut producer,
-                    &mut parking_lot,
-                    &overflow,
-                    &rt_status,
-                );
-                black_box(parking_lot)
+        b.iter_batched_ref(
+            || gc_cascade_fixture(4, 4, 0),
+            |fixture| {
+                run_gc_cascade(fixture);
+                black_box(fixture.consumer.slots())
             },
             BatchSize::SmallInput,
         );
@@ -289,80 +332,90 @@ fn bench_gc_cascade_tier2_parking_lot(c: &mut Criterion) {
 }
 
 fn bench_gc_cascade_tier3_overflow(c: &mut Criterion) {
+    verify_gc_cascade_tier(4, 4, 16, GcTier::Overflow);
     c.bench_function("Gc_Cascade_Tier3_Overflow", |b| {
-        b.iter_batched(
-            || {
-                let (mut producer, consumer) = RingBuffer::<GcItem>::new(4);
-                // Fill the SPSC ring
-                for _ in 0..4 {
-                    let _ = producer.push(GcItem::CabSimSwap(Box::new(CabSimSwapPayload {
-                        generation: 0,
-                        pair: None,
-                    })));
-                }
-                // Fill all 16 slots of parking lot
-                let mut parking_lot = DEFAULT_PARKING_LOT;
-                for slot in &mut parking_lot {
-                    *slot = Some(GcItem::CabSimSwap(Box::new(CabSimSwapPayload {
-                        generation: 0,
-                        pair: None,
-                    })));
-                }
-                let overflow = GcOverflowBuffer::new(32);
-                let rt_status = RtStatusFlags::new();
-                let item = GcItem::CabSimSwap(Box::new(CabSimSwapPayload {
-                    generation: 0,
-                    pair: None,
-                }));
-                (producer, consumer, parking_lot, overflow, rt_status, item)
-            },
-            |(mut producer, _consumer, mut parking_lot, overflow, rt_status, item)| {
-                gc_cascade(
-                    Some(item),
-                    &mut producer,
-                    &mut parking_lot,
-                    &overflow,
-                    &rt_status,
-                );
-                black_box((rt_status, overflow))
+        b.iter_batched_ref(
+            || gc_cascade_fixture(4, 4, 16),
+            |fixture| {
+                run_gc_cascade(fixture);
+                black_box(fixture.consumer.slots())
             },
             BatchSize::SmallInput,
         );
     });
 }
 
+const GC_DRAIN_RING_CAP: usize = 16;
+const GC_DRAIN_RING_FILL: usize = 8;
+const GC_DRAIN_PARKING_FILL: usize = 4;
+const GC_DRAIN_OVERFLOW_CAP: usize = 16;
+const GC_DRAIN_OVERFLOW_FILL: usize = 4;
+
+struct GcDrainFixture {
+    consumer: Consumer<GcItem>,
+    parking_lot: [Option<GcItem>; 16],
+    overflow: GcOverflowBuffer,
+    rt_status: RtStatusFlags,
+}
+
+fn gc_drain_fixture() -> GcDrainFixture {
+    let (mut producer, consumer) = RingBuffer::<GcItem>::new(GC_DRAIN_RING_CAP);
+    for _ in 0..GC_DRAIN_RING_FILL {
+        assert!(producer.push(gc_item()).is_ok(), "GC ring fill failed");
+    }
+    drop(producer);
+    let mut parking_lot = DEFAULT_PARKING_LOT;
+    for slot in parking_lot.iter_mut().take(GC_DRAIN_PARKING_FILL) {
+        *slot = Some(gc_item());
+    }
+    let overflow = GcOverflowBuffer::new(GC_DRAIN_OVERFLOW_CAP);
+    for _ in 0..GC_DRAIN_OVERFLOW_FILL {
+        // `push` returns `true` only when the item was rejected and leaked.
+        assert!(
+            !overflow.push(gc_item()),
+            "GC overflow fill rejected an item"
+        );
+    }
+    assert_eq!(
+        overflow.free_slots(),
+        GC_DRAIN_OVERFLOW_CAP - GC_DRAIN_OVERFLOW_FILL,
+        "GC overflow fill did not store every item"
+    );
+    GcDrainFixture {
+        consumer,
+        parking_lot,
+        overflow,
+        rt_status: RtStatusFlags::new(),
+    }
+}
+
+fn verify_gc_drain_housekeeping() {
+    let mut fixture = gc_drain_fixture();
+    let dropped = drain_gc_channels(
+        &mut fixture.consumer,
+        &fixture.overflow,
+        &mut fixture.parking_lot,
+        &fixture.rt_status,
+    );
+    assert_eq!(
+        dropped,
+        GC_DRAIN_RING_FILL + GC_DRAIN_PARKING_FILL + GC_DRAIN_OVERFLOW_FILL,
+        "drain_gc_channels did not drop every fixture item"
+    );
+}
+
 fn bench_gc_drain_housekeeping_all_tiers(c: &mut Criterion) {
+    verify_gc_drain_housekeeping();
     c.bench_function("Gc_Drain_Housekeeping_AllTiers", |b| {
-        b.iter_batched(
-            || {
-                let (mut producer, consumer) = RingBuffer::<GcItem>::new(16);
-                for _ in 0..8 {
-                    let _ = producer.push(GcItem::CabSimSwap(Box::new(CabSimSwapPayload {
-                        generation: 0,
-                        pair: None,
-                    })));
-                }
-                let mut parking_lot = DEFAULT_PARKING_LOT;
-                for slot in parking_lot.iter_mut().take(4) {
-                    *slot = Some(GcItem::CabSimSwap(Box::new(CabSimSwapPayload {
-                        generation: 0,
-                        pair: None,
-                    })));
-                }
-                let overflow = GcOverflowBuffer::new(16);
-                for _ in 0..4 {
-                    let item = GcItem::CabSimSwap(Box::new(CabSimSwapPayload {
-                        generation: 0,
-                        pair: None,
-                    }));
-                    overflow.push(item);
-                }
-                let rt_status = RtStatusFlags::new();
-                (consumer, parking_lot, overflow, rt_status)
-            },
-            |(mut consumer, mut parking_lot, overflow, rt_status)| {
-                let dropped =
-                    drain_gc_channels(&mut consumer, &overflow, &mut parking_lot, &rt_status);
+        b.iter_batched_ref(
+            gc_drain_fixture,
+            |fixture| {
+                let dropped = drain_gc_channels(
+                    &mut fixture.consumer,
+                    &fixture.overflow,
+                    &mut fixture.parking_lot,
+                    &fixture.rt_status,
+                );
                 black_box(dropped)
             },
             BatchSize::SmallInput,
