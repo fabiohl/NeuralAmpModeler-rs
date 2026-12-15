@@ -12,6 +12,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [Unreleased]
+
+### Added
+
+- **Long QA matrix:** `long.yml` runs the strict long suite in parallel on five legs: `x86_64-linux`, `linux-arm64`, `macos-arm64`, `windows-x64` and `windows-arm64`. The AVX-512 cross-ISA gate and the fidelity dashboard remain on the x86_64 Linux reference leg.
+
+### Fixed
+
+- **`tests-long.sh` loom phase:** `--cfg loom` applies to every target, so `loom_tests` no longer compiles zero tests outside x86_64.
+- **Windows QA binaries:** `utils/_lib.sh` normalizes cargo's JSON executable paths (escaped backslashes and `cygpath`), so `ensure_qa_bin` resolves `.exe` artifacts under Git Bash.
+- **Freshness preflight on Windows:** `nam_freshness` receives a native `--root` path.
+
 ## [5.0.0] - 2026-12-14
 
 This is a major release with incompatible changes to the public API. The migration table maps every `4.x → 5.0` change to its replacement; the detailed entries follow by category. The `4.1.0` development line was never published, so its additions are part of `5.0.0`. The release adds allocation-free runtime A2 weight updates, host-precomputed FiLM modulation, real-time incremental `ContainerModel` transitions, stricter `.namb` layout/CRC validation, typed errors across the public API, and pipeline/API hygiene fixes.
