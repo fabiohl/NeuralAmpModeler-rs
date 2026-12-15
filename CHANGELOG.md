@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Loom phase regression (`generator` 0.8.14):** `test_rt_status_production_relaxed_fails` aborts with a non-unwinding panic under `generator` 0.8.14, so `Cargo.lock` pins `generator` to 0.8.13 (verified: 7/7 loom tests pass on both the baseline and `-Ctarget-cpu=x86-64-v3` builds).
 - **`tests-long.sh` loom phase:** `--cfg loom` applies to every target, so `loom_tests` no longer compiles zero tests outside x86_64.
 - **Windows QA binaries:** `utils/_lib.sh` normalizes cargo's JSON executable paths (escaped backslashes and `cygpath`), so `ensure_qa_bin` resolves `.exe` artifacts under Git Bash.
 - **Freshness preflight on Windows:** `nam_freshness` receives a native `--root` path.
