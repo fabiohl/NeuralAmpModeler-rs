@@ -6,6 +6,17 @@ name: Long QA Suite
 # Hosted long QA with a single, recommended configuration. Intentionally
 # zero-input: the GitHub "Run workflow" button must not ask questions. Strict
 # engine QA and the documented phase list are the defaults.
+#
+# The matrix mirrors the platforms of the quick CI (ci.yml), so every target
+# executes the same strict phase list in parallel (fail-fast disabled):
+#   - x86_64-linux   (ubuntu-26.04)        reference host; also runs the AVX-512
+#                                          cross-ISA gate and the fidelity dashboard.
+#   - linux-arm64    (ubuntu-26.04-arm)
+#   - macos-arm64    (macos-latest, Apple Silicon)
+#   - windows-x64    (windows-2025, x86-64-v3 MSVC)
+#   - windows-arm64  (windows-11-arm, aarch64 MSVC)
+# The remote AVX-512 gate and the contract dashboard are x86_64-Linux-only by design:
+# their references are AVX-512 and the calibrated x86 Zen3 host class.
 on:
   workflow_dispatch:
 
@@ -24,16 +35,60 @@ env:
 
 jobs:
   long-qa:
-    name: long-qa (x86_64-linux)
-    runs-on: ubuntu-26.04
-    timeout-minutes: 120
+    name: long-qa (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: ${{ matrix.timeout }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: x86_64-linux
+            os: ubuntu-26.04
+            timeout: 120
+            phase_timeout: ''
+            x86_gates: true
+          - name: linux-arm64
+            os: ubuntu-26.04-arm
+            timeout: 120
+            phase_timeout: ''
+            x86_gates: false
+          - name: macos-arm64
+            os: macos-latest
+            timeout: 240
+            phase_timeout: 1800
+            x86_gates: false
+          - name: windows-x64
+            os: windows-2025
+            timeout: 240
+            phase_timeout: 1800
+            x86_gates: false
+          - name: windows-arm64
+            os: windows-11-arm
+            timeout: 240
+            phase_timeout: 1800
+            x86_gates: false
+    # Git Bash on Windows and Homebrew bash on macOS keep one POSIX shell
+    # contract (`set -o pipefail`, `timeout`, `sha256sum`) across every leg.
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # Runner images can ship an older preinstalled stable; the crate needs rust-version 1.99.
+      # macOS ships bash 3.2 and no GNU timeout/sha256sum/date %N. Homebrew bash and
+      # GNU coreutils are placed first on PATH so the canonical scripts run unchanged.
+      - name: Provision GNU userland (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          brew install bash coreutils
+          echo "$(brew --prefix)/bin" >> "$GITHUB_PATH"
+          echo "$(brew --prefix coreutils)/libexec/gnubin" >> "$GITHUB_PATH"
       - name: Update Rust toolchain
-        run: rustup update --no-self-update stable && rustup target add x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu aarch64-apple-darwin x86_64-pc-windows-msvc aarch64-pc-windows-msvc && rustc --version
+        run: |
+          rustup update --no-self-update stable
+          rustup target add x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu aarch64-apple-darwin x86_64-pc-windows-msvc aarch64-pc-windows-msvc
+          rustc --version
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/dev') }}
@@ -47,11 +102,12 @@ jobs:
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
           rustc_ver=$(rustc --version)
           cargo_ver=$(cargo --version)
-          printf 'PHASE: provenance ref=%s sha=%s package_version=%s rustc="%s" cargo="%s"\n' \
-            "$ref" "$sha" "$version" "$rustc_ver" "$cargo_ver" | tee target/logs/ci-provenance.log
+          printf 'PHASE: provenance ref=%s sha=%s package_version=%s rustc="%s" cargo="%s" platform=%s\n' \
+            "$ref" "$sha" "$version" "$rustc_ver" "$cargo_ver" "${{ matrix.name }}" | tee target/logs/ci-provenance.log
           cat > target/logs/evidence-manifest.json <<EOF
           {
             "run_id": "${NAM_RUN_ID}",
+            "platform": "${{ matrix.name }}",
             "ref": "${ref}",
             "sha": "${sha}",
             "package_version": "${version}",
@@ -62,7 +118,7 @@ jobs:
           }
           EOF
           {
-            echo "### Long QA provenance"
+            echo "### Long QA provenance (${{ matrix.name }})"
             echo "- ref: \`$ref\`"
             echo "- sha: \`$sha\`"
             echo "- package: \`$version\`"
@@ -81,24 +137,27 @@ jobs:
         # Zero-input workflow: the GitHub "Run workflow" button always uses this
         # recommended configuration. Strict is the engine's release-gate default;
         # the phase list covers all non-isolated-core gates on shared CI runners.
+        env:
+          NAM_PHASE_TIMEOUT_S: ${{ matrix.phase_timeout }}
         run: >-
           ./utils/tests-long.sh --strict --only
           'preflight-render,preflight-catalog,preflight-package,preflight-freshness,preflight-simd-probe,phase1,phase2,phase3,phase4,phase7'
       - name: AVX-512 Cross-ISA Parity Gate
+        if: ${{ always() && matrix.x86_gates }}
         run: ./utils/remote-simd-gate.sh --skip-bench
       - name: Quality Dashboard (fidelity + parity)
-        if: always()
+        if: ${{ always() && matrix.x86_gates }}
         run: ./utils/quality-dashboard.sh --check docs/quality-contract_x86_zen3_laptop.json --fidelity-only
       - name: Publish step summary
         if: always()
         uses: ./.github/actions/qa-summary
         with:
-          title: Long QA Suite (${{ github.ref }} @ ${{ steps.provenance.outputs.sha }})
+          title: Long QA Suite (${{ matrix.name }} @ ${{ steps.provenance.outputs.sha }})
       - name: Upload logs and receipts
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: long-logs-receipts
+          name: long-logs-receipts-${{ matrix.name }}
           path: target/logs/**
           if-no-files-found: error
           retention-days: 14

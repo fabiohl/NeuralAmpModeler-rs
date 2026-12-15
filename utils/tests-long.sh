@@ -245,7 +245,7 @@ run_preflight_package() {
 exec_phase "preflight-package" "preflight-package" 600 0 run_preflight_package
 
 # --- Preflight 4: freshness ---
-run_preflight_freshness() { run_cmd cargo run --quiet --locked -p nam-qa --bin nam_freshness -- --root "$PWD" hard-fail; }
+run_preflight_freshness() { run_cmd cargo run --quiet --locked -p nam-qa --bin nam_freshness -- --root "$(cygpath -m "$PWD" 2>/dev/null || echo "$PWD")" hard-fail; }
 exec_phase "preflight-freshness" "preflight-freshness" 60 0 run_preflight_freshness
 
 # --- Preflight 5: simd-probe ---
@@ -326,7 +326,7 @@ exec_phase "phase6" "rt-jitter" 300 1 run_phase_rt_jitter
 # --- Phase 7: loom ---
 run_phase_loom() {
   export CARGO_TARGET_DIR="$LONG_ROOT/loom"
-  (unset RUSTFLAGS; run_cmd cargo test --locked --release --test loom_tests --config "target.'cfg(target_arch = \"x86_64\")'.rustflags=['--cfg','loom']" -- --nocapture)
+  (unset RUSTFLAGS; run_cmd cargo test --locked --release --test loom_tests --config "target.'cfg(all())'.rustflags=['--cfg','loom']" -- --nocapture)
 }
 exec_phase "phase7" "loom" 600 1 run_phase_loom
 
