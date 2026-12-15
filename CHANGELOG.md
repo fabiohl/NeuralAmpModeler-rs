@@ -29,6 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Windows QA binaries:** `utils/_lib.sh` normalizes cargo's JSON executable paths (escaped backslashes and `cygpath`), so `ensure_qa_bin` resolves `.exe` artifacts under Git Bash.
 - **Freshness preflight on Windows:** `nam_freshness` receives a native `--root` path.
 - **Third-party mirrors on Windows:** `utils/setup-third-party.sh` clones with `core.autocrlf=false`, so the pinned C++ mirrors keep byte-exact `.nam` fixtures and the catalog SHA-256 verification passes.
+- **Lanczos probe on aarch64:** `utils/ensure_lanczos_probe.sh` compiles with `-fsigned-char`, because `char` is unsigned on Linux aarch64 and the vendored WDL headers static-assert a signed `char`.
+- **C++ parity gates without oracle (non-strict):** `require_completed` and the live v1 tests accept the typed `render_tool_unavailable` skip in non-strict runs (Windows reduced scope) and keep failing closed under `--strict`.
 
 ## [5.0.0] - 2026-12-14
 

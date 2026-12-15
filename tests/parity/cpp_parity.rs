@@ -156,15 +156,20 @@ fn require_live_completed(outcome: ParityOutcome, label: &str) {
 /// Require that a `ParityOutcome` is `Completed`, otherwise panic with a
 /// descriptive message naming the test and the actual outcome.
 ///
-/// Used by `quick_parity_*` tests to enforce fail-closed semantics: in
-/// environments where NAMCore and fixtures were validated by preflight,
-/// every non-Completed outcome is a hard failure.
+/// Used by `quick_parity_*` tests: in environments where NAMCore and fixtures
+/// were validated by preflight, every non-Completed outcome is a hard failure.
+///
+/// When the render tool is absent in a non-strict run, `run_render_comparison`
+/// records the typed `report_skip` and returns `SkippedToolNotAvailable`; that
+/// capability outcome is accepted here and becomes a `skip-capability` GAP.
+/// Under `NAM_REQUIRE_CPP_ORACLE=1` the same outcome always fails.
 ///
 /// `SkippedGarbageOutput` is always a failure regardless of environment.
 #[track_caller]
 fn require_completed(outcome: ParityOutcome, test_name: &str) {
     match outcome {
         ParityOutcome::Completed => {}
+        ParityOutcome::SkippedToolNotAvailable if !cpp_oracle_required() => {}
         ParityOutcome::SkippedGarbageOutput => {
             panic!(
                 "[{test_name}] FAIL: parity outcome=SkippedGarbageOutput. \
@@ -1322,11 +1327,7 @@ fn live_cross_validation_wavenet_condition_dsp() {
         "Live WaveNet Condition DSP",
         true,
     );
-    assert_eq!(
-        outcome,
-        ParityOutcome::Completed,
-        "wavenet_condition_dsp.nam"
-    );
+    require_live_completed(outcome, "wavenet_condition_dsp.nam");
 }
 
 #[test]
@@ -1763,11 +1764,7 @@ fn live_cross_validation_a2_dynamic_gated() {
         "Live A2 Dynamic Gated (CH=8)",
         true,
     );
-    assert_eq!(
-        outcome,
-        ParityOutcome::Completed,
-        "a2_dynamic_gated_ch8.nam"
-    );
+    require_live_completed(outcome, "a2_dynamic_gated_ch8.nam");
 }
 
 #[test]
@@ -1779,11 +1776,7 @@ fn live_cross_validation_a2_dynamic_blended() {
         "Live A2 Dynamic Blended (CH=3)",
         true,
     );
-    assert_eq!(
-        outcome,
-        ParityOutcome::Completed,
-        "a2_dynamic_blended_ch3.nam"
-    );
+    require_live_completed(outcome, "a2_dynamic_blended_ch3.nam");
 }
 
 #[test]
@@ -1795,11 +1788,7 @@ fn live_cross_validation_wavenet_a2_film_lite() {
         "Live WaveNet A2-FiLM-Lite (CH=3)",
         true,
     );
-    assert_eq!(
-        outcome,
-        ParityOutcome::Completed,
-        "wavenet_a2_film_lite.nam"
-    );
+    require_live_completed(outcome, "wavenet_a2_film_lite.nam");
 }
 
 #[test]
@@ -1811,11 +1800,7 @@ fn live_cross_validation_wavenet_a2_film_full() {
         "Live WaveNet A2-FiLM-Full (CH=8)",
         true,
     );
-    assert_eq!(
-        outcome,
-        ParityOutcome::Completed,
-        "wavenet_a2_film_full.nam"
-    );
+    require_live_completed(outcome, "wavenet_a2_film_full.nam");
 }
 
 #[test]
@@ -1827,11 +1812,7 @@ fn live_cross_validation_wavenet_a2_film_input_mixin_pre() {
         "Live WaveNet A2-FiLM-InputMixinPre (CH=3)",
         true,
     );
-    assert_eq!(
-        outcome,
-        ParityOutcome::Completed,
-        "wavenet_a2_film_input_mixin_pre.nam"
-    );
+    require_live_completed(outcome, "wavenet_a2_film_input_mixin_pre.nam");
 }
 
 #[test]
@@ -1843,11 +1824,7 @@ fn live_cross_validation_wavenet_a2_film_chaos_stress() {
         "Live WaveNet A2-FiLM Chaos Stress (CH=3)",
         true,
     );
-    assert_eq!(
-        outcome,
-        ParityOutcome::Completed,
-        "wavenet_a2_film_chaos_stress.nam"
-    );
+    require_live_completed(outcome, "wavenet_a2_film_chaos_stress.nam");
 }
 
 // wavenet_a2_max — parity verified (Fase 3, 2026-10-08): prod×C++ SNR 135.90 dB (V1).
