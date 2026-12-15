@@ -324,10 +324,8 @@ impl<const CH: usize> WaveNetA2<CH> {
                     // (guaranteed by the `debug_assert!`s above), and all scratch/ring
                     // buffers are sized for CH=8.
                     super::super::super::layer::A2ConvCh::Ch8(ch8_conv) => unsafe {
-                        #[expect(deprecated)]
                         match M::ISA {
-                            crate::math::common::InstructionSet::Avx512
-                            | crate::math::common::InstructionSet::Avx512VnniBf16 => {
+                            crate::math::common::InstructionSet::Avx512 => {
                                 super::super::super::conv1d_ch8::layer_forward_ch8_block_simdmath::<
                                     M,
                                 >(

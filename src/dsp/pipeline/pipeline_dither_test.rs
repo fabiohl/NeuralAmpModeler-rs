@@ -7,14 +7,16 @@ use crate::common::spsc::RtStatusFlags;
 use crate::dsp::adaptive::AdaptiveCompute;
 use crate::dsp::gate::{DynamicHysteresis, GateParams};
 use crate::dsp::oversample::{OversampleEngine, OversampleFactor};
-use crate::dsp::pipeline::test_util::infra::{TrackingGuard, get_alloc_count};
 use crate::dsp::resampler::NamResampler;
+use crate::testing::pipeline_test_util::infra::{TrackingGuard, get_alloc_count};
 
 #[test]
 fn test_silent_relu_pipeline_matches_model_reference_without_dc_dither() {
     use crate::loader::dispatcher::build_model;
     use crate::loader::nam_json::parse_nam_json;
     use crate::models::NamModel;
+
+    const DC_PROBE_OFFSET: f32 = 1.0e-11;
 
     let json = r#"{
         "version": "0.5.4",
@@ -35,23 +37,23 @@ fn test_silent_relu_pipeline_matches_model_reference_without_dc_dither() {
     let mut reference = vec![0.0_f32; n];
     reference_model.process(&zero_input, &mut reference);
 
-    let positive_input = vec![DENORMAL_DITHER_OFFSET; n];
+    let positive_input = vec![DC_PROBE_OFFSET; n];
     let mut positive_model = build_model(&model_data).expect("build positive probe model");
     let mut positive_response = vec![0.0_f32; n];
     positive_model.process(&positive_input, &mut positive_response);
     let mut negative_model = build_model(&model_data).expect("build negative probe model");
-    let negative_input = vec![-DENORMAL_DITHER_OFFSET; n];
+    let negative_input = vec![-DC_PROBE_OFFSET; n];
     let mut negative_response = vec![0.0_f32; n];
     negative_model.process(&negative_input, &mut negative_response);
     assert!(positive_response[1..].iter().any(|&sample| sample > 0.0));
     assert!(negative_response.iter().all(|&sample| sample == 0.0));
-    assert_ne!(positive_response[1] - DENORMAL_DITHER_OFFSET, reference[1]);
+    assert_ne!(positive_response[1] - DC_PROBE_OFFSET, reference[1]);
 
     let mut model_l = Some(build_model(&model_data).expect("build pipeline model"));
     let mut model_r = None;
     let mut samples_l = zero_input;
     let mut samples_r = vec![0.0_f32; n];
-    let mut resampler = NamResampler::new_simple(48000, 48000).unwrap();
+    let mut resampler = NamResampler::new(48000, 48000).unwrap();
     let mut os_engine_l = OversampleEngine::new(OversampleFactor::Off, MAX_RESAMP_BUF).unwrap();
     let mut os_engine_r = OversampleEngine::new(OversampleFactor::Off, MAX_RESAMP_BUF).unwrap();
     let rt_status = RtStatusFlags::default();
@@ -73,6 +75,7 @@ fn test_silent_relu_pipeline_matches_model_reference_without_dc_dither() {
     let (os_model_r, rest) = rest.split_at_mut(MAX_RESAMP_BUF);
     let (crossfade_scratch_l, crossfade_scratch_r) = rest.split_at_mut(MAX_RESAMP_BUF);
     let ctx = DspPipelineContext {
+        channel_mode: crate::loader::ChannelMode::DualMono,
         resampler: &mut resampler,
         os_l: &mut os_engine_l,
         os_r: &mut os_engine_r,

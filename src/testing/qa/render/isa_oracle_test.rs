@@ -42,3 +42,26 @@ fn render_isa_parity_falls_back_to_remote_gap_reason_when_absent() {
         "expected fallback remote gap reason:\n{rendered}"
     );
 }
+
+#[test]
+fn render_performance_shows_latencies_and_fail_banner_on_regression_gate_fail() {
+    let input = concat!(
+        "{\"phase_id\":\"regression_gate\",\"status\":\"FAIL\",\"observed_records\":0,\"expected_records\":10,\"reason\":\"REGRESSION_DETECTED\"}\n",
+        "{\"kind\":\"latency\",\"label\":\"RT_A2_Dyn_Blended_CH3\",\"median_latency_us\":24.2}\n",
+    );
+    let report = parse_quality_report(input).expect("valid report");
+    assert!(report.performance_failed());
+    let rendered = render_quality_report(&report, RenderStyle::Plain);
+    assert!(
+        rendered.contains("FAIL — performance regression gate failed (REGRESSION_DETECTED)"),
+        "expected regression gate failure banner:\n{rendered}"
+    );
+    assert!(
+        rendered.contains("24.2 us"),
+        "expected latency value rendered on regression_gate failure:\n{rendered}"
+    );
+    assert!(
+        !rendered.contains("skipped under --fidelity-only"),
+        "must not print --fidelity-only skip message on FAIL:\n{rendered}"
+    );
+}

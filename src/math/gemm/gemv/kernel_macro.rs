@@ -12,7 +12,6 @@
 /// # Safety
 ///
 /// Caller must ensure valid pointer arithmetic and slice bounds.
-#[macro_export]
 macro_rules! gemv_kernel {
     (
         4,
@@ -223,3 +222,4 @@ macro_rules! gemv_kernel {
         $store_ps($out_c, acc0);
     };
 }
+pub(crate) use gemv_kernel;

@@ -4,7 +4,7 @@
 //! AVX2 single-precision (`f32`) GEMV and batched-GEMM micro-kernels.
 
 use crate::arch::simd::*;
-use crate::gemv_f32_inner_loop_avx2;
+use crate::math::gemm::gemv::f32_kernel_macro::gemv_f32_inner_loop_avx2;
 
 const SMALL_IN_LEN_THRESHOLD_AVX2: usize = 4;
 

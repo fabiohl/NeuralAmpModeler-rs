@@ -56,49 +56,4 @@ macro_rules! impl_avx512_reduce {
     };
 }
 
-macro_rules! impl_avx512vnni_bf16_reduce {
-    () => {
-        const IS_BF16: bool = true;
-
-        #[inline(always)]
-        // SAFETY: ptr is a valid raw pointer to N valid f32 elements;
-        // CPU supports AVX-512 VNNI+BF16 (verified by dispatch).
-        unsafe fn horizontal_sum<const N: usize>(ptr: *const f32) -> f32 {
-            crate::math::common::utility::horizontal_sum_avx512(ptr, N)
-        }
-
-        #[inline(always)]
-        // SAFETY: l and r are valid f32 slices of equal length;
-        // CPU supports AVX-512 VNNI+BF16 (verified by dispatch).
-        unsafe fn compute_energy_stereo(l: &[f32], r: &[f32]) -> (f32, bool) {
-            // SAFETY: l and r satisfy function invariants.
-            unsafe { Avx512Math::compute_energy_stereo(l, r) }
-        }
-
-        #[inline(always)]
-        // SAFETY: data is a valid f32 slice; CPU supports AVX-512 VNNI+BF16.
-        unsafe fn compute_energy(data: &[f32]) -> (f32, bool) {
-            // SAFETY: data satisfies function invariants.
-            unsafe { Avx512Math::compute_energy(data) }
-        }
-
-        #[inline(always)]
-        // SAFETY: a and b are valid f32 slices of equal length;
-        // CPU supports AVX-512 VNNI+BF16.
-        unsafe fn compute_max_diff(a: &[f32], b: &[f32]) -> (f32, bool) {
-            // SAFETY: a and b satisfy function invariants.
-            unsafe { Avx512Math::compute_max_diff(a, b) }
-        }
-
-        #[inline(always)]
-        // SAFETY: left and right are valid f32 slices of equal length;
-        // CPU supports AVX-512 VNNI+BF16.
-        unsafe fn compute_peak_abs_stereo(left: &[f32], right: &[f32]) -> (f32, f32) {
-            // SAFETY: left and right satisfy function invariants.
-            unsafe { Avx512Math::compute_peak_abs_stereo(left, right) }
-        }
-    };
-}
-
 pub(super) use impl_avx512_reduce;
-pub(super) use impl_avx512vnni_bf16_reduce;

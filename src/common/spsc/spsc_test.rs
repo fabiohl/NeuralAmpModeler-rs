@@ -689,3 +689,61 @@ fn test_setup_spsc_capacity_overflow() {
     let err_half = setup_spsc(usize::MAX / 2).expect_err("setup_spsc(usize::MAX / 2) must fail");
     assert_eq!(err_half, SpscSetupError::CapacityOverflow);
 }
+
+#[test]
+fn param_payload_discard_off_rt_retires_models_and_ignores_scalars() {
+    use crate::common::diagnostics::SystemSnapshot;
+    use crate::loader::ModelLoader;
+
+    const MINIMAL_LINEAR: &[u8] = br#"{"version":"0.7.0","architecture":"Linear",
+        "config":{"receptive_field":1,"bias":false},"weights":[1.0]}"#;
+
+    let sys = SystemSnapshot::capture();
+    let model = || {
+        ModelLoader::from_bytes(MINIMAL_LINEAR)
+            .load(&sys)
+            .expect("minimal linear model")
+            .model_l
+            .expect("left channel model")
+    };
+
+    let mut parking_lot: [Option<GcItem>; 16] = std::array::from_fn(|_| None);
+    let overflow = GcOverflowBuffer::new(8);
+    let rt_status = RtStatusFlags::new();
+    let (mut gc_prod, mut gc_cons) = RingBuffer::new(8);
+
+    let mut retire = |payload: ParamPayload| {
+        let mut sink = GcSink {
+            producer: &mut gc_prod,
+            parking_lot: &mut parking_lot,
+            overflow: &overflow,
+            rt_status: &rt_status,
+            parking_lot_dirty: None,
+        };
+        payload.discard_off_rt(&mut sink);
+    };
+
+    retire(ParamPayload::InputGain(0.5));
+    retire(ParamPayload::OutputGain(0.5));
+    assert!(
+        gc_cons.pop().is_err(),
+        "scalar payloads carry no heap content"
+    );
+
+    retire(ParamPayload::LoadModel {
+        model_l: Some(model()),
+        model_r: Some(model()),
+        input_mult_adj: 1.0,
+        output_mult_adj: 1.0,
+        sample_rate: 48000,
+    });
+    let mut retired = 0;
+    while let Ok(item) = gc_cons.pop() {
+        assert!(matches!(item, GcItem::Model(_)));
+        retired += 1;
+    }
+    assert_eq!(
+        retired, 2,
+        "both channel models are handed to the GC cascade"
+    );
+}

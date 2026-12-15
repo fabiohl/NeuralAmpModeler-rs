@@ -30,7 +30,6 @@
 ///   `#[target_feature]` attributes enable intrinsics but do not check the CPU.
 /// - The kernel performs reads only; aliasing between the three pointers
 ///   does not violate memory safety (though it changes the computed sum).
-#[macro_export]
 macro_rules! impl_convolve_stereo {
     (
         $(#[$attr:meta])*
@@ -152,7 +151,6 @@ macro_rules! impl_convolve_stereo {
 /// `coeffs1` must both be `$align`-byte aligned (debug-asserted); the CPU
 /// must support the generated `#[target_feature]` set (runtime dispatch by
 /// the caller). Reads only — aliasing does not violate memory safety.
-#[macro_export]
 macro_rules! impl_convolve_stereo_dual {
     (
         $(#[$attr:meta])*
@@ -312,7 +310,6 @@ macro_rules! impl_convolve_stereo_dual {
 /// both be `$align`-byte aligned (debug-asserted); the CPU must support the
 /// generated `#[target_feature]` set (runtime dispatch by the caller).
 /// Reads only — aliasing does not violate memory safety.
-#[macro_export]
 macro_rules! impl_convolve_mono_dual {
     (
         $(#[$attr:meta])*
@@ -446,7 +443,6 @@ macro_rules! impl_convolve_mono_dual {
 /// requirement (`$loadu`); the CPU must support the generated
 /// `#[target_feature]` set (runtime dispatch by the caller). Reads only —
 /// aliasing does not violate memory safety.
-#[macro_export]
 macro_rules! impl_convolve_mono {
     (
         $(#[$attr:meta])*
@@ -538,3 +534,7 @@ macro_rules! impl_convolve_mono {
         }
     };
 }
+pub(crate) use impl_convolve_mono;
+pub(crate) use impl_convolve_mono_dual;
+pub(crate) use impl_convolve_stereo;
+pub(crate) use impl_convolve_stereo_dual;

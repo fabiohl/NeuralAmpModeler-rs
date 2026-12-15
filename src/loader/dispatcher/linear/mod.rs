@@ -6,22 +6,26 @@
 use super::WeightCursor;
 use super::checked_arith::checked_mul;
 use crate::loader::nam_json::NamModelData;
+use crate::models::ModelError;
 use crate::models::StaticModel;
 use crate::models::linear::LinearModel;
-use anyhow::Context;
 use log::info;
 
 /// Builds a linear model (`LinearModel`) from parsed model data.
 ///
 /// Validates input/output channel configurations, receptive field constraints,
 /// and unpacks weights and optional bias vectors into a boxed [`StaticModel`].
-pub(crate) fn build_linear(data: &NamModelData) -> anyhow::Result<Box<StaticModel>> {
-    let topo = crate::loader::nam_json::get_linear_topology(data)
-        .context("Linear topology not detectable (check receptive_field and bias)")?;
+pub(crate) fn build_linear(data: &NamModelData) -> Result<Box<StaticModel>, ModelError> {
+    let topo = crate::loader::nam_json::get_linear_topology(data).ok_or_else(|| {
+        ModelError::new(
+            crate::common::diagnostics::NamErrorCode::TopologyDetectionFailed,
+            "Linear topology not detectable (check receptive_field and bias)",
+        )
+    })?;
 
-    topo.validate_channels().map_err(anyhow::Error::from)?;
+    topo.validate_channels().map_err(ModelError::from)?;
     topo.validate_weights_count(data.weights.len())
-        .map_err(anyhow::Error::from)?;
+        .map_err(ModelError::from)?;
 
     let num_kernels = topo.num_kernels();
     let num_biases = topo.num_biases();
@@ -52,8 +56,12 @@ pub(crate) fn build_linear(data: &NamModelData) -> anyhow::Result<Box<StaticMode
 
     cursor.verify_exhausted()?;
 
-    let model = LinearModel::new_with_topology(topo, weights, biases)
-        .context("Failed to create LinearModel")?;
+    let model = LinearModel::new_with_topology(topo, weights, biases).map_err(|e| {
+        ModelError::new(
+            crate::common::diagnostics::NamErrorCode::ModelBuildFailed,
+            format!("Failed to create LinearModel: {e}"),
+        )
+    })?;
 
     info!(
         "[Dispatcher] Linear built — in_channels={}, out_channels={}, receptive_field={}, has_bias={}, implementation={:?}, weights_count={}",

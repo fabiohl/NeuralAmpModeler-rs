@@ -50,6 +50,10 @@ path = "src/bin/nam_skips.rs"
 name = "nam_simd_parity"
 path = "src/bin/nam_simd_parity.rs"
 
+[[bin]]
+name = "nam_perf_gate"
+path = "src/bin/nam_perf_gate.rs"
+
 [dependencies]
 NeuralAmpModeler-rs = { path = "../..", features = ["testing"] }
 serde = { version = "1.0.230", features = ["derive"] }

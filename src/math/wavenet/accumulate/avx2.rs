@@ -4,7 +4,7 @@
 //! AVX2 accumulation and activation kernels for WaveNet.
 
 use crate::arch::simd::*;
-use crate::wavenet_simd_avx2;
+use crate::math::wavenet::accumulate::kernel_macro::wavenet_simd_avx2;
 
 /// Builds an AVX2 tail mask with the low `rem` lanes enabled (`-1`) and the rest zero.
 ///

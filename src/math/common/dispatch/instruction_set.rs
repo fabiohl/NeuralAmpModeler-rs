@@ -11,9 +11,9 @@
 ///
 /// In standard production builds (without the opt-in `avx512` feature enabled),
 /// [`InstructionSet::Avx2`] is the sole backend compiled, detected, and dispatched.
-/// The [`InstructionSet::Avx512`] and [`InstructionSet::Avx512VnniBf16`] variants are
-/// maintained in the stable public API for consumer neutrality, but are only selected
-/// when the crate is explicitly compiled with the `avx512` research/evaluation feature.
+/// The [`InstructionSet::Avx512`] variant is maintained in the stable public API for
+/// consumer neutrality, but is only selected when the crate is explicitly compiled with
+/// the `avx512` research/evaluation feature.
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd)]
 pub enum InstructionSet {
@@ -26,9 +26,4 @@ pub enum InstructionSet {
     ///
     /// Only detected and dispatched when the `avx512` feature is explicitly enabled.
     Avx512,
-    /// AVX-512 VNNI + BF16 (legacy / evaluation-only; runtime detection uses standard AVX-512).
-    #[deprecated(
-        note = "Avx512VnniBf16 is legacy/evaluation-only. Default production dispatch is Avx2; standard AVX-512 f32 math is a research opt-in behind the `avx512` feature."
-    )]
-    Avx512VnniBf16,
 }

@@ -117,9 +117,8 @@ impl super::LinearFftState {
 
         #[cfg(nam_avx512)]
         {
-            #[expect(deprecated)]
             match self.isa {
-                InstructionSet::Avx512 | InstructionSet::Avx512VnniBf16 => {
+                InstructionSet::Avx512 => {
                     // Partition 0 (delays P..2P−1)
                     // SAFETY: self.isa guarantees AVX-512 support; all buffers are sized to num_bins.
                     unsafe {

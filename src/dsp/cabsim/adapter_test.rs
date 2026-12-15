@@ -1449,3 +1449,143 @@ fn impulse_delay_is_constant_for_any_blocking() {
         assert_eq!(hits, expected, "block {block}: impulse delays drifted");
     }
 }
+
+// ── CabSimPair: validated constructors ───────────────────
+
+fn float_wav(channels: u16, interleaved: &[f32], sample_rate: u32) -> Vec<u8> {
+    let data_size = (interleaved.len() * 4) as u32;
+    let block_align = channels * 4;
+    let mut buf = Vec::with_capacity(44 + data_size as usize);
+    buf.extend_from_slice(b"RIFF");
+    buf.extend_from_slice(&(36 + data_size).to_le_bytes());
+    buf.extend_from_slice(b"WAVEfmt ");
+    buf.extend_from_slice(&16u32.to_le_bytes());
+    buf.extend_from_slice(&3u16.to_le_bytes());
+    buf.extend_from_slice(&channels.to_le_bytes());
+    buf.extend_from_slice(&sample_rate.to_le_bytes());
+    buf.extend_from_slice(&(sample_rate * u32::from(block_align)).to_le_bytes());
+    buf.extend_from_slice(&block_align.to_le_bytes());
+    buf.extend_from_slice(&32u16.to_le_bytes());
+    buf.extend_from_slice(b"data");
+    buf.extend_from_slice(&data_size.to_le_bytes());
+    for s in interleaved {
+        buf.extend_from_slice(&s.to_le_bytes());
+    }
+    buf
+}
+
+#[test]
+fn pair_from_samples_mono_ir_shares_kernel_and_sets_mono_flag() {
+    let ir = synth_ir(64, 300.0, 12.0, 48000);
+    let pair = CabSimPair::from_samples(&ir, None, 48000, 32).expect("mono pair");
+    assert!(pair.ir_is_mono);
+    assert_eq!(pair.partition_size(), 32);
+    assert_eq!(pair.sample_rate, 48000);
+}
+
+#[test]
+fn pair_from_samples_distinct_stereo_ir_clears_mono_flag() {
+    let l = synth_ir(64, 300.0, 12.0, 48000);
+    let mut r = l.clone();
+    r[3] = 0.5;
+    let pair = CabSimPair::from_samples(&l, Some(&r), 48000, 32).expect("stereo pair");
+    assert!(!pair.ir_is_mono);
+}
+
+#[test]
+fn pair_from_samples_identical_stereo_ir_keeps_mono_flag() {
+    let ir = synth_ir(64, 300.0, 12.0, 48000);
+    let pair = CabSimPair::from_samples(&ir, Some(&ir), 48000, 32).expect("stereo pair");
+    assert!(pair.ir_is_mono);
+}
+
+#[test]
+fn pair_from_loaded_ir_matches_from_samples_bit_exact() {
+    let l = synth_ir(96, 300.0, 12.0, 48000);
+    let r: Vec<f32> = l
+        .iter()
+        .enumerate()
+        .map(|(i, s)| if i == 0 { *s } else { *s * 0.5 })
+        .collect();
+    let interleaved: Vec<f32> = l.iter().zip(&r).flat_map(|(a, b)| [*a, *b]).collect();
+    let wav = float_wav(2, &interleaved, 48000);
+    let ir = CabSimLoadedIr::load_from_memory(&wav, 0, IrLevelPolicy::Preserved)
+        .expect("stereo IR must parse");
+
+    let mut via_ir = CabSimPair::from_loaded_ir(&ir, 32).expect("pair from loaded IR");
+    let mut direct = CabSimPair::from_samples(&l, Some(&r), 48000, 32).expect("pair from samples");
+    assert!(!via_ir.ir_is_mono);
+    assert_eq!(via_ir.sample_rate, direct.sample_rate);
+
+    let input: Vec<f32> = (0..256).map(|n| (n as f32 * 0.1).sin() * 0.5).collect();
+    for block in input.chunks_exact(32) {
+        let mut via_l = block.to_vec();
+        let mut via_r = block.to_vec();
+        let mut dir_l = block.to_vec();
+        let mut dir_r = block.to_vec();
+        via_ir.process_block_stereo(&mut via_l, &mut via_r, None);
+        direct.process_block_stereo(&mut dir_l, &mut dir_r, None);
+        assert!(
+            via_l
+                .iter()
+                .zip(&dir_l)
+                .all(|(a, b)| a.to_bits() == b.to_bits()),
+            "L output must be bit-identical between constructors"
+        );
+        assert!(
+            via_r
+                .iter()
+                .zip(&dir_r)
+                .all(|(a, b)| a.to_bits() == b.to_bits()),
+            "R output must be bit-identical between constructors"
+        );
+    }
+}
+
+#[test]
+fn pair_from_bytes_stereo_wav_keeps_channels_independent() {
+    let frames = 64usize;
+    let interleaved: Vec<f32> = (0..frames)
+        .flat_map(|n| {
+            [
+                if n == 0 { 1.0 } else { 0.0 },
+                if n == 1 { 1.0 } else { 0.0 },
+            ]
+        })
+        .collect();
+    let wav = float_wav(2, &interleaved, 48000);
+    let pair = CabSimPair::from_bytes(&wav, 0, IrLevelPolicy::Preserved, 32)
+        .expect("stereo pair from bytes");
+    assert!(!pair.ir_is_mono);
+    assert_eq!(pair.sample_rate, 48000);
+    assert_eq!(pair.partition_size(), 32);
+}
+
+#[test]
+fn pair_from_bytes_rejects_non_wav_input_with_ir_error() {
+    let err = CabSimPair::from_bytes(b"not a wav", 0, IrLevelPolicy::Preserved, 32)
+        .err()
+        .expect("garbage must fail");
+    assert!(matches!(err, CabSimPairError::Ir(_)));
+}
+
+#[test]
+fn pair_from_path_missing_file_reports_ir_error() {
+    let err = CabSimPair::from_path(
+        Path::new("/nonexistent/cabsim_missing_ir.wav"),
+        0,
+        IrLevelPolicy::Preserved,
+        32,
+    )
+    .err()
+    .expect("missing file must fail");
+    assert!(matches!(err, CabSimPairError::Ir(_)));
+}
+
+#[test]
+fn pair_from_samples_zero_partition_reports_build_error() {
+    let err = CabSimPair::from_samples(&[1.0], None, 48000, 0)
+        .err()
+        .expect("zero partition must fail");
+    assert_eq!(err, NamErrorCode::InvalidCabsimPartitionSize);
+}

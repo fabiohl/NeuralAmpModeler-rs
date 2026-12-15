@@ -77,7 +77,9 @@ fn push_fallible(output: &mut Vec<f32>, src: &[f32]) -> io::Result<()> {
 /// Resamples `input` from `input_rate` to `output_rate` using the polyphase resampler.
 ///
 /// This is a batch/offline operation: feeds the entire IR through `NamResampler`
-/// and pads with zeros to flush the filter’s delay line.
+/// and pads with zeros to flush the filter’s delay line. Production loading uses
+/// [`resample_ir_aligned`]; this raw variant exists for the conformance suite.
+#[cfg(test)]
 pub(crate) fn resample(input: &[f32], input_rate: u32, output_rate: u32) -> io::Result<Vec<f32>> {
     resample_impl(input, input_rate, output_rate).map(|(output, _)| output)
 }
@@ -91,9 +93,7 @@ pub(crate) fn resample(input: &[f32], input_rate: u32, output_rate: u32) -> io::
 /// - `output_rate`: target sample rate of the returned vector, in Hz.
 ///
 /// # Alignment & Scaling Contract
-/// The legacy [`CabSimIr::resample`](super::loader::CabSimIr::resample) path
-/// preserves raw polyphase output without trimming or scaling. This function
-/// instead:
+/// This function:
 /// 1. Resamples `input` through the polyphase converter (`input_rate` →
 ///    `output_rate` Hz) and drains the FIR window.
 /// 2. Trims only leading output samples whose magnitude is effectively zero
@@ -155,7 +155,7 @@ fn impulse_peak_delay(input_rate: u32, output_rate: u32) -> io::Result<usize> {
 }
 
 fn resample_impl(input: &[f32], input_rate: u32, output_rate: u32) -> io::Result<(Vec<f32>, f64)> {
-    let mut resampler = NamResampler::new_simple_typed(input_rate, output_rate).map_err(|e| {
+    let mut resampler = NamResampler::new(input_rate, output_rate).map_err(|e| {
         io::Error::other(format!(
             "IR resample failed ({} Hz → {} Hz): {}",
             input_rate, output_rate, e

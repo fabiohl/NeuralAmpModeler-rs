@@ -24,11 +24,7 @@
 use std::path::{Path, PathBuf};
 use std::process;
 
-use neural_amp_modeler_rs::common::diagnostics::SystemSnapshot;
-use neural_amp_modeler_rs::common::params::ProcessingParams;
-use neural_amp_modeler_rs::dsp::gate::GateParams;
-use neural_amp_modeler_rs::loader::{LoadOptions, load_and_build_model};
-use neural_amp_modeler_rs::prelude::AdaptiveComputeMode;
+use neural_amp_modeler_rs::prelude::*;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("============================================================");
@@ -94,12 +90,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         file_size as f64 / 1024.0
     );
 
-    // 3. Configure load options (e.g. prewarm behavior).
-    let options = LoadOptions::default();
-
+    // 3. Configure the loader (channel topology and initial prewarm policy).
     // 4. Perform off-RT loading and compilation of model data.
     let start_time = std::time::Instant::now();
-    let model_pair = match load_and_build_model(&path, &sys, false, options) {
+    let model_pair = match ModelLoader::from_path(&path)
+        .channel_mode(ChannelMode::Mono)
+        .prewarm(PrewarmPolicy::Default)
+        .load(&sys)
+    {
         Ok(pair) => pair,
         Err(err) => {
             eprintln!(

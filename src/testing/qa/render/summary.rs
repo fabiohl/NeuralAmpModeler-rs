@@ -128,7 +128,11 @@ pub(super) fn render_footer(report: &QualityReport, p: &Palette) -> String {
     let mut out = String::new();
     out.push_str("───────────────────────────────────────────────────────────────\n");
 
-    if report.performance_not_verified() {
+    if report.performance_failed() {
+        out.push_str(&p.red(
+            "  Performance FAIL (regression_gate) — fidelity gates validated independently.\n\n",
+        ));
+    } else if report.performance_not_verified() {
         out.push_str(
             &p.yellow("  Performance NOT_VERIFIED — fidelity gates validated independently.\n\n"),
         );

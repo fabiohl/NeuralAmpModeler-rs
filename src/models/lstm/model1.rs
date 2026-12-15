@@ -137,7 +137,6 @@ impl<const H: usize, const H1_IH: usize, const H_H4: usize> LstmModel1<H, H1_IH,
             crate::math::common::dispatch_simd!(
                 @self,
                 process_avx512,
-                process_avx512,
                 process_avx2,
                 input,
                 output

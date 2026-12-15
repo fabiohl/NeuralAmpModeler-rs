@@ -111,13 +111,12 @@ pub fn resolve_fixture_by_label(label: &str) -> Option<&'static str> {
 
 /// One explicit benchmark entry of `benches/regression_gate.rs`.
 ///
-/// The struct keeps the `4.0.0` public layout (`bench_label`, `contract_id`,
-/// `fixture`) so downstream literal construction keeps compiling; the
-/// report-only metadata added in `4.1.0` is exposed through the
-/// [`display_label`](Self::display_label) and [`is_micro_batch`](Self::is_micro_batch)
-/// accessor methods instead of new public fields, which would break struct
-/// literals in downstream crates.
+/// Construct entries with [`RtBenchEntry::new`]; the struct is `#[non_exhaustive]`
+/// so report metadata can evolve without breaking downstream code. The report
+/// label and micro-batch flag are stored on the entry itself, so accessors are
+/// plain field reads with no lookup at report time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct RtBenchEntry {
     /// Criterion `bench_function` label of `benches/regression_gate.rs`.
     pub bench_label: &'static str,
@@ -127,246 +126,253 @@ pub struct RtBenchEntry {
     pub contract_id: &'static str,
     /// Model fixture file loaded by the bench (`None` for synthetic/DSP-only benches).
     pub fixture: Option<&'static str>,
+    display_label: &'static str,
+    micro_batch: bool,
 }
 
 impl RtBenchEntry {
+    /// Creates a benchmark entry with its report metadata.
+    pub const fn new(
+        bench_label: &'static str,
+        contract_id: &'static str,
+        fixture: Option<&'static str>,
+        display_label: &'static str,
+        micro_batch: bool,
+    ) -> Self {
+        Self {
+            bench_label,
+            contract_id,
+            fixture,
+            display_label,
+            micro_batch,
+        }
+    }
+
     /// Human-readable display label for contracts and dashboard tables.
-    pub fn display_label(&self) -> &'static str {
-        RT_BENCH_METADATA
-            .iter()
-            .find(|(contract_id, _, _)| *contract_id == self.contract_id)
-            .map(|(_, display_label, _)| *display_label)
-            .unwrap_or(self.contract_id)
+    pub const fn display_label(&self) -> &'static str {
+        self.display_label
     }
 
     /// Whether the Criterion bench batches `DSP_MICRO_BATCH` blocks per sample.
-    pub fn is_micro_batch(&self) -> bool {
-        RT_BENCH_METADATA
-            .iter()
-            .find(|(contract_id, _, _)| *contract_id == self.contract_id)
-            .map(|(_, _, is_micro_batch)| *is_micro_batch)
-            .unwrap_or(false)
+    pub const fn is_micro_batch(&self) -> bool {
+        self.micro_batch
     }
 }
-
-/// Report-only metadata for [`RT_BENCH_TABLE`], keyed by `contract_id`.
-/// Kept out of the public struct so adding/changing report metadata never
-/// breaks downstream struct literals.
-const RT_BENCH_METADATA: &[(&str, &str, bool)] = &[
-    ("RT_WaveNet_Std_CH16", "WaveNet Standard CH16", false),
-    (
-        "RT_WaveNet_Std_CH16_FastAct",
-        "WaveNet Std CH16 (Fast Act)",
-        false,
-    ),
-    ("RT_WaveNet_Lite_CH12", "WaveNet Lite CH12", false),
-    ("RT_WaveNet_Nano_CH4", "WaveNet Nano CH4", false),
-    ("RT_A2_Full_CH8", "A2 Full CH8", false),
-    ("RT_A2_Lite_CH3", "A2 Lite CH3", false),
-    ("RT_A2_FiLM_Full_CH8", "A2 FiLM Full CH8", false),
-    ("RT_LSTM_1x16", "LSTM 1x16", false),
-    ("RT_LSTM_2x24", "LSTM 2x24", false),
-    ("RT_Linear_Direct_RF4", "Linear RF=4 Direct", true),
-    ("RT_Linear_Fft_RF2048", "Linear FFT RF=2048", false),
-    ("RT_ConvNet", "ConvNet", false),
-    ("RT_WaveNet_ConditionDsp", "WaveNet Condition DSP", false),
-    ("RT_WaveNet_Dyn_Free", "WaveNet Dyn Free", false),
-    ("RT_LSTM_Dyn_1x7", "LSTM Dyn 1x7", false),
-    ("RT_A2_Dyn_Gated_CH8", "A2 Dyn Gated CH8", false),
-    ("RT_A2_Dyn_Blended_CH3", "A2 Dyn Blended CH3", false),
-    ("RT_A2_Max_CH4", "A2 Max CH4", false),
-    ("RT_Container_Slimmable_A2", "Container Slimmable A2", false),
-    ("RT_Sequential_Chain", "Sequential Linear+WaveNet", false),
-    (
-        "RT_DSP_Resampler_44k1_to_48k",
-        "DSP Resampler 44.1k->48k",
-        true,
-    ),
-    (
-        "RT_DSP_Resampler_96k_to_48k",
-        "DSP Resampler 96k->48k",
-        true,
-    ),
-    ("RT_DSP_CabSim_IR_Medium", "DSP CabSim IR Medium", true),
-    (
-        "RT_DSP_Pipeline_DualMono_CabSim",
-        "DSP Pipeline DualMono+CabSim",
-        false,
-    ),
-    ("RT_DSP_Pipeline_HQ_4xOS", "DSP Pipeline HQ (4x OS)", false),
-    (
-        "RT_DSP_Pipeline_AdaptiveOn",
-        "DSP Pipeline (Adaptive On)",
-        false,
-    ),
-    (
-        "RT_Block32_WaveNet_Standard",
-        "Block32 WaveNet Std CH16",
-        false,
-    ),
-    ("RT_Block32_A2_Full", "Block32 A2 Full CH8", false),
-    (
-        "RT_Block32_A2_Dyn_Gated_CH8",
-        "Block32 A2 Dyn Gated CH8",
-        false,
-    ),
-    ("RT_Block32_LSTM_1x16", "Block32 LSTM 1x16", false),
-];
 
 /// Explicit `RT_*` table of `benches/regression_gate.rs` — the canonical
 /// source of truth for `nam_perf_gate`, Criterion latency extraction,
 /// contract initialization, and dashboard rendering.
 pub static RT_BENCH_TABLE: &[RtBenchEntry] = &[
-    RtBenchEntry {
-        bench_label: "RT_WaveNet_Std_CH16",
-        contract_id: "RT_WaveNet_Std_CH16",
-        fixture: Some("BossWN-standard.nam"),
-    },
-    RtBenchEntry {
-        bench_label: "RT_WaveNet_Std_CH16_FastAct",
-        contract_id: "RT_WaveNet_Std_CH16_FastAct",
-        fixture: Some("BossWN-standard.nam"),
-    },
-    RtBenchEntry {
-        bench_label: "RT_WaveNet_Lite_CH12",
-        contract_id: "RT_WaveNet_Lite_CH12",
-        fixture: Some("BossWN-lite.nam"),
-    },
-    RtBenchEntry {
-        bench_label: "RT_WaveNet_Nano_CH4",
-        contract_id: "RT_WaveNet_Nano_CH4",
-        fixture: Some("BossWN-nano.nam"),
-    },
-    RtBenchEntry {
-        bench_label: "RT_A2_Full_CH8",
-        contract_id: "RT_A2_Full_CH8",
-        fixture: Some("wavenet_a2_full.nam"),
-    },
-    RtBenchEntry {
-        bench_label: "RT_A2_Lite_CH3",
-        contract_id: "RT_A2_Lite_CH3",
-        fixture: Some("wavenet_a2_lite.nam"),
-    },
-    RtBenchEntry {
-        bench_label: "RT_A2_FiLM_Full_CH8",
-        contract_id: "RT_A2_FiLM_Full_CH8",
-        fixture: Some("wavenet_a2_film_full.nam"),
-    },
-    RtBenchEntry {
-        bench_label: "RT_LSTM_1x16",
-        contract_id: "RT_LSTM_1x16",
-        fixture: Some("BossLSTM-1x16.nam"),
-    },
-    RtBenchEntry {
-        bench_label: "RT_LSTM_2x24",
-        contract_id: "RT_LSTM_2x24",
-        fixture: Some("lstm_2x24.nam"),
-    },
-    RtBenchEntry {
-        bench_label: "RT_Linear_Direct_RF4",
-        contract_id: "RT_Linear_Direct_RF4",
-        fixture: Some("linear_test.nam"),
-    },
-    RtBenchEntry {
-        bench_label: "RT_Linear_Fft_RF2048",
-        contract_id: "RT_Linear_Fft_RF2048",
-        fixture: None,
-    },
-    RtBenchEntry {
-        bench_label: "RT_ConvNet",
-        contract_id: "RT_ConvNet",
-        fixture: Some("convnet_test.nam"),
-    },
-    RtBenchEntry {
-        bench_label: "RT_WaveNet_ConditionDsp",
-        contract_id: "RT_WaveNet_ConditionDsp",
-        fixture: Some("wavenet_condition_dsp.nam"),
-    },
-    RtBenchEntry {
-        bench_label: "RT_WaveNet_Dyn_Free",
-        contract_id: "RT_WaveNet_Dyn_Free",
-        fixture: Some("wavenet_dyn_free.nam"),
-    },
-    RtBenchEntry {
-        bench_label: "RT_LSTM_Dyn_1x7",
-        contract_id: "RT_LSTM_Dyn_1x7",
-        fixture: Some("lstm_dyn_test.nam"),
-    },
-    RtBenchEntry {
-        bench_label: "RT_A2_Dyn_Gated_CH8",
-        contract_id: "RT_A2_Dyn_Gated_CH8",
-        fixture: Some("a2_dynamic_gated_ch8.nam"),
-    },
-    RtBenchEntry {
-        bench_label: "RT_A2_Dyn_Blended_CH3",
-        contract_id: "RT_A2_Dyn_Blended_CH3",
-        fixture: Some("a2_dynamic_blended_ch3.nam"),
-    },
-    RtBenchEntry {
-        bench_label: "RT_A2_Max_CH4",
-        contract_id: "RT_A2_Max_CH4",
-        fixture: Some("wavenet_a2_max.nam"),
-    },
-    RtBenchEntry {
-        bench_label: "RT_Container_Slimmable_A2",
-        contract_id: "RT_Container_Slimmable_A2",
-        fixture: Some("a2_example.nam"),
-    },
-    RtBenchEntry {
-        bench_label: "RT_Sequential_Chain",
-        contract_id: "RT_Sequential_Chain",
-        fixture: Some("sequential_linear_wavenet.nam"),
-    },
-    RtBenchEntry {
-        bench_label: "RT_DSP_Resampler_44k1_to_48k",
-        contract_id: "RT_DSP_Resampler_44k1_to_48k",
-        fixture: None,
-    },
-    RtBenchEntry {
-        bench_label: "RT_DSP_Resampler_96k_to_48k",
-        contract_id: "RT_DSP_Resampler_96k_to_48k",
-        fixture: None,
-    },
-    RtBenchEntry {
-        bench_label: "RT_DSP_CabSim_IR_Medium",
-        contract_id: "RT_DSP_CabSim_IR_Medium",
-        fixture: None,
-    },
-    RtBenchEntry {
-        bench_label: "RT_DSP_Pipeline_DualMono_CabSim",
-        contract_id: "RT_DSP_Pipeline_DualMono_CabSim",
-        fixture: Some("BossWN-standard.nam"),
-    },
-    RtBenchEntry {
-        bench_label: "RT_DSP_Pipeline_HQ_4xOS",
-        contract_id: "RT_DSP_Pipeline_HQ_4xOS",
-        fixture: None,
-    },
-    RtBenchEntry {
-        bench_label: "RT_DSP_Pipeline_AdaptiveOn",
-        contract_id: "RT_DSP_Pipeline_AdaptiveOn",
-        fixture: Some("BossWN-standard.nam"),
-    },
-    RtBenchEntry {
-        bench_label: "RT_Block32_WaveNet_Standard",
-        contract_id: "RT_Block32_WaveNet_Standard",
-        fixture: Some("BossWN-standard.nam"),
-    },
-    RtBenchEntry {
-        bench_label: "RT_Block32_A2_Full",
-        contract_id: "RT_Block32_A2_Full",
-        fixture: Some("wavenet_a2_full.nam"),
-    },
-    RtBenchEntry {
-        bench_label: "RT_Block32_A2_Dyn_Gated_CH8",
-        contract_id: "RT_Block32_A2_Dyn_Gated_CH8",
-        fixture: Some("a2_dynamic_gated_ch8.nam"),
-    },
-    RtBenchEntry {
-        bench_label: "RT_Block32_LSTM_1x16",
-        contract_id: "RT_Block32_LSTM_1x16",
-        fixture: Some("BossLSTM-1x16.nam"),
-    },
+    RtBenchEntry::new(
+        "RT_WaveNet_Std_CH16",
+        "RT_WaveNet_Std_CH16",
+        Some("BossWN-standard.nam"),
+        "WaveNet Standard CH16",
+        false,
+    ),
+    RtBenchEntry::new(
+        "RT_WaveNet_Std_CH16_FastAct",
+        "RT_WaveNet_Std_CH16_FastAct",
+        Some("BossWN-standard.nam"),
+        "WaveNet Std CH16 (Fast Act)",
+        false,
+    ),
+    RtBenchEntry::new(
+        "RT_WaveNet_Lite_CH12",
+        "RT_WaveNet_Lite_CH12",
+        Some("BossWN-lite.nam"),
+        "WaveNet Lite CH12",
+        false,
+    ),
+    RtBenchEntry::new(
+        "RT_WaveNet_Nano_CH4",
+        "RT_WaveNet_Nano_CH4",
+        Some("BossWN-nano.nam"),
+        "WaveNet Nano CH4",
+        false,
+    ),
+    RtBenchEntry::new(
+        "RT_A2_Full_CH8",
+        "RT_A2_Full_CH8",
+        Some("wavenet_a2_full.nam"),
+        "A2 Full CH8",
+        false,
+    ),
+    RtBenchEntry::new(
+        "RT_A2_Lite_CH3",
+        "RT_A2_Lite_CH3",
+        Some("wavenet_a2_lite.nam"),
+        "A2 Lite CH3",
+        false,
+    ),
+    RtBenchEntry::new(
+        "RT_A2_FiLM_Full_CH8",
+        "RT_A2_FiLM_Full_CH8",
+        Some("wavenet_a2_film_full.nam"),
+        "A2 FiLM Full CH8",
+        false,
+    ),
+    RtBenchEntry::new(
+        "RT_LSTM_1x16",
+        "RT_LSTM_1x16",
+        Some("BossLSTM-1x16.nam"),
+        "LSTM 1x16",
+        false,
+    ),
+    RtBenchEntry::new(
+        "RT_LSTM_2x24",
+        "RT_LSTM_2x24",
+        Some("lstm_2x24.nam"),
+        "LSTM 2x24",
+        false,
+    ),
+    RtBenchEntry::new(
+        "RT_Linear_Direct_RF4",
+        "RT_Linear_Direct_RF4",
+        Some("linear_test.nam"),
+        "Linear RF=4 Direct",
+        true,
+    ),
+    RtBenchEntry::new(
+        "RT_Linear_Fft_RF2048",
+        "RT_Linear_Fft_RF2048",
+        None,
+        "Linear FFT RF=2048",
+        false,
+    ),
+    RtBenchEntry::new(
+        "RT_ConvNet",
+        "RT_ConvNet",
+        Some("convnet_test.nam"),
+        "ConvNet",
+        false,
+    ),
+    RtBenchEntry::new(
+        "RT_WaveNet_ConditionDsp",
+        "RT_WaveNet_ConditionDsp",
+        Some("wavenet_condition_dsp.nam"),
+        "WaveNet Condition DSP",
+        false,
+    ),
+    RtBenchEntry::new(
+        "RT_WaveNet_Dyn_Free",
+        "RT_WaveNet_Dyn_Free",
+        Some("wavenet_dyn_free.nam"),
+        "WaveNet Dyn Free",
+        false,
+    ),
+    RtBenchEntry::new(
+        "RT_LSTM_Dyn_1x7",
+        "RT_LSTM_Dyn_1x7",
+        Some("lstm_dyn_test.nam"),
+        "LSTM Dyn 1x7",
+        false,
+    ),
+    RtBenchEntry::new(
+        "RT_A2_Dyn_Gated_CH8",
+        "RT_A2_Dyn_Gated_CH8",
+        Some("a2_dynamic_gated_ch8.nam"),
+        "A2 Dyn Gated CH8",
+        false,
+    ),
+    RtBenchEntry::new(
+        "RT_A2_Dyn_Blended_CH3",
+        "RT_A2_Dyn_Blended_CH3",
+        Some("a2_dynamic_blended_ch3.nam"),
+        "A2 Dyn Blended CH3",
+        false,
+    ),
+    RtBenchEntry::new(
+        "RT_A2_Max_CH4",
+        "RT_A2_Max_CH4",
+        Some("wavenet_a2_max.nam"),
+        "A2 Max CH4",
+        false,
+    ),
+    RtBenchEntry::new(
+        "RT_Container_Slimmable_A2",
+        "RT_Container_Slimmable_A2",
+        Some("a2_example.nam"),
+        "Container Slimmable A2",
+        false,
+    ),
+    RtBenchEntry::new(
+        "RT_Sequential_Chain",
+        "RT_Sequential_Chain",
+        Some("sequential_linear_wavenet.nam"),
+        "Sequential Linear+WaveNet",
+        false,
+    ),
+    RtBenchEntry::new(
+        "RT_DSP_Resampler_44k1_to_48k",
+        "RT_DSP_Resampler_44k1_to_48k",
+        None,
+        "DSP Resampler 44.1k->48k",
+        true,
+    ),
+    RtBenchEntry::new(
+        "RT_DSP_Resampler_96k_to_48k",
+        "RT_DSP_Resampler_96k_to_48k",
+        None,
+        "DSP Resampler 96k->48k",
+        true,
+    ),
+    RtBenchEntry::new(
+        "RT_DSP_CabSim_IR_Medium",
+        "RT_DSP_CabSim_IR_Medium",
+        None,
+        "DSP CabSim IR Medium",
+        true,
+    ),
+    RtBenchEntry::new(
+        "RT_DSP_Pipeline_DualMono_CabSim",
+        "RT_DSP_Pipeline_DualMono_CabSim",
+        Some("BossWN-standard.nam"),
+        "DSP Pipeline DualMono+CabSim",
+        false,
+    ),
+    RtBenchEntry::new(
+        "RT_DSP_Pipeline_HQ_4xOS",
+        "RT_DSP_Pipeline_HQ_4xOS",
+        None,
+        "DSP Pipeline HQ (4x OS)",
+        false,
+    ),
+    RtBenchEntry::new(
+        "RT_DSP_Pipeline_AdaptiveOn",
+        "RT_DSP_Pipeline_AdaptiveOn",
+        Some("BossWN-standard.nam"),
+        "DSP Pipeline (Adaptive On)",
+        false,
+    ),
+    RtBenchEntry::new(
+        "RT_Block32_WaveNet_Standard",
+        "RT_Block32_WaveNet_Standard",
+        Some("BossWN-standard.nam"),
+        "Block32 WaveNet Std CH16",
+        false,
+    ),
+    RtBenchEntry::new(
+        "RT_Block32_A2_Full",
+        "RT_Block32_A2_Full",
+        Some("wavenet_a2_full.nam"),
+        "Block32 A2 Full CH8",
+        false,
+    ),
+    RtBenchEntry::new(
+        "RT_Block32_A2_Dyn_Gated_CH8",
+        "RT_Block32_A2_Dyn_Gated_CH8",
+        Some("a2_dynamic_gated_ch8.nam"),
+        "Block32 A2 Dyn Gated CH8",
+        false,
+    ),
+    RtBenchEntry::new(
+        "RT_Block32_LSTM_1x16",
+        "RT_Block32_LSTM_1x16",
+        Some("BossLSTM-1x16.nam"),
+        "Block32 LSTM 1x16",
+        false,
+    ),
 ];
 
 /// Canonical fidelity entry specification for initializing new quality contracts.

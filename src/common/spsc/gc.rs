@@ -181,7 +181,6 @@ macro_rules! define_gc_item {
 define_gc_item! {
     Model(crate::models::StaticModel) = 1,
     Resampler(crate::dsp::resampler::NamResampler) = 2,
-    CabSimIr(crate::dsp::cabsim::loader::CabSimIr) = 3,
     CabConvAdapter(crate::dsp::cabsim::adapter::CabSimAdapter) = 4,
     Oversample(crate::dsp::oversample::OversampleEngine) = 5,
     Streaming(crate::dsp::resampling::StreamingResampleBuffer) = 6,

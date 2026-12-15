@@ -184,7 +184,9 @@ fn cmd_append(args: &[String]) {
         Ok(v) => v.clone(),
         Err(e) => die_usage("append", &e),
     };
-    let status = match required(&flags, "status").and_then(|s| LongPhaseStatus::from_str(s)) {
+    let status = match required(&flags, "status")
+        .and_then(|s| LongPhaseStatus::from_str(s).map_err(|e| e.to_string()))
+    {
         Ok(s) => s,
         Err(e) => die_usage("append", &e),
     };
@@ -242,7 +244,7 @@ fn cmd_append(args: &[String]) {
     let reason = match flags.get("reason") {
         Some(value) => match LongReason::from_str(value) {
             Ok(r) => Some(r),
-            Err(e) => die_usage("append", &e),
+            Err(e) => die_usage("append", &e.to_string()),
         },
         None => None,
     };

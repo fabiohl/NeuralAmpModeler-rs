@@ -3,10 +3,10 @@
 
 //! Optimized PReLU (Parametric ReLU) activation kernels.
 
-use crate::activation_simd_avx2;
-#[cfg(nam_avx512)]
-use crate::activation_simd_avx512;
 use crate::arch::simd::*;
+use crate::math::activations::kernel_macro::activation_simd_avx2;
+#[cfg(nam_avx512)]
+use crate::math::activations::kernel_macro::activation_simd_avx512;
 
 /// Vector approximation of `PReLU(x) = x > 0 ? x : alpha * x` using AVX2.
 ///

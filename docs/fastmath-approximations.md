@@ -227,7 +227,7 @@ Under continuous zero input, WaveNet models produce a static DC residual output 
 To prevent CPU soft-emulation penalties when handling subnormal (denormal) floating-point numbers:
 
 - The full DSP callback reasserts native DAZ/FTZ on supported `x86_64` and `aarch64` targets ([`src/dsp/pipeline/capture.rs`](../src/dsp/pipeline/capture.rs), [`src/math/common/ops.rs`](../src/math/common/ops.rs)).
-- `DENORMAL_DITHER_OFFSET = 1.0e-11` remains public for API compatibility but is not injected into model input or subtracted from its output; this avoids a fixed DC perturbation through nonlinear models.
+- The pipeline does not inject a fixed DC offset into model input or subtract one from its output; this avoids a DC perturbation through nonlinear models.
 
 ### 4.3 Prohibition of Unspecified Algebraic Float Operations (`algebraic_*`)
 

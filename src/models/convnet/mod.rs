@@ -17,6 +17,7 @@ pub use batch_norm::BatchNorm1D;
 pub use block::ConvNetBlock;
 pub use model::{ConvNetModel, LinearHead};
 
+use super::ModelError;
 use super::NamModel;
 use super::sealed;
 
@@ -60,7 +61,7 @@ impl NamModel for ConvNetModel {
         self.receptive_field_size + 1
     }
 
-    fn set_max_buffer_size(&mut self, _max_buf: usize) -> anyhow::Result<()> {
+    fn set_max_buffer_size(&mut self, _max_buf: usize) -> Result<(), ModelError> {
         Ok(())
     }
 

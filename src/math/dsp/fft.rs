@@ -15,9 +15,9 @@
 //!
 //! For `f32` processing, stages where `half >= 8` are accelerated via
 //! AVX2/AVX-512 SIMD butterfly kernels, dispatched at runtime through
-//! the [`dispatch_simd!`](crate::dispatch_simd) macro.
+//! the crate-internal `dispatch_simd!` macro.
 
-use crate::dispatch_simd;
+use crate::math::common::dispatch_simd;
 use std::f64::consts::TAU;
 use std::ops::{Add, Mul, Neg, Sub};
 

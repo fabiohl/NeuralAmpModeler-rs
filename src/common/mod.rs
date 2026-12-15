@@ -8,7 +8,7 @@
 /// All atomics inside concurrency protocols must be routed through this module
 /// so a `--cfg loom` build (long suite phase 7) instruments them for
 /// model-checking. See the module docs for the full rationale.
-pub mod atomics;
+pub(crate) mod atomics;
 
 /// Branch-hint helper for statistically rare (fail-closed) paths.
 ///

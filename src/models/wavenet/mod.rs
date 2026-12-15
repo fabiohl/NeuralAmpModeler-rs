@@ -54,6 +54,7 @@ pub mod model_dyn;
 /// Post-stack head sub-object (Conv1D + activation).
 pub mod post_stack_head;
 
+use super::ModelError;
 use super::NamModel;
 use super::sealed;
 
@@ -201,7 +202,7 @@ impl NamModel for model_dyn::WaveNetModelDyn {
         rf
     }
 
-    fn set_max_buffer_size(&mut self, max_buf: usize) -> anyhow::Result<()> {
+    fn set_max_buffer_size(&mut self, max_buf: usize) -> Result<(), ModelError> {
         if let Some(ref mut cond_dsp) = self.condition_dsp {
             cond_dsp.set_max_buffer_size(max_buf)?;
         }

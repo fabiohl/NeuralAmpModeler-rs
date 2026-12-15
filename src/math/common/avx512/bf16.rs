@@ -35,21 +35,4 @@ macro_rules! impl_avx512_bf16 {
     };
 }
 
-macro_rules! impl_avx512vnni_bf16_bf16 {
-    () => {
-        #[inline(always)]
-        // SAFETY: src and dest are valid slices; CPU supports AVX-512 VNNI+BF16.
-        unsafe fn f32_to_bf16(src: &[f32], dest: &mut [u16]) {
-            Avx512Math::f32_to_bf16(src, dest)
-        }
-
-        #[inline(always)]
-        // SAFETY: ptr is a valid mutable pointer to 16 u16 elements; CPU supports AVX-512 VNNI+BF16.
-        unsafe fn store_bf16(ptr: *mut u16, v: Self::V) {
-            Avx512Math::store_bf16(ptr, v)
-        }
-    };
-}
-
 pub(super) use impl_avx512_bf16;
-pub(super) use impl_avx512vnni_bf16_bf16;

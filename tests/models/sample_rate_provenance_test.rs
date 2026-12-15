@@ -206,7 +206,7 @@ fn condition_dsp_mismatch_carries_e1315() {
         Err(e) => e,
     };
     assert_eq!(
-        err.downcast_ref::<NamErrorCode>(),
+        Some(&err.code()),
         Some(&NamErrorCode::NamJsonSampleRateMismatch),
         "expected E1315, got: {err}"
     );

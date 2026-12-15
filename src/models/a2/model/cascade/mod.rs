@@ -18,6 +18,7 @@
 //! pre-processed by the nested DSP before reaching the arrays.
 
 use crate::math::common::{AlignedVec, SimdMath};
+use crate::models::ModelError;
 use crate::models::NamModel;
 use crate::models::StaticModel;
 use crate::models::a2::model::dynamic::WaveNetA2Dyn;
@@ -71,7 +72,7 @@ impl WaveNetA2Cascade {
         arrays: Vec<WaveNetA2Dyn>,
         condition_dsp: Option<Box<StaticModel>>,
         condition_size: usize,
-    ) -> anyhow::Result<Self> {
+    ) -> Result<Self, ModelError> {
         let rf = arrays
             .iter()
             .map(|a| a.receptive_field_size)
@@ -267,7 +268,7 @@ impl WaveNetA2Cascade {
     /// already negotiated is a no-op, including equality (idempotent sizing so
     /// a repeated host quantum cannot wipe stabilized state). Callers that
     /// need a deliberate reset must call [`Self::reset`].
-    pub fn set_max_buffer_size(&mut self, max_buf: usize) -> anyhow::Result<()> {
+    pub fn set_max_buffer_size(&mut self, max_buf: usize) -> Result<(), ModelError> {
         if max_buf <= self.negotiated_max_buffer_size {
             return Ok(());
         }
@@ -287,7 +288,7 @@ impl WaveNetA2Cascade {
     }
 
     /// Resets internal state.
-    pub fn reset(&mut self, sample_rate: u32, max_buffer_size: usize) -> anyhow::Result<()> {
+    pub fn reset(&mut self, sample_rate: u32, max_buffer_size: usize) -> Result<(), ModelError> {
         self.set_max_buffer_size(max_buffer_size)?;
         for arr in &mut self.arrays {
             arr.reset(sample_rate, max_buffer_size)?;

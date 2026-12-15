@@ -34,7 +34,7 @@ use crate::common::diagnostics::NamErrorCode;
 use crate::common::spsc::RtStatusFlags;
 use crate::loader::nam_json::NamModelData;
 use crate::math::common::AlignedVec;
-use crate::models::{NamModel, StaticModel};
+use crate::models::{ModelError, NamModel, StaticModel};
 use std::sync::Arc;
 
 /// Upper bound for the internal scratch planes. Mirrors the pipeline's
@@ -116,9 +116,12 @@ impl SriModelBank {
         data: &NamModelData,
         factor: OversampleFactor,
         max_block: usize,
-    ) -> Result<Self, anyhow::Error> {
+    ) -> Result<Self, ModelError> {
         if max_block == 0 {
-            anyhow::bail!("SriModelBank::from_config: max_block must be non-zero");
+            return Err(ModelError::new(
+                NamErrorCode::InvalidModelTopology,
+                "SriModelBank::from_config: max_block must be non-zero",
+            ));
         }
         let linear = data.architecture == "Linear";
         let effective = if linear {
@@ -139,9 +142,7 @@ impl SriModelBank {
             model.set_prewarm_on_reset(prev);
             models.push(*model);
         }
-        Ok(Self::assemble(
-            factor, effective, linear, max_block, models,
-        )?)
+        Self::assemble(factor, effective, linear, max_block, models).map_err(ModelError::from)
     }
 
     fn assemble(
@@ -212,7 +213,7 @@ impl SriModelBank {
 
     /// Clears every phase and half-band delay line, then re-stabilizes all `M`
     /// phases identically. Off-RT/`reset` boundary only.
-    pub fn reset(&mut self, sample_rate: u32, max_buffer: usize) -> anyhow::Result<()> {
+    pub fn reset(&mut self, sample_rate: u32, max_buffer: usize) -> Result<(), ModelError> {
         self.os.reset();
         for model in &mut self.phases {
             model.reset(sample_rate, max_buffer)?;

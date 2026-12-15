@@ -296,9 +296,8 @@ impl ResamplerCore {
     ) -> ResamplerProgress {
         #[cfg(nam_avx512)]
         {
-            #[expect(deprecated)]
             match effective_instruction_set() {
-                InstructionSet::Avx512 | InstructionSet::Avx512VnniBf16 => {
+                InstructionSet::Avx512 => {
                     self.process_internal::<Avx512Math>(in_l, in_r, out_l, out_r)
                 }
                 InstructionSet::Avx2 => self.process_internal::<Avx2Math>(in_l, in_r, out_l, out_r),
@@ -320,9 +319,8 @@ impl ResamplerCore {
     ) -> ResamplerProgress {
         #[cfg(nam_avx512)]
         {
-            #[expect(deprecated)]
             match effective_instruction_set() {
-                InstructionSet::Avx512 | InstructionSet::Avx512VnniBf16 => {
+                InstructionSet::Avx512 => {
                     self.process_internal_mono::<Avx512Math>(in_l, out_l, out_r)
                 }
                 InstructionSet::Avx2 => self.process_internal_mono::<Avx2Math>(in_l, out_l, out_r),

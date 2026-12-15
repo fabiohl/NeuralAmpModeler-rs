@@ -3,14 +3,23 @@
 
 //! Slimmable metadata validation for WaveNet models.
 
+use super::TopologyError;
+use crate::common::diagnostics::NamErrorCode;
 use crate::loader::nam_json::model::NamLayerConfig;
 use crate::loader::nam_json::validation::MAX_WAVENET_FREE_CHANNELS;
+
+fn slim_err(reason: String) -> TopologyError {
+    TopologyError {
+        code: NamErrorCode::InvalidFeatureTopology,
+        reason,
+    }
+}
 
 /// Validates slimmable metadata invariants across layer arrays.
 pub fn validate_slimmable_metadata(
     layers: &[NamLayerConfig],
     channels: &[usize],
-) -> Result<Option<Vec<Vec<usize>>>, String> {
+) -> Result<Option<Vec<Vec<usize>>>, TopologyError> {
     let any_slimmable = layers.iter().any(|l| l.slimmable.is_some());
     if !any_slimmable {
         return Ok(None);
@@ -32,9 +41,9 @@ pub fn validate_slimmable_metadata(
             })
             .unwrap_or(1);
         if hk != 1 {
-            return Err(format!(
+            return Err(slim_err(format!(
                 "Layer {j} slimmable requires head_kernel_size==1, got {hk}."
-            ));
+            )));
         }
 
         // C++ `compute_slim_bottleneck` (`slimmable.cpp:80-85`) reduces to
@@ -45,9 +54,9 @@ pub fn validate_slimmable_metadata(
         let full_ch = channels.get(j).copied().unwrap_or(0);
         let bottleneck = layer.bottleneck.unwrap_or(full_ch);
         if bottleneck != full_ch {
-            return Err(format!(
+            return Err(slim_err(format!(
                 "Layer {j} slimmable requires bottleneck==channels ({full_ch}), got {bottleneck}."
-            ));
+            )));
         }
 
         if let Some(raw) = layer.layer_raw.as_ref().and_then(|r| r.as_object()) {
@@ -57,12 +66,14 @@ pub fn validate_slimmable_metadata(
             for key in ["groups", "groups_input", "groups_input_mixin"] {
                 if let Some(value) = raw.get(key) {
                     let Some(v) = value.as_u64() else {
-                        return Err(format!(
+                        return Err(slim_err(format!(
                             "Layer {j} slimmable requires {key} to be a non-negative integer."
-                        ));
+                        )));
                     };
                     if v != 1 {
-                        return Err(format!("Layer {j} slimmable requires {key}==1, got {v}."));
+                        return Err(slim_err(format!(
+                            "Layer {j} slimmable requires {key}==1, got {v}."
+                        )));
                     }
                 }
             }
@@ -71,34 +82,36 @@ pub fn validate_slimmable_metadata(
                     continue;
                 };
                 let Some(obj) = block.as_object() else {
-                    return Err(format!(
+                    return Err(slim_err(format!(
                         "Layer {j} slimmable requires '{key}' to be an object when present."
-                    ));
+                    )));
                 };
                 let active = match obj.get("active") {
                     Some(a) => a.as_bool().ok_or_else(|| {
-                        format!("Layer {j} slimmable requires '{key}.active' to be a boolean.")
+                        slim_err(format!(
+                            "Layer {j} slimmable requires '{key}.active' to be a boolean."
+                        ))
                     })?,
                     None => default_active,
                 };
                 match obj.get("groups") {
                     Some(groups_val) => {
                         let Some(groups) = groups_val.as_u64() else {
-                            return Err(format!(
+                            return Err(slim_err(format!(
                                 "Layer {j} slimmable requires '{key}.groups' to be a \
                                  non-negative integer."
-                            ));
+                            )));
                         };
                         if active && groups != 1 {
-                            return Err(format!(
+                            return Err(slim_err(format!(
                                 "Layer {j} slimmable requires {key}.groups==1, got {groups}."
-                            ));
+                            )));
                         }
                     }
                     None if active => {
-                        return Err(format!(
+                        return Err(slim_err(format!(
                             "Layer {j} slimmable requires '{key}.groups' when active."
-                        ));
+                        )));
                     }
                     None => {}
                 }
@@ -116,10 +129,10 @@ pub fn validate_slimmable_metadata(
 
         let method = cfg.method.as_deref().unwrap_or("");
         if method != "slice_channels_uniform" {
-            return Err(format!(
+            return Err(slim_err(format!(
                 "Layer {i} has unsupported slimmable method '{method}'. \
                  Only 'slice_channels_uniform' is supported."
-            ));
+            )));
         }
 
         let full_ch = channels.get(i).copied().unwrap_or(0);
@@ -137,37 +150,37 @@ pub fn validate_slimmable_metadata(
 
         if !ac.is_empty() {
             if ac.len() > MAX_WAVENET_FREE_CHANNELS {
-                return Err(format!(
+                return Err(slim_err(format!(
                     "Layer {i} has {} slimmable breakpoints, exceeding maximum {} — DoS/OOM protection.",
                     ac.len(),
                     MAX_WAVENET_FREE_CHANNELS
-                ));
+                )));
             }
             for w in ac.windows(2) {
                 if w[0] >= w[1] {
-                    return Err(format!(
+                    return Err(slim_err(format!(
                         "Layer {i} slimmable channels must be strictly ascending: {:?}.",
                         ac
-                    ));
+                    )));
                 }
             }
             if ac.contains(&0) {
-                return Err(format!(
+                return Err(slim_err(format!(
                     "Layer {i} slimmable channels contain a zero value: {:?}.",
                     ac
-                ));
+                )));
             }
             if ac.iter().any(|&c| c > MAX_WAVENET_FREE_CHANNELS) {
-                return Err(format!(
+                return Err(slim_err(format!(
                     "Layer {i} slimmable channels contain a value exceeding maximum {}: {:?}.",
                     MAX_WAVENET_FREE_CHANNELS, ac
-                ));
+                )));
             }
             if ac.last().copied().unwrap_or(0) != full_ch {
-                return Err(format!(
+                return Err(slim_err(format!(
                     "Layer {i} slimmable allowed_channels last entry must equal full channels ({full_ch}): {:?}.",
                     ac
-                ));
+                )));
             }
         }
 
@@ -176,9 +189,9 @@ pub fn validate_slimmable_metadata(
 
     // C++ slimmable.cpp:371-393: At least one layer array must have non-empty allowed_channels.
     if !per_array.iter().any(|a| !a.is_empty()) {
-        return Err(
+        return Err(slim_err(
             "SlimmableWavenet: at least one layer array must have allowed_channels.".to_string(),
-        );
+        ));
     }
 
     Ok(Some(per_array))

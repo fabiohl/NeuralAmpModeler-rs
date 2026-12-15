@@ -27,6 +27,8 @@ pub mod slimmable;
 /// WaveNet dilated convolution architecture: Standard, Lite, Feather, Nano, Dynamic variants.
 pub mod wavenet;
 
+/// Typed errors for model construction, weight ingestion, and state (re)allocation.
+mod error;
 /// Sealed [`NamModel`] trait contract and shared prewarm/cost helpers.
 mod model_trait;
 /// NamModel trait implementation for StaticModel (dispatch methods).
@@ -35,6 +37,7 @@ mod nam_model;
 pub(crate) mod plane_adapter;
 mod static_model;
 
+pub use error::{ModelError, ModelGeometryError};
 pub use model_trait::NamModel;
 pub(crate) use model_trait::{drain_prewarm_until_complete, sealed};
 pub use static_model::StaticModel;

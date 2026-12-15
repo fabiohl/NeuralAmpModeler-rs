@@ -331,10 +331,10 @@ fn test_json_non_finite_metadata_rejected_with_structured_log() {
     );
 }
 
-/// Requesting dual-mono load when the `dual-mono` feature is disabled
-/// emits a structured WARN and does not instantiate `model_r`.
+/// Requesting a dual-mono load instantiates an independent `model_r` replica
+/// without emitting any divergence warning.
 #[test]
-fn test_warn_dual_mono_divergence_when_dual_mono_disabled() {
+fn test_dual_mono_load_instantiates_right_replica_without_warning() {
     let _guard = LOG_TESTS_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
     ensure_logger();
 
@@ -344,25 +344,13 @@ fn test_warn_dual_mono_divergence_when_dual_mono_disabled() {
 
     let pair = res.expect("wavenet.nam should load successfully");
     assert!(pair.model_l.is_some());
+    assert!(pair.model_r.is_some());
 
-    #[cfg(feature = "dual-mono")]
-    {
-        assert!(pair.model_r.is_some());
-    }
-
-    #[cfg(not(feature = "dual-mono"))]
-    {
-        assert!(pair.model_r.is_none());
-        let snap = log_snapshot();
-        assert!(
-            buffer_has(
-                &snap,
-                "WARN",
-                "[Loader] Requested dual-mono processing but feature 'dual-mono' is disabled"
-            ),
-            "LogBuffer must capture the F13 warning when dual-mono is disabled"
-        );
-    }
+    let snap = log_snapshot();
+    assert!(
+        !buffer_has(&snap, "WARN", "[Loader] Requested dual-mono processing"),
+        "dual-mono load must not emit a feature-divergence warning"
+    );
 }
 
 /// Unit test verifying that a real `NambError` can be inspected directly via

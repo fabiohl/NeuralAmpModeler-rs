@@ -24,6 +24,7 @@ pub mod isa_guard;
 pub mod metrics;
 pub mod mushra;
 pub mod perceptual;
+pub mod pipeline_test_util;
 #[cfg(feature = "testing")]
 #[cfg_attr(docsrs, doc(cfg(feature = "testing")))]
 pub mod qa;
@@ -32,6 +33,8 @@ pub mod reference_oracle;
 pub mod skip;
 pub mod spectral;
 pub mod stress;
+#[cfg(test)]
+mod typed_errors_test;
 pub mod vector_protocol;
 pub mod wav;
 

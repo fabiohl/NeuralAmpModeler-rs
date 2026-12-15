@@ -212,7 +212,7 @@ The worst observed row consumes **0.53%** of the real-time budget, and the
 
 ## 4. Regression Gate — Automated Performance Defense
 
-The `nam_perf_gate run` binary ([`src/bin/nam_perf_gate.rs`](../src/bin/nam_perf_gate.rs) and its modules under `src/bin/nam_perf_gate/`: `cli.rs`, `commands.rs`, `receipt.rs`, `runner.rs`, `verdict.rs`) is the canonical benchmark-based performance defense tool. It compares current timings against a persisted statistical baseline and fails closed if latency degrades beyond the allowed threshold.
+The `nam_perf_gate run` binary ([`tools/qa/src/bin/nam_perf_gate.rs`](../tools/qa/src/bin/nam_perf_gate.rs) and its modules under `tools/qa/src/bin/nam_perf_gate/`: `cli.rs`, `commands.rs`, `receipt.rs`, `runner.rs`, `verdict.rs`) is the canonical benchmark-based performance defense tool. It compares current timings against a persisted statistical baseline and fails closed if latency degrades beyond the allowed threshold.
 
 ### Core Mechanisms
 
@@ -243,11 +243,12 @@ serde — the gate binary only orchestrates `cargo bench`. A different
 repository (a host, a plugin, any Criterion suite) reuses the **same binary** and
 never duplicates the logic, and the crate is not coupled to any consumer name.
 
-1. **Install (route a — recommended).** The crate publishes `/src/bin/`, so the
-   gate binary installs from crates.io pinned to the engine version:
+1. **Build (route a — recommended).** `nam_perf_gate` is a maintainer-only binary of the
+   unpublished `tools/qa` workspace member (`publish = false`), so it is built from the
+   repository checkout pinned to the engine revision:
 
    ```bash
-   cargo install NeuralAmpModeler-rs --features testing --bin nam_perf_gate --version =4.1.0
+   cargo build -p nam-qa --release --bin nam_perf_gate
    ```
 
    Alternatively, point `NAM_PERF_GATE` at any pre-built `nam_perf_gate`
@@ -764,22 +765,15 @@ Real-time resource updates (model swaps, IR reloading, oversampling mode changes
 
 *Real-time guarantees:* All queue operations on the audio thread complete in under 2 µs even under extreme saturation, with zero heap allocations or system calls.
 
-### Real-Time Latency Telemetry: `LatencyHistogram` vs. `AtomicHistogram`
+### Real-Time Latency Telemetry: `LatencyHistogram`
 
-High-frequency latency monitoring in the audio callback requires zero locks, zero memory allocation, and negligible CPU overhead. Two complementary histogram structures serve distinct operational domains:
+High-frequency latency monitoring in the audio callback requires zero locks, zero memory allocation, and negligible CPU overhead. A single histogram structure serves both runtime telemetry and verification suites:
 
-1. **`AtomicHistogram` (Runtime Telemetry in `RtStatusFlags`):**
-
-   * Structure: 32 octave buckets (power-of-two boundaries: $[0, 1), [1, 2), \dots, [2^{30}, 2^{31})\text{ ns}$).
-   * Memory Footprint: 384 bytes (`#[repr(align(128))]`, 6 cache lines).
-   * Trade-off: Compact cache footprint on `RtStatusFlags`, but relative quantization error spans up to $100\%$ ($2\times$) between adjacent power-of-two bucket edges.
-
-2. **`LatencyHistogram` (High-Resolution Verification Telemetry):**
-
-   * Structure: 256 log-linear sub-bins (8 sub-bins per power-of-two octave), covering dynamic range up to $1.07\text{ s}$ ($2^{30}\text{ ns}$).
-   * Relative Error Bound: $\le 12.5\%$ maximum relative error across all percentiles ($p50, p90, p99, p99.9$).
-   * Micro-Benchmark Cost: Measured at **~15.9 ns per `record()` call** (64 calls in $1.019\ \mu\text{s}$ via `dsp_bench`). Zero dynamic allocations, lock-free relaxed atomic increments.
-   * Testing Deployment: Adopted in real-time constraint verification suites ([`tests/rt_constraints/rt_deadline.rs`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tests/rt_constraints/rt_deadline.rs) and [`tests/rt_constraints/rt_jitter.rs`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tests/rt_constraints/rt_jitter.rs)), eliminating power-of-two quantization artifacts and providing fine-grained tail latency visibility without bloating `RtStatusFlags` in production host pipelines.
+* Structure: 256 log-linear sub-bins (8 sub-bins per power-of-two octave), covering dynamic range up to $1.07\text{ s}$ ($2^{30}\text{ ns}$).
+* Memory Footprint: 2176 bytes (`#[repr(align(128))]`, 34 cache lines), embedded in `RtStatusFlags.latency_hist`.
+* Relative Error Bound: $\le 12.5\%$ maximum relative error across all percentiles ($p50, p90, p99, p99.9$).
+* Micro-Benchmark Cost: Measured at **~15.9 ns per `record()` call** (64 calls in $1.019\ \mu\text{s}$ via `dsp_bench`). Zero dynamic allocations, lock-free relaxed atomic increments.
+* Testing Deployment: Adopted in real-time constraint verification suites ([`tests/rt_constraints/rt_deadline.rs`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tests/rt_constraints/rt_deadline.rs) and [`tests/rt_constraints/rt_jitter.rs`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tests/rt_constraints/rt_jitter.rs)), providing fine-grained tail latency visibility with the same resolution as the production telemetry.
 
 ---
 

@@ -1351,7 +1351,7 @@ fn test_a2_fast_shape_condition_dsp_sample_rate_mismatch_rejected() {
         Err(e) => e,
     };
     assert_eq!(
-        err.downcast_ref::<NamErrorCode>(),
+        Some(&err.code()),
         Some(&NamErrorCode::NamJsonSampleRateMismatch),
         "condition_dsp with mismatched sample rate must fail with E1315"
     );

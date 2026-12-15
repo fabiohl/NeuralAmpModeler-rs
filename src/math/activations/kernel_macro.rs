@@ -20,7 +20,6 @@
 /// - `{ $($dual:tt)* }`: body for the 16-wide loop; receives
 ///   `$i` as current offset
 /// - `{ $($single:tt)* }`: body for the 8-wide remainder loop
-#[macro_export]
 macro_rules! activation_simd_avx2 {
     ($i:ident, $len:expr, { $($dual:tt)* }, { $($single:tt)* }) => {
         while $i + 16 <= $len {
@@ -48,7 +47,7 @@ macro_rules! activation_simd_avx2 {
 /// - `$i`: mutable index variable
 /// - `$len`: slice length expression
 /// - `{ $($simd:tt)* }`: body for the 16-wide loop
-#[macro_export]
+#[cfg(nam_avx512)]
 macro_rules! activation_simd_avx512 {
     ($i:ident, $len:expr, { $($simd:tt)* }) => {
         while $i + 16 <= $len {
@@ -59,3 +58,6 @@ macro_rules! activation_simd_avx512 {
         }
     };
 }
+pub(crate) use activation_simd_avx2;
+#[cfg(nam_avx512)]
+pub(crate) use activation_simd_avx512;

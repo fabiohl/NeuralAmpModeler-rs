@@ -2632,7 +2632,8 @@ fn test_layer1x1_post_film_inactive_with_layer1x1_inactive_rejected() {
     assert!(result.is_err());
     let err = result.unwrap_err();
     assert!(
-        err.contains("layer1x1_post_film cannot be active when layer1x1.active is false"),
+        err.reason
+            .contains("layer1x1_post_film cannot be active when layer1x1.active is false"),
         "expected rejection of active post_film without active layer1x1, got: {err}"
     );
 }
@@ -2922,15 +2923,13 @@ fn test_sequential_models_serde_budget() {
 #[test]
 fn test_sequential_dispatch_rejects_empty_models() {
     // The dispatcher recognizes "Sequential" case-sensitively: typed codes
-    // surface through the standard anyhow pipeline exactly like the Linear
-    // builder's codes. An empty `config.models` rejects fail-closed with
-    // SequentialEmptyModels before any child allocation.
-    let direct_code = |err: &anyhow::Error| -> crate::common::diagnostics::NamErrorCode {
-        match err.downcast_ref::<crate::common::diagnostics::NamErrorCode>() {
-            Some(code) => *code,
-            None => panic!("expected a typed NamErrorCode, got: {err}"),
-        }
-    };
+    // surface through the standard dispatcher error contract exactly like the
+    // Linear builder's codes. An empty `config.models` rejects fail-closed
+    // with SequentialEmptyModels before any child allocation.
+    let direct_code =
+        |err: &crate::models::ModelError| -> crate::common::diagnostics::NamErrorCode {
+            err.code()
+        };
 
     // Rejected at topology level: typed codes flow through the dispatcher.
     let json_empty = make_sequential_root_json("");
@@ -3108,8 +3107,8 @@ fn test_sequential_rejects_child_channel_mismatch() {
     let err = crate::loader::dispatcher::build_model(&parsed)
         .err()
         .expect("channel link mismatch must reject");
-    match err.downcast_ref::<crate::common::diagnostics::NamErrorCode>() {
-        Some(crate::common::diagnostics::NamErrorCode::SequentialChannelMismatch) => {}
+    match err.code() {
+        crate::common::diagnostics::NamErrorCode::SequentialChannelMismatch => {}
         other => panic!("expected SequentialChannelMismatch, got {other:?}"),
     }
 
@@ -3126,8 +3125,8 @@ fn test_sequential_rejects_child_channel_mismatch() {
     let err = crate::loader::dispatcher::build_model(&parsed)
         .err()
         .expect("channel link mismatch must reject");
-    match err.downcast_ref::<crate::common::diagnostics::NamErrorCode>() {
-        Some(crate::common::diagnostics::NamErrorCode::SequentialChannelMismatch) => {}
+    match err.code() {
+        crate::common::diagnostics::NamErrorCode::SequentialChannelMismatch => {}
         other => panic!("expected SequentialChannelMismatch, got {other:?}"),
     }
 }
@@ -3148,8 +3147,8 @@ fn test_sequential_rejects_sample_rate_mismatch() {
     let err = crate::loader::dispatcher::build_model(&parsed)
         .err()
         .expect("child rate conflict must reject");
-    match err.downcast_ref::<crate::common::diagnostics::NamErrorCode>() {
-        Some(crate::common::diagnostics::NamErrorCode::SequentialSampleRateMismatch) => {}
+    match err.code() {
+        crate::common::diagnostics::NamErrorCode::SequentialSampleRateMismatch => {}
         other => panic!("expected SequentialSampleRateMismatch, got {other:?}"),
     }
 }
@@ -3170,8 +3169,8 @@ fn test_sequential_rejects_top_level_sample_rate_mismatch() {
     let err = crate::loader::dispatcher::build_model(&parsed)
         .err()
         .expect("top-vs-child rate conflict must reject");
-    match err.downcast_ref::<crate::common::diagnostics::NamErrorCode>() {
-        Some(crate::common::diagnostics::NamErrorCode::SequentialSampleRateMismatch) => {}
+    match err.code() {
+        crate::common::diagnostics::NamErrorCode::SequentialSampleRateMismatch => {}
         other => panic!("expected SequentialSampleRateMismatch, got {other:?}"),
     }
 }
@@ -3600,4 +3599,34 @@ fn test_slimmable_load_model_error_code_mapping() {
         }
         Ok(_) => panic!("expected build to fail for invalid slimmable topology"),
     }
+}
+
+#[test]
+fn nam_date_display_uses_longest_complete_prefix() {
+    let full = NamDate {
+        year: Some(2024),
+        month: Some(3),
+        day: Some(7),
+        ..NamDate::default()
+    };
+    let year_month = NamDate {
+        year: Some(2024),
+        month: Some(3),
+        ..NamDate::default()
+    };
+    let year_only = NamDate {
+        year: Some(2024),
+        ..NamDate::default()
+    };
+    let gap = NamDate {
+        year: Some(2024),
+        day: Some(7),
+        ..NamDate::default()
+    };
+
+    assert_eq!(full.to_string(), "2024-03-07");
+    assert_eq!(year_month.to_string(), "2024-03");
+    assert_eq!(year_only.to_string(), "2024");
+    assert_eq!(gap.to_string(), "");
+    assert_eq!(NamDate::default().to_string(), "");
 }

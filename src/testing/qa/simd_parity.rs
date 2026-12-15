@@ -10,8 +10,8 @@
 
 use std::collections::HashSet;
 use std::fs::{self, OpenOptions};
-use std::io::{ErrorKind, Write};
-use std::path::Path;
+use std::io::{self, ErrorKind, Write};
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
@@ -267,33 +267,150 @@ pub struct SimdParityRecord {
     pub detail: Option<String>,
 }
 
+/// Typed failure while persisting or reconciling SIMD parity records.
+#[non_exhaustive]
+#[derive(Debug, thiserror::Error)]
+pub enum SimdParityError {
+    /// The record has no run identifier, so it cannot be attributed to a run.
+    #[error("cannot write SIMD parity record with empty run_id")]
+    EmptyRunId,
+    /// The record could not be serialized to JSON.
+    #[error("failed to serialize SIMD parity record: {source}")]
+    Serialize {
+        /// Underlying JSON error.
+        #[source]
+        source: serde_json::Error,
+    },
+    /// The output directory could not be created.
+    #[error("failed to create SIMD parity output directory {}: {source}", .path.display())]
+    CreateDir {
+        /// Directory that could not be created.
+        path: PathBuf,
+        /// Underlying filesystem error.
+        #[source]
+        source: io::Error,
+    },
+    /// The JSONL sink could not be opened for appending.
+    #[error("failed to open SIMD parity sink {}: {source}", .path.display())]
+    OpenSink {
+        /// Sink path.
+        path: PathBuf,
+        /// Underlying filesystem error.
+        #[source]
+        source: io::Error,
+    },
+    /// A record could not be written to or flushed in the JSONL sink.
+    #[error("failed to write SIMD parity sink {}: {source}", .path.display())]
+    WriteSink {
+        /// Sink path.
+        path: PathBuf,
+        /// Underlying filesystem error.
+        #[source]
+        source: io::Error,
+    },
+    /// The expected run identifier is empty.
+    #[error("expected_run_id must not be empty")]
+    EmptyExpectedRunId,
+    /// The JSONL file does not exist.
+    #[error("SIMD parity JSONL not found: {}", .path.display())]
+    NotFound {
+        /// Missing JSONL path.
+        path: PathBuf,
+    },
+    /// File metadata could not be inspected.
+    #[error("cannot stat SIMD parity JSONL {}: {source}", .path.display())]
+    Stat {
+        /// JSONL path.
+        path: PathBuf,
+        /// Underlying filesystem error.
+        #[source]
+        source: io::Error,
+    },
+    /// The file metadata is unreadable or the path is a broken symlink.
+    #[error("SIMD parity JSONL {} is unreadable or a broken symlink: {source}", .path.display())]
+    Unreadable {
+        /// JSONL path.
+        path: PathBuf,
+        /// Underlying filesystem error.
+        #[source]
+        source: io::Error,
+    },
+    /// The JSONL path is a directory.
+    #[error("SIMD parity JSONL path {} is a directory", .path.display())]
+    IsDirectory {
+        /// Offending path.
+        path: PathBuf,
+    },
+    /// The JSONL file could not be read.
+    #[error("failed to read SIMD parity JSONL {}: {source}", .path.display())]
+    Read {
+        /// JSONL path.
+        path: PathBuf,
+        /// Underlying filesystem error.
+        #[source]
+        source: io::Error,
+    },
+    /// The JSONL file contains no records.
+    #[error("SIMD parity JSONL {} is empty (0 records)", .path.display())]
+    Empty {
+        /// JSONL path.
+        path: PathBuf,
+    },
+    /// A JSONL line is blank.
+    #[error("malformed empty JSONL line at {}:{line}", .path.display())]
+    EmptyLine {
+        /// JSONL path.
+        path: PathBuf,
+        /// 1-based line number.
+        line: usize,
+    },
+    /// A JSONL line is not a valid parity record.
+    #[error("malformed SIMD parity JSONL at {}:{line}: {source}", .path.display())]
+    MalformedRecord {
+        /// JSONL path.
+        path: PathBuf,
+        /// 1-based line number.
+        line: usize,
+        /// Underlying JSON error.
+        #[source]
+        source: serde_json::Error,
+    },
+}
+
 /// Appends one [`SimdParityRecord`] line to `path`, failing closed on any I/O or serialization error.
-pub fn append_simd_parity_record(path: &Path, record: &SimdParityRecord) -> Result<(), String> {
+pub fn append_simd_parity_record(
+    path: &Path,
+    record: &SimdParityRecord,
+) -> Result<(), SimdParityError> {
     if record.run_id.trim().is_empty() {
-        return Err("cannot write SIMD parity record with empty run_id".to_owned());
+        return Err(SimdParityError::EmptyRunId);
     }
-    let line = serde_json::to_string(record)
-        .map_err(|e| format!("failed to serialize SIMD parity record: {e}"))?;
+    let line =
+        serde_json::to_string(record).map_err(|source| SimdParityError::Serialize { source })?;
 
     let _guard = RECORD_WRITE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
     {
-        fs::create_dir_all(parent).map_err(|e| {
-            format!(
-                "failed to create SIMD parity output directory {}: {e}",
-                parent.display()
-            )
+        fs::create_dir_all(parent).map_err(|source| SimdParityError::CreateDir {
+            path: parent.to_path_buf(),
+            source,
         })?;
     }
     let mut file = OpenOptions::new()
         .create(true)
         .append(true)
         .open(path)
-        .map_err(|e| format!("failed to open SIMD parity sink {}: {e}", path.display()))?;
+        .map_err(|source| SimdParityError::OpenSink {
+            path: path.to_path_buf(),
+            source,
+        })?;
     writeln!(file, "{line}")
         .and_then(|()| file.flush())
-        .map_err(|e| format!("failed to write SIMD parity sink {}: {e}", path.display()))
+        .map_err(|source| SimdParityError::WriteSink {
+            path: path.to_path_buf(),
+            source,
+        })
 }
 
 /// Summary produced by [`reconcile_simd_parity_file`].
@@ -331,45 +448,45 @@ impl SimdParityReconciliation {
 pub fn reconcile_simd_parity_file(
     path: &Path,
     expected_run_id: &str,
-) -> Result<SimdParityReconciliation, String> {
+) -> Result<SimdParityReconciliation, SimdParityError> {
     let expected_run_id = expected_run_id.trim();
     if expected_run_id.is_empty() {
-        return Err("expected_run_id must not be empty".to_owned());
+        return Err(SimdParityError::EmptyExpectedRunId);
     }
 
     match fs::symlink_metadata(path) {
         Ok(_) => {}
-        Err(e) if e.kind() == ErrorKind::NotFound => {
-            return Err(format!("SIMD parity JSONL not found: {}", path.display()));
+        Err(source) if source.kind() == ErrorKind::NotFound => {
+            return Err(SimdParityError::NotFound {
+                path: path.to_path_buf(),
+            });
         }
-        Err(e) => {
-            return Err(format!(
-                "cannot stat SIMD parity JSONL {}: {e}",
-                path.display()
-            ));
+        Err(source) => {
+            return Err(SimdParityError::Stat {
+                path: path.to_path_buf(),
+                source,
+            });
         }
     }
 
-    let meta = fs::metadata(path).map_err(|e| {
-        format!(
-            "SIMD parity JSONL {} is unreadable or a broken symlink: {e}",
-            path.display()
-        )
+    let meta = fs::metadata(path).map_err(|source| SimdParityError::Unreadable {
+        path: path.to_path_buf(),
+        source,
     })?;
     if meta.is_dir() {
-        return Err(format!(
-            "SIMD parity JSONL path {} is a directory",
-            path.display()
-        ));
+        return Err(SimdParityError::IsDirectory {
+            path: path.to_path_buf(),
+        });
     }
 
-    let content = fs::read_to_string(path)
-        .map_err(|e| format!("failed to read SIMD parity JSONL {}: {e}", path.display()))?;
+    let content = fs::read_to_string(path).map_err(|source| SimdParityError::Read {
+        path: path.to_path_buf(),
+        source,
+    })?;
     if content.is_empty() {
-        return Err(format!(
-            "SIMD parity JSONL {} is empty (0 records)",
-            path.display()
-        ));
+        return Err(SimdParityError::Empty {
+            path: path.to_path_buf(),
+        });
     }
 
     let mut violations = Vec::new();
@@ -381,19 +498,17 @@ pub fn reconcile_simd_parity_file(
         let line_no = idx + 1;
         let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
         if line.trim().is_empty() {
-            return Err(format!(
-                "malformed empty JSONL line at {}:{}",
-                path.display(),
-                line_no
-            ));
+            return Err(SimdParityError::EmptyLine {
+                path: path.to_path_buf(),
+                line: line_no,
+            });
         }
-        let record: SimdParityRecord = serde_json::from_str(line).map_err(|e| {
-            format!(
-                "malformed SIMD parity JSONL at {}:{}: {e}",
-                path.display(),
-                line_no
-            )
-        })?;
+        let record: SimdParityRecord =
+            serde_json::from_str(line).map_err(|source| SimdParityError::MalformedRecord {
+                path: path.to_path_buf(),
+                line: line_no,
+                source,
+            })?;
 
         if record.run_id != expected_run_id {
             violations.push(format!(

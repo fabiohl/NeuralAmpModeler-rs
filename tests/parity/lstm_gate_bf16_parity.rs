@@ -1,10 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
-#![cfg(nam_avx512)]
+#![cfg(all(nam_avx512, feature = "on-demand"))]
+
+// on-demand: requires AVX-512 BF16 silicon (avx512bf16); run manually via
+// `cargo test --release --features testing,avx512,on-demand --test parity test_gemv_4gate_bf16_simd_vs_scalar -- --include-ignored`.
 
 use neural_amp_modeler_rs::math::common::gemv_4gate_bf16_fallback;
 use neural_amp_modeler_rs::math::gemm::gemv_4gate_bf16_avx512;
 use proptest::prelude::*;
+use std::sync::Once;
+
+static BF16_SKIP_ONCE: Once = Once::new();
 
 fn f32_to_bf16_bits(value: f32) -> u16 {
     (value.to_bits() >> 16) as u16
@@ -37,12 +43,19 @@ proptest! {
     })]
 
     #[test]
-    #[ignore = "long: paridade BF16 LSTM gate (requer AVX-512 BF16)"]
+    // on-demand: requires AVX-512 BF16 silicon (`avx512bf16`).
+    #[ignore = "on-demand: paridade BF16 LSTM gate (requer AVX-512 BF16)"]
     fn test_gemv_4gate_bf16_simd_vs_scalar(
         (in_frame, w0, w1, w2, w3, bias, out_len, do_bias)
         in gemv_4gate_strategy()
     ) {
         if !std::is_x86_feature_detected!("avx512bf16") {
+            BF16_SKIP_ONCE.call_once(|| {
+                eprintln!(
+                    "[STATUS] SKIP_CAPABILITY reason=\"avx512bf16_not_detected\" \
+                     test=\"lstm_gate_bf16_parity::test_gemv_4gate_bf16_simd_vs_scalar\""
+                );
+            });
             return Ok(());
         }
 

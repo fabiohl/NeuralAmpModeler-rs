@@ -3,7 +3,6 @@
 
 #[cfg(test)]
 mod tests {
-    use super::super::test_util::infra::{TrackingGuard, get_alloc_count};
     use super::super::*;
     use crate::common::params::AdaptiveComputeMode;
     use crate::common::spsc::RtStatusFlags;
@@ -11,6 +10,7 @@ mod tests {
     use crate::dsp::gate::{DynamicHysteresis, GateParams};
     use crate::dsp::oversample::{OversampleEngine, OversampleFactor};
     use crate::dsp::resampler::NamResampler;
+    use crate::testing::pipeline_test_util::infra::{TrackingGuard, get_alloc_count};
 
     use std::sync::atomic::Ordering;
 
@@ -49,7 +49,7 @@ mod tests {
         rt_status: &RtStatusFlags,
     ) -> (Vec<f32>, Vec<f32>) {
         let n = n_samples;
-        let mut resampler = NamResampler::new_simple(host_rate, nam_rate).unwrap();
+        let mut resampler = NamResampler::new(host_rate, nam_rate).unwrap();
 
         let mut bridge = DspBridge::new_boxed();
 
@@ -78,6 +78,7 @@ mod tests {
         let mut os_engine_r = OversampleEngine::new(OversampleFactor::Off, MAX_RESAMP_BUF).unwrap();
 
         let ctx = DspPipelineContext {
+            channel_mode: crate::loader::ChannelMode::DualMono,
             resampler: &mut resampler,
             os_l: &mut os_engine_l,
             os_r: &mut os_engine_r,
@@ -228,7 +229,7 @@ mod tests {
     fn short_dsp_buffers_resamp_out_returns_zero_and_raises_flag() {
         use crate::common::spsc::RT_STATUS_HOST_CONTRACT_VIOLATION;
 
-        let mut resampler = NamResampler::new_simple(48000, 48000).unwrap();
+        let mut resampler = NamResampler::new(48000, 48000).unwrap();
         let mut bridge = DspBridge::new_boxed();
         let rt_status = RtStatusFlags::default();
 
@@ -252,6 +253,7 @@ mod tests {
         let mut os_engine_r = OversampleEngine::new(OversampleFactor::Off, MAX_RESAMP_BUF).unwrap();
 
         let ctx = DspPipelineContext {
+            channel_mode: crate::loader::ChannelMode::DualMono,
             resampler: &mut resampler,
             os_l: &mut os_engine_l,
             os_r: &mut os_engine_r,
@@ -316,7 +318,7 @@ mod tests {
     fn short_model_out_in_run_inference_returns_zero_and_raises_flag() {
         use crate::common::spsc::RT_STATUS_HOST_CONTRACT_VIOLATION;
 
-        let mut resampler = NamResampler::new_simple(48000, 48000).unwrap();
+        let mut resampler = NamResampler::new(48000, 48000).unwrap();
         let rt_status = RtStatusFlags::default();
 
         let mut resamp_mid_l = vec![0.0; MAX_RESAMP_BUF];
@@ -339,6 +341,7 @@ mod tests {
         let mut os_engine_r = OversampleEngine::new(OversampleFactor::Off, MAX_RESAMP_BUF).unwrap();
 
         let mut ctx = DspPipelineContext {
+            channel_mode: crate::loader::ChannelMode::DualMono,
             resampler: &mut resampler,
             os_l: &mut os_engine_l,
             os_r: &mut os_engine_r,
@@ -493,7 +496,7 @@ mod tests {
         let nam_rate = 48000;
         let n_samples = 64;
 
-        let mut resampler = NamResampler::new_simple(host_rate, nam_rate).unwrap();
+        let mut resampler = NamResampler::new(host_rate, nam_rate).unwrap();
         let mut stream = StreamingResampleBuffer::new(host_rate, nam_rate, MAX_RESAMP_BUF).unwrap();
 
         let mut bridge = DspBridge::new_boxed();
@@ -530,6 +533,7 @@ mod tests {
         // Process several blocks under tracking guard to verify zero heap allocations.
         for _ in 0..10 {
             let ctx = DspPipelineContext {
+                channel_mode: crate::loader::ChannelMode::DualMono,
                 resampler: &mut resampler,
                 os_l: &mut os_engine_l,
                 os_r: &mut os_engine_r,
@@ -599,7 +603,7 @@ mod tests {
         let nam_rate = 48000;
         let n_samples = 64;
 
-        let mut resampler = NamResampler::new_simple(host_rate, nam_rate).unwrap();
+        let mut resampler = NamResampler::new(host_rate, nam_rate).unwrap();
         let mut stream = StreamingResampleBuffer::new(host_rate, nam_rate, MAX_RESAMP_BUF).unwrap();
 
         let mut bridge = DspBridge::new_boxed();
@@ -630,6 +634,7 @@ mod tests {
         let mut samples_r = vec![0.05f32; n_samples];
 
         let ctx = DspPipelineContext {
+            channel_mode: crate::loader::ChannelMode::DualMono,
             resampler: &mut resampler,
             os_l: &mut os_engine_l,
             os_r: &mut os_engine_r,

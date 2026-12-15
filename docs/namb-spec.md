@@ -5,7 +5,7 @@ Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights 
 
 # NAMB Binary Format Specification
 
-Specification of the `.namb` binary format for optimized distribution of NAM (Neural Amp Modeler) models. The decoder is [`parse_namb_typed`](../src/loader/namb/parse.rs) and the encoder is [`encode_namb`](../src/loader/namb_encoder.rs); this document describes the format both implement (versions `1` and `2`).
+Specification of the `.namb` binary format for optimized distribution of NAM (Neural Amp Modeler) models. The decoder is [`parse_namb`](../src/loader/namb/parse.rs) and the encoder is [`encode_namb`](../src/loader/namb_encoder.rs); this document describes the format both implement (versions `1` and `2`).
 
 ## 1. Header (80 bytes, packed)
 
@@ -63,7 +63,7 @@ It copies the header by value using `std::ptr::read_unaligned`, validating:
 
 ### 1.4 Header Field Validation
 
-After the structural checks of `parse_namb_typed` (weights offset, CRC, weights block), the decoder validates the numeric header fields and rejects violations with `NambError::InvalidHeaderField { field, value, reason }` (E1213):
+After the structural checks of `parse_namb` (weights offset, CRC, weights block), the decoder validates the numeric header fields and rejects violations with `NambError::InvalidHeaderField { field, value, reason }` (E1213):
 
 | Field              | Requirement                                                     |
 |:------------------ |:--------------------------------------------------------------- |
@@ -410,7 +410,7 @@ Global limit: `MAX_MODEL_BYTES = 256 MiB`. Files larger than this limit are reje
 
 ### 8.1 Decoder Validation Order
 
-`parse_namb_typed` evaluates the checks in this order and returns the first failure: header length, magic, and version (`NambHeader::from_slice`); `weights_offset` bounds; CRC presence (`CrcMissing` for v2+, `CrcMissingV1` for v1); CRC value; declared layout (`UnsupportedLayout` for unknown v2 bytes); metadata UTF-8 and JSON; layout/architecture/geometry coherence (`LayoutArchitectureMismatch`, `LayoutGeometryMismatch`); trailing-byte alignment and float-count limit; finiteness of every weight; header numeric fields (§1.4).
+`parse_namb` evaluates the checks in this order and returns the first failure: header length, magic, and version (`NambHeader::from_slice`); `weights_offset` bounds; CRC presence (`CrcMissing` for v2+, `CrcMissingV1` for v1); CRC value; declared layout (`UnsupportedLayout` for unknown v2 bytes); metadata UTF-8 and JSON; layout/architecture/geometry coherence (`LayoutArchitectureMismatch`, `LayoutGeometryMismatch`); trailing-byte alignment and float-count limit; finiteness of every weight; header numeric fields (§1.4).
 
 CRC is checked before the metadata JSON. In v2 the CRC covers the JSON section, so corrupting metadata is reported as `CrcMismatch` rather than a parse error. In v1 the CRC covers only the weights section, so a valid CRC still allows metadata JSON errors to surface afterwards.
 

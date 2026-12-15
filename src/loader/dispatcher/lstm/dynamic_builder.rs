@@ -8,6 +8,7 @@ use super::weights::{read_lstm_head_multi, read_lstm_layer_dyn};
 use crate::common::diagnostics::NamErrorCode;
 use crate::loader::loaded_model_pair::DEFAULT_SAMPLE_RATE;
 use crate::loader::nam_json::{LstmTopology, NamModelData};
+use crate::models::ModelError;
 use crate::models::lstm::{LstmModelDyn, checked_lstm_weight_count_io};
 use log::info;
 
@@ -29,7 +30,7 @@ use log::info;
 pub(crate) fn build_lstm_dynamic(
     data: &NamModelData,
     topo: LstmTopology,
-) -> anyhow::Result<LstmModelDyn> {
+) -> Result<LstmModelDyn, ModelError> {
     let expected_weights = checked_lstm_weight_count_io(
         topo.num_layers,
         topo.hidden_size,
@@ -38,7 +39,7 @@ pub(crate) fn build_lstm_dynamic(
     )
     .ok_or(NamErrorCode::WeightCountMismatch)?;
     if data.weights.len() != expected_weights {
-        anyhow::bail!(NamErrorCode::WeightCountMismatch);
+        return Err(ModelError::from(NamErrorCode::WeightCountMismatch));
     }
 
     let mut cursor = WeightCursor::new(&data.weights, data.weights_layout);

@@ -349,31 +349,31 @@ pub fn get_wavenet_topology(data: &NamModelData) -> WavenetTopologyResult {
 
     let extract = match extract_layer_metadata(layers) {
         Ok(m) => m,
-        Err(reason) => return WavenetTopologyResult::rejected_topology(reason),
+        Err(e) => return WavenetTopologyResult::rejected_topology(e.reason),
     };
 
     // ── Aggregate state budget check ──
-    if let Err(reason) = compute_state_budget_per_layer(
+    if let Err(e) = compute_state_budget_per_layer(
         &extract.dilations,
         &extract.layer_kernel_sizes,
         &extract.channels,
         &extract.head_kernel_sizes,
         &extract.head_dilations,
     ) {
-        return WavenetTopologyResult::rejected_topology(reason);
+        return WavenetTopologyResult::rejected_topology(e.reason);
     }
 
     // ── Slimmable metadata validation (E1316) ──
     // Run before general A1 guardrails so slimmable invariants (method, channels,
     // head_kernel_size, groups) produce E1316 instead of generic E1305.
     let allowed_channels = match validate_slimmable_metadata(layers, &extract.channels) {
-        Err(reason) => return WavenetTopologyResult::rejected_feature(reason),
+        Err(e) => return WavenetTopologyResult::rejected_feature(e.reason),
         Ok(ac) => ac,
     };
 
     // ── Guardrail: Reject A1 models with A2-specific features (E1305) ──
-    if let Err(reason) = validate_a1_guardrail(layers) {
-        return WavenetTopologyResult::rejected_topology(reason);
+    if let Err(e) = validate_a1_guardrail(layers) {
+        return WavenetTopologyResult::rejected_topology(e.reason);
     }
 
     // ── Try matching a known catalog SKU (fast-path) ──
@@ -470,7 +470,14 @@ struct LayerMetadata {
     head_biases: Vec<bool>,
 }
 
-fn extract_layer_metadata(layers: &[NamLayerConfig]) -> Result<LayerMetadata, String> {
+fn topo_err(reason: String) -> TopologyError {
+    TopologyError {
+        code: NamErrorCode::InvalidModelTopology,
+        reason,
+    }
+}
+
+fn extract_layer_metadata(layers: &[NamLayerConfig]) -> Result<LayerMetadata, TopologyError> {
     let mut first_channels: Option<usize> = None;
     let mut first_kernel_size: Option<usize> = None;
     let mut first_head_size: Option<usize> = None;
@@ -487,90 +494,98 @@ fn extract_layer_metadata(layers: &[NamLayerConfig]) -> Result<LayerMetadata, St
         let ch = match layer.channels {
             Some(c) if c > 0 => {
                 if c > MAX_WAVENET_FREE_CHANNELS {
-                    return Err(format!(
+                    return Err(topo_err(format!(
                         "Layer {} channels ({}) exceeds maximum {} — OOM/DoS protection.",
                         i, c, MAX_WAVENET_FREE_CHANNELS
-                    ));
+                    )));
                 }
                 c
             }
-            _ => return Err(format!("Layer {} is missing or has invalid 'channels'.", i)),
+            _ => {
+                return Err(topo_err(format!(
+                    "Layer {} is missing or has invalid 'channels'.",
+                    i
+                )));
+            }
         };
         let k = layer.kernel_size.filter(|&k| k > 0);
         if let Some(k) = k
             && k > MAX_KERNEL_SIZE
         {
-            return Err(format!(
+            return Err(topo_err(format!(
                 "Layer {} kernel_size ({}) exceeds maximum {} — DoS/OOM protection.",
                 i, k, MAX_KERNEL_SIZE
-            ));
+            )));
         }
         let dils = match layer.dilations.as_deref() {
             Some(d) if !d.is_empty() => d.to_vec(),
             _ => {
-                return Err(format!(
+                return Err(topo_err(format!(
                     "Layer {} is missing or has invalid 'dilations'.",
                     i
-                ));
+                )));
             }
         };
         if dils.len() > MAX_DILATIONS_PER_ARRAY {
-            return Err(format!(
+            return Err(topo_err(format!(
                 "Layer {} has {} dilations, exceeding maximum {} — DoS/OOM protection.",
                 i,
                 dils.len(),
                 MAX_DILATIONS_PER_ARRAY
-            ));
+            )));
         }
         for (j, &d) in dils.iter().enumerate() {
             if d == 0 {
-                return Err(format!(
+                return Err(topo_err(format!(
                     "Layer {} dilation[{}] is 0 — must be >= 1 (invalid dilation).",
                     i, j
-                ));
+                )));
             }
             if d > MAX_DILATION {
-                return Err(format!(
+                return Err(topo_err(format!(
                     "Layer {} dilation[{}] ({}) exceeds maximum {} — DoS/OOM protection.",
                     i, j, d, MAX_DILATION
-                ));
+                )));
             }
         }
 
         let layer_ks: Vec<usize> = match (layer.kernel_sizes.as_ref(), layer.kernel_size) {
             (Some(_), Some(_)) => {
-                return Err(format!(
+                return Err(topo_err(format!(
                     "Layer {} declares both kernel_size and kernel_sizes — ambiguous \
                      geometry (NAMCore requires exactly one).",
                     i
-                ));
+                )));
             }
             (Some(ks), None) => {
                 if ks.is_empty() {
-                    return Err(format!("Layer {} has an empty 'kernel_sizes' array.", i));
+                    return Err(topo_err(format!(
+                        "Layer {} has an empty 'kernel_sizes' array.",
+                        i
+                    )));
                 }
                 if ks.len() != dils.len() {
-                    return Err(format!(
+                    return Err(topo_err(format!(
                         "Layer {} has {} kernel_sizes entries but {} dilations — \
                          NAMCore requires equal lengths.",
                         i,
                         ks.len(),
                         dils.len()
-                    ));
+                    )));
                 }
                 for (j, &lk) in ks.iter().enumerate() {
                     if lk == 0 {
-                        return Err(format!(
+                        return Err(topo_err(format!(
                             "Layer {} kernel_sizes[{}] is 0 — must be >= 1.",
                             i, j
-                        ));
+                        )));
                     }
                     if lk > MAX_KERNEL_SIZE {
-                        return Err(format!(
+                        return Err(topo_err(format!(
                             "Layer {} kernel_sizes[{}] ({}) exceeds maximum {} — \
                              DoS/OOM protection.",
                             i, j, lk, MAX_KERNEL_SIZE
-                        ));
+                        )));
                     }
                 }
                 ks.clone()
@@ -588,33 +603,39 @@ fn extract_layer_metadata(layers: &[NamLayerConfig]) -> Result<LayerMetadata, St
         }
         let hd = layer.head_size.unwrap_or(1);
         if hd == 0 {
-            return Err(format!("Layer {} has invalid head_size=0.", i));
+            return Err(topo_err(format!("Layer {} has invalid head_size=0.", i)));
         }
         if hd > MAX_HEAD_SIZE {
-            return Err(format!(
+            return Err(topo_err(format!(
                 "Layer {} head_size ({}) exceeds maximum {} — DoS/OOM protection.",
                 i, hd, MAX_HEAD_SIZE
-            ));
+            )));
         }
         let head_k = layer.head_kernel_size.unwrap_or(1);
         if head_k == 0 {
-            return Err(format!("Layer {} has invalid head_kernel_size=0.", i));
+            return Err(topo_err(format!(
+                "Layer {} has invalid head_kernel_size=0.",
+                i
+            )));
         }
         if head_k > MAX_KERNEL_SIZE {
-            return Err(format!(
+            return Err(topo_err(format!(
                 "Layer {} head_kernel_size ({}) exceeds maximum {} — DoS/OOM protection.",
                 i, head_k, MAX_KERNEL_SIZE
-            ));
+            )));
         }
         let head_dil = layer.head_dilation.unwrap_or(1);
         if head_dil == 0 {
-            return Err(format!("Layer {} has invalid head_dilation=0.", i));
+            return Err(topo_err(format!(
+                "Layer {} has invalid head_dilation=0.",
+                i
+            )));
         }
         if head_dil > MAX_DILATION {
-            return Err(format!(
+            return Err(topo_err(format!(
                 "Layer {} head_dilation ({}) exceeds maximum {} — DoS/OOM protection.",
                 i, head_dil, MAX_DILATION
-            ));
+            )));
         }
 
         channels.push(ch);
@@ -628,9 +649,11 @@ fn extract_layer_metadata(layers: &[NamLayerConfig]) -> Result<LayerMetadata, St
     }
 
     let first_channels_val = first_channels.ok_or_else(|| {
-        "Layer 0 is missing or has invalid 'channels' — required for \
-         WaveNet topology detection."
-            .to_string()
+        topo_err(
+            "Layer 0 is missing or has invalid 'channels' — required for \
+             WaveNet topology detection."
+                .to_string(),
+        )
     })?;
 
     Ok(LayerMetadata {

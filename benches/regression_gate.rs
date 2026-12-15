@@ -241,8 +241,8 @@ fn bench_block32_lstm_1x16(c: &mut Criterion) {
 // `target/bench_constants.env` by `build.rs` for the quality dashboard).
 
 fn bench_dsp_resampler_44k1_to_48k(c: &mut Criterion) {
-    let mut rs = NamResampler::new_simple(44_100, 48_000)
-        .expect("Failed to initialize 44.1k->48k resampler");
+    let mut rs =
+        NamResampler::new(44_100, 48_000).expect("Failed to initialize 44.1k->48k resampler");
     let in_l = common::generate_sine_440hz(64);
     let in_r = common::generate_sine_440hz(64);
     let mut out_l = vec![0.0f32; 128];
@@ -269,7 +269,7 @@ fn bench_dsp_resampler_44k1_to_48k(c: &mut Criterion) {
 
 fn bench_dsp_resampler_96k_to_48k(c: &mut Criterion) {
     let mut rs =
-        NamResampler::new_simple(96_000, 48_000).expect("Failed to initialize 96k->48k resampler");
+        NamResampler::new(96_000, 48_000).expect("Failed to initialize 96k->48k resampler");
     let in_l = common::generate_sine_440hz(64);
     let in_r = common::generate_sine_440hz(64);
     let mut out_l = vec![0.0f32; 128];
@@ -374,12 +374,12 @@ impl PipelineBenchHarness {
                 }
                 CabSimAdapter::new(Box::new(engine)).expect("CabSimAdapter allocation failed")
             };
-            Box::new(CabSimPair {
-                l: Box::new(make_adapter()),
-                r: Box::new(make_adapter()),
+            Box::new(CabSimPair::new(
+                Box::new(make_adapter()),
+                Box::new(make_adapter()),
                 sample_rate,
-                ir_is_mono: true,
-            })
+                true,
+            ))
         });
 
         let template_in_l = common::generate_sine_440hz(block_size);
@@ -394,8 +394,7 @@ impl PipelineBenchHarness {
             sample_rate,
             opt_model_l,
             opt_model_r,
-            resampler: NamResampler::new_simple(sample_rate, sample_rate)
-                .expect("Resampler init failed"),
+            resampler: NamResampler::new(sample_rate, sample_rate).expect("Resampler init failed"),
             os_engine_l: OversampleEngine::new(os_factor, MAX_RESAMP_BUF)
                 .expect("OS engine init failed"),
             os_engine_r: OversampleEngine::new(os_factor, MAX_RESAMP_BUF)
@@ -433,6 +432,7 @@ impl PipelineBenchHarness {
         let (crossfade_scratch_l, crossfade_scratch_r) = rest.split_at_mut(MAX_RESAMP_BUF);
 
         let ctx = DspPipelineContext {
+            channel_mode: neural_amp_modeler_rs::loader::ChannelMode::DualMono,
             resampler: &mut self.resampler,
             os_l: &mut self.os_engine_l,
             os_r: &mut self.os_engine_r,

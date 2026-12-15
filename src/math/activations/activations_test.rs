@@ -611,11 +611,9 @@ fn test_fused_sigmoid_relu_slice_dispatch_smoke() {
     let original = data.clone();
     // SAFETY: the match dispatches to the kernel matching `SIMD_MATH.instruction_set`, which was validated at detection time; `data` is a valid 64-element slice.
     unsafe {
-        #[cfg_attr(nam_avx512, expect(deprecated))]
         match crate::math::common::SIMD_MATH.instruction_set {
             #[cfg(nam_avx512)]
-            crate::math::common::InstructionSet::Avx512
-            | crate::math::common::InstructionSet::Avx512VnniBf16 => {
+            crate::math::common::InstructionSet::Avx512 => {
                 fused::fused_sigmoid_relu_slice_avx512(&mut data);
             }
             _ => {

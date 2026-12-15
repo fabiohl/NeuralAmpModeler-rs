@@ -548,7 +548,7 @@ fn test_waveform_alignment_after_latency() {
 
     // Reference: raw NamResampler round trip (in → model-rate → host-rate)
     // driven with the exact same block structure.
-    let mut raw = NamResampler::new_simple(host, model).expect("new failed");
+    let mut raw = NamResampler::new(host, model).expect("new failed");
     let mut mid = vec![0.0f32; 4096];
     let mut mid_r = vec![0.0f32; 4096];
     let mut ro = Vec::with_capacity(n * iterations);
@@ -1050,7 +1050,7 @@ fn test_warmup_discard_under_full_out_fifo_and_partial_push_input() {
         drained_r.push(one_r[0]);
     }
 
-    let mut raw = NamResampler::new_simple(44_100, 48_000).expect("raw failed");
+    let mut raw = NamResampler::new(44_100, 48_000).expect("raw failed");
     let mut mid_l = vec![0.0f32; 64];
     let mut mid_r = vec![0.0f32; 64];
     let p_in1 = raw.process_input(&big_l[..16], &big_r[..16], &mut mid_l, &mut mid_r);

@@ -5,8 +5,9 @@
 //! (`utils/quality-dashboard.sh:2113-2488`).
 //!
 //! Verdicts are strictly domain-separated (PERF-006 / docs §9.3):
-//! `regression_gate` failures classify as `PERFORMANCE: NOT_VERIFIED` and can
-//! **never** flip `FIDELITY` to FAIL. `freshness` failures classify as
+//! `regression_gate` failures classify as `PERFORMANCE: FAIL` (and missing/
+//! unverified runs as `PERFORMANCE: NOT_VERIFIED`), and can **never** flip
+//! `FIDELITY` to FAIL. `freshness` failures classify as
 //! `PROVENANCE: FAIL`; because stale fixtures cannot back a fidelity claim,
 //! `FIDELITY` then reports `NOT_VERIFIED` instead of `FAIL`. Fidelity phases
 //! (`golden_vectors`, `reference_oracle_f64`, `quick_parity`) must be `PASS`.

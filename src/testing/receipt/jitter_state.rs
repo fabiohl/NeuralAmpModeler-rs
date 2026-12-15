@@ -77,21 +77,56 @@ pub fn write_jitter_state(run_id: &str, outcome: &JitterRunState) -> io::Result<
     fs::rename(&tmp, &path)
 }
 
+/// Failure to read or validate a jitter state record.
+#[non_exhaustive]
+#[derive(Debug, thiserror::Error)]
+pub enum JitterStateReadError {
+    /// The state file could not be read.
+    #[error("unreadable state: {source}")]
+    Unreadable {
+        /// Underlying filesystem error.
+        #[source]
+        source: io::Error,
+    },
+    /// The state file is not a valid jitter record.
+    #[error("invalid state document: {source}")]
+    InvalidDocument {
+        /// Underlying JSON parse error.
+        #[source]
+        source: serde_json::Error,
+    },
+    /// The record belongs to a different `NAM_RUN_ID`.
+    #[error("run id mismatch: file={file} expected={expected}")]
+    RunIdMismatch {
+        /// Run id stored in the file.
+        file: String,
+        /// Run id the caller expected.
+        expected: String,
+    },
+    /// A measured record claims zero blocks.
+    #[error("measured state with zero blocks")]
+    ZeroBlocks,
+}
+
 /// Reads and validates the record of `run_id`; any absence, parse failure or
 /// run-id mismatch is an error.
-pub fn read_jitter_state(path: &Path, run_id: &str) -> Result<JitterRunState, String> {
-    let text = fs::read_to_string(path).map_err(|e| format!("unreadable state: {e}"))?;
-    let record: JitterRunRecord =
-        serde_json::from_str(&text).map_err(|e| format!("invalid state document: {e}"))?;
+pub fn read_jitter_state(
+    path: &Path,
+    run_id: &str,
+) -> Result<JitterRunState, JitterStateReadError> {
+    let text =
+        fs::read_to_string(path).map_err(|source| JitterStateReadError::Unreadable { source })?;
+    let record: JitterRunRecord = serde_json::from_str(&text)
+        .map_err(|source| JitterStateReadError::InvalidDocument { source })?;
     if record.run_id != run_id {
-        return Err(format!(
-            "run id mismatch: file={} expected={run_id}",
-            record.run_id
-        ));
+        return Err(JitterStateReadError::RunIdMismatch {
+            file: record.run_id,
+            expected: run_id.to_string(),
+        });
     }
     match &record.outcome {
         JitterRunState::Measured { blocks } if *blocks == 0 => {
-            Err("measured state with zero blocks".to_string())
+            Err(JitterStateReadError::ZeroBlocks)
         }
         _ => Ok(record.outcome),
     }

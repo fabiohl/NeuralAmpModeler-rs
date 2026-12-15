@@ -50,7 +50,7 @@
 use std::cmp::Ordering;
 
 use super::slimmable::SlimmableModel;
-use super::{NamModel, StaticModel};
+use super::{ModelError, NamModel, StaticModel};
 use crate::common::CROSSFADE_DURATION_MS;
 use crate::common::diagnostics::NamErrorCode;
 use crate::dsp::pipeline::MAX_RESAMP_BUF;
@@ -92,9 +92,10 @@ pub struct ContainerModel {
 /// Structural validation failure for the submodel spec passed to
 /// [`ContainerModel::new`] / [`ContainerModel::new_typed`].
 ///
-/// Carries enough detail for the `anyhow` constructor to preserve its
-/// human-readable messages, while the typed constructor collapses every
-/// variant to [`NamErrorCode::InvalidModelTopology`]. Both constructors share
+/// Carries enough detail for the [`ContainerModel::new`] constructor to
+/// preserve its human-readable messages in the [`ModelError`] reason, while
+/// the typed constructor collapses every variant to
+/// [`NamErrorCode::InvalidModelTopology`]. Both constructors share
 /// a single validation pass ([`ContainerModel::validate_submodels`]) — no
 /// drift between the two error paths.
 #[derive(Debug)]
@@ -169,9 +170,8 @@ impl ContainerModel {
     ///
     /// Typed-error counterpart of [`new`](Self::new): identical validation and
     /// construction, but failures are reported as [`NamErrorCode`] instead of
-    /// an opaque `anyhow` error, so a caller can triage them without a
-    /// downcast. The `anyhow` constructor remains available; its replacement
-    /// is deferred to the next breaking release.
+    /// a [`ModelError`], so a caller can triage them without matching on the
+    /// reason string.
     ///
     /// # Requirements (enforced)
     ///
@@ -207,23 +207,22 @@ impl ContainerModel {
     ///
     /// Returns an error when any of the enforced requirements above is
     /// violated, namely:
-    /// - `submodels` is empty;
-    /// - any `max_value` is non-finite or negative;
-    /// - `max_value` values are not strictly ascending (duplicate or
-    ///   out-of-order);
-    /// - the last `max_value` is `< 1.0`.
+    /// - [`NamErrorCode::InvalidModelTopology`] (E1305) when `submodels` is
+    ///   empty, a `max_value` is non-finite or negative, the `max_value`s are
+    ///   not strictly ascending (duplicate or out-of-order), or the last
+    ///   `max_value` is `< 1.0`;
+    /// - [`NamErrorCode::OutOfMemory`] (E5000) when a submodel cannot allocate
+    ///   its internal buffers (`set_max_buffer_size`).
     ///
-    /// Also propagates the error from `set_max_buffer_size` when a submodel
-    /// cannot allocate its internal buffers (out of memory).
-    ///
-    /// For a typed-error counterpart (no `anyhow`), see
+    /// For a counterpart reporting the bare [`NamErrorCode`], see
     /// [`new_typed`](Self::new_typed).
     pub fn new(
         mut submodels: Vec<(f32, Box<StaticModel>)>,
         sample_rate: u32,
-    ) -> anyhow::Result<Self> {
-        Self::validate_submodels(&mut submodels)?;
-        Self::assemble(submodels, sample_rate, true).map_err(Into::into)
+    ) -> Result<Self, ModelError> {
+        Self::validate_submodels(&mut submodels)
+            .map_err(|e| ModelError::new(e.code(), e.to_string()))?;
+        Self::assemble(submodels, sample_rate, true).map_err(ModelError::from)
     }
 
     /// Typed-error constructor that honours the loader's `LoadOptions.prewarm`
@@ -408,7 +407,7 @@ impl ContainerModel {
     /// Intended for off-RT host initialization, offline rendering, and C++
     /// parity harnesses (where a subsequent `reset()` preserves the selected tier).
     /// Do not call on the real-time audio thread (`reset()` may allocate/log).
-    pub fn set_slimmable_size_immediate(&mut self, val: f32) -> anyhow::Result<()> {
+    pub fn set_slimmable_size_immediate(&mut self, val: f32) -> Result<(), ModelError> {
         let next = self.index_for_size(val);
         if next == self.active_index
             && self.pending_index.is_none()
@@ -776,10 +775,10 @@ impl NamModel for ContainerModel {
         }
     }
 
-    fn reset(&mut self, sample_rate: u32, max_buffer_size: usize) -> anyhow::Result<()> {
+    fn reset(&mut self, sample_rate: u32, max_buffer_size: usize) -> Result<(), ModelError> {
         self.sample_rate = sample_rate;
         self.rebuild_scratch_planes(max_buffer_size)
-            .map_err(|e| anyhow::anyhow!(e))?;
+            .map_err(ModelError::from)?;
         self.crossfade_duration =
             ((CROSSFADE_DURATION_MS / 1000.0 * sample_rate as f32).round() as usize).max(1);
         // A host reset is the off-RT preparation point: it sizes every
@@ -809,9 +808,9 @@ impl NamModel for ContainerModel {
             .reset(sample_rate, max_buffer_size)
     }
 
-    fn set_max_buffer_size(&mut self, max_buf: usize) -> anyhow::Result<()> {
+    fn set_max_buffer_size(&mut self, max_buf: usize) -> Result<(), ModelError> {
         self.rebuild_scratch_planes(max_buf)
-            .map_err(|e| anyhow::anyhow!(e))?;
+            .map_err(ModelError::from)?;
         for (_, model) in &mut self.submodels {
             model.set_max_buffer_size(max_buf)?;
         }

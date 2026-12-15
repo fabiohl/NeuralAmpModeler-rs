@@ -552,10 +552,8 @@ impl WaveNetA2Dyn {
                         // (`head_accum_size == channels == 8`, `advance_head_ring` keeps `head_wp + nf`
                         // in bounds).
                         unsafe {
-                            #[expect(deprecated)]
                             match M::ISA {
-                                crate::math::common::InstructionSet::Avx512
-                                | crate::math::common::InstructionSet::Avx512VnniBf16 => {
+                                crate::math::common::InstructionSet::Avx512 => {
                                     crate::models::a2::conv1d_ch8::layer_forward_ch8_block_simdmath::<
                                         M,
                                     >(

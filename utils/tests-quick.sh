@@ -26,7 +26,7 @@ esac
 
 phase tests
 log_tests="$LOG_DIR/quick-tests.log"; rc_tests=0; PHASE_LOG="$log_tests"
-cargo test --locked --features testing,pinned --no-fail-fast > "$log_tests" 2>&1 || rc_tests=$?
+cargo test --locked --features testing,pinned,rt-hardening --no-fail-fast > "$log_tests" 2>&1 || rc_tests=$?
 if [ "$rc_tests" -ne 0 ]; then
   grep -E '(panicked at|FAILED)' "$log_tests" || { echo "--- Cargo/build failure (tail of $log_tests) ---" >&2; tail -n 25 "$log_tests" >&2; }
 fi

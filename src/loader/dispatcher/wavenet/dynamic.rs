@@ -21,12 +21,15 @@
 use super::super::WeightCursor;
 use super::layout;
 use super::static_factory::validate_condition_dsp_lstm;
+use crate::common::diagnostics::NamErrorCode;
 use crate::loader::dispatcher::checked_arith;
+use crate::loader::error::model_error_from_json;
 use crate::loader::nam_json::{
     FreeWavenetGeometry, NamModelData, TopologyError, WavenetTopologyResult, get_wavenet_topology,
     validate_model_data,
 };
 use crate::math::common::AlignedVec;
+use crate::models::ModelError;
 use crate::models::a2::activations::ActivationType;
 use crate::models::wavenet::{
     DenseLayerDyn, HeadRechannelDyn, PostStackHead, WAVENET_MAX_NUM_FRAMES, WaveNetLayerArrayDyn,
@@ -66,22 +69,28 @@ fn build_wavenet_array_dyn(
     has_head_bias: bool,
     alloc_num: &mut usize,
     activation: &ActivationType,
-) -> anyhow::Result<WaveNetLayerArrayDyn> {
+) -> Result<WaveNetLayerArrayDyn, ModelError> {
     let rechannel = layout::read_dense_weights_typed::<DenseLayerDyn>(cursor, in_ch, ch, false)?;
 
     let mut layers = Vec::with_capacity(dilations.len());
     let mut states = Vec::with_capacity(dilations.len());
 
     if kernel_sizes.len() != dilations.len() {
-        anyhow::bail!(
-            "WaveNet layer array kernel_sizes length ({}) does not match dilations ({})",
-            kernel_sizes.len(),
-            dilations.len()
-        );
+        return Err(ModelError::new(
+            NamErrorCode::InvalidModelTopology,
+            format!(
+                "WaveNet layer array kernel_sizes length ({}) does not match dilations ({})",
+                kernel_sizes.len(),
+                dilations.len()
+            ),
+        ));
     }
     for (&dilation, &k) in dilations.iter().zip(kernel_sizes.iter()) {
         if k == 0 {
-            anyhow::bail!("WaveNet layer array has kernel_size 0 — invalid geometry");
+            return Err(ModelError::new(
+                NamErrorCode::InvalidModelTopology,
+                "WaveNet layer array has kernel_size 0 — invalid geometry",
+            ));
         }
         let conv1d = layout::read_conv1d_weights_typed::<crate::models::wavenet::Conv1dDyn>(
             cursor, ch, ch, k, dilation, true,
@@ -97,7 +106,12 @@ fn build_wavenet_array_dyn(
         layers.push(layer);
 
         let rf = (k - 1) * dilation;
-        states.push(WaveNetLayerState::new(ch, rf, *alloc_num)?);
+        states.push(WaveNetLayerState::new(ch, rf, *alloc_num).map_err(|e| {
+            ModelError::new(
+                NamErrorCode::ModelBuildFailed,
+                format!("WaveNet layer state alloc failed: {e}"),
+            )
+        })?);
         *alloc_num += 1;
     }
 
@@ -119,7 +133,12 @@ fn build_wavenet_array_dyn(
             has_head_bias,
         )?;
         let rf = (head_k - 1) * head_dilation;
-        let state = WaveNetLayerState::new(ch, rf, *alloc_num)?;
+        let state = WaveNetLayerState::new(ch, rf, *alloc_num).map_err(|e| {
+            ModelError::new(
+                NamErrorCode::ModelBuildFailed,
+                format!("WaveNet head state alloc failed: {e}"),
+            )
+        })?;
         *alloc_num += 1;
         (HeadRechannelDyn::Conv1d { conv, state }, rf)
     };
@@ -173,14 +192,16 @@ fn build_sub_model(
     data: &NamModelData,
     depth: usize,
     container_depth: usize,
-) -> anyhow::Result<Box<crate::models::StaticModel>> {
+) -> Result<Box<crate::models::StaticModel>, ModelError> {
     if data.architecture == "SlimmableContainer" {
         let combined = depth + container_depth;
         if combined > MAX_UNIFIED_DEPTH {
-            anyhow::bail!(crate::loader::nam_json::JsonError::SubmodelsTooDeep {
-                depth: combined,
-                max_depth: MAX_UNIFIED_DEPTH,
-            });
+            return Err(model_error_from_json(
+                crate::loader::nam_json::JsonError::SubmodelsTooDeep {
+                    depth: combined,
+                    max_depth: MAX_UNIFIED_DEPTH,
+                },
+            ));
         }
         return super::super::container::build_container_inner(data, combined, true);
     }
@@ -213,7 +234,7 @@ fn build_sub_model(
 pub(crate) fn build_wavenet_dynamic(
     data: &NamModelData,
     geom: &FreeWavenetGeometry,
-) -> anyhow::Result<WaveNetModelDyn> {
+) -> Result<WaveNetModelDyn, ModelError> {
     build_wavenet_dynamic_inner(data, geom, 0, 0)
 }
 
@@ -223,11 +244,14 @@ fn build_wavenet_dynamic_inner(
     geom: &FreeWavenetGeometry,
     depth: usize,
     container_depth: usize,
-) -> anyhow::Result<WaveNetModelDyn> {
+) -> Result<WaveNetModelDyn, ModelError> {
     super::static_factory::validate_layer_activations(data)?;
 
     if geom.num_arrays == 0 {
-        anyhow::bail!("WaveNet dynamic engine requires at least 1 layer array");
+        return Err(ModelError::new(
+            NamErrorCode::InvalidModelTopology,
+            "WaveNet dynamic engine requires at least 1 layer array",
+        ));
     }
 
     let declared_parent_in = data.config.in_channels;
@@ -235,7 +259,7 @@ fn build_wavenet_dynamic_inner(
     if let (Some(p_in), Some(l_in)) = (declared_parent_in, l0_in)
         && p_in != l_in
     {
-        return Err(anyhow::Error::new(TopologyError {
+        return Err(ModelError::from(TopologyError {
             code: crate::common::diagnostics::NamErrorCode::InvalidModelTopology,
             reason: format!(
                 "WaveNet config.in_channels ({p_in}) disagrees with layers[0].input_size ({l_in})"
@@ -244,7 +268,7 @@ fn build_wavenet_dynamic_inner(
     }
     let parent_in_channels = declared_parent_in.or(l0_in).unwrap_or(1);
     if parent_in_channels != 1 {
-        return Err(anyhow::Error::new(TopologyError {
+        return Err(ModelError::from(TopologyError {
             code: crate::common::diagnostics::NamErrorCode::InvalidModelTopology,
             reason: format!(
                 "WaveNet A1 dynamic engine supports mono input only (got in_channels={parent_in_channels})"
@@ -382,19 +406,21 @@ fn build_wavenet_dynamic_inner(
     let condition_dsp = if let Some(ref cond_dsp_json) = data.config.condition_dsp {
         let combined = depth + container_depth;
         if combined >= MAX_UNIFIED_DEPTH {
-            anyhow::bail!(
-                "condition_dsp nesting depth ({}) exceeds maximum ({})",
-                combined,
-                MAX_UNIFIED_DEPTH
-            );
+            return Err(model_error_from_json(
+                crate::loader::nam_json::JsonError::SubmodelsTooDeep {
+                    depth: combined,
+                    max_depth: MAX_UNIFIED_DEPTH,
+                },
+            ));
         }
 
-        let cond_dsp_data: NamModelData = serde::Deserialize::deserialize(cond_dsp_json)?;
+        let cond_dsp_data: NamModelData = serde::Deserialize::deserialize(cond_dsp_json)
+            .map_err(|e| model_error_from_json(crate::loader::nam_json::JsonError::from(e)))?;
 
         // The nested sub-model never went through `parse_nam_json`, so the
         // root version-range/topology validation must be re-applied here
         // before the sub-model is built.
-        validate_model_data(&cond_dsp_data)?;
+        validate_model_data(&cond_dsp_data).map_err(model_error_from_json)?;
 
         // WaveNet (A1 dynamic) layer arrays all share the model-wide `cond`.
         let layer_conds: Vec<usize> = data
@@ -418,7 +444,7 @@ fn build_wavenet_dynamic_inner(
 
         let cond_in = cond_model.in_channels();
         if cond_in != parent_in_channels {
-            return Err(anyhow::Error::new(TopologyError {
+            return Err(ModelError::from(TopologyError {
                 code: crate::common::diagnostics::NamErrorCode::InvalidModelTopology,
                 reason: format!(
                     "condition_dsp input channels ({cond_in}) do not match parent WaveNet input channels ({parent_in_channels})"
@@ -428,7 +454,7 @@ fn build_wavenet_dynamic_inner(
 
         let cond_out = cond_model.num_output_channels();
         if cond_out == 0 {
-            return Err(anyhow::Error::new(TopologyError {
+            return Err(ModelError::from(TopologyError {
                 code: crate::common::diagnostics::NamErrorCode::InvalidModelTopology,
                 reason: "condition_dsp output channels must be >= 1".to_string(),
             }));
@@ -436,7 +462,7 @@ fn build_wavenet_dynamic_inner(
         for (ai, layer_cfg) in data.config.layers.iter().enumerate() {
             let layer_cond = layer_cfg.condition_size.unwrap_or(cond);
             if cond_out > layer_cond {
-                return Err(anyhow::Error::new(TopologyError {
+                return Err(ModelError::from(TopologyError {
                     code: crate::common::diagnostics::NamErrorCode::InvalidModelTopology,
                     reason: format!(
                         "condition_dsp output channels ({cond_out}) exceed WaveNet array[{ai}] condition_size ({layer_cond})"
@@ -490,7 +516,7 @@ fn build_wavenet_dynamic_inner(
         pending_slim_channel: None,
     };
     if !model.validate_state() {
-        return Err(anyhow::Error::from(
+        return Err(ModelError::from(
             crate::common::diagnostics::NamErrorCode::InvalidModelTopology,
         ));
     }

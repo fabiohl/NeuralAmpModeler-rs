@@ -43,7 +43,7 @@ fn test_override_ignored_without_avx512_feature() {
         assert_eq!(
             effective_instruction_set(),
             InstructionSet::Avx2,
-            "Overriding to 2 (VNNI) must be ignored and fallback to Avx2 without feature"
+            "Overriding to 2 (reserved) must be ignored and fallback to Avx2 without feature"
         );
         assert_eq!(
             decode_isa_override(2),
@@ -68,10 +68,11 @@ fn test_override_ignored_without_avx512_feature() {
 fn test_decode_isa_override_with_avx512_feature() {
     assert_eq!(decode_isa_override(0), Some(InstructionSet::Avx2));
     assert_eq!(decode_isa_override(1), Some(InstructionSet::Avx512));
-    #[expect(deprecated)]
-    {
-        assert_eq!(decode_isa_override(2), Some(InstructionSet::Avx512VnniBf16));
-    }
+    assert_eq!(
+        decode_isa_override(2),
+        None,
+        "raw byte 2 was the removed VNNI+BF16 variant and must stay unassigned"
+    );
     assert_eq!(decode_isa_override(3), None);
     assert_eq!(decode_isa_override(255), None);
 }
@@ -204,36 +205,6 @@ fn override_avx512_requires_full_capability() {
                 effective_instruction_set(),
                 InstructionSet::Avx2,
                 "a rejected AVX-512 override must leave dispatch on AVX2"
-            );
-        }
-    }
-}
-
-#[cfg(nam_avx512)]
-#[test]
-#[serial]
-fn override_vnni_requires_bf16_and_vnni_on_top_of_full_avx512() {
-    // Read the hardware baseline before installing anything. On a host with the
-    // full F+VL+BW+DQ matrix but no bf16/VNNI the detected baseline is Avx512,
-    // not Avx2, so a rejected override must restore *that* baseline.
-    let baseline = detect_best_simd().instruction_set;
-    #[expect(deprecated)]
-    let result = set_test_isa_override(InstructionSet::Avx512VnniBf16);
-    match result {
-        Ok(prev) => {
-            assert!(has_full_avx512());
-            assert!(
-                is_x86_feature_detected!("avx512bf16") && is_x86_feature_detected!("avx512vnni"),
-                "a successful VNNI override requires bf16+vnni on top of the full matrix"
-            );
-            clear_test_isa_override();
-            TEST_ISA_OVERRIDE.store(prev, Ordering::SeqCst);
-        }
-        Err(_) => {
-            assert_eq!(
-                effective_instruction_set(),
-                baseline,
-                "a rejected VNNI override must leave dispatch on the detected baseline"
             );
         }
     }

@@ -8,10 +8,10 @@
 //! Process multiple audio frames simultaneously for efficient weight reuse.
 
 use crate::arch::simd::*;
-use crate::gemm_batch_frame_loop_avx2;
-use crate::gemm_batch_frame_loop_pair_avx2;
-use crate::gemm_batch_inner_dual_avx2;
-use crate::gemm_batch_outc_loop_avx2;
+use crate::math::gemm::gemm_batch::kernel_macro::gemm_batch_frame_loop_avx2;
+use crate::math::gemm::gemm_batch::kernel_macro::gemm_batch_frame_loop_pair_avx2;
+use crate::math::gemm::gemm_batch::kernel_macro::gemm_batch_inner_dual_avx2;
+use crate::math::gemm::gemm_batch::kernel_macro::gemm_batch_outc_loop_avx2;
 
 /// Fused residual GEMM kernel via AVX2.
 ///

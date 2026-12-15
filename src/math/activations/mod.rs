@@ -35,7 +35,7 @@ pub mod hard_swish;
 /// Clamped HardTanh activation kernels.
 pub mod hard_tanh;
 /// Macros generating SIMD activation loops.
-pub mod kernel_macro;
+mod kernel_macro;
 /// Piecewise LeakyHardTanh activation kernels.
 pub mod leaky_hard_tanh;
 /// Parametric ReLU (PReLU) activation kernels.

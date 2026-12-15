@@ -53,6 +53,19 @@ pub struct NamDate {
     pub second: Option<i32>,
 }
 
+impl std::fmt::Display for NamDate {
+    /// Formats the date as `YYYY-MM-DD`, `YYYY-MM` or `YYYY`, the longest prefix
+    /// with no missing field. Writes nothing when the fields do not form such a prefix.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match (self.year, self.month, self.day) {
+            (Some(y), Some(m), Some(d)) => write!(f, "{y:04}-{m:02}-{d:02}"),
+            (Some(y), Some(m), None) => write!(f, "{y:04}-{m:02}"),
+            (Some(y), None, None) => write!(f, "{y:04}"),
+            _ => Ok(()),
+        }
+    }
+}
+
 /// Optional metadata contained at the end of the `.nam` format.
 ///
 /// Construct with [`Self::default`] and assign the public fields directly.

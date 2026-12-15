@@ -808,7 +808,7 @@ fn test_a2_conv1d_try_new_invalid_kernel() {
     let Err(err) = res else {
         panic!("expected Err")
     };
-    assert!(err.contains("A2 kernel size must be >= 1"));
+    assert!(err.reason().contains("A2 kernel size must be >= 1"));
 }
 
 #[test]
@@ -818,13 +818,13 @@ fn test_a2_conv1d_try_new_zero_channels() {
     let Err(err_in0) = res_in0 else {
         panic!("expected Err")
     };
-    assert!(err_in0.contains("channels must be > 0"));
+    assert!(err_in0.reason().contains("channels must be > 0"));
 
     let res_out0 = A2Conv1d::try_new(weights, bias, true, 1, 4, 0, 1);
     let Err(err_out0) = res_out0 else {
         panic!("expected Err")
     };
-    assert!(err_out0.contains("channels must be > 0"));
+    assert!(err_out0.reason().contains("channels must be > 0"));
 }
 
 #[test]
@@ -835,7 +835,7 @@ fn test_a2_conv1d_try_new_undersized_bias() {
     let Err(err) = res else {
         panic!("expected Err")
     };
-    assert!(err.contains("bias buffer length"));
+    assert!(err.reason().contains("bias buffer length"));
 }
 
 #[test]
@@ -846,7 +846,10 @@ fn test_a2_conv1d_try_new_undersized_weights() {
     let Err(err) = res else {
         panic!("expected Err")
     };
-    assert!(err.contains("A2 fallback Conv1dDyn validation failed"));
+    assert!(
+        err.reason()
+            .contains("A2 fallback Conv1dDyn validation failed")
+    );
 }
 
 #[test]

@@ -22,21 +22,20 @@ document and the source disagree, the source wins — file an issue.
 
 | Gate                                   | Kind                                    | Arch scope               | Default | What it gates                                                                                                                                                                          |
 |:-------------------------------------- |:--------------------------------------- |:------------------------ |:------- |:-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `dual-mono`                            | Cargo feature                           | any                      | **yes** | Dual-mono (per-channel) inference paths in the loader and DSP input stage. Disabling yields lean single-inference mode (R copied as L). No public API surface change.                  |
 | `testing`                              | Cargo feature                           | any                      | no      | Off-RT test utilities: `crate::testing` module, `arch` module exposure, `DISABLE_GATE`, ISA-override hooks, RT-introspection and stub helpers. Inert until explicitly armed.           |
 | `heap-audit`                           | Cargo feature                           | any                      | no      | `common::alloc_audit` (counting allocator infrastructure), `DiagnosticPanicHook` audit hook, `dsp::pipeline::TrackingGuard`.                                                           |
 | `fft-radix4-planner`                   | Cargo feature                           | any                      | no      | `dsp::fft_radix4::FftPlannerRadix4` execution-planning routines.                                                                                                                       |
 | `pinned`                               | Cargo feature                           | any                      | no      | Nothing in `src/`. Only lifts `required-features` on the `rt_pinned` / `soak_pinned` test targets (used by `utils/tests-long.sh`).                                                     |
 | `avx512`                               | Cargo feature                           | **x86_64 only** (see §2) | no      | Opt-in, experimental AVX-512 kernels and dispatch for research and cross-ISA validation. Never a default; not a production recommendation.                                             |
 | `rt-hardening`                         | Cargo feature                           | Linux, macOS             | no      | `rt_hardening` module: THP/`mlockall`/`SCHED_FIFO`/affinity/`/dev/cpu_dma_latency` (Linux); QoS/time-constraint/`mlock_region`/Audio Workgroups (macOS). Compile-time no-op elsewhere. |
-| `on-demand`                            | Cargo feature                           | any                      | no      | Two `#[ignore]`d internal diagnostic probes (`wavenet_ch12_diagnostic_test`, `tsc_test`). Never enabled by CI or release scripts.                                                      |
+| `on-demand`                            | Cargo feature                           | any                      | no      | Internal diagnostic probes (`wavenet_ch12_diagnostic_test`, `tsc_test`, `lstm_gate_bf16_parity`). Never enabled by CI or release scripts.                                              |
 | `nam_avx512`                           | custom `cfg` (build.rs)                 | x86_64 only              | no      | The **actual compilation gate** for every AVX-512 kernel. Emitted only when `CARGO_FEATURE_AVX512` is set **and** `CARGO_CFG_TARGET_ARCH == "x86_64"`. Never emitted otherwise.        |
 | `docsrs`                               | custom `cfg` (docs.rs / `RUSTDOCFLAGS`) | docs builds              | n/a     | Enables `#![feature(doc_cfg)]` and the `doc(cfg(...))` badges on gated items. No runtime effect.                                                                                       |
 | `target_arch = "x86_64"` / `"aarch64"` | built-in                                | —                        | —       | Compile-time baseline selection (AVX2+FMA vs NEON), intrinsic implementations, `SystemSnapshot` feature detection.                                                                     |
 | `target_os = …`                        | built-in                                | —                        | —       | `rt-hardening` submodules (Linux vs macOS), `/proc` parsing, `tsc` sources.                                                                                                            |
 | `compile_error!`                       | built-in                                | others                   | —       | Non-{x86_64,aarch64} targets, x86_64 without full `x86-64-v3` features, and aarch64 without `neon` are **rejected at compile time**.                                                   |
 
-Default features: `dual-mono` only. `cargo add NeuralAmpModeler-rs` therefore never
+Default features: none. `cargo add NeuralAmpModeler-rs` therefore never
 compiles AVX-512 code, never enables `rt-hardening`, and never exposes test hooks.
 
 ## 2. The two-level AVX-512 gate (`avx512` feature + `nam_avx512` cfg)
@@ -59,9 +58,9 @@ compiles AVX-512 code, never enables `rt-hardening`, and never exposes test hook
    build is enforced at compile time (the code is not compiled), not merely by
    benchmarking defaults.
 
-`#[macro_export] macro_rules! activation_simd_avx512` (in `src/math/activations/kernel_macro.rs`)
-is the one AVX-512-named public symbol compiled on **all** targets; it contains no
-intrinsics of its own (caller-supplied bodies), so it is target-agnostic by design.
+All internal SIMD kernel macros (including `activation_simd_avx512` in
+`src/math/activations/kernel_macro.rs`) are `pub(crate)`, and `activation_simd_avx512`
+itself is gated on `#[cfg(nam_avx512)]`.
 
 ## 3. Inventory of gated public items
 
@@ -78,7 +77,7 @@ share the same gates.
 | `dsp::mirror_buf::set_simulate_fail`                                                                   | `src/dsp/mirror_buf.rs`                                             | `testing`                                                |
 | `dsp::oversample::sri::process_oversampled`                                                            | `src/dsp/oversample/sri.rs`                                         | `testing`                                                |
 | `dsp::telemetry::ExactLatencyReservoir` (shared with `heap-audit`)                                     | `src/dsp/telemetry.rs`                                              | `any(test, feature = "testing", feature = "heap-audit")` |
-| `dsp::pipeline::test_util`                                                                             | `src/dsp/pipeline/mod.rs`                                           | `testing`                                                |
+| `testing::pipeline_test_util`                                                                          | `src/testing/pipeline_test_util.rs`                                 | `testing`                                                |
 | `dsp::pipeline::DISABLE_GATE`                                                                          | `src/dsp/pipeline/mod.rs`, `src/dsp/pipeline/stages/{mod,input}.rs` | `testing`                                                |
 | `math::common::{set_test_isa_override, clear_test_isa_override}` & `math::common::dispatch` re-exports | `src/math/common/{mod.rs,dispatch/{mod,detect}.rs}`                 | `testing`                                                |
 | `models::a2::model::dynamic::{DiagnosticState::{config,dump}, enable_diagnostics, take_diagnostics}`   | `src/models/a2/model/dynamic/mod.rs`                                | `testing`                                                |
@@ -107,7 +106,7 @@ runtime probes; callers must still respect the compile-time gate.
 | Item                                                                   | Path                       |
 |:---------------------------------------------------------------------- |:-------------------------- |
 | `common::alloc_audit` module                                           | `src/common/mod.rs`        |
-| `dsp::pipeline::test_util::infra::{TrackingGuard, get_alloc_count}`    | `src/dsp/pipeline/mod.rs`  |
+| `testing::pipeline_test_util::infra::{TrackingGuard, get_alloc_count}` | `src/testing/pipeline_test_util.rs` |
 | `common::panic_hook::format_panic_report_for_audit_test`               | `src/common/panic_hook.rs` |
 | `dsp::telemetry::ExactLatencyReservoir` (also enabled under `testing`) | `src/dsp/telemetry.rs`     |
 
@@ -126,11 +125,13 @@ Module `rt_hardening` (`src/rt_hardening/`), cfg: `all(feature = "rt-hardening",
 - `timebase` (Mach timebase) is private and macOS/test only.
 - No effect on other platforms: `cargo build --features rt-hardening` on Windows compiles the crate without the module (documented no-op).
 
-### 3.6 `feature = "dual-mono"` (default on)
+### 3.6 `dual-mono` (removed in 5.0.0)
 
-Gates dual-mono inference paths (`dsp/pipeline/stages/input.rs`, loader/build dual-model
-instantiation, bypass tests). No doc-visible API; behavior-only. Removing the feature
-selects lean single-inference (mono model applied L→R) at runtime.
+The former `dual-mono` Cargo feature no longer exists. Channel topology is a runtime
+choice: `ChannelMode::DualMono` (default in `DspPipelineContext::from_parts`) runs the
+stereo-detection input stage and independent L/R replicas; `ChannelMode::Mono` runs the
+lean single-inference path (L copied to R). Use `DspPipelineContext::with_channel_mode`
+and `ModelLoader::channel_mode`.
 
 ### 3.7 `feature = "pinned"` / `feature = "on-demand"`
 
@@ -166,10 +167,9 @@ selects lean single-inference (mono model applied L→R) at runtime.
 Local stable `cargo doc --locked --lib --no-deps --all-features` succeeded for all
 five docs.rs targets: `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`,
 `aarch64-apple-darwin`, `x86_64-pc-windows-msvc`, `aarch64-pc-windows-msvc`.
-The AVX-512 symbols are absent from the three aarch64 doc trees (verified by grep).
-The three AVX-512-related macro/feature references visible in aarch64 docs are the
-`avx512` feature row in the crate-level feature table and the target-agnostic
-`activation_simd_avx512!` macro — both accurate on those targets.
+The AVX-512 symbols are absent from the three aarch64 doc trees (verified by grep);
+the only AVX-512 mention visible there is the `avx512` feature row in the crate-level
+feature table, which accurately documents that the feature is experimental and x86_64-only.
 
 CI (GitHub Actions, `.github/workflows/ci.yml`) does **not** build docs for any target;
 `x86_64-linux` runs `./utils/lints.sh`, whose phase 5 is stable host `cargo doc`.

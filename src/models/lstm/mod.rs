@@ -20,6 +20,7 @@
 //! └── lstm_test.rs  # Unit and SIMD vs scalar parity tests
 //! ```
 
+use super::ModelError;
 use super::NamModel;
 use super::sealed;
 
@@ -217,7 +218,7 @@ impl<const H: usize, const H1_IH: usize, const H_H4: usize> NamModel
     /// The C++ `DSP::Reset` without prewarm preserves the file-loaded `_xh`/`_c`
     /// (`NAM/lstm.cpp:24-28`); the Rust reset always zeroes them — an intended
     /// divergence recorded as DEC-03 in `docs/architecture.md` §1.7.
-    fn reset(&mut self, _sample_rate: u32, _max_buffer_size: usize) -> anyhow::Result<()> {
+    fn reset(&mut self, _sample_rate: u32, _max_buffer_size: usize) -> Result<(), ModelError> {
         self.reset_states();
         if self.prewarm_on_reset() {
             self.prewarm(self.prewarm_samples());
@@ -281,7 +282,7 @@ impl<const H: usize, const H1_IH: usize, const H2_IH: usize, const H_H4: usize> 
     /// The C++ `DSP::Reset` without prewarm preserves the file-loaded `_xh`/`_c`
     /// (`NAM/lstm.cpp:24-28`); the Rust reset always zeroes them — an intended
     /// divergence recorded as DEC-03 in `docs/architecture.md` §1.7.
-    fn reset(&mut self, _sample_rate: u32, _max_buffer_size: usize) -> anyhow::Result<()> {
+    fn reset(&mut self, _sample_rate: u32, _max_buffer_size: usize) -> Result<(), ModelError> {
         self.reset_states();
         if self.prewarm_on_reset() {
             self.prewarm(self.prewarm_samples());
@@ -350,7 +351,7 @@ impl NamModel for LstmModelDyn {
     ///
     /// Divergence from C++ (which preserves the file-loaded `_xh`/`_c` when
     /// prewarm is disabled) is recorded as DEC-03 in `docs/architecture.md` §1.7.
-    fn reset(&mut self, _sample_rate: u32, _max_buffer_size: usize) -> anyhow::Result<()> {
+    fn reset(&mut self, _sample_rate: u32, _max_buffer_size: usize) -> Result<(), ModelError> {
         self.reset_states();
         if self.prewarm_on_reset() {
             self.prewarm(self.prewarm_samples());

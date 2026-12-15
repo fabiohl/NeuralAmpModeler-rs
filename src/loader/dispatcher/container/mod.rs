@@ -7,10 +7,12 @@
 //! Each submodel is a full independent `.nam` model, recursively built
 //! via the main dispatcher. Recursion depth is capped to prevent DoS.
 
+use crate::common::diagnostics::NamErrorCode;
+use crate::loader::error::model_error_from_json;
 use crate::loader::nam_json::{JsonError, NamModelData, validate_model_data};
+use crate::models::ModelError;
 use crate::models::StaticModel;
 use crate::models::container::ContainerModel;
-use anyhow::Context;
 use log::warn;
 
 /// Maximum nesting depth for SlimmableContainer recursion.
@@ -29,7 +31,7 @@ pub(crate) const MAX_CONTAINER_DEPTH: usize = 4;
 pub(crate) fn build_container(
     data: &NamModelData,
     prewarm: bool,
-) -> anyhow::Result<Box<StaticModel>> {
+) -> Result<Box<StaticModel>, ModelError> {
     build_container_inner(data, 0, prewarm)
 }
 
@@ -38,22 +40,26 @@ pub(crate) fn build_container_inner(
     data: &NamModelData,
     depth: usize,
     prewarm: bool,
-) -> anyhow::Result<Box<StaticModel>> {
+) -> Result<Box<StaticModel>, ModelError> {
     if depth > MAX_CONTAINER_DEPTH {
-        anyhow::bail!(JsonError::SubmodelsTooDeep {
+        return Err(model_error_from_json(JsonError::SubmodelsTooDeep {
             depth,
             max_depth: MAX_CONTAINER_DEPTH,
-        });
+        }));
     }
 
-    let submodels_json = data
-        .config
-        .submodels
-        .as_ref()
-        .context("SlimmableContainer: missing 'config.submodels' array")?;
+    let submodels_json = data.config.submodels.as_ref().ok_or_else(|| {
+        ModelError::new(
+            NamErrorCode::InvalidModelTopology,
+            "SlimmableContainer: missing 'config.submodels' array",
+        )
+    })?;
 
     if submodels_json.is_empty() {
-        anyhow::bail!("SlimmableContainer: 'submodels' must be a non-empty array");
+        return Err(ModelError::new(
+            NamErrorCode::InvalidModelTopology,
+            "SlimmableContainer: 'submodels' must be a non-empty array",
+        ));
     }
 
     let container_declared = data.sample_rate;
@@ -66,22 +72,31 @@ pub(crate) fn build_container_inner(
             .get("max_value")
             .and_then(|v| v.as_f64())
             .map(|v| v as f32)
-            .with_context(|| {
-                format!(
-                    "SlimmableContainer: submodel[{}] missing or invalid 'max_value'",
-                    i
+            .ok_or_else(|| {
+                ModelError::new(
+                    NamErrorCode::InvalidModelTopology,
+                    format!("SlimmableContainer: submodel[{i}] missing or invalid 'max_value'"),
                 )
             })?;
 
-        let model_json = entry
-            .get("model")
-            .with_context(|| format!("SlimmableContainer: submodel[{}] missing 'model'", i))?;
+        let model_json = entry.get("model").ok_or_else(|| {
+            ModelError::new(
+                NamErrorCode::InvalidModelTopology,
+                format!("SlimmableContainer: submodel[{i}] missing 'model'"),
+            )
+        })?;
 
-        let inner_data: NamModelData =
-            serde::Deserialize::deserialize(model_json).with_context(|| {
-                format!(
-                    "SlimmableContainer: submodel[{}] failed to parse as a valid .nam model",
-                    i
+        let inner_data: NamModelData = serde::Deserialize::deserialize(model_json)
+            .map_err(|e| {
+                model_error_from_json(JsonError::from(e))
+            })
+            .map_err(|e| {
+                ModelError::new(
+                    e.code(),
+                    format!(
+                        "SlimmableContainer: submodel[{i}] failed to parse as a valid .nam model: {}",
+                        e.reason()
+                    ),
                 )
             })?;
 
@@ -90,7 +105,7 @@ pub(crate) fn build_container_inner(
         // building (NAMCore `container.cpp:163` → `get_dsp`, `get_dsp.cpp:146`).
         validate_model_data(&inner_data).map_err(|e| {
             warn!("[Dispatcher] Container submodel[{i}] rejected by model validation: {e}");
-            anyhow::Error::from(e)
+            model_error_from_json(e)
         })?;
 
         // Recursive declared rate: a nested Sequential/Container child
@@ -100,12 +115,23 @@ pub(crate) fn build_container_inner(
         )?);
 
         if inner_data.architecture == "SlimmableContainer" {
-            let model = build_container_inner(&inner_data, depth + 1, prewarm)
-                .with_context(|| format!("Container -> submodel[{}] (nested container)", i))?;
+            let model = build_container_inner(&inner_data, depth + 1, prewarm).map_err(|e| {
+                ModelError::new(
+                    e.code(),
+                    format!(
+                        "Container -> submodel[{i}] (nested container): {}",
+                        e.reason()
+                    ),
+                )
+            })?;
             submodels.push((max_value, model));
         } else {
-            let model = super::build_model(&inner_data)
-                .with_context(|| format!("Container -> submodel[{}]", i))?;
+            let model = super::build_model(&inner_data).map_err(|e| {
+                ModelError::new(
+                    e.code(),
+                    format!("Container -> submodel[{i}]: {}", e.reason()),
+                )
+            })?;
             submodels.push((max_value, model));
         }
     }
@@ -118,7 +144,7 @@ pub(crate) fn build_container_inner(
         crate::models::sequential::resolve_known_sample_rate(&sub_rates, container_declared)
             .map_err(|e| {
                 warn!("[Dispatcher] Container sample-rate resolution rejected: {e}");
-                anyhow::Error::from(e)
+                ModelError::from(e)
             })?;
     let container_sr = crate::loader::sample_rate::rate_to_u32(resolved.unwrap_or(48000.0))
         .ok_or_else(|| {
@@ -126,24 +152,30 @@ pub(crate) fn build_container_inner(
             warn!(
                 "[Dispatcher] Container sample-rate resolution rejected: {value} is not a positive integer representable as u32"
             );
-            anyhow::Error::from(JsonError::InvalidSampleRate {
+            model_error_from_json(JsonError::InvalidSampleRate {
                 value,
                 reason: "container sample rate must be a positive integer representable as u32",
             })
         })?;
 
-    let container = ContainerModel::new_with_prewarm(submodels, container_sr, prewarm)
-        .context("Container: failed to create ContainerModel")?;
+    let container =
+        ContainerModel::new_with_prewarm(submodels, container_sr, prewarm).map_err(|e| {
+            ModelError::new(
+                e,
+                format!("Container: failed to create ContainerModel: {e}"),
+            )
+        })?;
 
     Ok(Box::new(StaticModel::Container(Box::new(container))))
 }
 
 #[cfg(test)]
 mod tests {
+    use crate::common::diagnostics::NamErrorCode;
     use crate::common::diagnostics::SystemSnapshot;
     use crate::loader::LoadOptions;
     use crate::loader::load_and_build_model;
-    use crate::loader::nam_json::{JsonError, MAX_LAYERS, parse_nam_json};
+    use crate::loader::nam_json::{MAX_LAYERS, parse_nam_json};
     use crate::models::StaticModel;
     use crate::testing::fixtures::model_path;
 
@@ -176,12 +208,10 @@ mod tests {
         let err = super::build_container(&data, false)
             .err()
             .expect("submodel 0.4.0 must be rejected before build_model");
-        assert!(
-            matches!(
-                err.downcast_ref::<JsonError>(),
-                Some(JsonError::UnsupportedVersion { .. })
-            ),
-            "submodel version error must stay typed as JsonError::UnsupportedVersion: {err}"
+        assert_eq!(
+            err.code(),
+            NamErrorCode::NamJsonUnsupportedVersion,
+            "submodel version error must surface as NamJsonUnsupportedVersion: {err}"
         );
     }
 
@@ -198,12 +228,10 @@ mod tests {
         let err = super::build_container(&data, false)
             .err()
             .expect("submodel above MAX_LAYERS must be rejected before build_model");
-        assert!(
-            matches!(
-                err.downcast_ref::<JsonError>(),
-                Some(JsonError::UnsupportedTopology { .. })
-            ),
-            "submodel topology error must stay typed as JsonError::UnsupportedTopology: {err}"
+        assert_eq!(
+            err.code(),
+            NamErrorCode::NamJsonUnsupportedTopology,
+            "submodel topology error must surface as NamJsonUnsupportedTopology: {err}"
         );
     }
 

@@ -7,22 +7,28 @@
 //! the decoder in `crate::loader::dispatcher::lstm` (weight reading order in `weights.rs`,
 //! bias/state layout in `static_builder.rs` and `dynamic_builder.rs`).
 
+use crate::common::diagnostics::NamErrorCode;
 use crate::loader::nam_json::NamModelData;
-use anyhow::{Context, Result};
+use crate::models::ModelError;
 
 /// Transposes LSTM weight tensors into Gate-Major memory layout.
 ///
 /// Re-indexes raw weights from `[4, H, IH]` row-major format into `[4, IH, H]` column-major
 /// layout to enable contiguous SIMD vectorization during real-time fused matrix-vector operations.
-pub(crate) fn transpose_lstm_gate_major(data: &NamModelData) -> Result<Vec<f32>> {
+pub(crate) fn transpose_lstm_gate_major(data: &NamModelData) -> Result<Vec<f32>, ModelError> {
     if data.architecture != "LSTM" {
-        anyhow::bail!("Layout GateMajorLstm requires LSTM architecture");
+        return Err(ModelError::new(
+            NamErrorCode::InvalidModelTopology,
+            "Layout GateMajorLstm requires LSTM architecture".to_owned(),
+        ));
     }
 
-    let hidden_size = data
-        .config
-        .hidden_size
-        .context("LSTM without hidden_size")?;
+    let hidden_size = data.config.hidden_size.ok_or_else(|| {
+        ModelError::new(
+            NamErrorCode::InvalidModelTopology,
+            "LSTM without hidden_size",
+        )
+    })?;
     let num_layers = data.config.num_layers.unwrap_or(1);
     let in_channels = data.config.in_channels.unwrap_or(1);
     let out_channels = data.config.out_channels.unwrap_or(1);
@@ -35,15 +41,20 @@ pub(crate) fn transpose_lstm_gate_major(data: &NamModelData) -> Result<Vec<f32>>
     for l in 0..num_layers {
         let ih = current_input_size
             .checked_add(hidden_size)
-            .context("LSTM ih overflow")?;
+            .ok_or_else(|| ModelError::new(NamErrorCode::ModelBuildFailed, "LSTM ih overflow"))?;
         let h = hidden_size;
         let layer_size = (4usize)
             .checked_mul(h)
             .and_then(|w| w.checked_mul(ih))
-            .context("LSTM layer size overflow")?;
+            .ok_or_else(|| {
+                ModelError::new(NamErrorCode::ModelBuildFailed, "LSTM layer size overflow")
+            })?;
 
         if cursor + layer_size > data.weights.len() {
-            anyhow::bail!("Insufficient weights for LSTM at layer {l}");
+            return Err(ModelError::new(
+                NamErrorCode::WeightCountMismatch,
+                format!("Insufficient weights for LSTM at layer {l}"),
+            ));
         }
 
         let raw = &data.weights[cursor..cursor + layer_size];
@@ -62,20 +73,28 @@ pub(crate) fn transpose_lstm_gate_major(data: &NamModelData) -> Result<Vec<f32>>
         out_weights.extend(transposed);
         cursor += layer_size;
 
-        let bias_size = (4usize).checked_mul(h).context("LSTM bias overflow")?;
+        let bias_size = (4usize)
+            .checked_mul(h)
+            .ok_or_else(|| ModelError::new(NamErrorCode::ModelBuildFailed, "LSTM bias overflow"))?;
         if cursor + bias_size > data.weights.len() {
-            anyhow::bail!("Insufficient bias for LSTM at layer {l}");
+            return Err(ModelError::new(
+                NamErrorCode::WeightCountMismatch,
+                format!("Insufficient bias for LSTM at layer {l}"),
+            ));
         }
         out_weights.extend_from_slice(&data.weights[cursor..cursor + bias_size]);
         cursor += bias_size;
 
         // Layer initial state vectors (hidden_init and cell_init: 2 * H floats total).
         // Preserves exact sequential layout expected by `dispatcher/lstm.rs` state decoder.
-        let state_size = (2usize)
-            .checked_mul(h)
-            .context("LSTM state size overflow")?; // hidden_init (h) + cell_init (h)
+        let state_size = (2usize).checked_mul(h).ok_or_else(|| {
+            ModelError::new(NamErrorCode::ModelBuildFailed, "LSTM state size overflow")
+        })?; // hidden_init (h) + cell_init (h)
         if cursor + state_size > data.weights.len() {
-            anyhow::bail!("Insufficient initial states for LSTM at layer {l}");
+            return Err(ModelError::new(
+                NamErrorCode::WeightCountMismatch,
+                format!("Insufficient initial states for LSTM at layer {l}"),
+            ));
         }
         out_weights.extend_from_slice(&data.weights[cursor..cursor + state_size]);
         cursor += state_size;
@@ -85,24 +104,29 @@ pub(crate) fn transpose_lstm_gate_major(data: &NamModelData) -> Result<Vec<f32>>
 
     // Trailing weights (head_weights and head_bias for final output projection).
     // Appended verbatim to maintain decoder parity.
-    let head_w = out_channels
-        .checked_mul(hidden_size)
-        .context("LSTM head_weights overflow")?;
-    let head_size = head_w
-        .checked_add(out_channels)
-        .context("LSTM head size overflow")?;
+    let head_w = out_channels.checked_mul(hidden_size).ok_or_else(|| {
+        ModelError::new(NamErrorCode::ModelBuildFailed, "LSTM head_weights overflow")
+    })?;
+    let head_size = head_w.checked_add(out_channels).ok_or_else(|| {
+        ModelError::new(NamErrorCode::ModelBuildFailed, "LSTM head size overflow")
+    })?;
     if cursor + head_size > data.weights.len() {
-        anyhow::bail!("Insufficient head weights for LSTM");
+        return Err(ModelError::new(
+            NamErrorCode::WeightCountMismatch,
+            "Insufficient head weights for LSTM".to_string(),
+        ));
     }
     out_weights.extend_from_slice(&data.weights[cursor..cursor + head_size]);
     cursor += head_size;
 
     if cursor != data.weights.len() {
-        anyhow::bail!(
-            "Extra trailing weights in LSTM model: cursor={}, total={}",
-            cursor,
-            data.weights.len()
-        );
+        return Err(ModelError::new(
+            NamErrorCode::WeightCountMismatch,
+            format!(
+                "Extra trailing weights in LSTM model: cursor={cursor}, total={}",
+                data.weights.len()
+            ),
+        ));
     }
 
     Ok(out_weights)

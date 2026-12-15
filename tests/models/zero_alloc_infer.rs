@@ -192,7 +192,7 @@ fn test_zero_alloc_capture_pipeline() {
     model_r.prewarm(2048);
 
     let n = 64;
-    let mut resampler = NamResampler::new_simple(48000, 48000).unwrap();
+    let mut resampler = NamResampler::new(48000, 48000).unwrap();
     let rt_status = RtStatusFlags::default();
     let mut bridge = DspBridge::new_boxed();
 
@@ -220,6 +220,7 @@ fn test_zero_alloc_capture_pipeline() {
     let mut os_engine_r = OversampleEngine::new(OversampleFactor::Off, MAX_RESAMP_BUF).unwrap();
 
     let ctx = DspPipelineContext {
+        channel_mode: neural_amp_modeler_rs::loader::ChannelMode::DualMono,
         resampler: &mut resampler,
         os_l: &mut os_engine_l,
         os_r: &mut os_engine_r,

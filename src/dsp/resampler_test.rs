@@ -1,16 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
 
-// Backward compatibility tests verify legacy resampler API endpoints.
-#![allow(deprecated)]
-
 use super::*;
 use crate::common::diagnostics::NamErrorCode;
 use crate::dsp::sinc_kernel::NUM_PHASES;
 
 #[test]
 fn test_bypass_asymmetric_buffers() {
-    let mut rs = NamResampler::new(48_000, 48_000, 256).expect("new failed");
+    let mut rs = NamResampler::new(48_000, 48_000).expect("new failed");
     assert!(rs.is_bypass());
 
     let in_full = [1.0f32; 8];
@@ -49,7 +46,7 @@ fn test_bypass_asymmetric_buffers() {
 
 #[test]
 fn test_bypass_48k() {
-    let mut rs = NamResampler::new(48_000, 48_000, 256).expect("new failed");
+    let mut rs = NamResampler::new(48_000, 48_000).expect("new failed");
     assert!(rs.is_bypass(), "48k should be bypass");
 
     let input = [1.0f32, 2.0, 3.0, 4.0, 5.0];
@@ -75,7 +72,7 @@ fn test_bypass_48k() {
 #[test]
 fn test_downsample_96k_to_48k() {
     let chunk = 512usize;
-    let mut rs = NamResampler::new(96_000, 48_000, chunk).expect("new failed");
+    let mut rs = NamResampler::new(96_000, 48_000).expect("new failed");
     assert!(!rs.is_bypass());
 
     let input = vec![0.5f32; chunk];
@@ -96,7 +93,7 @@ fn test_downsample_96k_to_48k() {
 #[test]
 fn test_upsample_44k_to_48k() {
     let chunk = 441usize;
-    let mut rs = NamResampler::new(44_100, 48_000, chunk).expect("new failed");
+    let mut rs = NamResampler::new(44_100, 48_000).expect("new failed");
     assert!(!rs.is_bypass());
 
     let input = vec![0.3f32; chunk];
@@ -117,7 +114,7 @@ fn test_upsample_44k_to_48k() {
 #[test]
 fn test_output_upsample_48k_to_96k() {
     let chunk = 256usize;
-    let mut rs = NamResampler::new(96_000, 48_000, chunk).expect("new failed");
+    let mut rs = NamResampler::new(96_000, 48_000).expect("new failed");
 
     let inner_out_size = chunk / 2;
     let input = vec![0.4f32; inner_out_size];
@@ -138,7 +135,7 @@ fn test_output_upsample_48k_to_96k() {
 #[test]
 fn test_roundtrip_96k() {
     let chunk = 1024usize;
-    let mut rs = NamResampler::new(96_000, 48_000, chunk).expect("new failed");
+    let mut rs = NamResampler::new(96_000, 48_000).expect("new failed");
 
     let n_total = chunk * 4;
     let input: Vec<f32> = (0..n_total)
@@ -201,7 +198,7 @@ fn test_roundtrip_96k() {
 #[test]
 fn test_impulse_response_input() {
     let chunk = 512usize;
-    let mut rs = NamResampler::new(96_000, 48_000, chunk).expect("new failed");
+    let mut rs = NamResampler::new(96_000, 48_000).expect("new failed");
 
     let mut input = vec![0.0f32; chunk];
     input[0] = 1.0;
@@ -227,7 +224,7 @@ fn test_impulse_response_input() {
 #[test]
 fn test_impulse_response_output() {
     let chunk = 256usize;
-    let mut rs = NamResampler::new(96_000, 48_000, chunk).expect("new failed");
+    let mut rs = NamResampler::new(96_000, 48_000).expect("new failed");
 
     let inner_out_approx = chunk / 2;
     let mut input = vec![0.0f32; inner_out_approx];
@@ -290,7 +287,7 @@ fn test_resampler_micro_soak() {
     let mut out_r = vec![0.0f32; chunk_size * 4];
 
     for (from, to) in rate_pairs {
-        let mut rs = NamResampler::new(from, to, chunk_size).unwrap();
+        let mut rs = NamResampler::new(from, to).unwrap();
 
         for _ in 0..n_iterations {
             let n = rs
@@ -356,9 +353,8 @@ fn test_resampler_snr_against_reference() {
         let input = read_raw_f32(&input_path);
         let reference = read_raw_f32(&ref_path);
 
-        let chunk_size = input.len().max(256);
-        let mut resampler = NamResampler::new(from_rate, to_rate, chunk_size)
-            .expect("Failed to create NamResampler");
+        let mut resampler =
+            NamResampler::new(from_rate, to_rate).expect("Failed to create NamResampler");
 
         let output_capacity =
             ((input.len() as f64 * to_rate as f64 / from_rate as f64).ceil() as usize) + 128;
@@ -443,8 +439,7 @@ fn test_resampler_linear_snr() {
         let input = read_raw_f32(&input_path);
         let reference = read_raw_f32(&ref_path);
 
-        let chunk_size = input.len().max(256);
-        let mut resampler = NamResampler::new_linear(from_rate, to_rate, chunk_size)
+        let mut resampler = NamResampler::new_linear(from_rate, to_rate)
             .expect("Failed to create linear-phase NamResampler");
 
         let output_capacity =
@@ -500,7 +495,7 @@ fn test_resampler_linear_snr() {
 #[test]
 fn test_linear_phase_roundtrip() {
     let chunk = 512usize;
-    let mut rs = NamResampler::new_linear(96_000, 48_000, chunk).expect("new_linear failed");
+    let mut rs = NamResampler::new_linear(96_000, 48_000).expect("new_linear failed");
     assert!(!rs.is_bypass());
 
     let input: Vec<f32> = (0..chunk)
@@ -533,8 +528,8 @@ fn test_linear_phase_roundtrip() {
 #[test]
 #[ignore = "long: sweep / soak de reamostragem multirate"]
 fn test_latency_calculation() {
-    let rs_bypass = NamResampler::new(48_000, 48_000, 256).unwrap();
-    assert_eq!(rs_bypass.latency_samples(48_000), 0);
+    let rs_bypass = NamResampler::new(48_000, 48_000).unwrap();
+    assert_eq!(rs_bypass.latency_samples(), 0);
 
     let rate_pairs = [
         (44_100, 48_000),
@@ -544,11 +539,11 @@ fn test_latency_calculation() {
     ];
 
     for &(pw, nam) in &rate_pairs {
-        let rs_min = NamResampler::new(pw, nam, 256).unwrap();
-        let rs_lin = NamResampler::new_linear(pw, nam, 256).unwrap();
+        let rs_min = NamResampler::new(pw, nam).unwrap();
+        let rs_lin = NamResampler::new_linear(pw, nam).unwrap();
 
-        let lat_min = rs_min.latency_samples(pw);
-        let lat_lin = rs_lin.latency_samples(pw);
+        let lat_min = rs_min.latency_samples();
+        let lat_lin = rs_lin.latency_samples();
 
         assert!(
             lat_min > 0,
@@ -570,14 +565,14 @@ fn test_latency_calculation() {
     }
 
     // Verify host_rate parameter is ignored (now deprecated, must not panic)
-    assert_eq!(rs_bypass.latency_samples(0), 0);
+    assert_eq!(rs_bypass.latency_samples(), 0);
 }
 
 #[test]
 #[ignore = "long: sweep / soak de reamostragem multirate"]
 fn test_resampler_mono_equivalence() {
     {
-        let mut rs = NamResampler::new(48_000, 48_000, 256).unwrap();
+        let mut rs = NamResampler::new(48_000, 48_000).unwrap();
         assert!(rs.is_bypass());
 
         let in_l = [1.0f32, 2.0, 3.0, 4.0, 5.0];
@@ -612,8 +607,8 @@ fn test_resampler_mono_equivalence() {
 
     {
         let chunk = 256;
-        let mut rs_stereo = NamResampler::new(44_100, 48_000, chunk).unwrap();
-        let mut rs_mono = NamResampler::new(44_100, 48_000, chunk).unwrap();
+        let mut rs_stereo = NamResampler::new(44_100, 48_000).unwrap();
+        let mut rs_mono = NamResampler::new(44_100, 48_000).unwrap();
 
         let in_l: Vec<f32> = (0..chunk).map(|i| (i as f32 * 0.05).sin()).collect();
         let mut out_l_stereo = vec![0.0f32; chunk * 2];
@@ -643,8 +638,8 @@ fn test_resampler_mono_equivalence() {
             assert_eq!(out_l_mono[i], out_r_mono[i]);
         }
 
-        let mut rs_out_stereo = NamResampler::new(48_000, 44_100, chunk).unwrap();
-        let mut rs_out_mono = NamResampler::new(48_000, 44_100, chunk).unwrap();
+        let mut rs_out_stereo = NamResampler::new(48_000, 44_100).unwrap();
+        let mut rs_out_mono = NamResampler::new(48_000, 44_100).unwrap();
 
         let in_mid = &out_l_stereo[..n_stereo];
         let mut out_final_l_stereo = vec![0.0f32; chunk * 2];
@@ -742,7 +737,7 @@ fn test_exact_output_buffer_size() {
             }
             let n_in: usize = 128;
             let exact = NamResampler::min_output_samples(n_in, in_rate, out_rate);
-            let mut rs = NamResampler::new(in_rate, out_rate, 64).unwrap();
+            let mut rs = NamResampler::new(in_rate, out_rate).unwrap();
 
             let in_l = vec![0.5f32; n_in];
             let in_r = vec![0.5f32; n_in];
@@ -790,7 +785,7 @@ fn test_output_buffer_one_short() {
             let in_l: Vec<f32> = (0..n_in).map(|i| (i as f32 * 0.3).sin()).collect();
             let in_r: Vec<f32> = (0..n_in).map(|i| ((i + 1000) as f32 * 0.3).sin()).collect();
 
-            let mut probe_rs = NamResampler::new(in_rate, out_rate, 64).unwrap();
+            let mut probe_rs = NamResampler::new(in_rate, out_rate).unwrap();
             let mut probe_l = vec![0.0f32; required];
             let mut probe_r = vec![0.0f32; required];
             let full_written = probe_rs
@@ -801,7 +796,7 @@ fn test_output_buffer_one_short() {
             }
             let capped = full_written - 1;
 
-            let mut rs = NamResampler::new(in_rate, out_rate, 64).unwrap();
+            let mut rs = NamResampler::new(in_rate, out_rate).unwrap();
 
             let mut out_l = vec![0.0f32; capped];
             let mut out_r = vec![0.0f32; capped];
@@ -839,7 +834,7 @@ fn test_output_buffer_zero_capacity_no_state_mutation() {
             if in_rate == out_rate {
                 continue;
             }
-            let mut rs = NamResampler::new(in_rate, out_rate, 64).unwrap();
+            let mut rs = NamResampler::new(in_rate, out_rate).unwrap();
             let phase_before = rs.inner.as_ref().map(|c| c.phase_accum);
 
             let in_l = vec![0.5f32; 128];
@@ -873,7 +868,7 @@ fn test_extreme_upsampling() {
     let n_in: usize = 512;
 
     for &(in_rate, out_rate) in &cases {
-        let mut rs = NamResampler::new(in_rate, out_rate, 64).unwrap();
+        let mut rs = NamResampler::new(in_rate, out_rate).unwrap();
         let required = NamResampler::min_output_samples(n_in, in_rate, out_rate);
 
         let in_l: Vec<f32> = (0..n_in)
@@ -909,7 +904,7 @@ fn test_extreme_downsampling() {
     let n_in: usize = 512;
 
     for &(in_rate, out_rate) in &cases {
-        let mut rs = NamResampler::new(in_rate, out_rate, 64).unwrap();
+        let mut rs = NamResampler::new(in_rate, out_rate).unwrap();
         let required = NamResampler::min_output_samples(n_in, in_rate, out_rate);
 
         let in_l: Vec<f32> = (0..n_in)
@@ -959,14 +954,14 @@ fn test_phase_continuity_fragmented_buffers() {
 
         let required_single = NamResampler::min_output_samples(n_total, in_rate, out_rate);
 
-        let mut rs_one = NamResampler::new(in_rate, out_rate, 64).unwrap();
+        let mut rs_one = NamResampler::new(in_rate, out_rate).unwrap();
         let mut out_single_l = vec![0.0f32; required_single];
         let mut out_single_r = vec![0.0f32; required_single];
         let progress_single =
             rs_one.process_input(&in_full, &in_full_r, &mut out_single_l, &mut out_single_r);
         let n_single = progress_single.samples_written;
 
-        let mut rs_frag = NamResampler::new(in_rate, out_rate, 64).unwrap();
+        let mut rs_frag = NamResampler::new(in_rate, out_rate).unwrap();
         let frag_size = 64;
         let max_frag_out =
             NamResampler::max_input_samples(required_single.max(8192), in_rate, out_rate)
@@ -1061,8 +1056,8 @@ fn test_min_output_samples_empirical_sweep() {
             if in_rate == out_rate {
                 continue;
             }
-            let mut rs = NamResampler::new(in_rate, out_rate, 128).expect("new failed");
-            let mut rs_ref = NamResampler::new(in_rate, out_rate, 128).expect("ref new failed");
+            let mut rs = NamResampler::new(in_rate, out_rate).expect("new failed");
+            let mut rs_ref = NamResampler::new(in_rate, out_rate).expect("ref new failed");
             let mut got_l = Vec::new();
             let mut got_r = Vec::new();
             let mut ref_l = Vec::new();
@@ -1156,8 +1151,8 @@ fn test_max_input_samples_empirical_sweep() {
             if in_rate == out_rate {
                 continue;
             }
-            let mut rs = NamResampler::new(in_rate, out_rate, 128).expect("new failed");
-            let mut rs_ref = NamResampler::new(in_rate, out_rate, 128).expect("ref new failed");
+            let mut rs = NamResampler::new(in_rate, out_rate).expect("new failed");
+            let mut rs_ref = NamResampler::new(in_rate, out_rate).expect("ref new failed");
             let mut got_l = Vec::new();
             let mut got_r = Vec::new();
             let mut total_in_l = Vec::new();
@@ -1363,56 +1358,45 @@ fn read_raw_f32(path: &std::path::Path) -> Vec<f32> {
 }
 
 #[test]
-fn test_new_typed_rejects_out_of_range_rates() {
+fn test_new_rejects_out_of_range_rates() {
     assert_eq!(
-        NamResampler::new_typed(1_000, 48_000, 0).err(),
+        NamResampler::new(1_000, 48_000).err(),
         Some(NamErrorCode::ResamplerBuildFailed),
         "host rate below MIN_RATE must be rejected with a typed code"
     );
     assert_eq!(
-        NamResampler::new_typed(48_000, 1_000, 0).err(),
+        NamResampler::new(48_000, 1_000).err(),
         Some(NamErrorCode::ResamplerBuildFailed),
         "nam rate below MIN_RATE must be rejected with a typed code"
     );
     assert_eq!(
-        NamResampler::new_typed(48_000, 400_000, 0).err(),
+        NamResampler::new(48_000, 400_000).err(),
         Some(NamErrorCode::ResamplerBuildFailed),
         "nam rate above MAX_RATE must be rejected with a typed code"
     );
     assert_eq!(
-        NamResampler::new_linear_typed(500_000, 48_000, 0).err(),
+        NamResampler::new_linear(500_000, 48_000).err(),
         Some(NamErrorCode::ResamplerBuildFailed),
-        "linear-phase typed constructor must share the same validation"
+        "linear-phase constructor must share the same validation"
     );
 }
 
 #[test]
 #[ignore = "long: sweep / soak de reamostragem multirate"]
-fn test_new_typed_accepts_valid_rates_and_matches_anyhow() {
-    let typed = NamResampler::new_typed(44_100, 48_000, 0).expect("typed min-phase");
-    let legacy = NamResampler::new(44_100, 48_000, 0).expect("anyhow min-phase");
-    assert!(!typed.is_bypass());
-    assert_eq!(
-        typed.latency_samples(44_100),
-        legacy.latency_samples(44_100),
-        "typed and anyhow constructors must build equivalent engines"
-    );
+fn test_new_and_new_linear_build_valid_pairs() {
+    let min_phase = NamResampler::new(44_100, 48_000).expect("min-phase");
+    assert!(!min_phase.is_bypass());
 
-    let typed_lin = NamResampler::new_linear_typed(48_000, 44_100, 0).expect("typed linear");
-    let legacy_lin = NamResampler::new_linear(48_000, 44_100, 0).expect("anyhow linear");
-    assert_eq!(
-        typed_lin.latency_samples(48_000),
-        legacy_lin.latency_samples(48_000)
-    );
+    let linear = NamResampler::new_linear(48_000, 44_100).expect("linear");
+    assert!(!linear.is_bypass());
 }
 
 #[test]
-fn test_new_typed_simple_variants_and_bypass() {
-    let bypass = NamResampler::new_simple_typed(48_000, 48_000).expect("typed bypass");
+fn test_new_and_new_linear_bypass() {
+    let bypass = NamResampler::new(48_000, 48_000).expect("min-phase bypass");
     assert!(bypass.is_bypass());
 
-    let linear_bypass =
-        NamResampler::new_linear_simple_typed(96_000, 96_000).expect("typed linear bypass");
+    let linear_bypass = NamResampler::new_linear(96_000, 96_000).expect("linear bypass");
     assert!(linear_bypass.is_bypass());
 }
 
@@ -1425,7 +1409,7 @@ fn test_new_typed_simple_variants_and_bypass() {
 fn test_reconfigure_same_ratio_reuses_allocations() {
     use crate::common::alloc_audit::{TrackingGuard, get_alloc_count};
 
-    let mut rs = NamResampler::new(44_100, 48_000, 256).expect("new failed");
+    let mut rs = NamResampler::new(44_100, 48_000).expect("new failed");
     assert!(!rs.is_bypass());
 
     // Warm the engines, then dirty the streaming state with a real block.
@@ -1451,7 +1435,7 @@ fn test_reconfigure_same_ratio_reuses_allocations() {
     // Streaming state was discarded: the very next block must behave like a
     // fresh engine (deterministic conversion of the same input).
     let reference = {
-        let mut fresh = NamResampler::new(44_100, 48_000, 0).expect("fresh failed");
+        let mut fresh = NamResampler::new(44_100, 48_000).expect("fresh failed");
         let mut out_l = vec![0.0f32; 480];
         let mut out_r = vec![0.0f32; 480];
         let progress = fresh.process_input(&input, &input, &mut out_l, &mut out_r);
@@ -1473,9 +1457,9 @@ fn test_reconfigure_same_ratio_reuses_allocations() {
 #[test]
 #[ignore = "long: sweep / soak de reamostragem multirate"]
 fn test_reconfigure_changes_ratio_and_bypass() {
-    let mut rs = NamResampler::new(44_100, 48_000, 0).expect("new failed");
+    let mut rs = NamResampler::new(44_100, 48_000).expect("new failed");
     assert!(!rs.is_bypass());
-    let latency_min_phase = rs.latency_samples(44_100);
+    let latency_min_phase = rs.latency_samples();
     assert!(latency_min_phase > 0);
 
     // Same rates as a fresh minimum-phase engine: the phase character must
@@ -1484,10 +1468,10 @@ fn test_reconfigure_changes_ratio_and_bypass() {
     assert!(!rs.is_bypass());
     assert_eq!(rs.host_rate(), 96_000);
     assert_eq!(rs.nam_rate(), 48_000);
-    let fresh_min_phase = NamResampler::new(96_000, 48_000, 0).expect("fresh failed");
+    let fresh_min_phase = NamResampler::new(96_000, 48_000).expect("fresh failed");
     assert_eq!(
-        rs.latency_samples(96_000),
-        fresh_min_phase.latency_samples(96_000),
+        rs.latency_samples(),
+        fresh_min_phase.latency_samples(),
         "reconfigure must rebuild with the same phase type (minimum-phase)"
     );
 
@@ -1495,7 +1479,7 @@ fn test_reconfigure_changes_ratio_and_bypass() {
     rs.reconfigure(48_000, 48_000, 256)
         .expect("bypass switch failed");
     assert!(rs.is_bypass());
-    assert_eq!(rs.latency_samples(48_000), 0);
+    assert_eq!(rs.latency_samples(), 0);
 }
 
 /// `reconfigure` must be fail-closed: an out-of-range rate returns
@@ -1503,7 +1487,7 @@ fn test_reconfigure_changes_ratio_and_bypass() {
 /// configuration untouched.
 #[test]
 fn test_reconfigure_rejects_invalid_rates_and_keeps_config() {
-    let mut rs = NamResampler::new(44_100, 48_000, 0).expect("new failed");
+    let mut rs = NamResampler::new(44_100, 48_000).expect("new failed");
 
     assert_eq!(
         rs.reconfigure(1_000, 48_000, 256).err(),

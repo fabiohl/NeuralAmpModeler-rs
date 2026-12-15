@@ -11,10 +11,10 @@
 #![allow(clippy::too_many_arguments)]
 
 use crate::arch::simd::*;
-use crate::impl_convolve_mono;
-use crate::impl_convolve_mono_dual;
-use crate::impl_convolve_stereo;
-use crate::impl_convolve_stereo_dual;
+use crate::math::dsp::stereo::conv_kernels::impl_convolve_mono;
+use crate::math::dsp::stereo::conv_kernels::impl_convolve_mono_dual;
+use crate::math::dsp::stereo::conv_kernels::impl_convolve_stereo;
+use crate::math::dsp::stereo::conv_kernels::impl_convolve_stereo_dual;
 
 const AVX2_STEP_DBL: usize = 16;
 const AVX2_HALF_STEP: usize = 8;

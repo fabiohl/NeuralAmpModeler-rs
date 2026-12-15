@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::common::spsc::RtStatusFlags;
 use crate::dsp::gate::GateState;
+use crate::loader::ChannelMode;
 use crate::math::common::SimdMath;
 
 use super::super::bridge::DspBridgeWriter;
@@ -19,9 +20,6 @@ use super::super::context::DspPipelineContext;
 /// Only available in testing builds — production host plugin builds must not share
 /// this state across instances.
 pub static DISABLE_GATE: AtomicBool = AtomicBool::new(false);
-
-/// Legacy offset retained for API compatibility; the pipeline relies on FTZ/DAZ.
-pub const DENORMAL_DITHER_OFFSET: f32 = 1.0e-11;
 
 /// Silence Bypass: signals silence and zeros the bridge so that playback emits silence.
 /// Delegates gate-flag reporting to the canonical `report_gate_flags`.
@@ -48,9 +46,8 @@ pub fn apply_input_stage(
         use crate::math::common::{
             Avx2Math, Avx512Math, InstructionSet, effective_instruction_set,
         };
-        #[expect(deprecated)]
         match effective_instruction_set() {
-            InstructionSet::Avx512 | InstructionSet::Avx512VnniBf16 => {
+            InstructionSet::Avx512 => {
                 // SAFETY: inner invariants upheld by caller.
                 unsafe {
                     apply_input_stage_inner::<Avx512Math>(samples_l, samples_r, n_samples, ctx)
@@ -85,9 +82,8 @@ pub fn apply_input_stage_mono(
         use crate::math::common::{
             Avx2Math, Avx512Math, InstructionSet, effective_instruction_set,
         };
-        #[expect(deprecated)]
         match effective_instruction_set() {
-            InstructionSet::Avx512 | InstructionSet::Avx512VnniBf16 => {
+            InstructionSet::Avx512 => {
                 // SAFETY: inner invariants upheld by caller.
                 unsafe { apply_input_stage_mono_inner::<Avx512Math>(samples_l, n_samples, ctx) }
             }
@@ -177,10 +173,12 @@ pub(crate) unsafe fn apply_input_stage_inner<M: SimdMath>(
     n_samples: usize,
     ctx: &mut DspPipelineContext<'_>,
 ) -> GateState {
-    #[cfg(feature = "dual-mono")]
-    let max_len = samples_l.len().min(samples_r.len());
-    #[cfg(not(feature = "dual-mono"))]
-    let max_len = samples_l.len();
+    let dual = ctx.channel_mode == ChannelMode::DualMono;
+    let max_len = if dual {
+        samples_l.len().min(samples_r.len())
+    } else {
+        samples_l.len()
+    };
     let n_samples = if crate::common::unlikely(n_samples > max_len) {
         ctx.rt_status
             .set_flag(crate::common::spsc::RT_STATUS_HOST_CONTRACT_VIOLATION);
@@ -189,13 +187,10 @@ pub(crate) unsafe fn apply_input_stage_inner<M: SimdMath>(
         n_samples
     };
 
-    #[cfg(feature = "dual-mono")]
-    let (mut energy_ms, non_finite_energy) = {
+    let (mut energy_ms, non_finite_energy) = if dual {
         // SAFETY: both slices are valid references of identical length.
         unsafe { M::compute_energy_stereo(&samples_l[..n_samples], &samples_r[..n_samples]) }
-    };
-    #[cfg(not(feature = "dual-mono"))]
-    let (mut energy_ms, non_finite_energy) = {
+    } else {
         // SAFETY: slice is valid.
         unsafe { M::compute_energy(&samples_l[..n_samples]) }
     };
@@ -205,12 +200,10 @@ pub(crate) unsafe fn apply_input_stage_inner<M: SimdMath>(
             .set_flag(crate::common::spsc::RT_STATUS_NON_FINITE_INPUT_DETECTED);
         energy_ms = 0.0;
         crate::math::dsp::sanitize_nonfinite_f32(&mut samples_l[..n_samples]);
-        #[cfg(feature = "dual-mono")]
-        crate::math::dsp::sanitize_nonfinite_f32(&mut samples_r[..n_samples]);
+        if dual {
+            crate::math::dsp::sanitize_nonfinite_f32(&mut samples_r[..n_samples]);
+        }
     }
-
-    #[cfg(not(feature = "dual-mono"))]
-    let _ = samples_r;
 
     // 1. UPDATE THE NOISE GATE
     ctx.silence_hysteresis.update(
@@ -229,8 +222,7 @@ pub(crate) unsafe fn apply_input_stage_inner<M: SimdMath>(
         return GateState::Closed;
     }
 
-    #[cfg(feature = "dual-mono")]
-    {
+    if dual {
         // 2. MONO SOUND DETECTION (SAME ON BOTH SIDES)
         // SAFETY: both slices are valid references of identical length.
         let (max_diff, non_finite_diff) =
@@ -253,9 +245,7 @@ pub(crate) unsafe fn apply_input_stage_inner<M: SimdMath>(
 
         *ctx.process_mono = ctx.mono_hysteresis.state() == GateState::Closed
             || ctx.mono_hysteresis.state() == GateState::FadingOut;
-    }
-    #[cfg(not(feature = "dual-mono"))]
-    {
+    } else {
         *ctx.process_mono = true;
     }
 
@@ -263,8 +253,7 @@ pub(crate) unsafe fn apply_input_stage_inner<M: SimdMath>(
         // SAFETY: slice is valid and gain is finite.
         unsafe { M::apply_gain(&mut samples_l[..n_samples], ctx.input_gain_mult) };
 
-        #[cfg(feature = "dual-mono")]
-        if !*ctx.process_mono {
+        if dual && !*ctx.process_mono {
             // SAFETY: slice is valid and gain is finite.
             unsafe { M::apply_gain(&mut samples_r[..n_samples], ctx.input_gain_mult) };
         }

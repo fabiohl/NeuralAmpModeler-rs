@@ -1007,18 +1007,11 @@ impl A2Layer {
 /// always available; AVX-512 backends are usable only when the host detection
 /// (cached once in `SIMD_MATH`) selected an AVX-512 instruction set.
 #[inline]
-#[expect(
-    deprecated,
-    reason = "the legacy Avx512VnniBf16 variant remains part of the public InstructionSet surface"
-)]
 fn isa_supported_by_host(requested: InstructionSet, available: InstructionSet) -> bool {
     match requested {
         InstructionSet::Avx2 => true,
-        InstructionSet::Avx512 | InstructionSet::Avx512VnniBf16 => {
-            matches!(
-                available,
-                InstructionSet::Avx512 | InstructionSet::Avx512VnniBf16
-            )
+        InstructionSet::Avx512 => {
+            matches!(available, InstructionSet::Avx512)
         }
     }
 }

@@ -129,7 +129,7 @@ pub(crate) fn cmd_coverage(args: &[String]) {
         let manifest_path = flags.get("manifest").map(Path::new);
         let expected_ids = match expected_bench_ids_for_suite(suite, manifest_path) {
             Ok(ids) => ids,
-            Err(e) => run_error(e),
+            Err(e) => run_error(e.to_string()),
         };
         if suite != "regression_gate" {
             println!("(alternative scope: {suite})");
@@ -200,7 +200,7 @@ pub(crate) fn cmd_expected_count(args: &[String]) {
             println!("{}", ids.len());
             exit(0);
         }
-        Err(e) => run_error(e),
+        Err(e) => run_error(e.to_string()),
     }
 }
 

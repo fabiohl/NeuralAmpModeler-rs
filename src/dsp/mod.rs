@@ -3,6 +3,20 @@
 
 //! Digital Signal Processing (DSP) module for generic operations
 //! before and after the neural engine in NeuralAmpModeler-rs.
+//!
+//! ## Choosing a noise gate
+//!
+//! Three gate modules coexist. They differ in purpose, not only in algorithm:
+//!
+//! | Module | Main type | Role | Attenuates audio | Stereo handling | Pick it when |
+//! |:------ |:--------- |:---- |:---------------- |:--------------- |:------------ |
+//! | [`crate::dsp::gate`] | [`crate::dsp::gate::GateParams`] | Silence/mono detector (Schmitt trigger FSM) that selects processing modes | No | Per-stream state | You need the engine's mode-switch thresholds (`GateConfig` payload) |
+//! | [`crate::dsp::musical_gate`] | [`crate::dsp::musical_gate::MusicalNoiseGate`] | Reference quadratic downward expander, bit-compatible with the NAM reference | Yes | Independent L/R | You must reproduce the reference NAM plugin behaviour |
+//! | [`crate::dsp::noise_gate`] | [`crate::dsp::noise_gate::UnifiedNoiseGate`] | Configurable expander with three [`crate::dsp::noise_gate::NoiseGateMode`] personalities | Yes | Linked stereo (`ModernMusical`) | You want a modern gate with hysteresis, sidechain filtering or CPU-saving silence skipping |
+//!
+//! New integrations should start with [`crate::dsp::noise_gate::UnifiedNoiseGate`]; the other two
+//! remain for compatibility and for the detector role.
+//!
 
 /// Adaptive compute mode: quality-tier hysteresis FSM for dynamic power scaling.
 pub mod adaptive;

@@ -110,7 +110,7 @@ pub(crate) fn cmd_verdict(args: &[String]) {
         let manifest_path = flags.get("manifest").map(Path::new);
         let ids = match expected_bench_ids_for_suite(suite, manifest_path) {
             Ok(ids) => ids,
-            Err(e) => run_error(e),
+            Err(e) => run_error(e.to_string()),
         };
         if suite != "regression_gate" && !json_output {
             println!("(alternative scope: {suite})");

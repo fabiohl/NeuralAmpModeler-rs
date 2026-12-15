@@ -6,10 +6,10 @@
 //! Dot Product 4x kernels — AVX2 (basic + interleaved).
 
 use crate::arch::simd::*;
-use crate::dot4x_simd8_avx2;
-use crate::dot4x_simd8_avx2_tail2;
-use crate::dot4x_simd16_avx2;
 use crate::math::common::half::f16_bits_to_f32_f16c;
+use crate::math::gemm::dot_4x::kernel_macro::dot4x_simd8_avx2;
+use crate::math::gemm::dot_4x::kernel_macro::dot4x_simd8_avx2_tail2;
+use crate::math::gemm::dot_4x::kernel_macro::dot4x_simd16_avx2;
 
 /// Computes 4 Dot Products simultaneously with maximum parallelism (ILP) via AVX2.
 ///

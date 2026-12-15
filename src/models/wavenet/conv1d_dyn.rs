@@ -12,6 +12,8 @@ use crate::math::common::{
 };
 
 use super::common::MAX_KERNEL;
+use crate::common::diagnostics::NamErrorCode;
+use crate::models::ModelError;
 
 /// Structure for causal 1D convolution with dynamic dimensions.
 ///
@@ -89,23 +91,41 @@ impl Conv1dDyn {
         out_ch: usize,
         kernel: usize,
         interleave_width: usize,
-    ) -> anyhow::Result<Self> {
-        anyhow::ensure!(in_ch > 0, "Conv1dDyn in_ch must be >= 1, got {in_ch}");
-        anyhow::ensure!(out_ch > 0, "Conv1dDyn out_ch must be >= 1, got {out_ch}");
-        anyhow::ensure!(
-            kernel > 0,
-            "Conv1dDyn kernel_size must be >= 1, got {kernel}"
-        );
-        anyhow::ensure!(
-            kernel <= MAX_KERNEL,
-            "Conv1dDyn kernel_size ({kernel}) exceeds maximum supported ({MAX_KERNEL}) — \
-             the dynamic convolution hot-path reads taps through a fixed \
-             {MAX_KERNEL}-entry pointer array"
-        );
-        anyhow::ensure!(
-            interleave_width == 4 || interleave_width == 8 || interleave_width == 16,
-            "Conv1dDyn interleave_width must be 4, 8 or 16, got {interleave_width}"
-        );
+    ) -> Result<Self, ModelError> {
+        if in_ch == 0 {
+            return Err(ModelError::new(
+                NamErrorCode::InvalidModelTopology,
+                format!("Conv1dDyn in_ch must be >= 1, got {in_ch}"),
+            ));
+        }
+        if out_ch == 0 {
+            return Err(ModelError::new(
+                NamErrorCode::InvalidModelTopology,
+                format!("Conv1dDyn out_ch must be >= 1, got {out_ch}"),
+            ));
+        }
+        if kernel == 0 {
+            return Err(ModelError::new(
+                NamErrorCode::InvalidModelTopology,
+                format!("Conv1dDyn kernel_size must be >= 1, got {kernel}"),
+            ));
+        }
+        if kernel > MAX_KERNEL {
+            return Err(ModelError::new(
+                NamErrorCode::InvalidModelTopology,
+                format!(
+                    "Conv1dDyn kernel_size ({kernel}) exceeds maximum supported ({MAX_KERNEL}) — \
+                     the dynamic convolution hot-path reads taps through a fixed \
+                     {MAX_KERNEL}-entry pointer array"
+                ),
+            ));
+        }
+        if !(interleave_width == 4 || interleave_width == 8 || interleave_width == 16) {
+            return Err(ModelError::new(
+                NamErrorCode::InvalidModelTopology,
+                format!("Conv1dDyn interleave_width must be 4, 8 or 16, got {interleave_width}"),
+            ));
+        }
         let num_blocks = out_ch.div_ceil(interleave_width);
         // Defense-in-depth (F-RES2-04): checked size product so hostile
         // `in_ch`/`out_ch`/`kernel` can never wrap into a smaller contract in
@@ -116,22 +136,31 @@ impl Conv1dDyn {
             .and_then(|v| v.checked_mul(in_ch))
             .and_then(|v| v.checked_mul(kernel))
             .ok_or_else(|| {
-                anyhow::anyhow!(
-                    "Conv1dDyn weights size overflows usize: num_blocks ({num_blocks}) * interleave_width ({interleave_width}) * in_ch ({in_ch}) * kernel ({kernel}) — DoS protection (F-RES2-04)"
+                ModelError::new(
+                    NamErrorCode::ModelBuildFailed,
+                    format!(
+                        "Conv1dDyn weights size overflows usize: num_blocks ({num_blocks}) * interleave_width ({interleave_width}) * in_ch ({in_ch}) * kernel ({kernel}) — DoS protection (F-RES2-04)"
+                    ),
                 )
             })?;
-        anyhow::ensure!(
-            weights.len() >= padded_total,
-            "Conv1d weights buffer is too small: expected >= {padded_total} \
-             (SIMD-padded, interleave width {interleave_width}), got {}",
-            weights.len()
-        );
-        if do_bias {
-            anyhow::ensure!(
-                bias.len() >= out_ch,
-                "Conv1dDyn bias buffer is too small: expected >= {out_ch}, got {}",
-                bias.len()
-            );
+        if weights.len() < padded_total {
+            return Err(ModelError::new(
+                NamErrorCode::WeightCountMismatch,
+                format!(
+                    "Conv1d weights buffer is too small: expected >= {padded_total} \
+                     (SIMD-padded, interleave width {interleave_width}), got {}",
+                    weights.len()
+                ),
+            ));
+        }
+        if do_bias && bias.len() < out_ch {
+            return Err(ModelError::new(
+                NamErrorCode::WeightCountMismatch,
+                format!(
+                    "Conv1dDyn bias buffer is too small: expected >= {out_ch}, got {}",
+                    bias.len()
+                ),
+            ));
         }
         Ok(Conv1dDyn {
             weights,

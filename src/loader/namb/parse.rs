@@ -7,7 +7,6 @@ use super::super::nam_json::{NamMetadata, NamModelData, WeightsLayout, is_a2_mod
 use super::error::NambError;
 use super::fallback::make_fallback_model_data;
 use super::header::{FLAG_HAS_CRC32, NambHeader, check_crc, layout_name, v1_crc_is_missing};
-use anyhow::Result;
 use log::{debug, info};
 
 /// Rejects layouts that cannot describe the parsed architecture.
@@ -49,11 +48,10 @@ fn validate_layout_for_model(
     }
 }
 
-/// Loads a model in the `.namb` binary format, returning a typed [`NambError`]
-/// directly — no `downcast` required.
+/// Loads a model in the `.namb` binary format, returning a typed [`NambError`].
 ///
-/// This is the **preferred** entry point: every failure is an inspectable
-/// [`NambError`] variant (see [`NambError`] for the full list).
+/// Every failure is an inspectable [`NambError`] variant (see [`NambError`]
+/// for the full list).
 ///
 /// # Errors
 ///
@@ -67,7 +65,7 @@ fn validate_layout_for_model(
 /// [`NambError::InvalidHeaderField`] for invalid weight/header data, and
 /// [`NambError::MetadataNotUtf8`] / [`NambError::MetadataJson`] for a malformed
 /// optional JSON metadata section.
-pub fn parse_namb_typed(data: &[u8]) -> std::result::Result<NamModelData, NambError> {
+pub fn parse_namb(data: &[u8]) -> std::result::Result<NamModelData, NambError> {
     let header_size = std::mem::size_of::<NambHeader>();
 
     // 1. Reads the header (alignment-safe, validated magic + version)
@@ -324,14 +322,4 @@ pub fn parse_namb_typed(data: &[u8]) -> std::result::Result<NamModelData, NambEr
     );
 
     Ok(model_data)
-}
-
-/// Loads a model in the `.namb` binary format.
-///
-/// Legacy wrapper that erases the typed [`NambError`] into an `anyhow::Error`
-/// (the error type is preserved as the innermost source, so it remains
-/// recoverable via `downcast_ref::<NambError>()`). Prefer [`parse_namb_typed`]
-/// for inspectable typed errors without downcast.
-pub fn parse_namb(data: &[u8]) -> Result<NamModelData> {
-    parse_namb_typed(data).map_err(Into::into)
 }

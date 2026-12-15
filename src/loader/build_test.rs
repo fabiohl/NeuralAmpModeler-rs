@@ -273,17 +273,10 @@ mod tests {
             pair.model_l.is_some(),
             "model_l must be Some for stereo load"
         );
-        if cfg!(feature = "dual-mono") {
-            assert!(
-                pair.model_r.is_some(),
-                "model_r must be Some for stereo load when dual-mono is enabled"
-            );
-        } else {
-            assert!(
-                pair.model_r.is_none(),
-                "model_r must be None for stereo load when dual-mono is disabled"
-            );
-        }
+        assert!(
+            pair.model_r.is_some(),
+            "model_r must be Some for stereo load"
+        );
     }
 
     #[test]
@@ -565,7 +558,6 @@ mod tests {
         std::fs::remove_file(&temp_path).ok();
     }
 
-    #[cfg(feature = "dual-mono")]
     #[test]
     fn test_dual_mono_load_and_reset_lr_bit_exact_determinism() {
         use crate::models::NamModel;

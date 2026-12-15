@@ -6,7 +6,7 @@
 use super::f16_avx2_fused as fused;
 use super::f16_avx2_overwrite as overwrite;
 use crate::arch::simd::*;
-use crate::gemv_kernel;
+use crate::math::gemm::gemv::kernel_macro::gemv_kernel;
 
 // ── AVX2 ──────────────────────────────────────────────────────────────────────
 

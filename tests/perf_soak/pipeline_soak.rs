@@ -109,7 +109,7 @@ mod tests {
         let block_size = 64;
 
         let mut resampler =
-            NamResampler::new_simple(input_sr, output_sr).expect("Failed to create NamResampler");
+            NamResampler::new(input_sr, output_sr).expect("Failed to create NamResampler");
 
         let rt_status = RtStatusFlags::default();
 
@@ -149,6 +149,7 @@ mod tests {
                 OversampleEngine::new(OversampleFactor::Off, MAX_RESAMP_BUF).unwrap();
 
             let ctx = DspPipelineContext {
+                channel_mode: neural_amp_modeler_rs::loader::ChannelMode::DualMono,
                 resampler: &mut resampler,
                 os_l: &mut os_engine_l,
                 os_r: &mut os_engine_r,
@@ -231,6 +232,7 @@ mod tests {
                 OversampleEngine::new(OversampleFactor::Off, MAX_RESAMP_BUF).unwrap();
 
             let ctx = DspPipelineContext {
+                channel_mode: neural_amp_modeler_rs::loader::ChannelMode::DualMono,
                 resampler: &mut resampler,
                 os_l: &mut os_engine_l,
                 os_r: &mut os_engine_r,

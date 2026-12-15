@@ -22,10 +22,24 @@ pub(super) fn render_performance(report: &QualityReport, p: &Palette) -> String 
     out.push_str("══════════════════════════════════════════════════════════\n");
     out.push_str("  RT deadline: 1333 µs (1.33 ms)\n\n");
 
-    if report.performance_not_verified() {
+    if report.performance_failed() {
+        let reason = report
+            .phase_reason("regression_gate")
+            .unwrap_or("regression_gate failed");
+        out.push_str(&p.red(&format!(
+            "  ✖ FAIL — performance regression gate failed ({reason}).\n"
+        )));
+        if !report.latency.is_empty() {
+            out.push_str(&p.yellow(
+                "    Measured latencies below are from this failed run for diagnostics (not green):\n\n",
+            ));
+        } else {
+            out.push('\n');
+        }
+    } else if report.performance_not_verified() {
         out.push_str(&p.yellow("  ⚠ NOT_VERIFIED — performance not verified against baseline.\n"));
         out.push_str(&p.yellow(
-            "    Performance is not certified in this run; full --check against the quality contract requires verified latency (skipped under --fidelity-only).\n\n",
+            "    Performance is not certified in this run; full --check against the quality contract requires verified latency (skipped under --fidelity-only or incomparable environment).\n\n",
         ));
         if !report.latency.is_empty() {
             out.push_str(

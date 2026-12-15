@@ -330,13 +330,14 @@ pub struct RtStatusFlags {
     _pad_rt_handshake: [u8; 96],
 
     // =========================================================================
-    // Lines 4..9: Histogram (Latency histogram, 128-byte aligned, 384 bytes)
+    // Lines 4..37: Histogram (log-linear LatencyHistogram, 128-byte aligned, 2176 bytes)
     // =========================================================================
     /// Latency histogram for statistical analysis of DSP core execution (P50, P95, P99).
-    pub latency_hist: crate::dsp::telemetry::AtomicHistogram,
+    /// Bounded ≤ 12.5 % relative error per [`crate::dsp::telemetry::LatencyHistogram`].
+    pub latency_hist: crate::dsp::telemetry::LatencyHistogram,
 
     // =========================================================================
-    // Line 10: Capture-owned (Host audio capture thread)
+    // Line 38: Capture-owned (Host audio capture thread)
     // =========================================================================
     /// Incremented by the RT callback when capture (source)
     /// `dequeue_buffer()` returns `None` — host buffer miss on the input side.
@@ -345,7 +346,7 @@ pub struct RtStatusFlags {
     _pad_capture: [u8; 60],
 
     // =========================================================================
-    // Line 11: Playback-owned (Host audio playback thread)
+    // Line 39: Playback-owned (Host audio playback thread)
     // =========================================================================
     /// Incremented by the playback thread when `dequeue_buffer()`
     /// returns `None` — host buffer miss on the output side.
@@ -354,13 +355,13 @@ pub struct RtStatusFlags {
     _pad_playback: [u8; 60],
 
     // =========================================================================
-    // Lines 12..13: Main-owned / Off-RT & Cold Diagnostics
+    // Lines 40..41: Main-owned / Off-RT & Cold Diagnostics
     // =========================================================================
     /// Previous quantum value used by the main loop to detect and log changes.
     /// Updated by the main thread after logging. Not accessed by the RT thread.
     pub previous_buffer_frames: AtomicU32,
     /// 4-byte explicit padding keeping 8-byte alignment for `resampler_failed_generation`
-    /// and preserving Lines 12..13 field offsets.
+    /// and preserving Lines 40..41 field offsets.
     _pad_main_u32: [u8; 4],
     /// Request generation of a failed resampler rebuild attempt by the main thread.
     ///
@@ -434,7 +435,7 @@ impl RtStatusFlags {
             applied_os_generation: AtomicU64::new(0),
             _pad_rt_handshake: [0; 96],
 
-            latency_hist: crate::dsp::telemetry::AtomicHistogram::new(),
+            latency_hist: crate::dsp::telemetry::LatencyHistogram::new(),
 
             input_buffer_miss: AtomicU32::new(0),
             _pad_capture: [0; 60],

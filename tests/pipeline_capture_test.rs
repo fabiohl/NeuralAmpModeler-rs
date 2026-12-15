@@ -90,7 +90,7 @@ impl StreamPipeline {
         let close_lin =
             neural_amp_modeler_rs::math::dsp::db_to_linear_fast(gate_params.threshold_close_db);
         Self {
-            resampler: NamResampler::new_simple(HOST_RATE, NAM_RATE).expect("resampler"),
+            resampler: NamResampler::new(HOST_RATE, NAM_RATE).expect("resampler"),
             stream: StreamingResampleBuffer::new(HOST_RATE, NAM_RATE, MAX_RESAMP_BUF)
                 .expect("stream"),
             os_l: OversampleEngine::new(OversampleFactor::Off, MAX_RESAMP_BUF).expect("os"),
@@ -122,6 +122,7 @@ impl StreamPipeline {
         // Disjoint mutable field borrows through `self` (same pattern as the
         // engine's own stereo harness).
         let ctx = DspPipelineContext {
+            channel_mode: neural_amp_modeler_rs::loader::ChannelMode::DualMono,
             resampler: &mut self.resampler,
             os_l: &mut self.os_l,
             os_r: &mut self.os_r,
@@ -176,12 +177,12 @@ fn pair_from_ir(ir: &[f32]) -> Box<CabSimPair> {
         ))
         .expect("cab-sim adapter")
     };
-    Box::new(CabSimPair {
-        l: Box::new(make()),
-        r: Box::new(make()),
-        sample_rate: NAM_RATE,
-        ir_is_mono: true,
-    })
+    Box::new(CabSimPair::new(
+        Box::new(make()),
+        Box::new(make()),
+        NAM_RATE,
+        true,
+    ))
 }
 
 // ── 1. Headless mode: bridge_writer = None (F5) ─────────────────────────────

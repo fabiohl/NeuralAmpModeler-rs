@@ -47,7 +47,7 @@ fn reference_unbounded_stereo(
     in_l: &[f32],
     in_r: &[f32],
 ) -> (Vec<f32>, Vec<f32>) {
-    let mut rs = NamResampler::new_simple_typed(in_rate, out_rate).expect("resampler");
+    let mut rs = NamResampler::new(in_rate, out_rate).expect("resampler");
     let max_out = in_l.len().saturating_mul(16).saturating_add(128);
     let mut out_l = vec![0.0f32; max_out];
     let mut out_r = vec![0.0f32; max_out];
@@ -71,7 +71,7 @@ fn test_resampler_cap1_stream_and_empty_drain_bit_identical() {
     for &(in_rate, out_rate) in DRAIN_RATE_PAIRS {
         let (ref_l, ref_r) = reference_unbounded_stereo(in_rate, out_rate, &in_l, &in_r);
 
-        let mut rs = NamResampler::new_simple_typed(in_rate, out_rate).expect("resampler");
+        let mut rs = NamResampler::new(in_rate, out_rate).expect("resampler");
         let mut got_l = Vec::new();
         let mut got_r = Vec::new();
         let mut pos = 0usize;
@@ -136,7 +136,7 @@ fn test_resampler_min_output_samples_drains_pending_tail_and_resumes() {
         let (in_l, in_r) = make_stereo_signal(1);
         let (ref_l, ref_r) = reference_unbounded_stereo(in_rate, out_rate, &in_l, &in_r);
 
-        let mut rs = NamResampler::new_simple_typed(in_rate, out_rate).expect("resampler");
+        let mut rs = NamResampler::new(in_rate, out_rate).expect("resampler");
         let mut o1_l = [0.0f32; 1];
         let mut o1_r = [0.0f32; 1];
         let p1 = rs.process_input(&in_l, &in_r, &mut o1_l, &mut o1_r);
@@ -180,7 +180,7 @@ fn test_resampler_min_output_samples_drains_pending_tail_and_resumes() {
             let (full_ref_l, full_ref_r) =
                 reference_unbounded_stereo(in_rate, out_rate, &full_l, &full_r);
 
-            let mut rs2 = NamResampler::new_simple_typed(in_rate, out_rate).expect("resampler");
+            let mut rs2 = NamResampler::new(in_rate, out_rate).expect("resampler");
             let mut head_l = [0.0f32; 1];
             let mut head_r = [0.0f32; 1];
             let p_head = rs2.process_input(&full_l[..1], &full_r[..1], &mut head_l, &mut head_r);
@@ -227,7 +227,7 @@ fn test_resampler_min_output_samples_drains_pending_tail_and_resumes() {
 fn test_resampler_drain_zero_output_cap_and_mono_parity() {
     let (in_l, _) = make_stereo_signal(32);
     for &(in_rate, out_rate) in DRAIN_RATE_PAIRS {
-        let mut rs = NamResampler::new_simple_typed(in_rate, out_rate).expect("resampler");
+        let mut rs = NamResampler::new(in_rate, out_rate).expect("resampler");
         let mut empty_l: [f32; 0] = [];
         let mut empty_r: [f32; 0] = [];
         assert_eq!(

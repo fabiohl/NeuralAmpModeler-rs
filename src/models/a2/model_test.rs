@@ -202,7 +202,7 @@ fn test_set_weights_wrong_count_ch3_too_few() {
     assert!(err.is_err(), "expected error with too few weights");
     let err_msg = err.unwrap_err();
     assert!(
-        err_msg.contains("stream exhausted"),
+        err_msg.reason().contains("stream exhausted"),
         "error should mention exhaustion, got: {err_msg}"
     );
     assert!(!model.has_weights());
@@ -217,7 +217,7 @@ fn test_set_weights_too_many_ch3() {
     assert!(err.is_err(), "expected error with too many weights");
     let err_msg = err.unwrap_err();
     assert!(
-        err_msg.contains("unconsumed"),
+        err_msg.reason().contains("unconsumed"),
         "error should mention unconsumed, got: {err_msg}"
     );
 }
@@ -231,7 +231,7 @@ fn test_set_weights_too_few_ch8() {
     assert!(err.is_err(), "expected error with too few weights");
     let err_msg = err.unwrap_err();
     assert!(
-        err_msg.contains("stream exhausted"),
+        err_msg.reason().contains("stream exhausted"),
         "error should mention exhaustion"
     );
 }
@@ -245,7 +245,7 @@ fn test_set_weights_too_many_ch8() {
     assert!(err.is_err(), "expected error with too many weights");
     let err_msg = err.unwrap_err();
     assert!(
-        err_msg.contains("unconsumed"),
+        err_msg.reason().contains("unconsumed"),
         "error should mention unconsumed"
     );
 }
@@ -425,7 +425,7 @@ fn test_set_weights_empty_slice_ch3() {
     assert!(err.is_err(), "empty slice should error");
     let err_msg = err.unwrap_err();
     assert!(
-        err_msg.contains("stream exhausted"),
+        err_msg.reason().contains("stream exhausted"),
         "error should mention exhaustion: {err_msg}"
     );
 }
@@ -438,7 +438,7 @@ fn test_set_weights_empty_slice_ch8() {
     assert!(err.is_err(), "empty slice should error");
     let err_msg = err.unwrap_err();
     assert!(
-        err_msg.contains("stream exhausted"),
+        err_msg.reason().contains("stream exhausted"),
         "error should mention exhaustion: {err_msg}"
     );
 }

@@ -6,175 +6,189 @@ Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights 
 # SemVer Evolution — Public API Stability Plan
 
 Living document for the `NeuralAmpModeler-rs` public API contract. It records the
-mechanical baseline check, the manual inventory of evolutive types, and the
-migration path for changes that cannot happen without a breaking release.
+mechanical baseline checks, the manual inventory of evolutive types, the breaking
+changes shipped in `5.0.0` with their migration path, and the open items for the
+next release.
 
-Baseline target: `4.x` public surface relative to git tag `v4.0.0`.
+Baseline for the `5.0.0` release: git tag `v4.0.0` (the last published line).
 Consumer-neutral by construction: no downstream repository is named.
 
 ## 1. Baseline and Method
 
-- Baseline for comparison: git tag `v4.0.0` (verified with `git tag`).
-- crates.io baseline state (verified via `https://crates.io/api/v1/crates/NeuralAmpModeler-rs`):
-  `default_version = 4.0.0` (published 2026-11-23, not yanked), `3.0.0` yanked, `2.0.0` available.
-  The registry is mutable: **re-verify immediately before any release**.
-- Tool: `cargo-semver-checks 0.51.0`, executed out-of-band for `4.1.0`.
-  Executed with default feature heuristic (all features except unstable/nightly-like ones):
+- Baseline for comparison: git tag `v4.0.0` (verified with `git tag`). No `v4.1.0` tag exists:
+  the `4.1.0` development line was never published, and its changes ship inside `5.0.0`.
+- crates.io baseline state (recorded from `https://crates.io/api/v1/crates/NeuralAmpModeler-rs`
+  in a previous revision of this document; not re-verified for `5.0.0`): `default_version = 4.0.0` (published 2026-11-23, not yanked),
+  `3.0.0` yanked, `2.0.0` available. The registry is mutable: **re-verify immediately before
+  any release**.
+- Tool: `cargo-semver-checks 0.51.0` on the nightly rustdoc toolchain. Out-of-band by design
+  (see [testing.md](testing.md) §2.4); it is not part of `utils/lints.sh` or CI.
+
+Commands used for the `5.0.0` candidate:
 
 ```text
-cargo semver-checks check-release --baseline-rev v4.0.0
-cargo semver-checks check-release --baseline-rev v4.0.0 --release-type minor   # enumeration aid
+cargo +nightly semver-checks check-release --baseline-rev v4.0.0                         # release gate for a major bump
+cargo +nightly semver-checks check-release --baseline-rev v4.0.0 --release-type minor    # enumeration of breaking changes
 ```
 
-  Initial run result: **201 checks passed, 58 skipped, 1 failed** (`constructible_struct_adds_field` on `testing::qa::RtBenchEntry`).
-  Post-fix result (after the §2 compatibility fix): **202 checks passed, 58 skipped, 0 failed**
-  (`cargo semver-checks check-release --baseline-rev v4.0.0`, nightly, run on the release-candidate commit).
+Results recorded on 2026-12-14 for the `5.0.0` candidate:
 
-- The `cargo-semver-checks` run is *not* part of `utils/lints.sh` or CI. It requires a
-  nightly rustdoc toolchain and is kept out-of-band by design (see
-  [testing.md](testing.md) §2.4). Future releases must re-run `cargo-semver-checks`
-  and record their baseline verification results here.
+| Run                                   | Result                                                                                                  |
+| ------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `check-release` (major bump)          | `0 checks: 0 pass, 260 skip` — `no semver update required`: lints are not evaluated for a major bump.   |
+| `check-release --release-type minor`  | `202 checks: 184 pass, 18 fail, 0 warn, 58 skip`. Every failing lint is an intentional `5.0.0` break, enumerated in §2. |
 
-## 2. Mechanical Finding (the only failure)
+The `minor` run is an enumeration aid: a passing `minor` run would mean the change set is
+compatible, so the 18 failing lints are the exact list of items that require the major version.
 
-| Check                             | Item                                                                                             | Classification            |
-| --------------------------------- | ------------------------------------------------------------------------------------------------ | ------------------------- |
-| `constructible_struct_adds_field` | `testing::qa::RtBenchEntry` gained public fields `display_label` and `is_micro_batch` in `4.1.0` | **Breaking** (mechanical) |
+## 2. Breaking Changes Enumerated for `5.0.0`
 
-Mitigating facts:
+Each row is a lint that fails in the `--release-type minor` run against `v4.0.0`. All of them are
+intentional and documented in the [CHANGELOG](../CHANGELOG.md) `5.0.0` migration guide (§4).
 
-- `testing` is **not** a default feature; `testing::qa` is `#[cfg(feature = "testing")]`.
-- No in-tree literal construction outside `src/testing/qa/ids.rs` itself; the only consumer is
-  `testing::qa::PerformanceEntry::from_bench_entry`.
-- Downstream hosts depend on the engine **without** `testing` in production; `testing` appears
-  only in their `dev-dependencies`.
-- The fields are read-only report metadata (display label, µ-batch flag); they carry no
-  behavioral "breaking" semantics.
+| Lint                                       | Items (representative)                                                                                                    | Classification                                      |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------- |
+| `constructible_struct_adds_field`          | `DspPipelineContext.channel_mode` (`src/dsp/pipeline/context.rs`)                                                         | Breaking (literal construction adds a field)        |
+| `struct_marked_non_exhaustive`             | `CabSimPair`, `CabSimSwapPayload`, `OsEnginePair`, `RtBenchEntry`                                                         | Breaking (literal construction; use constructors)   |
+| `enum_marked_non_exhaustive`               | `OutputMode`, `ParamPayload`                                                                                              | Breaking (exhaustive matches need a wildcard arm)   |
+| `enum_variant_missing`                     | `InstructionSet::Avx512VnniBf16`, `GcItem::CabSimIr`                                                                      | Removed (dead backends and legacy CabSim path)      |
+| `feature_missing`                          | `dual-mono`                                                                                                               | Removed (replaced by runtime `ChannelMode`)         |
+| `function_missing`                         | `NamResampler::{new_simple, new_linear_simple, new_typed}`, `math::dsp::gain_lut::get_gain_lut`, `models::a2::conv1d_*` and `math::gemm::dot_*` kernels | Removed or made `pub(crate)` (internal kernels)     |
+| `method_parameter_count_changed`           | `NamResampler::{new, new_linear, latency_samples}`                                                                        | Breaking (signatures simplified; see §4)            |
+| `inherent_method_missing`                  | `NamResampler::{new_simple, new_linear_simple, new_typed, new_simple_typed, new_linear_typed, new_linear_simple_typed}`  | Removed (deprecated constructors of `4.x`)          |
+| `macro_no_longer_exported`                 | 22 SIMD kernel macros and `dispatch_simd!`                                                                                | Made `pub(crate)` (internal implementation detail)  |
+| `module_missing`                           | `math::gemm::kernel_macro`, `math::gemm::gemv::kernel_macro`, `models::a2::{grouped_conv1d, conv1d_fallback, conv1d_ch3}`, `math::gemm::dot_16x::scalar` | Made `pub(crate)` (internal kernel modules)         |
+| `struct_missing`                           | `dsp::cabsim::loader::CabSimIr`, `prelude::CabSimIr`, `models::a2::conv1d_ch::A2Conv1dCh`                                | Removed (use `CabSimLoadedIr`)                      |
+| `trait_missing`                            | `common::atomics::AtomicExt`, `models::a2::conv1d_ch8::SimdMath`                                                          | Made `pub(crate)` (internal helpers)                |
+| `pub_module_level_const_missing`           | `DENORMAL_DITHER_OFFSET`, `GAIN_MIN_DB`                                                                                   | Removed (dead constants)                            |
+| `pub_static_missing`                       | `GAIN_LUT`                                                                                                                | Removed with `GainLUT`                              |
+| `function_now_doc_hidden`                  | `math::common::scalar_ref::*` oracles and `math::gemm::*` kernels used by `tests/` and `benches/`                         | `#[doc(hidden)]`: not documented, not supported     |
+| `struct_now_doc_hidden`                    | `math::common::kahan::{KahanF32, Kahan4F32}`, `math::common::huge_alloc::HugePageVec`                                      | `#[doc(hidden)]`: not documented, not supported     |
+| `enum_now_doc_hidden`                      | `math::common::huge_alloc::HugePageStatus`                                                                                | `#[doc(hidden)]`: not documented, not supported     |
+| `pub_module_level_const_now_doc_hidden`    | `math::common::huge_alloc::{HUGE_PAGE_THRESHOLD, HUGE_PAGE_2M}`                                                           | `#[doc(hidden)]`: not documented, not supported     |
 
-Resolution implemented: the v4.0.0 public layout is preserved. `RtBenchEntry`
-keeps exactly the `4.0.0` fields (`bench_label`, `contract_id`, `fixture`); the `4.1.0`
-report metadata (`display_label`, `is_micro_batch`) is exposed through the `display_label()`
-and `is_micro_batch()` accessor methods backed by a private lookup table keyed by
-`contract_id`. Downstream struct literals compile unchanged, so no SemVer exception is
-required and the `4.1.0` minor release can proceed without one. Release owner still
-re-runs `cargo-semver-checks` before tagging and records the result here; if any failure
-resurfaces, the release owner decides explicitly (documented exception + changelog note, or
-defer) — it is never resolved silently.
+Items that stay public and compatible in `5.0.0` (verified by the 184 passing lints):
 
-Alternatives considered and rejected:
-
-1. **Accept and document an exception:** no longer necessary — the compatible fix landed.
-2. **Hide the metadata behind private fields only:** rejected — private fields also break
-   downstream struct literals; accessors over the frozen layout are strictly safer.
-3. **Bump major (5.0.0):** rejected — no behavioral break remains after the fix.
-
-Before/after (downstream literal construction):
-
-```rust
-// 4.0.0 — compiles before and after the fix (layout unchanged)
-let entry = RtBenchEntry {
-    bench_label: "RT_WaveNet_Std_CH16",
-    contract_id: "RT_WaveNet_Std_CH16",
-    fixture: Some("BossWN-standard.nam"),
-};
-// 4.1.0 — report metadata via accessors, not new pub fields
-let label = entry.display_label();
-let batched = entry.is_micro_batch();
-```
+- `models::a2::*` whitelist: `WaveNetA2`, `WaveNetA2Dyn`, `WaveNetA2Cascade`, `FiLMLayer`,
+  `A2WeightUpdateError`, `FiLMModulationError`, `A2LayerError`, `ActivationType`, `GatingMode`,
+  `LayerParamsA2`, `update_weights`, `runtime_weight_count`, `set_activation_modulation`,
+  `resume_activation_conditioning`, `process_raw` and `process_multichannel`.
+- `loader::nam_json::NamModelData` and `loader::namb` (`parse_namb`).
+- `load_and_build_model*` (thin wrappers over `ModelLoader`).
 
 ## 3. Manual Inventory of Evolutive Public Surface
 
 Legend — *Extensible in minor releases?* means "can gain variants/fields without a major bump".
 
-| Item                                                         | Kind                 | `#[non_exhaustive]` | Exhaustive downstream matches found                                                                                                              | Classification                                                                                                                                                                                                               |
-| ------------------------------------------------------------ | -------------------- | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `OutputMode` (`dsp::calibration`)                            | enum, `#[repr(u32)]` | no                  | yes (host calibration logic, no wildcard)                                                                                                        | **Frozen in 4.x** — no new variants until 5.0 (changelog policy; new variants are breaking)                                                                                                                                  |
-| `ParamPayload` (`common::spsc`)                              | enum                 | no                  | yes — matched exhaustively **without** a wildcard arm by RT-side consumers; `ParamPayload::LoadModel { .. }` is constructed literally downstream | **Breaking to extend**; must stay stable until 5.0                                                                                                                                                                           |
-| `ParamPayload::LoadModel`                                    | struct variant       | n/a                 | literal construction downstream                                                                                                                  | New fields = breaking                                                                                                                                                                                                        |
-| `GateParams` (`dsp::gate`)                                   | pub-field struct     | no                  | constructed by hosts (pub fields, `#[repr(align(128))]`)                                                                                         | New fields = breaking for literal construction; `GateParamsBuilder` is an ergonomic path but **does not** protect literal constructors — any new `pub` field breaks them. Extend only in 5.0 or via a new non-exhaustive API |
-| `RtBenchEntry` (`testing::qa::ids`)                          | pub-field struct     | no                  | literal construction must keep compiling                                                                                                         | v4.0.0 layout frozen; report metadata via `display_label()` / `is_micro_batch()` accessors (§2)                                                                                                                              |
-| `OversampleFactor`                                           | enum                 | **yes**             | safe                                                                                                                                             | Extensible                                                                                                                                                                                                                   |
-| `SlimOverride`                                               | enum                 | **yes**             | safe                                                                                                                                             | Extensible                                                                                                                                                                                                                   |
-| `LoadError`                                                  | enum                 | **yes**             | safe                                                                                                                                             | Extensible                                                                                                                                                                                                                   |
-| `NamErrorCode`                                               | enum                 | **yes**             | safe                                                                                                                                             | Extensible                                                                                                                                                                                                                   |
-| `A2WeightUpdateError`, `A2LayerError`, `FiLMModulationError` | enums                | **yes**             | safe                                                                                                                                             | Extensible                                                                                                                                                                                                                   |
+| Item                                                  | Kind                 | `#[non_exhaustive]` (5.0.0) | Downstream impact                                                                                  | Policy                                                                                                  |
+| ----------------------------------------------------- | -------------------- | --------------------------- | -------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `OutputMode` (`dsp::calibration`)                     | enum, `#[repr(u32)]` | **yes** (from `5.0.0`)      | Hosts must add a wildcard arm; `from_u32` maps unknown indices to `Normalized`                     | Extensible in minor releases from `5.0.0` on                                                            |
+| `ParamPayload` (`common::spsc`)                       | enum                 | **yes** (from `5.0.0`)      | Hosts route unknown variants to `discard_off_rt` (RT-safe); never drop on the audio thread         | Extensible in minor releases from `5.0.0` on                                                            |
+| `ResamplerSwapPayload`, `SlimModelPair`, `OsEnginePair`, `CabSimSwapPayload` | struct  | **yes** (from `5.0.0`)      | Construct through `::new`; literal construction is closed                                          | Extensible in minor releases from `5.0.0` on                                                            |
+| `CabSimPair` (`dsp::cabsim::adapter`)                 | pub-field struct     | **yes** (from `5.0.0`)      | Literal construction removed; `CabSimPair::{from_loaded_ir, from_samples, from_path, from_bytes, new}` | Fields stay `pub` for reading. Adding fields is non-breaking from `5.0.0` on                            |
+| `GateParams` (`dsp::gate`)                            | pub-field struct     | **yes** (since `4.0.0`)     | Literal construction is not possible outside the crate; use `GateParamsBuilder`                   | Already sealed in `4.0.0` (the previous inventory was wrong). Extend through the builder               |
+| `RtBenchEntry` (`testing::qa::ids`)                   | pub-field struct     | **yes** (from `5.0.0`)      | Build through `RtBenchEntry::new`; `display_label()` and `is_micro_batch()` read the metadata      | Testing-only API (`testing` feature)                                                                    |
+| `DspPipelineContext<'a>` (`dsp::pipeline::context`)   | pub-field struct     | no                          | Literal construction must include `channel_mode`; `from_parts` defaults to `ChannelMode::DualMono` | New fields remain breaking for literals; prefer `from_parts` / `with_*` builders                         |
+| `OversampleFactor`, `SlimOverride`, `LoadError`, `NamErrorCode` | enums        | **yes** (since `4.0.0`)     | Safe for wildcard matches                                                                          | Extensible                                                                                              |
+| `A2WeightUpdateError`, `A2LayerError`, `FiLMModulationError`, `ModelError` | enums / structs | **yes**                 | Safe for matches; `ModelError` is a `#[non_exhaustive]` struct with `code()` and `reason()`        | Extensible                                                                                              |
+| `ChannelMode`, `PrewarmPolicy`                        | enums                | **yes** (from `5.0.0`)     | Replace `dual_mono: bool` and `prewarm: Option<bool>`                                              | Extensible                                                                                              |
 
 ### Downstream impact notes
 
-- RT-side consumers (audio-callback code in hosts) match `ParamPayload` exhaustively and
-  **without wildcard arms**, by design: an unrecognized variant must never be silently dropped
-  or freed on the audio thread. A hypothetical new variant is therefore a *compile-time* break
-  in well-formed hosts — loud, but still breaking under SemVer.
+- RT-side consumers (audio-callback code in hosts) match `ParamPayload` with a wildcard arm that
+  routes unknown variants to `ParamPayload::discard_off_rt`. An unknown variant is never dropped
+  on the audio thread: heap-owned content is parked in the off-RT GC cascade.
 - `ParamPayload::LoadModel` carries heap ownership (`model_l`, `model_r`, sample rate, gain
   factors). Any variant carrying owned heap data that reaches an RT thread must have an
-  `unsafe`-free reclamation path; the existing `discard_load_model` GC-cascade path is the
-  reference pattern for "park or forget, never drop on RT".
+  `unsafe`-free reclamation path; `discard_off_rt` is the reference pattern for "park or forget,
+  never drop on RT".
 
-## 4. Migration Plan for a Breaking (5.0) Release
+## 4. Breaking Changes `4.x → 5.0` (Migration Table)
 
-Target: the first release that relaxes the frozen items above. Nothing here is scheduled for
-`4.1.0`.
+This table is the authoritative `4.x → 5.0` mapping. The [CHANGELOG](../CHANGELOG.md) carries the
+same mapping in its `5.0.0` section.
 
-1. **`ParamPayload`**: mark the enum `#[non_exhaustive]`. Hosts must add a wildcard arm that
-   routes unknown variants to the existing GC cascade (park into the bounded GC queue, or
-   `mem::forget` with telemetry) — mirroring `discard_load_model`. The engine ships a
-   `ParamPayload::gc_unknown_variant` helper (or equivalent) so the correct discard path is
-   discoverable, not folklore. Migration is mechanical: `match` → wildcard arm + one helper call.
-2. **`GateParams`**: mark `#[non_exhaustive]` (construction via `GateParamsBuilder`, already the
-   ergonomic path) or seal fields behind accessors. Hosts constructing the struct literally
-   migrate to the builder. Note: the builder never protects literal construction — in 4.x the
-   struct stays frozen; the builder only offers a stable path going forward.
-3. **`RtBenchEntry`**: `#[non_exhaustive]` on the struct.
-4. **`OutputMode`**: any new variant (e.g. a future loudness target) lands only in 5.0, with the
-   numeric discriminant assignment documented and a `from_u32` fallback contract stated.
-5. **Release train**: engine 5.0.0 ships first; downstream hosts pin `version = "5"` in the same
-   release cycle; host-side wildcard arms land in the same cycle so there is no window where a
-   host compiles against a variant it silently mishandles.
-6. **Parity gate**: after migration, hosts run their full gate suites against the 5.0 engine
-   before the engine's 5.0.0 is tagged.
+| Area                  | `4.x` (before)                                                                                   | `5.0` (after)                                                                                                               |
+| --------------------- | ------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------- |
+| Cargo feature         | `dual-mono` (enabled by default)                                                                 | Removed. Default is `ChannelMode::DualMono`; `DspPipelineContext::with_channel_mode(ChannelMode::Mono)` selects the lean path |
+| Model loading         | `load_and_build_model(path, sys, dual_mono: bool, options)`                                      | `ModelLoader::from_path(..).channel_mode(..).prewarm(..).load(&sys)`; `load_and_build_model*` remain as thin wrappers         |
+| Prewarm option        | `LoadOptions::with_prewarm(Some(false))` / `with_prewarm(None)`                                  | `with_prewarm(PrewarmPolicy::SkipInitial)` / `with_prewarm(PrewarmPolicy::Default)`                                           |
+| Resampler             | `NamResampler::new_simple*`, `new_typed`, `new_linear_typed`, `latency_samples(host_rate)`      | `NamResampler::new(host_rate, nam_rate)` / `new_linear(..)` (`Result<Self, NamErrorCode>`); `latency_samples()`              |
+| Cabinet IR            | `CabSimIr::load`, `normalize`                                                                    | `CabSimLoadedIr::load_from_path` / `load_from_memory` with `IrLevelPolicy::PeakNormalized`                                   |
+| Cabinet pair          | `CabSimPair { .. }` literal                                                                      | `CabSimPair::from_loaded_ir`, `from_samples`, `from_path`, `from_bytes` or `new`                                              |
+| Telemetry             | `dsp::telemetry::AtomicHistogram`                                                                | `LatencyHistogram` (`RtStatusFlags::latency_hist`)                                                                           |
+| Gain lookup           | `GainLUT`, `GAIN_*` constants                                                                    | `math::dsp::gain_lut::db_to_linear_fast`                                                                                     |
+| Denormal dither       | `DENORMAL_DITHER_OFFSET`                                                                         | Removed; FTZ/DAZ is reasserted in hardware                                                                                   |
+| AVX-512 VNNI/BF16     | `InstructionSet::Avx512VnniBf16`                                                                 | Removed                                                                                                                      |
+| Model lifecycle       | `NamModel::reset`, `NamModel::set_max_buffer_size` → `anyhow::Result<()>`                        | `Result<(), ModelError>`                                                                                                     |
+| A2 weights            | `WaveNetA2::set_weights`, `WaveNetA2Dyn::set_weights` → `Result<(), String>`                     | `Result<(), ModelError>`; `update_weights`, `runtime_weight_count` and FiLM APIs unchanged                                   |
+| Errors                | `anyhow::Result`, `String` errors, `(usize, usize)` tuples in the public API                     | `ModelError`, `TopologyError`, `ModelGeometryError::NotSingleChannel { .. }`, typed `testing` errors; `anyhow` is dev-only   |
+| `.namb` parsing       | `parse_namb_typed` and the `anyhow` wrapper                                                      | `loader::namb::parse_namb(&[u8]) -> Result<NamModelData, NambError>`                                                         |
+| Real-time payloads    | Exhaustive matches and literals on `ParamPayload`, `ResamplerSwapPayload`, `CabSimSwapPayload`, `SlimModelPair`, `OsEnginePair`, `RtBenchEntry`, `OutputMode` | Wildcard arm calling `payload.discard_off_rt(gc)`; construct payloads with `::new`                                          |
+| Pipeline context      | `DspPipelineContext { .. }` literal                                                              | Add `channel_mode`, or use `DspPipelineContext::from_parts`                                                                  |
+| `dispatch_simd!`      | Mode 3 callable without an `unsafe` context                                                      | Wrap each call site in `unsafe { .. }` with a `// SAFETY:` justification                                                     |
+| SIMD kernel macros    | 22 `#[macro_export]` kernel macros and `dispatch_simd!`                                          | Not exported (`pub(crate)`)                                                                                                  |
+| Pipeline test helpers | `dsp::pipeline::test_util`                                                                       | `testing::pipeline_test_util` (feature `testing`)                                                                            |
+| QA binary             | `cargo install NeuralAmpModeler-rs --bin nam_perf_gate`                                          | Not published; the binary lives in the `tools/qa` workspace member (`publish = false`)                                      |
 
-### Explicit non-goals
-
-- No breaking change ships inside `4.x`. If the release owner ever grants an explicit,
-  documented exception (none currently planned), it must be recorded in this document and in
-  the changelog with migration notes and off-RT discard guidance; the absence of such a
-  record means no exception exists.
-- `OutputMode` gains no variants in `4.1.0`–`4.x`.
-- `ParamPayload` gains no variants in `4.1.0` (adding one would break exhaustive
-  downstream matches at compile time even though the feature addition itself is well-formed).
-
-### Future requirement: off-RT discard for unknown variants (5.0 train)
-
-Any migration that introduces `#[non_exhaustive]` on an RT-consumed enum (`ParamPayload`
-first) requires hosts to route unrecognized variants to an **off-RT discard path** — the
-engine's GC cascade (`discard_load_model` pattern) or an equivalent park-or-release scheme
-outside the audio callback. Dropping an unknown variant on the RT thread is prohibited.
-The engine must ship the helper (`ParamPayload::gc_unknown_variant` or equivalent) together
-with the `#[non_exhaustive]` change; a migration that leaves hosts to invent the discard
-path is not acceptable.
-
-### Migration example (before/after, 5.0 preview)
+### Migration example (before/after)
 
 ```rust
-// before (4.x): exhaustive match, no wildcard — compiles today, breaks on a new variant
+// 4.x: exhaustive match, no wildcard — breaks on any new variant
 match payload {
     ParamPayload::LoadModel { .. } => handle_load(payload),
     ParamPayload::SetGain { .. } => handle_gain(payload),
 }
 
-// after (5.0): wildcard routes to the off-RT discard path, never to the audio thread
+// 5.0: wildcard routes unknown variants to the off-RT discard path
 match payload {
     ParamPayload::LoadModel { .. } => handle_load(payload),
     ParamPayload::SetGain { .. } => handle_gain(payload),
-    other => engine::discard_off_rt(other), // parks into the GC cascade; never drops on RT
+    other => other.discard_off_rt(gc), // parks into the GC cascade; never drops on RT
 }
 ```
 
-## 5. Open Items / GAPs
+## 5. Release Gates and Open Items
 
-- [x] `cargo-semver-checks` re-run against `v4.0.0` after the §2 fix: **202 passed, 58 skipped, 0 failed.** Repeat on the final tagged commit before publishing; if any failure resurfaces, the release owner decides explicitly (documented exception + changelog note, or deferral) — never silently.
-- [ ] `utils/docsrs-check.sh` still unexecuted for `4.1.0` (nightly rustdoc toolchain) — see
-  [testing.md](testing.md) §2.3.
-- [ ] `cargo-semver-checks` not wired into any automated gate; runs remain manual per release.
-- [ ] Host-side compile of the matrix (hosts × engine `4.1.0`) to be re-verified at release time
-  against the published `4.1.0` crate, not the path dependency used in development.
+- [ ] `cargo +nightly semver-checks check-release --baseline-rev v4.0.0 --release-type minor`: 184 pass,
+  18 fail (all intentional, §2), 58 skip. Re-run on the final tagged commit and record the result here.
+- [ ] docs.rs simulation (`RUSTDOCFLAGS="--cfg docsrs -D warnings"`, nightly `cargo doc --all-features --no-deps --lib`):
+  0 warnings and no macro pages at the crate root.
+- [ ] `cargo package --allow-dirty --locked`: 632 files, no `nam_perf_gate` binary and no `docs/quality-contract_*.json`.
+- [ ] `utils/docsrs-check.sh` across the five `[package.metadata.docs.rs]` targets: run on 2026-12-15 against
+  commit `1833318` — PASS on `x86_64-unknown-linux-gnu`, `aarch64-apple-darwin` and `aarch64-unknown-linux-gnu`;
+  GAP `target-not-installed` on `x86_64-pc-windows-msvc` and `aarch64-pc-windows-msvc`, which still need a run with
+  those nightly targets installed (see [testing.md](testing.md) §2.3).
+- [ ] `cargo-semver-checks` is not wired into any automated gate; runs remain manual per release.
+- [ ] Re-verify the crates.io baseline (`default_version`, yanked releases) immediately before tagging `5.0.0`.
+- [ ] `A2_LEAKY_SLOPE`: reported by the lint as missing, but both `models::a2::A2_LEAKY_SLOPE` and
+  `models::a2::params::A2_LEAKY_SLOPE` compile from an external crate (`RUSTFLAGS="-Ctarget-cpu=x86-64-v3"`).
+  Classified as a tool false positive; no public path was lost.
+
+## 6. Public API Design Guardrails (5.0+)
+
+These rules are permanent for the public surface of `5.0.0` and later. They apply to
+every change that adds or modifies a `pub` item, a `Result` returned from a `pub fn`,
+or the crate README.
+
+1. **No macros at the crate root.** Internal helpers and kernels must not use
+   `#[macro_export]`. Use `pub(crate)` visibility (or an internal `#[macro_use]`) so
+   the `docs.rs` root stays free of macro pages.
+2. **Typed library errors only.** Public `Result` types must not expose `anyhow::Error`,
+   `String`, or raw tuples. Use `thiserror` enums marked `#[non_exhaustive]` that
+   implement `Error + Send + Sync`. `anyhow` belongs only to `[dev-dependencies]` and
+   binary targets.
+3. **Evolution-safe types.** Mark evolutive public structs and enums `#[non_exhaustive]`.
+   For enums consumed on the real-time thread (for example `ParamPayload`), the
+   `#[non_exhaustive]` marker must be paired with an off-RT discard helper
+   (`discard_off_rt`), so that no drop glue runs inside the audio callback.
+4. **Explicit options, not positional booleans.** Prefer named enums (`ChannelMode`,
+   `PrewarmPolicy`) and fluent builders (`ModelLoader`, `CabSimPair::from_loaded_ir`)
+   over positional `bool` or `Option<bool>` parameters.
+5. **Clean package contents.** Internal QA binaries live exclusively under `tools/qa`
+   (`publish = false`). They must not appear in `[[bin]]` or in the published `include`
+   set of the `crates.io` package.
+6. **Portable documentation.** `README.md` must not contain LaTeX (`$...$`); the
+   `crates.io` renderer displays it as raw text, so use plain Unicode. README snippets
+   stay compiled through `#[cfg(doctest)] #[doc = include_str!("../README.md")]`, and
+   platform-specific blocks (Linux `>= 6.3`, Windows 11, ARM64) are preserved.

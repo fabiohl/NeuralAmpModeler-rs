@@ -7,8 +7,8 @@
 //! AVX2 vectorized gain, dither, soft-clipping, and clipping-detection kernels.
 
 use crate::arch::simd::*;
-use crate::gain_kernel_avx2;
-use crate::gain_simd_avx2;
+use crate::math::dsp::gain::kernel_macro::gain_kernel_avx2;
+use crate::math::dsp::gain::kernel_macro::gain_simd_avx2;
 
 /// Applies constant gain to a mono buffer using AVX2.
 ///

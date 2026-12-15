@@ -18,17 +18,13 @@
 //  `proptest_math.rs`). This suite adds the missing end-to-end model-level
 //  cross-ISA coverage.
 //
-//  # Production Policy & VNNI Status (F-SIMD-12)
+//  # Production Policy (F-SIMD-12)
 //
 //  Production neural inference runs strictly in single-precision `f32` on the
 //  AVX2 (x86-64-v3) backend — the only production/default dispatch. AVX-512 is
 //  strictly opt-in research (`avx512` feature): the AVX2→AVX-512 cross-ISA cases
 //  below are research parity measurements, never a claim of production dispatch.
-//  VNNI / BF16 is NOT an active production acceleration path. In
-//  `dispatch_simd!`, `InstructionSet::Avx512VnniBf16` is deprecated and folds
-//  directly into `Avx512Math` (f32). The VNNI test cases below are `#[ignore]`d as
-//  legacy / evaluation-only tests; when executed under `TEST_ISA_OVERRIDE = 2`,
-//  they exercise the AVX-512 f32 math kernels without BF16 weight layout conversion.
+//  BF16 / VNNI kernels are not part of the crate, so no VNNI parity case exists.
 //
 //  # Running
 //
@@ -58,7 +54,6 @@
 //  | -------------------------- | ----------------- | ----------------------------------------------------- |
 //  | AVX2 (ref) → AVX2          | ✓ always (v2 bin) | Self-consistency, MSE = 0                             |
 //  | AVX2 (ref) → AVX-512       | ✓ if AVX-512      | Cross-ISA f32 parity (within ESR budget)              |
-//  | AVX2 (ref) → VNNI+BF16     | Ignored (legacy)  | Legacy / evaluation-only; routes to f32 (F-SIMD-12)   |
 
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -74,7 +69,7 @@ use neural_amp_modeler_rs::testing::isa_guard::IsaGuard;
 #[cfg(nam_avx512)]
 use neural_amp_modeler_rs::testing::qa::simd_parity::{
     SimdActivationPrecision, SimdParityCaseSpec, SimdParityRecord, SimdParityStatus,
-    WN_CROSS_ISA_ESR_BUDGET, append_simd_parity_record, find_mandatory_case,
+    append_simd_parity_record, find_mandatory_case,
 };
 
 use super::common;
@@ -91,7 +86,6 @@ static ISA_LOCK: Mutex<()> = Mutex::new(());
 /// `SKIP ...` prints.
 macro_rules! skip_if_unsupported {
     ($isa:expr, $test_name:expr) => {
-        #[expect(deprecated)]
         let unsupported_reason: Option<&'static str> = match $isa {
             InstructionSet::Avx2 => None,
             InstructionSet::Avx512 => {
@@ -102,19 +96,6 @@ macro_rules! skip_if_unsupported {
                 #[cfg(not(nam_avx512))]
                 {
                     Some("avx512_not_compiled")
-                }
-            }
-            InstructionSet::Avx512VnniBf16 => {
-                #[cfg(nam_avx512)]
-                {
-                    (!has_full_avx512()
-                        || !is_x86_feature_detected!("avx512bf16")
-                        || !is_x86_feature_detected!("avx512vnni"))
-                    .then_some("vnni_bf16_cpu_unsupported")
-                }
-                #[cfg(not(nam_avx512))]
-                {
-                    Some("vnni_bf16_not_compiled")
                 }
             }
             _ => None,
@@ -413,43 +394,6 @@ fn run_mandatory_avx512_case(case_id: &str) {
     );
 }
 
-/// Legacy evaluation-only VNNI+BF16 check (folds into `Avx512Math` f32; excluded from mandatory gate).
-#[cfg(nam_avx512)]
-fn run_legacy_vnnibf16_case(model_filename: &str, golden_name: &str, label: &str, max_esr: f64) {
-    let sr = 48_000;
-    let Ok((ref_output, _)) = run_under_isa_with_precision(
-        model_filename,
-        golden_name,
-        sr,
-        InstructionSet::Avx2,
-        ActivationPrecision::Fast,
-    ) else {
-        return;
-    };
-    #[expect(deprecated)]
-    let Ok((test_output, _)) = run_under_isa_with_precision(
-        model_filename,
-        golden_name,
-        sr,
-        InstructionSet::Avx512VnniBf16,
-        ActivationPrecision::Fast,
-    ) else {
-        return;
-    };
-    let (passed, esr, _, _, _) = evaluate_isa_parity(
-        &ref_output,
-        &test_output,
-        &format!("{label} @ {sr} Hz"),
-        "AVX2",
-        "VNNI+BF16",
-        max_esr,
-    );
-    assert!(
-        passed,
-        "[{label}] legacy VNNI+BF16 parity FAIL: ESR={esr:.2e} ≥ budget={max_esr:.1e}"
-    );
-}
-
 /// Runs the same model twice under the same ISA and precision, asserting bitwise identity.
 fn assert_isa_self_consistency_with_precision(
     model_filename: &str,
@@ -480,7 +424,6 @@ fn assert_isa_self_consistency_with_precision(
 
     let bitwise = compare_samples_bitwise(&output1, &output2);
     let mse = compute_mse(&output1, &output2);
-    #[expect(deprecated)]
     let isa_name = match isa {
         InstructionSet::Avx2 => {
             if cfg!(target_arch = "aarch64") {
@@ -490,7 +433,6 @@ fn assert_isa_self_consistency_with_precision(
             }
         }
         InstructionSet::Avx512 => "AVX-512",
-        InstructionSet::Avx512VnniBf16 => "VNNI+BF16",
         _ => "UNKNOWN",
     };
     let (suffix, report_label) = match precision {
@@ -693,42 +635,6 @@ fn isa_parity_a2_full_avx2_vs_avx512() {
 fn isa_parity_a2_lite_avx2_vs_avx512() {
     let _lock = ISA_LOCK.lock().unwrap();
     run_mandatory_avx512_case("a2-lite-fast");
-}
-
-// ══════════════════════════════════════════════════════════════════════
-// Cross-ISA parity tests — AVX2 (ref) vs VNNI+BF16 (ignored by default)
-// ══════════════════════════════════════════════════════════════════════
-
-#[cfg(nam_avx512)]
-#[test]
-#[ignore = "long: paridade ISA legada (requer AVX-512 VNNI+BF16)"]
-fn isa_parity_wavenet_standard_avx2_vs_vnnibf16() {
-    let _lock = ISA_LOCK.lock().unwrap();
-    skip_if_unsupported!(InstructionSet::Avx512VnniBf16, "WN-Std/VNNI-BF16");
-    // F-SIMD-12: VNNI is not a production path. In dispatch_simd!, Avx512VnniBf16
-    // folds into Avx512Math (f32). This test remains as a legacy evaluation checkpoint.
-    run_legacy_vnnibf16_case(
-        "BossWN-standard.nam",
-        "golden_wavenet_standard",
-        "WN-Std",
-        WN_CROSS_ISA_ESR_BUDGET * 10.0,
-    );
-}
-
-#[cfg(nam_avx512)]
-#[test]
-#[ignore = "long: paridade ISA legada (requer AVX-512 VNNI+BF16)"]
-fn isa_parity_wavenet_nano_avx2_vs_vnnibf16() {
-    let _lock = ISA_LOCK.lock().unwrap();
-    skip_if_unsupported!(InstructionSet::Avx512VnniBf16, "WN-Nano/VNNI-BF16");
-    // F-SIMD-12: VNNI is not a production path. In dispatch_simd!, Avx512VnniBf16
-    // folds into Avx512Math (f32). This test remains as a legacy evaluation checkpoint.
-    run_legacy_vnnibf16_case(
-        "BossWN-nano.nam",
-        "golden_wavenet_nano",
-        "WN-Nano",
-        WN_CROSS_ISA_ESR_BUDGET * 10.0,
-    );
 }
 
 // ══════════════════════════════════════════════════════════════════════

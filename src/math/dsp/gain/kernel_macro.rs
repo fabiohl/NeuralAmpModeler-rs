@@ -7,7 +7,6 @@
 ///
 /// Use when the scalar tail is self-contained and doesn't depend on state
 /// computed after the SIMD loop.
-#[macro_export]
 macro_rules! gain_kernel_avx2 {
     ($i:ident, $len:expr, { $($simd:tt)* }, { $($tail:tt)* }) => {
         while $i + 8 <= $len {
@@ -25,7 +24,6 @@ macro_rules! gain_kernel_avx2 {
 ///
 /// Use when the scalar tail needs variables computed between the SIMD loop
 /// and the tail (e.g., ramp `g`, clip detection `clipped`, crossfade `one_minus_t`).
-#[macro_export]
 macro_rules! gain_simd_avx2 {
     ($i:ident, $len:expr, { $($simd:tt)* }) => {
         while $i + 8 <= $len {
@@ -34,3 +32,5 @@ macro_rules! gain_simd_avx2 {
         }
     };
 }
+pub(crate) use gain_kernel_avx2;
+pub(crate) use gain_simd_avx2;

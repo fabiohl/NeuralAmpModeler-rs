@@ -218,7 +218,7 @@ ADAA requires analytical antiderivatives per activation function, conflicting wi
    - **`aarch64` (`FPCR`):** Sets bit 24 (`FZ`, `1 << 24`) via `mrs`/`msr fpcr`.
      Hardware flags are reasserted at the entry of every audio buffer callback ([`src/dsp/pipeline/capture.rs`](../src/dsp/pipeline/capture.rs)) to defend against host environments that reset floating-point control registers between callbacks.
 2. **Scalar Remainder Tails:** Scalar activation and math helpers invoke `flush_subnormal()` to clamp values with $|x| < \text{f32::MIN\_POSITIVE}$ to signed zero.
-3. **No Fixed DC Dither:** `DENORMAL_DITHER_OFFSET = 1.0e-11` remains public for API compatibility, but the pipeline no longer injects it before inference or subtracts it afterward. This avoids a DC perturbation because nonlinear models generally satisfy $f(x + d) - d \neq f(x)$.
+3. **No Fixed DC Dither:** The pipeline does not inject a fixed DC offset before inference or subtract one afterward. This avoids a DC perturbation because nonlinear models generally satisfy $f(x + d) - d \neq f(x)$.
 
 **Implementation:** [`src/math/common/ops.rs`](../src/math/common/ops.rs) (`set_daz_ftz`, `flush_subnormal`).
 

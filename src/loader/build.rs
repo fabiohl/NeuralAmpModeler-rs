@@ -5,7 +5,7 @@
 //! and dispatches to the appropriate architecture builder.
 
 use crate::common::diagnostics::{NamErrorCode, SystemSnapshot};
-use crate::loader::nam_json::{NamModelData, TopologyError};
+use crate::loader::nam_json::NamModelData;
 use crate::loader::{dispatcher, nam_json, namb};
 use crate::models::NamModel;
 use log::{debug, error, info};
@@ -17,6 +17,7 @@ use super::loaded_model_pair::{
     DEFAULT_INPUT_LEVEL_DBU, DEFAULT_LOUDNESS_DB, DEFAULT_SAMPLE_RATE, LoadedModelPair,
     MAX_MODEL_BYTES, validate_metadata_floats,
 };
+use super::model_loader::{BuildPlan, ChannelMode, ModelLoader, PrewarmPolicy};
 
 /// Reads a model file into a byte buffer after validating its size.
 ///
@@ -91,11 +92,8 @@ fn read_and_validate_model_bytes(
 /// When `dual_mono` is `false`, only the left-channel model is built (`model_r` is `None`),
 /// avoiding unnecessary instantiation and prewarming.
 ///
-/// When `dual_mono` is `true`:
-/// - With the `dual-mono` feature enabled (default), both `model_l` and `model_r` are built (`Some`).
-/// - If the `dual-mono` feature is disabled at compile time, a warning is logged via `log::warn!`
-///   and `pair.model_r` remains `None` to prevent unexpected memory allocation when the engine
-///   is compiled for mono-only operation.
+/// When `dual_mono` is `true`, both `model_l` and `model_r` are built (`Some`), unless the
+/// model is a coupled stereo model that already emits two outputs (`model_r` stays `None`).
 ///
 /// If file reading, format parsing, metadata validation, or architecture dispatching/construction
 /// fails for any requested channel, an error (`Err`) is returned.
@@ -128,6 +126,18 @@ pub fn load_and_build_model(
     dual_mono: bool,
     options: crate::loader::LoadOptions,
 ) -> Result<LoadedModelPair, LoadError> {
+    ModelLoader::from_path(path)
+        .channel_mode(ChannelMode::from_dual_mono(dual_mono))
+        .prewarm(options.prewarm)
+        .load(sys)
+}
+
+/// Loads a model from disk with an explicit [`BuildPlan`]; backs [`ModelLoader::load`].
+pub(crate) fn load_model_path(
+    path: &Path,
+    sys: &SystemSnapshot,
+    plan: BuildPlan,
+) -> Result<LoadedModelPair, LoadError> {
     let path_str = path.to_string_lossy();
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
     let ext_lower = ext.to_lowercase();
@@ -158,7 +168,7 @@ pub fn load_and_build_model(
     let bytes = read_and_validate_model_bytes(path, &path_str)?;
     let file_size = bytes.len();
     let model_data = parse_model_bytes(Cow::Owned(bytes), &path_str, format)?;
-    build_model_pair_from_data(model_data, file_size, &path_str, dual_mono, options)
+    build_model_pair_from_data(model_data, file_size, &path_str, plan)
 }
 
 /// Loads and builds an impulse response model from a `.wav` file on disk.
@@ -197,7 +207,12 @@ pub fn load_and_build_wav_ir(
     let bytes = read_and_validate_model_bytes(path, &path_str)?;
     let file_size = bytes.len();
     let model_data = parse_model_bytes(Cow::Owned(bytes), &path_str, ModelFormat::Wav)?;
-    build_model_pair_from_data(model_data, file_size, &path_str, dual_mono, options)
+    build_model_pair_from_data(
+        model_data,
+        file_size,
+        &path_str,
+        BuildPlan::from_legacy(dual_mono, options),
+    )
 }
 
 /// Loads and builds a model pair directly from an in-memory byte slice.
@@ -217,10 +232,8 @@ pub fn load_and_build_wav_ir(
 /// When `dual_mono` is `false`, only the left-channel model is built (`model_r` is `None`),
 /// avoiding unnecessary instantiation and prewarming.
 ///
-/// When `dual_mono` is `true`:
-/// - With the `dual-mono` feature enabled (default), both `model_l` and `model_r` are built (`Some`).
-/// - If the `dual-mono` feature is disabled at compile time, a warning is logged via `log::warn!`
-///   and `pair.model_r` remains `None`.
+/// When `dual_mono` is `true`, both `model_l` and `model_r` are built (`Some`), unless the
+/// model is a coupled stereo model that already emits two outputs (`model_r` stays `None`).
 ///
 /// # Examples
 ///
@@ -244,7 +257,10 @@ pub fn load_and_build_model_from_bytes(
     dual_mono: bool,
     options: crate::loader::LoadOptions,
 ) -> Result<LoadedModelPair, LoadError> {
-    load_and_build_model_from_bytes_named(bytes, "<memory>", sys, dual_mono, options)
+    ModelLoader::from_bytes(bytes)
+        .channel_mode(ChannelMode::from_dual_mono(dual_mono))
+        .prewarm(options.prewarm)
+        .load(sys)
 }
 
 fn validate_bytes_size(bytes: &[u8], source_label: &str) -> Result<(), LoadError> {
@@ -300,6 +316,19 @@ pub fn load_and_build_model_from_bytes_named(
     dual_mono: bool,
     options: crate::loader::LoadOptions,
 ) -> Result<LoadedModelPair, LoadError> {
+    ModelLoader::from_bytes_named(bytes, source_label)
+        .channel_mode(ChannelMode::from_dual_mono(dual_mono))
+        .prewarm(options.prewarm)
+        .load(sys)
+}
+
+/// Loads a model from bytes with an explicit [`BuildPlan`]; backs [`ModelLoader::load`].
+pub(crate) fn load_model_bytes(
+    bytes: &[u8],
+    source_label: &str,
+    sys: &SystemSnapshot,
+    plan: BuildPlan,
+) -> Result<LoadedModelPair, LoadError> {
     info!(
         "[Loader] Loading model from bytes: label=\"{}\", size={} bytes",
         source_label,
@@ -323,7 +352,7 @@ pub fn load_and_build_model_from_bytes_named(
         ModelFormat::Nam
     };
     let model_data = parse_model_bytes(Cow::Borrowed(bytes), source_label, format)?;
-    build_model_pair_from_data(model_data, bytes.len(), source_label, dual_mono, options)
+    build_model_pair_from_data(model_data, bytes.len(), source_label, plan)
 }
 
 /// Loads and builds an impulse response model from an in-memory WAV byte slice.
@@ -391,7 +420,12 @@ pub fn load_and_build_wav_ir_from_bytes_named(
     validate_bytes_size(bytes, source_label)?;
 
     let model_data = parse_model_bytes(Cow::Borrowed(bytes), source_label, ModelFormat::Wav)?;
-    build_model_pair_from_data(model_data, bytes.len(), source_label, dual_mono, options)
+    build_model_pair_from_data(
+        model_data,
+        bytes.len(),
+        source_label,
+        BuildPlan::from_legacy(dual_mono, options),
+    )
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -422,7 +456,7 @@ fn parse_model_bytes(
             Ok(super::wav::wav_ir_to_model_data(wav_data))
         }
         ModelFormat::Namb => {
-            let data = namb::parse_namb_typed(&bytes).map_err(|e| {
+            let data = namb::parse_namb(&bytes).map_err(|e| {
                 let load_err = LoadError::from(e);
                 // Single source of truth: the code recorded in the LogBuffer is
                 // exactly the code exposed by the returned `LoadError`.
@@ -502,8 +536,7 @@ fn build_model_pair_from_data(
     model_data: NamModelData,
     file_size: usize,
     source_label: &str,
-    dual_mono: bool,
-    options: crate::loader::LoadOptions,
+    plan: BuildPlan,
 ) -> Result<LoadedModelPair, LoadError> {
     let model_version = model_data.version.as_deref().unwrap_or("(unknown)");
     let weights_count = model_data.weights.len();
@@ -595,27 +628,20 @@ fn build_model_pair_from_data(
         "[Loader] Dispatching model build: arch=\"{}\", layout={:?}",
         model_data.architecture, model_data.weights_layout
     );
-    let model_l = build_and_prewarm_channel(
-        &model_data,
-        file_size,
-        source_label,
-        "L",
-        options.prewarm,
-        true,
-    )?;
+    let model_l = build_and_prewarm_channel(&model_data, file_size, source_label, "L", plan, true)?;
 
-    #[cfg(feature = "dual-mono")]
-    let build_dual_mono = dual_mono;
+    // A coupled stereo model already emits both outputs from one instance; a
+    // second replica would double memory and compute without adding channels.
+    let wants_dual_mono = plan.channel_mode == ChannelMode::DualMono;
+    let coupled_stereo = model_l.num_output_channels() > 1;
+    if wants_dual_mono && coupled_stereo {
+        debug!(
+            "[Loader] Coupled stereo model ({} outputs): right replica suppressed (model_r = None)",
+            model_l.num_output_channels()
+        );
+    }
 
-    #[cfg(not(feature = "dual-mono"))]
-    let build_dual_mono = {
-        if dual_mono {
-            log::warn!(
-                "[Loader] Requested dual-mono processing but feature 'dual-mono' is disabled at compile time; right-channel model will not be instantiated (model_r = None)."
-            );
-        }
-        false
-    };
+    let build_dual_mono = wants_dual_mono && !coupled_stereo;
 
     // Dual-mono channel isolation: instantiates an independent model replica for the
     // right channel. Both channels run strictly disjoint internal states (ring buffers,
@@ -626,7 +652,7 @@ fn build_model_pair_from_data(
             file_size,
             source_label,
             "R",
-            options.prewarm,
+            plan,
             false,
         )?)
     } else {
@@ -681,47 +707,40 @@ fn build_and_prewarm_channel(
     file_size: usize,
     source_label: &str,
     channel_label: &str,
-    prewarm_opt: Option<bool>,
+    plan: BuildPlan,
     map_invalid_sample_rate: bool,
 ) -> Result<Box<crate::models::StaticModel>, LoadError> {
     // Pass `prewarm = false` here so architectures with a build-time prewarm
     // (`SlimmableContainer`) do not run a duplicate pass before the explicit
     // `set_max_buffer_size` + `prewarm` sequence below.
     let mut model = dispatcher::build_model_with_prewarm(model_data, false).map_err(|e| {
-        let (code, is_topo) =
-            if let Some(topo_err) = e.chain().find_map(|c| c.downcast_ref::<TopologyError>()) {
-                (topo_err.code, true)
-            } else if let Some(&code) = e.chain().find_map(|c| c.downcast_ref::<NamErrorCode>()) {
-                let is_topo = matches!(
-                    code,
-                    NamErrorCode::InvalidModelTopology
-                        | NamErrorCode::InvalidFeatureTopology
-                        | NamErrorCode::NamJsonUnknownActivation
-                        | NamErrorCode::NamJsonSampleRateMismatch
-                        | NamErrorCode::SequentialSampleRateMismatch
-                );
-                (code, is_topo)
-            } else {
-                (NamErrorCode::ModelBuildFailed, false)
-            };
+        let code = e.code();
+        let is_topo = matches!(
+            code,
+            NamErrorCode::InvalidModelTopology
+                | NamErrorCode::InvalidFeatureTopology
+                | NamErrorCode::NamJsonUnknownActivation
+                | NamErrorCode::NamJsonSampleRateMismatch
+                | NamErrorCode::SequentialSampleRateMismatch
+        );
         error!(
             "[Loader] Model build failed: file='{}', size={} bytes, code={:?} — \
              failed to build model ({}) (detail: {}).",
             source_label, file_size, code, channel_label, e
         );
-        if is_topo {
-            LoadError::InvalidTopology {
-                code,
-                reason: e.to_string(),
-            }
-        } else if code == NamErrorCode::WeightCountMismatch {
-            LoadError::DimensionMismatch(e.to_string())
-        } else if map_invalid_sample_rate && code == NamErrorCode::NamJsonInvalidSampleRate {
+        if map_invalid_sample_rate && code == NamErrorCode::NamJsonInvalidSampleRate {
             nam_json::JsonError::InvalidSampleRate {
                 value: model_data.sample_rate.unwrap_or(0.0),
                 reason: "nested declared sample rate must be a positive integer exactly representable as u32",
             }
             .into()
+        } else if is_topo {
+            LoadError::InvalidTopology {
+                code,
+                reason: e.reason().to_string(),
+            }
+        } else if code == NamErrorCode::WeightCountMismatch {
+            LoadError::DimensionMismatch(e.reason().to_string())
         } else {
             LoadError::ModelBuildFailed(e.to_string())
         }
@@ -732,7 +751,7 @@ fn build_and_prewarm_channel(
     // INVARIANT: Performing this sizing once off-RT ensures that the audio callback
     // never triggers buffer growth or memory reallocation on the RT hot-path.
     model
-        .set_max_buffer_size(crate::dsp::pipeline::MAX_RESAMP_BUF)
+        .set_max_buffer_size(plan.max_buffer_size)
         .map_err(|e| LoadError::Internal(e.to_string()))?;
 
     // Prewarm state history: flushes receptive fields and recurrent cell states to
@@ -745,7 +764,7 @@ fn build_and_prewarm_channel(
     // here; the model's persistent `prewarm_on_reset` is restored to its
     // previous value so later host resets still stabilize normally (F-10).
     let prev_prewarm = model.prewarm_on_reset();
-    if prewarm_opt == Some(false) {
+    if plan.prewarm == PrewarmPolicy::SkipInitial {
         model.set_prewarm_on_reset(false);
     } else {
         model.prewarm(model.prewarm_samples().max(2048));

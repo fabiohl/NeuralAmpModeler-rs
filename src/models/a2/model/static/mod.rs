@@ -34,8 +34,10 @@ use super::super::head::A2HeadConv;
 use super::super::layer::A2Layer;
 use super::super::params::{A2_DILATIONS, A2_KERNEL_SIZES, A2_NUM_LAYERS};
 use super::a2_receptive_field;
+use crate::common::diagnostics::NamErrorCode;
 use crate::dsp::mirror_buf::MirroredBuffer;
 use crate::math::common::AlignedVec;
+use crate::models::ModelError;
 use crate::models::wavenet::common::WAVENET_MAX_NUM_FRAMES;
 use serde_json::Value;
 use std::sync::Arc;
@@ -128,7 +130,11 @@ impl<const CH: usize> WaveNetA2<CH> {
     /// Allocates ring buffers (MirroredBuffer per layer, pow2 head accumulator)
     /// sized for the architecture and computes the receptive field.
     /// Weight-bearing fields start empty and are populated by the weight loader.
-    pub fn new() -> anyhow::Result<Self> {
+    ///
+    /// # Errors
+    /// Returns [`NamErrorCode::OutOfMemory`] if a ring buffer or scratch
+    /// allocation fails.
+    pub fn new() -> Result<Self, ModelError> {
         let rf = a2_receptive_field();
         let max_buf = WAVENET_MAX_NUM_FRAMES;
 
@@ -143,7 +149,12 @@ impl<const CH: usize> WaveNetA2<CH> {
         for i in 0..A2_NUM_LAYERS {
             let max_lookback = (A2_KERNEL_SIZES[i] - 1) * A2_DILATIONS[i];
             let cap = max_lookback + max_buf + 1;
-            let mb = MirroredBuffer::<f32>::new(cap * CH)?;
+            let mb = MirroredBuffer::<f32>::new(cap * CH).map_err(|e| {
+                ModelError::new(
+                    NamErrorCode::OutOfMemory,
+                    format!("WaveNetA2::new: allocation of {cap} x {CH} f32 elements failed: {e}"),
+                )
+            })?;
             let ring_size = mb.size();
             layer_buffers.push(mb);
             layer_ring_sizes.push(ring_size);
@@ -338,7 +349,7 @@ impl<const CH: usize> WaveNetA2<CH> {
     /// deliberate reset must call [`Self::reset`] or `clear_state`. Only a
     /// genuine growth re-zeroes state in-place — zero heap allocation
     /// (F9 / RT-Safety).
-    pub fn set_max_buffer_size(&mut self, max_buf: usize) -> anyhow::Result<()> {
+    pub fn set_max_buffer_size(&mut self, max_buf: usize) -> Result<(), ModelError> {
         if max_buf <= self.negotiated_max_buffer_size {
             return Ok(());
         }
@@ -363,7 +374,7 @@ impl<const CH: usize> WaveNetA2<CH> {
     /// so `reset()` only needs a single buffer clear: via `prewarm()` (which
     /// starts with `prewarm_reset()` -> `a2_prewarm_common`) when
     /// `prewarm_on_reset` is enabled, or `clear_state()` otherwise.
-    pub fn reset(&mut self, _sample_rate: u32, _max_buffer_size: usize) -> anyhow::Result<()> {
+    pub fn reset(&mut self, _sample_rate: u32, _max_buffer_size: usize) -> Result<(), ModelError> {
         if self.prewarm_on_reset {
             self.prewarm();
         } else {

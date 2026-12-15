@@ -15,7 +15,9 @@ Built from the ground up, it leverages modern Rust to deliver clean, idiomatic, 
 
 The crate is host-agnostic, standalone, and general-purpose: its public API does not depend on any plugin wrapper or audio server, so downstream applications can drop the engine into any audio processing graph.
 
-> **New in 4.1:** Allocation-free runtime A2 weight updates (`WaveNetA2::update_weights`, `WaveNetA2Dyn::update_weights`, `WaveNetA2Cascade::update_weights`, `runtime_weight_count`) and host-precomputed FiLM modulation (`FiLMLayer::set_precomputed_modulation`, `WaveNetA2*::set_activation_modulation`, `resume_activation_conditioning`) for block-rate control networks.
+> **New in 5.0 (breaking):** `ModelLoader` fluent loading with typed `ChannelMode` and `PrewarmPolicy`, `CabSimPair` constructors, typed `ModelError` across the public API (no `anyhow` or `String` errors), `#[non_exhaustive]` payload and configuration types with `ParamPayload::discard_off_rt`, and the `dual-mono` Cargo feature replaced by runtime `ChannelMode` dispatch. The [CHANGELOG](CHANGELOG.md) lists every `4.x → 5.0` change with its migration path.
+>
+> **New in 5.0:** Allocation-free runtime A2 weight updates (`WaveNetA2::update_weights`, `WaveNetA2Dyn::update_weights`, `WaveNetA2Cascade::update_weights`, `runtime_weight_count`) and host-precomputed FiLM modulation (`FiLMLayer::set_precomputed_modulation`, `WaveNetA2*::set_activation_modulation`, `resume_activation_conditioning`) for block-rate control networks.
 >
 > **New in 4.0:** **Windows 11** (`x86_64` & `aarch64`) support with `0 ULP` cross-platform bitwise parity, `MirroredBuffer<T>` aliasing soundness & zero-`drop_glue` real-time hardening, fallible `A2Layer::try_process_single_frame`, reference-compatible input calibration (`OutputMode`) & branchless `MusicalNoiseGate`, canonical WaveNet A1 multi-stage `PostStackHead` & per-layer `kernel_sizes`, plus faster verified latency baselines (`WaveNet Standard` `41.26 µs`, `WaveNet Feather` `14.63 µs`, `LSTM 1×16` `6.44 µs`). See the [CHANGELOG](CHANGELOG.md) for migration notes from `2.0.0`.
 >
@@ -26,12 +28,12 @@ The crate is host-agnostic, standalone, and general-purpose: its public API does
 ## ⚡ Key Architectural Highlights
 
 * **Pure Rust & Strict Zero-Allocation Real-Time Safety:** Engineered for deterministic audio callbacks under sub-millisecond deadlines. Guarantees zero heap allocations or frees, zero RT-thread `drop_glue` via allocation-free SPSC parking, zero locks, and zero blocking syscalls on the audio thread — audited with `CountingAllocator`. Parameter changes and model hot-swaps communicate via lock-free SPSC channels backed by a 3-tier garbage-collection cascade (*SPSC queue → 16-slot parking lot → overwrite ring*) that frees resources off the RT thread without glitches or xruns.
-* **Extremely Fast SIMD Inference & Zero-Vtable Dispatch:** Enforces deterministic SIMD baselines per architecture: `x86-64-v3` (AVX2/FMA/BMI2) on `x86_64` and native NEON on `aarch64` (macOS Apple Silicon and Linux). Extensively hand-vectorized across compute paths. The `dispatch_simd!` engine performs static compile-time monomorphization with zero vtables or indirect function pointer calls. Compute kernels employ tap-major memory layouts and instruction-level parallelism (`sum0..sum3`) unrolling. AVX2/NEON represents the optimal production sweet spot for NAM channel geometries ($C \le 16$); an experimental AVX-512 backend is available on `x86_64` for research and cross-ISA validation via the opt-in `avx512` feature.
-* **Dual-Oracle Numerical Parity:** Formally validated against two co-equal reference oracles: canonical C++ NAMCore (verifying behavioral parity across supported architectures — WaveNet A1/A2, LSTM, ConvNet, Linear, and Sequential) and double-precision `f64` reference (measuring numerical ideality). `docs/quality-contract_x86_zen3_laptop.json` tracks 35 fidelity baselines, with SNR against NAMCore ranging from $110\text{ dB}$ (LSTM) to $150\text{ dB}$ (ConvNet). WaveNet Standard reaches ESR $2.31 \times 10^{-14}$ ($136.4\text{ dB}$) and ConvNet ReLU reaches $9.33 \times 10^{-16}$ ($150.3\text{ dB}$). Measured model parity is distinguished from pipeline-level extensions (polyphase resampling, half-band oversampling, adaptive crossfading).
-* **Const-Generic Optimization & Dynamic Topologies:** Provides 24 distinct model variants (16 static const-generic profiles + 8 dynamic, composite, and linear profiles). Channel counts ($CH=16, 12, 8, 4, 3$), kernel sizes, and receptive fields are known at compile time for canonical configurations, enabling aggressive LLVM loop unrolling and register allocation. Non-standard topologies automatically route to dynamic zero-alloc fallbacks (`WaveNetModelDyn`, `LstmModelDyn`, `WaveNetA2Dyn`).
-* **Complete Native DSP Stack (Zero External Audio Crates):** Includes a native Minimum-Phase Polyphase FIR Sinc Resampler (256 phases × 64 taps, Kaiser $\beta=12$, design target of $>105\text{ dB}$ stopband attenuation above the transition band (limits in `docs/audio_fidelity_map.md`), zero pre-ringing, $0.65\text{–}1.31\text{ µs}$ execution), Uniform-Partitioned Overlap-Save (UPOLS) FFT cabinet IR convolution ($1.26\text{ µs}$ for 2048-sample IRs), multi-stage Half-Band FIR Anti-Aliasing Oversampling (2×/4×, $>100\text{ dB}$ stopband), reference-compatible Input Calibration (`OutputMode`), and a branchless, zero-`libm` Musical Noise Gate (`MusicalNoiseGate`).
-* **Adaptive Compute FSM & Pre-Transposed `.namb` v2 Container:** Dynamic CPU load-monitoring state machine with hysteresis that degrades model complexity under load (Full → Reduced → Minimal) using 32 ms click-free linear crossfades to prevent buffer dropouts. The binary `.namb` v2 container (Gate-Major LSTM, Interleaved-4 WaveNet) reduces model load time from $\sim 50\text{ ms}$ to $< 1\text{ ms}$ with mandatory IEEE 802.3 CRC32 integrity checks.
-* **Denormal & Subnormal Armor:** Injects symmetric $-220\text{ dBFS}$ deterministic dither ($1.0 \times 10^{-11}$) combined with hardware FTZ/DAZ reassertion (MXCSR on `x86_64`, FPCR.FZ on `aarch64`) on every processing block, preventing 10–100× CPU microcode penalties during digital silence with zero net DC drift.
+* **Extremely Fast SIMD Inference & Zero-Vtable Dispatch:** Enforces deterministic SIMD baselines per architecture: `x86-64-v3` (AVX2/FMA/BMI2) on `x86_64` and native NEON on `aarch64` (macOS Apple Silicon and Linux). Extensively hand-vectorized across compute paths. The `dispatch_simd!` engine performs static compile-time monomorphization with zero vtables or indirect function pointer calls. Compute kernels employ tap-major memory layouts and instruction-level parallelism (`sum0..sum3`) unrolling. AVX2/NEON represents the optimal production sweet spot for NAM channel geometries (C ≤ 16); an experimental AVX-512 backend is available on `x86_64` for research and cross-ISA validation via the opt-in `avx512` feature.
+* **Dual-Oracle Numerical Parity:** Formally validated against two co-equal reference oracles: canonical C++ NAMCore (verifying behavioral parity across supported architectures — WaveNet A1/A2, LSTM, ConvNet, Linear, and Sequential) and double-precision `f64` reference (measuring numerical ideality). `docs/quality-contract_x86_zen3_laptop.json` tracks 35 fidelity baselines, with SNR against NAMCore ranging from 110 dB (LSTM) to 150 dB (ConvNet). WaveNet Standard reaches ESR 2.31 × 10⁻¹⁴ (136.4 dB) and ConvNet ReLU reaches 9.33 × 10⁻¹⁶ (150.3 dB). Measured model parity is distinguished from pipeline-level extensions (polyphase resampling, half-band oversampling, adaptive crossfading).
+* **Const-Generic Optimization & Dynamic Topologies:** Provides 24 distinct model variants (16 static const-generic profiles + 8 dynamic, composite, and linear profiles). Channel counts (CH = 16, 12, 8, 4, 3), kernel sizes, and receptive fields are known at compile time for canonical configurations, enabling aggressive LLVM loop unrolling and register allocation. Non-standard topologies automatically route to dynamic zero-alloc fallbacks (`WaveNetModelDyn`, `LstmModelDyn`, `WaveNetA2Dyn`).
+* **Complete Native DSP Stack (Zero External Audio Crates):** Includes a native Minimum-Phase Polyphase FIR Sinc Resampler (256 phases × 64 taps, Kaiser β = 12, design target of > 105 dB stopband attenuation above the transition band (limits in `docs/audio_fidelity_map.md`), zero pre-ringing, 0.65–1.31 µs execution), Uniform-Partitioned Overlap-Save (UPOLS) FFT cabinet IR convolution (1.26 µs for 2048-sample IRs), multi-stage Half-Band FIR Anti-Aliasing Oversampling (2×/4×, > 100 dB stopband), reference-compatible Input Calibration (`OutputMode`), and a branchless, zero-`libm` Musical Noise Gate (`MusicalNoiseGate`).
+* **Adaptive Compute FSM & Pre-Transposed `.namb` v2 Container:** Dynamic CPU load-monitoring state machine with hysteresis that degrades model complexity under load (Full → Reduced → Minimal) using 32 ms click-free linear crossfades to prevent buffer dropouts. The binary `.namb` v2 container (Gate-Major LSTM, Interleaved-4 WaveNet) reduces model load time from ~50 ms to < 1 ms with mandatory IEEE 802.3 CRC32 integrity checks.
+* **Denormal & Subnormal Armor:** Hardware FTZ/DAZ is reasserted (MXCSR on `x86_64`, FPCR.FZ on `aarch64`) on every processing block, flushing subnormal operands and results to zero and preventing 10–100× CPU microcode penalties during digital silence. The pipeline injects no DC dither offset, so the nonlinear model receives the unmodified signal.
 
 ---
 
@@ -42,8 +44,8 @@ The crate is host-agnostic, standalone, and general-purpose: its public API does
 | **Inference Topologies**         | WaveNet (A1/A2), LSTM (1- & 2-layer, multi-I/O), ConvNet, Linear FIR/FFT, Sequential                                                                              | Broad NAM ecosystem coverage with native Rust execution speed (unsupported topologies rejected fail-closed; see `docs/cpp_parity_map.md` §7)                                             |
 | **RT Safety Determinism**        | Zero heap allocation, zero RT `drop_glue`, zero mutex locks, 3-tier lock-free GC cascade                                                                          | Guaranteed real-time audio stability without dropouts/xruns under sub-millisecond deadlines                                                                                              |
 | **SIMD Acceleration**            | Mandatory baseline (`x86-64-v3` on `x86_64`, NEON on `aarch64`); static `dispatch_simd!` dispatch                                                                 | WaveNet Standard ≈ 41.61 µs / LSTM 1×16 ≈ 6.50 µs (Ryzen 7 5700U); 35.53 µs / 6.09 µs (Xeon `c8i` AVX2); 68.55 µs / 12.35 µs (Graviton4 `c8g` NEON)                                      |
-| **Const-Generic Profiles**       | 24 model variants (16 static const-generic profiles + 8 dynamic/composite/linear profiles)                                                                        | Compile-time LLVM loop unrolling and register allocation for canonical channel counts ($CH=16, 12, 8, 4, 3$)                                                                             |
-| **Numerical Parity**             | Dual-oracle validation: canonical C++ NAMCore $f32$ + double-precision $f64$                                                                                      | Near bit-exact accuracy on covered models (110–150 dB SNR; see `docs/quality-contract_x86_zen3_laptop.json` for per-model baselines)                                                     |
+| **Const-Generic Profiles**       | 24 model variants (16 static const-generic profiles + 8 dynamic/composite/linear profiles)                                                                        | Compile-time LLVM loop unrolling and register allocation for canonical channel counts (CH = 16, 12, 8, 4, 3)                                                                             |
+| **Numerical Parity**             | Dual-oracle validation: canonical C++ NAMCore f32 + double-precision f64                                                                                      | Near bit-exact accuracy on covered models (110–150 dB SNR; see `docs/quality-contract_x86_zen3_laptop.json` for per-model baselines)                                                     |
 | **Native Polyphase Resampler**   | 256 phases × 64 taps Kaiser sinc resampler (minimum-phase cepstrum, 0 pre-ringing)                                                                                | Multi-rate conversion; design target >105 dB stopband above the transition band, measured roundtrip ripple 0.042–0.048 dB over 20 Hz–16 kHz (see `docs/audio_fidelity_map.md`) in 0.65–1.31 µs                                                                                                      |
 | **Cabinet IR Convolution**       | Uniform-Partitioned Overlap-Save (UPOLS) FFT convolution engine (.wav IRs)                                                                                        | Ultra-low-overhead speaker cabinet simulation (1.26 µs for 2048-sample IRs)                                                                                                              |
 | **Oversampling & Anti-Aliasing** | Half-band polyphase FIR filters (`Off`, `2x`, `4x`, >100 dB stopband)                                                                                             | Attenuates non-linear high-frequency foldover/aliasing in high-gain amp models                                                                                                           |
@@ -77,9 +79,9 @@ The crate is host-agnostic, standalone, and general-purpose: its public API does
 |:------------------------------ |:----------------------------------------------------------------------------------------------------------------------------- |:------------------------------------------------------------------- |
 | **CPU Architecture**           | `x86_64` with AVX2/FMA (`x86-64-v3` baseline), or `aarch64` (NEON)                                                            | SIMD vectorized DSP kernels                                         |
 | **Linux kernel**               | 6.3 or newer (`MFD_NOEXEC_SEAL`)                                                                                              | `memfd_create` for delay-line buffers. Kernel 6.1 returns `EINVAL`. |
-| **Rust Toolchain**             | $\ge 1.99.0$ (Edition 2024)                                                                                                   | Public MSRV promise                                                 |
+| **Rust Toolchain**             | ≥ 1.99.0 (Edition 2024)                                                                                                   | Public MSRV promise                                                 |
 | **Linker (consumers)**         | A C/MSVC toolchain for the target (`gcc`/`clang`, or MSVC `link.exe` + Windows 11 SDK/CRT)                                    | Linking the crate; no CMake needed                                  |
-| **Build Tools (contributors)** | `build-essential`, `pkg-config`, `cmake`, `bash` $\ge$ 4 (Windows: Git for Windows `bash` $\ge$ 4, `LF` via `.gitattributes`) | C++ parity oracles, fixtures and the `./utils/` QA scripts          |
+| **Build Tools (contributors)** | `build-essential`, `pkg-config`, `cmake`, `bash` ≥ 4 (Windows: Git for Windows `bash` ≥ 4, `LF` via `.gitattributes`) | C++ parity oracles, fixtures and the `./utils/` QA scripts          |
 
 > **MSRV Policy:** `rust-version = "1.99.0"` in `Cargo.toml` is the guaranteed public MSRV promise. The project builds and validates on stable Rust.
 >
@@ -137,7 +139,7 @@ brew install cmake
 
 **Windows 11 (MSVC / Git Bash):**
 
-Crate consumers need only stable Rust ($\ge 1.99.0$) and the MSVC toolchain (`link.exe` + Windows 11 SDK/CRT; `raw-dylib` resolves `api-ms-win-core-memory-l1-1-6.dll` without manual `onecore.lib` configuration, though the MSVC linker and CRT remain required). Contributors running `./utils/*.sh` also need Git for Windows (`bash` $\ge 4$) and `LF` line endings (enforced by `.gitattributes`).
+Crate consumers need only stable Rust (≥ 1.99.0) and the MSVC toolchain (`link.exe` + Windows 11 SDK/CRT; `raw-dylib` resolves `api-ms-win-core-memory-l1-1-6.dll` without manual `onecore.lib` configuration, though the MSVC linker and CRT remain required). Contributors running `./utils/*.sh` also need Git for Windows (`bash` ≥ 4) and `LF` line endings (enforced by `.gitattributes`).
 
 ### SIMD Baseline per Architecture
 
@@ -232,14 +234,14 @@ Add `NeuralAmpModeler-rs` to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-NeuralAmpModeler-rs = "4.1"
+NeuralAmpModeler-rs = "5.0"
 ```
 
 For test harnesses, audio generators, and perceptual fidelity measurement tools:
 
 ```toml
 [dependencies]
-NeuralAmpModeler-rs = { version = "4.1", features = ["testing"] }
+NeuralAmpModeler-rs = { version = "5.0", features = ["testing"] }
 ```
 
 > **Crate name vs. library name:** the published package is `NeuralAmpModeler-rs`, but the importable Rust library is `neural_amp_modeler_rs`. So `cargo add NeuralAmpModeler-rs`, then `use neural_amp_modeler_rs::…;` (the package name is immutable and deliberately different).
@@ -264,7 +266,7 @@ time and is not required for correctness.
 
 ### Model Files
 
-The engine consumes `.nam` (JSON) and `.namb` (binary) model files. Community models are distributed by the official [Neural Amp Modeler](https://www.neuralampmodeler.com/) project and on TONE3000. Downstream projects adding `NeuralAmpModeler-rs = "4.1"` as a dependency call the library API directly (see the snippet below). To try the bundled in-memory example with **no external file**, run from a repository checkout (or extracted crate source):
+The engine consumes `.nam` (JSON) and `.namb` (binary) model files. Community models are distributed by the official [Neural Amp Modeler](https://www.neuralampmodeler.com/) project and on TONE3000. Downstream projects adding `NeuralAmpModeler-rs = "5.0"` as a dependency call the library API directly (see the snippet below). To try the bundled in-memory example with **no external file**, run from a repository checkout (or extracted crate source):
 
 ```bash
 cargo run --example synthetic_model
@@ -281,12 +283,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let sys = SystemSnapshot::capture();
 
     // 2. Load a .nam (JSON) or .namb (binary) model
-    let mut model_pair = load_and_build_model(
-        Path::new("path/to/model.nam"),
-        &sys,
-        false, // dual_mono: false = mono left-channel only
-        LoadOptions::default(),
-    )?;
+    let mut model_pair = ModelLoader::from_path(Path::new("path/to/model.nam"))
+        .channel_mode(ChannelMode::Mono) // Mono = left-channel model only
+        .load(&sys)?;
 
     // 3. Process an audio block on the real-time thread (zero allocations, zero locks)
     let input_buffer = [0.0_f32; 64];
@@ -362,7 +361,6 @@ NeuralAmpModeler-rs provides modular Cargo feature flags to tailor capabilities,
 
 | Feature              | Default     | Description                                                                                                                                                                                                                                               | Category                    |
 |:-------------------- |:----------- |:--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |:--------------------------- |
-| `dual-mono`          | **Enabled** | Independent per-channel neural inference across the DSP pipeline for dual-mono signals. Disable for single-channel mono.                                                                                                                                  | Production                  |
 | `heap-audit`         | Disabled    | Enables real-time allocation tracking via `CountingAllocator` to enforce zero-heap invariants.                                                                                                                                                            | Diagnostics                 |
 | `testing`            | Disabled    | Exposes off-RT test utilities, audio signal generators, synthetic fixtures, and perceptual fidelity measurement oracles.                                                                                                                                  | Tooling / QA                |
 | `fft-radix4-planner` | Disabled    | Exposes Radix-4 DIT FFT execution planning routines (`FftPlannerRadix4`) and benchmarks.                                                                                                                                                                  | Tooling / Benchmarks        |
@@ -371,7 +369,7 @@ NeuralAmpModeler-rs provides modular Cargo feature flags to tailor capabilities,
 
 > **Internal features:** `pinned` and `on-demand` exist only for this repository's long-test harness and developer diagnostics. They are not public API.
 >
-> **Note on `avx512`:** Production builds target the `x86-64-v3` (AVX2 + FMA) baseline. Benchmarks demonstrate that AVX2 delivers lower latency and higher throughput across canonical NAM channel geometries ($C \le 16$). The opt-in `avx512` feature is maintained for research, hardware benchmarking, and architectural exploration. See [`docs/architecture.md`](docs/architecture.md) and [`docs/benchmarks.md`](docs/benchmarks.md).
+> **Note on `avx512`:** Production builds target the `x86-64-v3` (AVX2 + FMA) baseline. Benchmarks demonstrate that AVX2 delivers lower latency and higher throughput across canonical NAM channel geometries (C ≤ 16). The opt-in `avx512` feature is maintained for research, hardware benchmarking, and architectural exploration. See [`docs/architecture.md`](docs/architecture.md) and [`docs/benchmarks.md`](docs/benchmarks.md).
 
 ---
 
@@ -379,10 +377,10 @@ NeuralAmpModeler-rs provides modular Cargo feature flags to tailor capabilities,
 
 ### Numerical Parity & Quality Contract
 
-The engine's numerical accuracy is strictly enforced through continuous baseline regression testing (`docs/quality-contract_x86_zen3_laptop.json`), tracking 35 model baseline envelopes against both the C++ NAMCore reference and a double-precision $f64$ mathematical oracle:
+The engine's numerical accuracy is strictly enforced through continuous baseline regression testing (`docs/quality-contract_x86_zen3_laptop.json`), tracking 35 model baseline envelopes against both the C++ NAMCore reference and a double-precision f64 mathematical oracle:
 
-* **Dual-Oracle Parity:** WaveNet Standard models maintain an ESR of $2.31 \times 10^{-14}$ against NAMCore and $9.05 \times 10^{-15}$ against the $f64$ oracle ($136.4\text{ dB}$ SNR). ConvNet ReLU achieves $9.33 \times 10^{-16}$ ESR ($150.3\text{ dB}$ SNR).
-* **Perceptual Validation:** Every baseline also tracks multi-resolution STFT distance (WaveNet Standard: MR-STFT $6.5 \times 10^{-6}$), spectral convergence and LUFS loudness constancy. See [`docs/perceptual_validation.md`](docs/perceptual_validation.md).
+* **Dual-Oracle Parity:** WaveNet Standard models maintain an ESR of 2.31 × 10⁻¹⁴ against NAMCore and 9.05 × 10⁻¹⁵ against the f64 oracle (136.4 dB SNR). ConvNet ReLU achieves 9.33 × 10⁻¹⁶ ESR (150.3 dB SNR).
+* **Perceptual Validation:** Every baseline also tracks multi-resolution STFT distance (WaveNet Standard: MR-STFT 6.5 × 10⁻⁶), spectral convergence and LUFS loudness constancy. See [`docs/perceptual_validation.md`](docs/perceptual_validation.md).
 
 ### Measured CPU Headroom (Quality Contract SLA Baselines)
 
@@ -450,7 +448,7 @@ The automation suite provides deterministic formatting, static analysis, parity 
 | [`utils/lints.sh`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/utils/lints.sh)                         | **Static Analysis Gate:** Runs `cargo fmt`, `cargo check`, and strict `clippy` (four feature configs plus cross-target clippy), `cargo doc` (`-D warnings`), SPDX header verification, policy checks, and script line budgets. |
 | [`utils/tests-quick.sh`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/utils/tests-quick.sh)             | **Agile QA Suite:** Runs freshness checks and non-ignored tests with the `testing,pinned` features; ignored live C++ parity tests require a separate parity discipline.                                                        |
 | [`utils/quality-dashboard.sh`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/utils/quality-dashboard.sh) | **Quality & Regression Gate:** Verifies benchmark timings and audio fidelity against `docs/quality-contract_x86_zen3_laptop.json`.                                                                                             |
-| [`nam_perf_gate`](src/bin/nam_perf_gate.rs)                                                                         | **Performance Regression Gate:** Validates runtime execution headroom and detects latency regressions against calibrated baselines (`cargo run --features testing --bin nam_perf_gate`).                                       |
+| [`nam_perf_gate`](tools/qa/src/bin/nam_perf_gate.rs)                                                                         | **Performance Regression Gate:** Validates runtime execution headroom and detects latency regressions against calibrated baselines (`cargo run -p nam-qa --bin nam_perf_gate`).                                       |
 | [`utils/check-model.sh`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/utils/check-model.sh)             | **Model Inspector CLI:** Inspects `.nam` and `.namb` files, outputting detailed reports, JSON, or manifest arrays.                                                                                                             |
 | [`utils/tests-long.sh`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/utils/tests-long.sh)               | **Pre-Release Audit:** Exhaustive suite including soak tests, full proptest/fuzzing, cross-ISA, and heap audits (run by maintainers).                                                                                          |
 | [`utils/miri-audit.sh`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/utils/miri-audit.sh)               | **Memory Safety & Aliasing Audit:** Validates unsafe blocks, SPSC ring buffers, and delay lines under Miri.                                                                                                                    |

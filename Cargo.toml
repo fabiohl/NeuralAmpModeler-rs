@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
 [package]
 name = "NeuralAmpModeler-rs"
-version = "4.1.0"
+version = "5.0.0"
 edition = "2024"
 rust-version = "1.99.0"
 autobins = false
@@ -17,8 +17,6 @@ categories = ["multimedia::audio", "multimedia"]
 include = [
     "/benches/",
     "/examples/",
-    "/src/bin/nam_perf_gate.rs",
-    "/src/bin/nam_perf_gate/",
     "/src/bin/simd_probe.rs",
     "/src/arch/",
     "/src/common/",
@@ -35,7 +33,7 @@ include = [
     "/CHANGELOG.md",
     "/LICENSE.txt",
     "/NOTICE.txt",
-    "/docs/",
+    "/docs/*.md",
     "/build.rs",
     "/.cargo/hide-libm-shadow.map",
 ]
@@ -63,10 +61,10 @@ serde_json = "1.0.157"
 sha2 = { version = "0.11", optional = true }
 # Logging facade (zero overhead when disabled).
 log = "0.4.35"
-# Lean error signaling for off-RT threads.
-anyhow = "1.0.105"
 
 [dev-dependencies]
+# Ergonomic error propagation in examples and integration tests (not part of the library API).
+anyhow = "1.0.105"
 NeuralAmpModeler-rs = { path = ".", features = ["testing"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
@@ -171,11 +169,7 @@ name = "planar_route_bench"
 harness = false
 
 [features]
-default = ["dual-mono"]
-# Independent per-channel neural inference (dual mono); processes L and R through
-# separate model instances without cross-talk. Disabling via `default-features = false`
-# activates lean single-inference mode (half CPU cost, mono copied to R).
-dual-mono = []
+default = []
 # Exposes off-RT test utilities, audio signal generators, and perceptual metrics.
 testing = ["dep:sha2"]
 # Harness for the pinned phases of tests-long (rt-deadline, rt-jitter, soak).
@@ -208,11 +202,6 @@ required-features = ["testing", "pinned"]
 name = "soak_pinned"
 path = "tests/soak_pinned.rs"
 required-features = ["testing", "pinned"]
-
-[[bin]]
-name = "nam_perf_gate"
-path = "src/bin/nam_perf_gate.rs"
-required-features = ["testing"]
 
 [[bin]]
 name = "simd_probe"

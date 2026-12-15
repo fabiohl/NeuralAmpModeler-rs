@@ -341,7 +341,7 @@ mod audit_tests {
         model.reset(48_000, BUF * 2).expect("reset");
 
         let mut resampler =
-            neural_amp_modeler_rs::dsp::resampler::NamResampler::new_simple(44_100, 48_000)
+            neural_amp_modeler_rs::dsp::resampler::NamResampler::new(44_100, 48_000)
                 .expect("resampler");
         let mut stream = StreamingResampleBuffer::new(44_100, 48_000, N).expect("stream");
         let mut os_l = neural_amp_modeler_rs::dsp::oversample::OversampleEngine::new(
@@ -371,12 +371,7 @@ mod audit_tests {
         let conv_r = Box::new(
             CabSimAdapter::new(Box::new(ConvEngine::new(&ir, 64).expect("eng r"))).expect("conv r"),
         );
-        let mut conv_pair = CabSimPair {
-            l: conv_l,
-            r: conv_r,
-            sample_rate: 44_100,
-            ir_is_mono: true,
-        };
+        let mut conv_pair = CabSimPair::new(conv_l, conv_r, 44_100, true);
 
         let mut resamp_out_l = vec![0.0f32; BUF];
         let mut resamp_out_r = vec![0.0f32; BUF];

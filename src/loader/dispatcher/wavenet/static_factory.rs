@@ -8,17 +8,18 @@
 //! topology match.
 
 use crate::common::diagnostics::NamErrorCode;
+use crate::loader::error::model_error_from_json;
 use crate::loader::nam_json::{
     A2TopologyResult, NamLayerConfig, NamModelData, TopologyError, WavenetTopologyResult,
     get_wavenet_topology, validate_model_data,
 };
 use crate::math::common::AlignedVec;
+use crate::models::ModelError;
 use crate::models::StaticModel;
 use crate::models::a2::activations::ActivationType;
 use crate::models::a2::gating::GatingMode;
 use crate::models::a2::{WaveNetA2, WaveNetA2Cascade, WaveNetA2Dyn};
 use crate::models::wavenet::common::WAVENET_MAX_NUM_FRAMES;
-use anyhow::bail;
 use log::info;
 
 /// Semantic cap on `condition_size` accepted from `.nam` JSON files.
@@ -53,7 +54,7 @@ pub use crate::loader::nam_json::validation::MAX_CONDITION_SIZE;
 /// approximated to `Tanh`.
 pub(crate) fn parse_a1_layer_activation(
     layer: Option<&NamLayerConfig>,
-) -> anyhow::Result<ActivationType> {
+) -> Result<ActivationType, ModelError> {
     let act = match layer
         .and_then(|l| l.layer_raw.as_ref())
         .and_then(|raw| raw.get("activation"))
@@ -73,7 +74,9 @@ pub(crate) fn parse_a1_layer_activation(
                 "[Dispatcher] WaveNet A1 engine does not implement activation {other:?} \
                  — rejected (E1215 NamJsonUnsupportedTopology)"
             );
-            Err(crate::common::diagnostics::NamErrorCode::NamJsonUnsupportedTopology.into())
+            Err(ModelError::from(
+                crate::common::diagnostics::NamErrorCode::NamJsonUnsupportedTopology,
+            ))
         }
     }
 }
@@ -86,7 +89,7 @@ pub(crate) fn parse_a1_layer_activation(
 ///
 /// Called from `build_wavenet_typed` (which backs all A1 builders).
 /// Returns an error if any layer declares an unknown or unsupported activation.
-pub(crate) fn validate_layer_activations(data: &NamModelData) -> anyhow::Result<()> {
+pub(crate) fn validate_layer_activations(data: &NamModelData) -> Result<(), ModelError> {
     for (idx, layer) in data.config.layers.iter().enumerate() {
         if let Err(e) = parse_a1_layer_activation(Some(layer)) {
             log::warn!("[Dispatcher] A1 layer {idx} activation rejected: {e}");
@@ -117,14 +120,14 @@ pub(crate) fn validate_layer_activations(data: &NamModelData) -> anyhow::Result<
 pub(crate) fn validate_condition_dsp_lstm(
     cond_dsp_data: &NamModelData,
     array_condition_sizes: &[usize],
-) -> anyhow::Result<()> {
+) -> Result<(), ModelError> {
     if !cond_dsp_data.architecture.eq_ignore_ascii_case("LSTM") {
         return Ok(());
     }
     let out = cond_dsp_data.config.out_channels.unwrap_or(1);
     for (i, &need) in array_condition_sizes.iter().enumerate() {
         if out != need {
-            return Err(anyhow::Error::new(TopologyError {
+            return Err(ModelError::from(TopologyError {
                 code: NamErrorCode::InvalidModelTopology,
                 reason: format!(
                     "LSTM condition_dsp output channels ({out}) do not match the condition_size \
@@ -141,23 +144,9 @@ pub(crate) fn validate_condition_dsp_lstm(
 // A2 static fast-path builders
 // =============================================================================
 
-/// Classifies structured topology/weight errors surfaced by `set_weights` /
-/// `load_weights_inner` without breaking their `Result<(), String>` signatures.
-fn classify_a2_weight_error(prefix: &str, err: String) -> anyhow::Error {
-    let msg = format!("{prefix}: {err}");
-    if err.contains("FiLM config") {
-        anyhow::Error::new(NamErrorCode::InvalidModelTopology).context(msg)
-    } else if err.contains("unconsumed")
-        || err.contains("stream exhausted")
-        || err.contains("Insufficient")
-        || err.contains("truncated")
-        || err.contains("weight count")
-        || err.contains("WeightCountMismatch")
-    {
-        anyhow::Error::new(NamErrorCode::WeightCountMismatch).context(msg)
-    } else {
-        anyhow::anyhow!(msg)
-    }
+/// Prefixes a weight-loading error with the layer context, preserving its code.
+fn with_weight_context(prefix: &str, err: ModelError) -> ModelError {
+    ModelError::new(err.code(), format!("{prefix}: {}", err.reason()))
 }
 
 /// Generic helper to build a static WaveNet A2 model with const-generic channels.
@@ -165,20 +154,26 @@ fn build_wavenet_a2_static<const CH: usize>(
     data: &NamModelData,
     layer_raw: Option<serde_json::Value>,
     name: &'static str,
-) -> anyhow::Result<WaveNetA2<CH>> {
+) -> Result<WaveNetA2<CH>, ModelError> {
     if data
         .config
         .condition_dsp
         .as_ref()
         .is_some_and(|c| !c.is_null())
     {
-        bail!("{name} does not support condition_dsp — model must be routed to dynamic engine");
+        return Err(ModelError::new(
+            NamErrorCode::InvalidModelTopology,
+            format!(
+                "{name} does not support condition_dsp — model must be routed to dynamic engine"
+            ),
+        ));
     }
-    let mut model = WaveNetA2::<CH>::new()?;
+    let mut model = WaveNetA2::<CH>::new()
+        .map_err(|e| ModelError::new(NamErrorCode::ModelBuildFailed, e.to_string()))?;
     model.set_layer_raw(layer_raw);
     model
         .set_weights(&data.weights)
-        .map_err(|e| classify_a2_weight_error(&format!("{name} weight load failed"), e))?;
+        .map_err(|e| with_weight_context(&format!("{name} weight load failed"), e))?;
     info!(
         "[Dispatcher] WaveNet {name} built — CH={CH}, layers=23, weights={}",
         data.weights.len()
@@ -190,7 +185,7 @@ fn build_wavenet_a2_static<const CH: usize>(
 fn build_wavenet_a2_lite(
     data: &NamModelData,
     layer_raw: Option<serde_json::Value>,
-) -> anyhow::Result<Box<StaticModel>> {
+) -> Result<Box<StaticModel>, ModelError> {
     let model = build_wavenet_a2_static::<3>(data, layer_raw, "A2-Lite")?;
     Ok(Box::new(StaticModel::WavenetA2Lite(Box::new(model))))
 }
@@ -199,7 +194,7 @@ fn build_wavenet_a2_lite(
 fn build_wavenet_a2_full(
     data: &NamModelData,
     layer_raw: Option<serde_json::Value>,
-) -> anyhow::Result<Box<StaticModel>> {
+) -> Result<Box<StaticModel>, ModelError> {
     let model = build_wavenet_a2_static::<8>(data, layer_raw, "A2-Full")?;
     Ok(Box::new(StaticModel::WavenetA2Full(Box::new(model))))
 }
@@ -215,15 +210,17 @@ fn build_wavenet_a2_full(
 pub(crate) fn build_wavenet_a2(
     data: &NamModelData,
     topo: A2TopologyResult,
-) -> anyhow::Result<Box<StaticModel>> {
+) -> Result<Box<StaticModel>, ModelError> {
     let layer_raw = data.config.layers.first().and_then(|l| l.layer_raw.clone());
     match topo {
         A2TopologyResult::KnownFastPath(3) => build_wavenet_a2_lite(data, layer_raw),
         A2TopologyResult::KnownFastPath(8) => build_wavenet_a2_full(data, layer_raw),
-        A2TopologyResult::KnownFastPath(unexpected) => bail!(
-            "Unexpected A2 channels in KnownFastPath: {}. Only 3 (Lite) and 8 (Full) are supported.",
-            unexpected
-        ),
+        A2TopologyResult::KnownFastPath(unexpected) => Err(ModelError::new(
+            NamErrorCode::ModelBuildFailed,
+            format!(
+                "Unexpected A2 channels in KnownFastPath: {unexpected}. Only 3 (Lite) and 8 (Full) are supported."
+            ),
+        )),
         A2TopologyResult::Dynamic => build_wavenet_a2_dynamic(data),
     }
 }
@@ -242,7 +239,7 @@ pub(crate) fn build_wavenet_a2(
 /// **Scope:** A2 Dynamic models only.
 #[cold]
 #[inline(never)]
-fn reject_wavenet_a2_max_class(_data: &NamModelData) -> anyhow::Result<()> {
+fn reject_wavenet_a2_max_class(_data: &NamModelData) -> Result<(), ModelError> {
     Ok(())
 }
 
@@ -259,15 +256,21 @@ fn parse_groups_field(
     value: Option<&serde_json::Value>,
     key: &str,
     ai: usize,
-) -> anyhow::Result<u32> {
+) -> Result<u32, ModelError> {
     let raw = value.and_then(|v| v.as_u64()).unwrap_or(1);
     let groups = u32::try_from(raw).map_err(|_| {
-        anyhow::anyhow!(
-            "A2-Dynamic array[{ai}] {key} ({raw}) exceeds u32::MAX (hostile JSON rejection)"
+        ModelError::new(
+            NamErrorCode::InvalidModelTopology,
+            format!(
+                "A2-Dynamic array[{ai}] {key} ({raw}) exceeds u32::MAX (hostile JSON rejection)"
+            ),
         )
     })?;
     if groups == 0 {
-        bail!("A2-Dynamic array[{ai}] {key} must be >= 1, got 0 (hostile JSON rejection)");
+        return Err(ModelError::new(
+            NamErrorCode::InvalidModelTopology,
+            format!("A2-Dynamic array[{ai}] {key} must be >= 1, got 0 (hostile JSON rejection)"),
+        ));
     }
     Ok(groups)
 }
@@ -288,15 +291,18 @@ fn validate_groups_divides(
     rhs: usize,
     key: &str,
     ai: usize,
-) -> anyhow::Result<()> {
+) -> Result<(), ModelError> {
     let g = groups as usize;
     if !lhs.is_multiple_of(g) || !rhs.is_multiple_of(g) {
         log::warn!(
             "A2-Dynamic array[{ai}] {key}={groups} does not exactly divide its operands ({lhs}, {rhs}) — rejecting model"
         );
-        bail!(
-            "A2-Dynamic array[{ai}] {key} ({groups}) must exactly divide its operands ({lhs}, {rhs}) (hostile JSON rejection)"
-        );
+        return Err(ModelError::new(
+            NamErrorCode::InvalidModelTopology,
+            format!(
+                "A2-Dynamic array[{ai}] {key} ({groups}) must exactly divide its operands ({lhs}, {rhs}) (hostile JSON rejection)"
+            ),
+        ));
     }
     Ok(())
 }
@@ -316,7 +322,7 @@ fn a2_dynamic_conv_out(bottleneck: usize, gating: GatingMode) -> usize {
     }
 }
 
-fn build_wavenet_a2_dynamic(data: &NamModelData) -> anyhow::Result<Box<StaticModel>> {
+fn build_wavenet_a2_dynamic(data: &NamModelData) -> Result<Box<StaticModel>, ModelError> {
     reject_wavenet_a2_max_class(data)?;
     use crate::loader::nam_json::validation::{
         MAX_A2_DYN_BOTTLENECK, MAX_A2_DYN_CHANNELS, MAX_A2_HEAD_CHANNELS, MAX_HEAD_SIZE,
@@ -331,7 +337,7 @@ fn build_wavenet_a2_dynamic(data: &NamModelData) -> anyhow::Result<Box<StaticMod
     if let (Some(p_in), Some(l_in)) = (declared_parent_in, l0_in)
         && p_in != l_in
     {
-        return Err(anyhow::Error::new(TopologyError {
+        return Err(ModelError::from(TopologyError {
             code: NamErrorCode::InvalidModelTopology,
             reason: format!(
                 "WaveNet config.in_channels ({p_in}) disagrees with layers[0].input_size ({l_in})"
@@ -340,7 +346,7 @@ fn build_wavenet_a2_dynamic(data: &NamModelData) -> anyhow::Result<Box<StaticMod
     }
     let parent_in_channels = declared_parent_in.or(l0_in).unwrap_or(1);
     if num_arrays > 1 && parent_in_channels != 1 {
-        return Err(anyhow::Error::new(TopologyError {
+        return Err(ModelError::from(TopologyError {
             code: NamErrorCode::InvalidModelTopology,
             reason: format!(
                 "WaveNet A2 multi-array cascade supports mono root input only (got in_channels={parent_in_channels})"
@@ -355,12 +361,13 @@ fn build_wavenet_a2_dynamic(data: &NamModelData) -> anyhow::Result<Box<StaticMod
     for (ai, layer_cfg) in data.config.layers.iter().enumerate() {
         let ch = layer_cfg.channels.unwrap_or(0);
         if ch == 0 || ch > MAX_A2_DYN_CHANNELS {
-            bail!(
-                "A2-Dynamic array[{}] channels ({}) must be between 1 and {} (OOM/DoS protection)",
-                ai,
-                ch,
-                MAX_A2_DYN_CHANNELS
-            );
+            return Err(ModelError::new(
+                NamErrorCode::InvalidModelTopology,
+                format!(
+                    "A2-Dynamic array[{}] channels ({}) must be between 1 and {} (OOM/DoS protection)",
+                    ai, ch, MAX_A2_DYN_CHANNELS
+                ),
+            ));
         }
         // Array 0 consumes the model's root input channels; subsequent cascade arrays consume the previous array's output channels.
         let in_ch = if ai == 0 {
@@ -369,40 +376,44 @@ fn build_wavenet_a2_dynamic(data: &NamModelData) -> anyhow::Result<Box<StaticMod
             data.config.layers[ai - 1].channels.unwrap_or(1)
         };
         if in_ch == 0 || in_ch > MAX_A2_DYN_CHANNELS {
-            bail!(
-                "A2-Dynamic array[{}] input_channels ({}) must be between 1 and {} (OOM/DoS protection)",
-                ai,
-                in_ch,
-                MAX_A2_DYN_CHANNELS
-            );
+            return Err(ModelError::new(
+                NamErrorCode::InvalidModelTopology,
+                format!(
+                    "A2-Dynamic array[{}] input_channels ({}) must be between 1 and {} (OOM/DoS protection)",
+                    ai, in_ch, MAX_A2_DYN_CHANNELS
+                ),
+            ));
         }
         // Guard head, bottleneck, and condition dimensions against OOM/DoS ceilings.
         let head_sz = layer_cfg.head_size.unwrap_or(1);
         if head_sz == 0 || head_sz > MAX_HEAD_SIZE {
-            bail!(
-                "A2-Dynamic array[{}] head_size ({}) must be between 1 and {} (OOM/DoS protection)",
-                ai,
-                head_sz,
-                MAX_HEAD_SIZE
-            );
+            return Err(ModelError::new(
+                NamErrorCode::InvalidModelTopology,
+                format!(
+                    "A2-Dynamic array[{}] head_size ({}) must be between 1 and {} (OOM/DoS protection)",
+                    ai, head_sz, MAX_HEAD_SIZE
+                ),
+            ));
         }
         let bn = layer_cfg.bottleneck.unwrap_or(ch);
         if bn == 0 || bn > MAX_A2_DYN_BOTTLENECK {
-            bail!(
-                "A2-Dynamic array[{}] bottleneck ({}) must be between 1 and {} (OOM/DoS protection)",
-                ai,
-                bn,
-                MAX_A2_DYN_BOTTLENECK
-            );
+            return Err(ModelError::new(
+                NamErrorCode::InvalidModelTopology,
+                format!(
+                    "A2-Dynamic array[{}] bottleneck ({}) must be between 1 and {} (OOM/DoS protection)",
+                    ai, bn, MAX_A2_DYN_BOTTLENECK
+                ),
+            ));
         }
         let cond = layer_cfg.condition_size.unwrap_or(1);
         if cond > MAX_CONDITION_SIZE {
-            bail!(
-                "A2-Dynamic array[{}] condition_size ({}) exceeds maximum {} (OOM/DoS protection)",
-                ai,
-                cond,
-                MAX_CONDITION_SIZE
-            );
+            return Err(ModelError::new(
+                NamErrorCode::InvalidModelTopology,
+                format!(
+                    "A2-Dynamic array[{}] condition_size ({}) exceeds maximum {} (OOM/DoS protection)",
+                    ai, cond, MAX_CONDITION_SIZE
+                ),
+            ));
         }
         let head1x1_out_channels = layer_cfg
             .layer_raw
@@ -412,21 +423,18 @@ fn build_wavenet_a2_dynamic(data: &NamModelData) -> anyhow::Result<Box<StaticMod
             .and_then(|a| a.as_u64())
             .unwrap_or(bn as u64) as usize;
         if head1x1_out_channels == 0 || head1x1_out_channels > MAX_A2_HEAD_CHANNELS {
-            bail!(
-                "A2-Dynamic array[{}] head1x1_out_channels ({}) must be between 1 and {} (OOM/DoS protection)",
-                ai,
-                head1x1_out_channels,
-                MAX_A2_HEAD_CHANNELS
-            );
+            return Err(ModelError::new(
+                NamErrorCode::InvalidModelTopology,
+                format!(
+                    "A2-Dynamic array[{}] head1x1_out_channels ({}) must be between 1 and {} (OOM/DoS protection)",
+                    ai, head1x1_out_channels, MAX_A2_HEAD_CHANNELS
+                ),
+            ));
         }
         // Validate per-layer kernel/dilation arrays before allocating any array state.
         resolved_topos.push(
-            crate::loader::nam_json::validate_a2_layer_topology(layer_cfg).map_err(|reason| {
-                anyhow::Error::new(TopologyError {
-                    code: NamErrorCode::InvalidModelTopology,
-                    reason,
-                })
-            })?,
+            crate::loader::nam_json::validate_a2_layer_topology(layer_cfg)
+                .map_err(ModelError::from)?,
         );
     }
 
@@ -451,8 +459,10 @@ fn build_wavenet_a2_dynamic(data: &NamModelData) -> anyhow::Result<Box<StaticMod
         let act_cfg = layer_cfg
             .parse_activation_config(num_layers)
             .map_err(|code| {
-                anyhow::Error::from(code)
-                    .context(format!("WaveNet A2 array[{ai}] activation config invalid"))
+                ModelError::new(
+                    code,
+                    format!("WaveNet A2 array[{ai}] activation config invalid"),
+                )
             })?;
         let (activations, gating_modes, secondary_activations) = (
             act_cfg.activations,
@@ -525,7 +535,8 @@ fn build_wavenet_a2_dynamic(data: &NamModelData) -> anyhow::Result<Box<StaticMod
             activations,
             gating_modes,
             secondary_activations,
-        )?;
+        )
+        .map_err(|e| e.with_context(format!("WaveNet A2 array[{ai}] construction failed")))?;
         model.head1x1_active = head1x1_active;
         model.head1x1_h1_in = h1_in_size;
 
@@ -598,16 +609,19 @@ fn build_wavenet_a2_dynamic(data: &NamModelData) -> anyhow::Result<Box<StaticMod
         model.set_layer_raw(layer_cfg.layer_raw.clone());
         model.condition_size = condition_size;
         model.cond_scratch = AlignedVec::new(condition_size, 0.0f32).map_err(|e| {
-            anyhow::anyhow!(
-                "A2-Dynamic array[{ai}] cond_scratch allocation failed \
-                 (condition_size={condition_size}): {e}"
+            ModelError::new(
+                e,
+                format!(
+                    "A2-Dynamic array[{ai}] cond_scratch allocation failed \
+                     (condition_size={condition_size}): {e}"
+                ),
             )
         })?;
 
         model
             .load_weights_inner(&data.weights, &mut weight_pos, total_weights)
             .map_err(|e| {
-                classify_a2_weight_error(&format!("A2-Dynamic array[{ai}] weight load failed"), e)
+                with_weight_context(&format!("A2-Dynamic array[{ai}] weight load failed"), e)
             })?;
 
         arrays.push(model);
@@ -623,10 +637,13 @@ fn build_wavenet_a2_dynamic(data: &NamModelData) -> anyhow::Result<Box<StaticMod
     }
 
     if weight_pos != total_weights {
-        bail!(
-            "A2-Dynamic weight count mismatch: consumed {weight_pos}, but {total_weights} provided (remaining: {})",
-            total_weights - weight_pos
-        );
+        return Err(ModelError::new(
+            NamErrorCode::WeightCountMismatch,
+            format!(
+                "A2-Dynamic weight count mismatch: consumed {weight_pos}, but {total_weights} provided (remaining: {})",
+                total_weights - weight_pos
+            ),
+        ));
     }
 
     let condition_size = l0.condition_size.unwrap_or(1);
@@ -635,11 +652,12 @@ fn build_wavenet_a2_dynamic(data: &NamModelData) -> anyhow::Result<Box<StaticMod
     let condition_dsp = if let Some(ref cond_dsp_json) = data.config.condition_dsp
         && !cond_dsp_json.is_null()
     {
-        let cond_dsp_data: NamModelData = serde::Deserialize::deserialize(cond_dsp_json)?;
+        let cond_dsp_data: NamModelData = serde::Deserialize::deserialize(cond_dsp_json)
+            .map_err(|e| model_error_from_json(crate::loader::nam_json::JsonError::from(e)))?;
         // The nested sub-model never went through `parse_nam_json`, so the
         // root version-range/topology validation must be re-applied here
         // before the sub-model is built.
-        validate_model_data(&cond_dsp_data)?;
+        validate_model_data(&cond_dsp_data).map_err(model_error_from_json)?;
         validate_condition_dsp_lstm(
             &cond_dsp_data,
             &arrays.iter().map(|a| a.condition_size).collect::<Vec<_>>(),
@@ -652,7 +670,7 @@ fn build_wavenet_a2_dynamic(data: &NamModelData) -> anyhow::Result<Box<StaticMod
         let cond_model = crate::loader::dispatcher::build_model(&cond_dsp_data)?;
         let cond_in = cond_model.in_channels();
         if cond_in != parent_in_channels {
-            return Err(anyhow::Error::new(TopologyError {
+            return Err(ModelError::from(TopologyError {
                 code: NamErrorCode::InvalidModelTopology,
                 reason: format!(
                     "condition_dsp input channels ({cond_in}) do not match parent WaveNet input channels ({parent_in_channels})"
@@ -661,14 +679,14 @@ fn build_wavenet_a2_dynamic(data: &NamModelData) -> anyhow::Result<Box<StaticMod
         }
         let cond_out = cond_model.num_output_channels();
         if cond_out == 0 {
-            return Err(anyhow::Error::new(TopologyError {
+            return Err(ModelError::from(TopologyError {
                 code: NamErrorCode::InvalidModelTopology,
                 reason: "condition_dsp output channels must be >= 1".to_string(),
             }));
         }
         for (ai, arr) in arrays.iter().enumerate() {
             if cond_out > arr.condition_size {
-                return Err(anyhow::Error::new(TopologyError {
+                return Err(ModelError::from(TopologyError {
                     code: NamErrorCode::InvalidModelTopology,
                     reason: format!(
                         "condition_dsp output channels ({cond_out}) exceed A2 array[{ai}] condition_size ({})",
@@ -684,7 +702,7 @@ fn build_wavenet_a2_dynamic(data: &NamModelData) -> anyhow::Result<Box<StaticMod
         Some(cond_model)
     } else {
         if num_arrays == 1 && parent_in_channels != condition_size {
-            return Err(anyhow::Error::new(TopologyError {
+            return Err(ModelError::from(TopologyError {
                 code: NamErrorCode::InvalidModelTopology,
                 reason: format!(
                     "WaveNet A2 without condition_dsp requires condition_size ({condition_size}) == input_channels ({parent_in_channels})"
@@ -696,7 +714,9 @@ fn build_wavenet_a2_dynamic(data: &NamModelData) -> anyhow::Result<Box<StaticMod
 
     if num_arrays == 1 {
         let mut model = arrays.remove(0);
-        model.set_condition_dsp(condition_dsp, WAVENET_MAX_NUM_FRAMES)?;
+        model
+            .set_condition_dsp(condition_dsp, WAVENET_MAX_NUM_FRAMES)
+            .map_err(|e| e.with_context("WaveNet A2 condition_dsp setup failed"))?;
         // Single-array A2-Dynamic with a multi-channel head carries its
         // model-level `head_scale` as the trailing scalar (the head block for
         // `head_size > 1` does not consume a per-array scale). Fold it into the
@@ -715,7 +735,8 @@ fn build_wavenet_a2_dynamic(data: &NamModelData) -> anyhow::Result<Box<StaticMod
         return Ok(Box::new(StaticModel::WavenetA2Dyn(Box::new(model))));
     }
 
-    let mut cascade = WaveNetA2Cascade::try_new(arrays, condition_dsp, condition_size)?;
+    let mut cascade = WaveNetA2Cascade::try_new(arrays, condition_dsp, condition_size)
+        .map_err(|e| ModelError::new(NamErrorCode::ModelBuildFailed, e.to_string()))?;
     cascade.head_scale = cascade_head_scale;
     info!(
         "[Dispatcher] WaveNet A2-Cascade built — {} arrays, CH=[{}], head_scale={}, weights={}",
@@ -741,7 +762,7 @@ fn build_wavenet_a2_dynamic(data: &NamModelData) -> anyhow::Result<Box<StaticMod
 ///
 /// Handles Standard, Lite, Feather, Nano, and Free/Dynamic topologies.
 /// Called from [`super::build_wavenet`] when the model is not A2.
-pub(crate) fn build_wavenet_a1(data: &NamModelData) -> anyhow::Result<Box<StaticModel>> {
+pub(crate) fn build_wavenet_a1(data: &NamModelData) -> Result<Box<StaticModel>, ModelError> {
     let topo = get_wavenet_topology(data);
 
     match topo {
@@ -781,7 +802,7 @@ pub(crate) fn build_wavenet_a1(data: &NamModelData) -> anyhow::Result<Box<Static
                  Detected: {} layer(s) with geometry {layer_info:?}",
                 data.config.layers.len(),
             );
-            Err(anyhow::Error::new(TopologyError { code, reason: msg }))
+            Err(ModelError::from(TopologyError { code, reason: msg }))
         }
     }
 }

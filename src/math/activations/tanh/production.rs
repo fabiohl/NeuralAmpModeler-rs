@@ -14,10 +14,10 @@
 //!
 //! Coefficients in `crate::math::constants` (`PADE_TANH_*`).
 
-use crate::activation_simd_avx2;
-#[cfg(nam_avx512)]
-use crate::activation_simd_avx512;
 use crate::arch::simd::*;
+use crate::math::activations::kernel_macro::activation_simd_avx2;
+#[cfg(nam_avx512)]
+use crate::math::activations::kernel_macro::activation_simd_avx512;
 use crate::math::common::ops::flush_subnormal;
 use crate::math::constants::*;
 

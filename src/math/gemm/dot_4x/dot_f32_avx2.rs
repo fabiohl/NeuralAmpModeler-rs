@@ -17,7 +17,7 @@
 //! precision conversion is involved.
 
 use crate::arch::simd::*;
-use crate::dot4x_simd4;
+use crate::math::gemm::dot_4x::kernel_macro::dot4x_simd4;
 
 /// 4‑lane interleaved dot product (`weights: &[[f32; 4]]`, `state: &[f32]`) with
 /// AVX2/FMA.

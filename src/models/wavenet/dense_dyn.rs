@@ -3,7 +3,9 @@
 
 //! Dynamic 1x1 dense channel-mixing layer (`DenseLayerDyn`) with runtime dimensions.
 
+use crate::common::diagnostics::NamErrorCode;
 use crate::math::common::{AlignedVec, SimdMath};
+use crate::models::ModelError;
 
 /// 1x1 Dense Layer (The Channel Mixer) with runtime dimensions.
 ///
@@ -40,32 +42,48 @@ impl DenseLayerDyn {
         do_bias: bool,
         in_ch: usize,
         out_ch: usize,
-    ) -> anyhow::Result<Self> {
-        anyhow::ensure!(in_ch > 0, "DenseLayerDyn in_ch must be >= 1, got {in_ch}");
-        anyhow::ensure!(
-            out_ch > 0,
-            "DenseLayerDyn out_ch must be >= 1, got {out_ch}"
-        );
+    ) -> Result<Self, ModelError> {
+        if in_ch == 0 {
+            return Err(ModelError::new(
+                NamErrorCode::InvalidModelTopology,
+                format!("DenseLayerDyn in_ch must be >= 1, got {in_ch}"),
+            ));
+        }
+        if out_ch == 0 {
+            return Err(ModelError::new(
+                NamErrorCode::InvalidModelTopology,
+                format!("DenseLayerDyn out_ch must be >= 1, got {out_ch}"),
+            ));
+        }
         // Defense-in-depth (F-RES2-04): checked size product so hostile
         // `in_ch`/`out_ch` can never wrap into a smaller contract in release
         // builds (overflow-checks off). Mirrors
         // `checked_arith::checked_dense_total` used by the loader.
         let min_weights = in_ch.checked_mul(out_ch).ok_or_else(|| {
-            anyhow::anyhow!(
-                "DenseLayerDyn weights size overflows usize: in_ch ({in_ch}) * out_ch ({out_ch}) — DoS protection (F-RES2-04)"
+            ModelError::new(
+                NamErrorCode::ModelBuildFailed,
+                format!(
+                    "DenseLayerDyn weights size overflows usize: in_ch ({in_ch}) * out_ch ({out_ch}) — DoS protection (F-RES2-04)"
+                ),
             )
         })?;
-        anyhow::ensure!(
-            weights.len() >= min_weights,
-            "DenseLayerDyn weights buffer too small: expected >= {min_weights}, got {}",
-            weights.len()
-        );
-        if do_bias {
-            anyhow::ensure!(
-                bias.len() >= out_ch,
-                "DenseLayerDyn bias buffer too small: expected >= {out_ch}, got {}",
-                bias.len()
-            );
+        if weights.len() < min_weights {
+            return Err(ModelError::new(
+                NamErrorCode::WeightCountMismatch,
+                format!(
+                    "DenseLayerDyn weights buffer too small: expected >= {min_weights}, got {}",
+                    weights.len()
+                ),
+            ));
+        }
+        if do_bias && bias.len() < out_ch {
+            return Err(ModelError::new(
+                NamErrorCode::WeightCountMismatch,
+                format!(
+                    "DenseLayerDyn bias buffer too small: expected >= {out_ch}, got {}",
+                    bias.len()
+                ),
+            ));
         }
         Ok(Self {
             in_ch,

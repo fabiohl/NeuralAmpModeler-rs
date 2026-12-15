@@ -24,12 +24,13 @@
 
 use super::super::WeightCursor;
 use super::layout;
+use crate::common::diagnostics::NamErrorCode;
 use crate::loader::nam_json::{NamModelData, NamWavenetTopology};
 use crate::math::common::AlignedVec;
+use crate::models::ModelError;
 use crate::models::a2::activations::ActivationType;
 use crate::models::wavenet::{DenseLayer, WaveNetLayer, WaveNetLayerArray, WaveNetModel};
 use crate::models::wavenet::{WAVENET_MAX_NUM_FRAMES, WaveNetLayerState};
-use anyhow::Context;
 use log::info;
 
 // =============================================================================
@@ -47,7 +48,7 @@ use log::info;
 pub(crate) fn build_wavenet_typed<const CH: usize, const K: usize, const HEAD: usize>(
     data: &NamModelData,
     topo: NamWavenetTopology,
-) -> anyhow::Result<WaveNetModel<CH, K, HEAD>> {
+) -> Result<WaveNetModel<CH, K, HEAD>, ModelError> {
     super::static_factory::validate_layer_activations(data)?;
 
     let mut cursor = WeightCursor::new(&data.weights, data.weights_layout);
@@ -58,14 +59,18 @@ pub(crate) fn build_wavenet_typed<const CH: usize, const K: usize, const HEAD: u
     let l1 = &data.config.layers[1];
     let act0 = super::static_factory::parse_a1_layer_activation(Some(l0))?;
     let act1 = super::static_factory::parse_a1_layer_activation(Some(l1))?;
-    let dils_0 = l0
-        .dilations
-        .as_deref()
-        .context("Missing dilations in layer 0")?;
-    let dils_1 = l1
-        .dilations
-        .as_deref()
-        .context("Missing dilations in layer 1")?;
+    let dils_0 = l0.dilations.as_deref().ok_or_else(|| {
+        ModelError::new(
+            NamErrorCode::InvalidModelTopology,
+            "Missing dilations in layer 0",
+        )
+    })?;
+    let dils_1 = l1.dilations.as_deref().ok_or_else(|| {
+        ModelError::new(
+            NamErrorCode::InvalidModelTopology,
+            "Missing dilations in layer 1",
+        )
+    })?;
 
     let mut alloc_num = 0usize;
 
@@ -138,7 +143,7 @@ pub(crate) fn build_wavenet_array<
     const HEAD: usize,
 >(
     config: WaveNetArrayConfig<'_, '_, '_>,
-) -> anyhow::Result<WaveNetLayerArray<IN, COND, CH, K, HEAD>> {
+) -> Result<WaveNetLayerArray<IN, COND, CH, K, HEAD>, ModelError> {
     let WaveNetArrayConfig {
         cursor,
         dilations,
@@ -173,7 +178,12 @@ pub(crate) fn build_wavenet_array<
         });
 
         let rf = (K - 1) * dilation;
-        states.push(WaveNetLayerState::new(CH, rf, *alloc_num)?);
+        states.push(WaveNetLayerState::new(CH, rf, *alloc_num).map_err(|e| {
+            ModelError::new(
+                NamErrorCode::ModelBuildFailed,
+                format!("WaveNet layer state alloc failed: {e}"),
+            )
+        })?);
         *alloc_num += 1;
     }
 
@@ -212,6 +222,6 @@ pub(crate) fn build_wavenet_array<
 /// Instantiates a const-generic Standard WaveNet model (`WaveNetModel<16, 3, 8>`).
 pub(crate) fn build_wavenet_standard(
     data: &NamModelData,
-) -> anyhow::Result<WaveNetModel<16, 3, 8>> {
+) -> Result<WaveNetModel<16, 3, 8>, ModelError> {
     build_wavenet_typed::<16, 3, 8>(data, NamWavenetTopology::Standard)
 }

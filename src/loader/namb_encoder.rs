@@ -9,7 +9,8 @@
 use super::nam_json::{NamModelData, WeightsLayout};
 use super::namb::{FLAG_HAS_CRC32, NambHeader, crc32_ieee, crc32_ieee_update, v1_crc_is_missing};
 use super::transpose::{lstm::transpose_lstm_gate_major, wavenet::transpose_wavenet_interleaved4};
-use anyhow::Result;
+use crate::common::diagnostics::NamErrorCode;
+use crate::models::ModelError;
 use std::io::Write;
 
 /// Encodes a [`NamModelData`] into the `.namb` v2 binary format.
@@ -34,17 +35,21 @@ pub fn encode_namb(
     data: &NamModelData,
     version: u16,
     target_layout: WeightsLayout,
-) -> Result<Vec<u8>> {
+) -> Result<Vec<u8>, ModelError> {
     if version != 1 && version != 2 {
-        anyhow::bail!("Unsupported .namb version for encoding: {version} (expected 1 or 2)");
+        return Err(ModelError::new(
+            NamErrorCode::ModelBuildFailed,
+            format!("Unsupported .namb version for encoding: {version} (expected 1 or 2)"),
+        ));
     }
     // The v1 reader treats the layout byte as part of the legacy reserved
     // region and always decodes `Original`. Writing any other layout into a
     // v1 header would make encoder and parser disagree silently.
     if version < 2 && target_layout != WeightsLayout::Original {
-        anyhow::bail!(
-            "NAMB v1 stores only the Original weight layout; requested {target_layout:?}"
-        );
+        return Err(ModelError::new(
+            NamErrorCode::ModelBuildFailed,
+            format!("NAMB v1 stores only the Original weight layout; requested {target_layout:?}"),
+        ));
     }
 
     let mut buffer = Vec::new();
@@ -68,11 +73,16 @@ pub fn encode_namb(
             (WeightsLayout::Original, WeightsLayout::Interleaved4WaveNet) => {
                 transpose_weights(data, WeightsLayout::Interleaved4WaveNet)?
             }
-            (from, to) => anyhow::bail!(
-                "Cannot re-encode .namb weights from {from:?} to {to:?}: only \
-                 Original-layout sources can be transposed (no inverse layout \
-                 conversion is implemented)"
-            ),
+            (from, to) => {
+                return Err(ModelError::new(
+                    NamErrorCode::ModelBuildFailed,
+                    format!(
+                        "Cannot re-encode .namb weights from {from:?} to {to:?}: only \
+                         Original-layout sources can be transposed (no inverse layout \
+                         conversion is implemented)"
+                    ),
+                ));
+            }
         }
     };
 
@@ -84,7 +94,8 @@ pub fn encode_namb(
     // 2. Prepares the metadata JSON
     let mut metadata_only = data.clone();
     metadata_only.weights = Vec::new();
-    let json_str = serde_json::to_string(&metadata_only)?;
+    let json_str = serde_json::to_string(&metadata_only)
+        .map_err(|e| ModelError::new(NamErrorCode::NamJsonParseError, e.to_string()))?;
     let json_bytes = json_str.as_bytes();
 
     let header_flags = if version >= 2 { FLAG_HAS_CRC32 } else { 0 };
@@ -95,18 +106,20 @@ pub fn encode_namb(
     // explicitly instead of emitting a file our own reader refuses.
     let v1_crc = if version < 2 {
         if weights_bytes.is_empty() {
-            anyhow::bail!(
+            return Err(ModelError::new(
+                NamErrorCode::ModelBuildFailed,
                 "NAMB v1 cannot encode an empty weight stream: CRC32(empty) == 0 \
-                 collides with the v1 missing-checksum sentinel"
-            );
+                 collides with the v1 missing-checksum sentinel",
+            ));
         }
         let crc = crc32_ieee(&weights_bytes);
         if v1_crc_is_missing(crc) {
-            anyhow::bail!(
+            return Err(ModelError::new(
+                NamErrorCode::ModelBuildFailed,
                 "NAMB v1 CRC32 of the weight stream is 0, which collides with \
                  the v1 missing-checksum sentinel; refusing to emit an \
-                 unreadable file"
-            );
+                 unreadable file",
+            ));
         }
         crc
     } else {
@@ -158,9 +171,15 @@ pub fn encode_namb(
         )
     };
 
-    buffer.write_all(header_bytes)?;
-    buffer.write_all(json_bytes)?;
-    buffer.write_all(&weights_bytes)?;
+    buffer
+        .write_all(header_bytes)
+        .map_err(|e| ModelError::new(NamErrorCode::ModelBuildFailed, e.to_string()))?;
+    buffer
+        .write_all(json_bytes)
+        .map_err(|e| ModelError::new(NamErrorCode::ModelBuildFailed, e.to_string()))?;
+    buffer
+        .write_all(&weights_bytes)
+        .map_err(|e| ModelError::new(NamErrorCode::ModelBuildFailed, e.to_string()))?;
 
     // 5. Updates the CRC32 checksum for version >= 2
     if version >= 2 {
@@ -175,7 +194,7 @@ pub fn encode_namb(
 
 /// Rearranges the "weights" so that the processor can
 /// read them more efficiently during audio execution.
-fn transpose_weights(data: &NamModelData, layout: WeightsLayout) -> Result<Vec<f32>> {
+fn transpose_weights(data: &NamModelData, layout: WeightsLayout) -> Result<Vec<f32>, ModelError> {
     match layout {
         // For LSTM, we use an organization where the logical "gates" are grouped.
         WeightsLayout::GateMajorLstm => transpose_lstm_gate_major(data),
@@ -188,18 +207,29 @@ fn transpose_weights(data: &NamModelData, layout: WeightsLayout) -> Result<Vec<f
 
 /// Safety function: ensures we won't try to read data beyond what exists in the file.
 /// If the model is corrupted or incomplete, the program warns instead of crashing.
-pub fn ensure_capacity(weights: &[f32], cursor: usize, needed: usize, label: String) -> Result<()> {
-    let end = cursor
-        .checked_add(needed)
-        .ok_or_else(|| anyhow::anyhow!("Overflow calculating weight buffer bounds for {label}"))?;
+pub fn ensure_capacity(
+    weights: &[f32],
+    cursor: usize,
+    needed: usize,
+    label: String,
+) -> Result<(), ModelError> {
+    let end = cursor.checked_add(needed).ok_or_else(|| {
+        ModelError::new(
+            NamErrorCode::ModelBuildFailed,
+            format!("Overflow calculating weight buffer bounds for {label}"),
+        )
+    })?;
     if end > weights.len() {
-        anyhow::bail!(
-            "Insufficient weights for {}: needs index {}..{}, but total length is {}",
-            label,
-            cursor,
-            end,
-            weights.len()
-        );
+        return Err(ModelError::new(
+            NamErrorCode::WeightCountMismatch,
+            format!(
+                "Insufficient weights for {}: needs index {}..{}, but total length is {}",
+                label,
+                cursor,
+                end,
+                weights.len()
+            ),
+        ));
     }
     Ok(())
 }

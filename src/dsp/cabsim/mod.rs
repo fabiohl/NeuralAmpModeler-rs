@@ -3,7 +3,7 @@
 
 //! Cab Sim — IR convolution engine.
 //!
-//! Loads `.wav` impulse responses (mono, PCM16/24/float32),
+//! Loads `.wav` impulse responses (mono/stereo, PCM16/24/float32),
 //! resamples them to the active sample rate, and delivers them
 //! to the DSP thread via lock-free SPSC transfer.
 
@@ -21,17 +21,20 @@ pub mod loader;
 pub use ir_resample::resample_ir_aligned;
 pub use level_policy::{IrLevelPolicy, apply_ir_level_policy, apply_ir_level_policy_stereo};
 
-use crate::models::StaticModel;
+use crate::models::{ModelGeometryError, StaticModel};
 
 /// Checks recursively that `model` and all container submodels strictly satisfy `1 in -> 1 out`.
 ///
-/// Returns `Err((in_channels, out_channels))` for the first stage or submodel that
-/// violates single-channel I/O.
-pub fn validate_single_channel_model(model: &StaticModel) -> Result<(), (usize, usize)> {
+/// Returns `Err(ModelGeometryError::NotSingleChannel { in_channels, out_channels })` for
+/// the first stage or submodel that violates single-channel I/O.
+pub fn validate_single_channel_model(model: &StaticModel) -> Result<(), ModelGeometryError> {
     let in_ch = model.in_channels();
     let out_ch = model.num_output_channels();
     if in_ch != 1 || out_ch != 1 {
-        return Err((in_ch, out_ch));
+        return Err(ModelGeometryError::NotSingleChannel {
+            in_channels: in_ch,
+            out_channels: out_ch,
+        });
     }
     if let StaticModel::Container(container) = model {
         for (_threshold, sub) in container.submodels() {
@@ -84,7 +87,13 @@ mod tests {
         let stereo = StaticModel::Linear(Box::new(
             LinearModel::new_with_topology(stereo_topo, vec![0.0; 16], vec![]).unwrap(),
         ));
-        assert_eq!(validate_single_channel_model(&stereo), Err((2, 2)));
+        assert_eq!(
+            validate_single_channel_model(&stereo),
+            Err(ModelGeometryError::NotSingleChannel {
+                in_channels: 2,
+                out_channels: 2
+            })
+        );
     }
 
     #[test]

@@ -48,10 +48,10 @@ impl ProvenanceVerdict {
 pub enum PerformanceVerdict {
     /// Latency contract certified (regression_gate `PASS` + envelopes ok).
     Ok,
-    /// `regression_gate != PASS`: the latency contract cannot be certified.
-    /// Never a fidelity concern.
+    /// `regression_gate` not run or environment incomparable (`NOT_VERIFIED` /
+    /// `NOT_RUN`): the latency contract cannot be certified. Never a fidelity concern.
     NotVerified,
-    /// Latency envelopes violated.
+    /// `regression_gate` failed or latency envelopes violated.
     Fail {
         /// Total performance violation count.
         violations: u32,

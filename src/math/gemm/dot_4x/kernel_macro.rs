@@ -10,7 +10,6 @@
 // ── AVX2 loop skeletons ───────────────────────────────────────────────────────
 
 /// 16-wide SIMD loop — caller owns `$i`.
-#[macro_export]
 macro_rules! dot4x_simd16_avx2 {
     ($i:ident, $len:expr, { $($simd:tt)* }) => {
         while $i + 16 <= $len {
@@ -21,7 +20,6 @@ macro_rules! dot4x_simd16_avx2 {
 }
 
 /// 8-wide SIMD loop — caller owns `$i`.
-#[macro_export]
 macro_rules! dot4x_simd8_avx2 {
     ($i:ident, $len:expr, { $($simd:tt)* }) => {
         while $i + 8 <= $len {
@@ -32,7 +30,6 @@ macro_rules! dot4x_simd8_avx2 {
 }
 
 /// 8-wide SIMD loop + 2-wide tail — caller owns `$i`.
-#[macro_export]
 macro_rules! dot4x_simd8_avx2_tail2 {
     ($i:ident, $len:expr, { $($simd:tt)* }, { $($tail2:tt)* }) => {
         while $i + 8 <= $len {
@@ -47,7 +44,6 @@ macro_rules! dot4x_simd8_avx2_tail2 {
 }
 
 /// 4-wide SIMD loop — caller owns `$i` (used for \_\_m128 f32 variants; ISA-neutral).
-#[macro_export]
 macro_rules! dot4x_simd4 {
     ($i:ident, $len:expr, { $($simd:tt)* }) => {
         while $i + 4 <= $len {
@@ -56,3 +52,7 @@ macro_rules! dot4x_simd4 {
         }
     };
 }
+pub(crate) use dot4x_simd4;
+pub(crate) use dot4x_simd8_avx2;
+pub(crate) use dot4x_simd8_avx2_tail2;
+pub(crate) use dot4x_simd16_avx2;

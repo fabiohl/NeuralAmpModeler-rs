@@ -4,7 +4,8 @@
 //! Loaded dual-mono model pair, sample-rate metadata, and plausibility bounds.
 
 use crate::common::diagnostics::ModelInfo;
-use crate::models::StaticModel;
+use crate::dsp::calibration::ModelCalibrationMeta;
+use crate::models::{ModelGeometryError, StaticModel};
 use log::warn;
 use std::path::Path;
 
@@ -250,6 +251,70 @@ impl LoadedModelPair {
     pub fn model_memory_bytes(&self) -> Option<usize> {
         self.model_l.as_ref().map(|m| m.memory_footprint())
     }
+
+    /// Consumes the pair and returns the owned channel models as
+    /// `(left, right)`.
+    ///
+    /// Returns `None` when no left-channel model is present. Pairs produced by
+    /// the loader always carry one, so `None` only occurs after the public
+    /// `model_l` field was cleared by the caller.
+    pub fn into_models(self) -> Option<(Box<StaticModel>, Option<Box<StaticModel>>)> {
+        self.model_l.map(|left| (left, self.model_r))
+    }
+
+    /// Validates that the loaded channels fit a single-input host layout.
+    ///
+    /// Accepts `1 -> 1` and coupled `1 -> 2` models. Container submodels must
+    /// share the parent's geometry, and an optional right replica must match the
+    /// left channel. A pair without a left model has no geometry to violate and
+    /// is accepted.
+    pub fn validate_host_geometry(&self) -> Result<(), ModelGeometryError> {
+        let Some(left) = self.model_l.as_deref() else {
+            return Ok(());
+        };
+        validate_host_model_geometry(left)?;
+        if let Some(right) = self.model_r.as_deref() {
+            let expected = (left.in_channels(), left.num_output_channels());
+            let actual = (right.in_channels(), right.num_output_channels());
+            if actual != expected {
+                return Err(ModelGeometryError::UnsupportedHostLayout {
+                    in_channels: actual.0,
+                    out_channels: actual.1,
+                });
+            }
+        }
+        Ok(())
+    }
+
+    /// Derives the calibration metadata (input/output levels and loudness) from this pair.
+    pub fn calibration_meta(&self) -> ModelCalibrationMeta {
+        ModelCalibrationMeta::from_loaded_model(self)
+    }
+}
+
+/// Validates a single model against the host layout: `1 -> 1` or `1 -> 2`, with every
+/// nested `Container` submodel matching the parent geometry.
+pub fn validate_host_model_geometry(model: &StaticModel) -> Result<(), ModelGeometryError> {
+    let in_ch = model.in_channels();
+    let out_ch = model.num_output_channels();
+    if in_ch != 1 || !matches!(out_ch, 1 | 2) {
+        return Err(ModelGeometryError::UnsupportedHostLayout {
+            in_channels: in_ch,
+            out_channels: out_ch,
+        });
+    }
+    if let StaticModel::Container(container) = model {
+        for (_threshold, sub) in container.submodels() {
+            if (sub.in_channels(), sub.num_output_channels()) != (in_ch, out_ch) {
+                return Err(ModelGeometryError::UnsupportedHostLayout {
+                    in_channels: sub.in_channels(),
+                    out_channels: sub.num_output_channels(),
+                });
+            }
+            validate_host_model_geometry(sub)?;
+        }
+    }
+    Ok(())
 }
 
 impl std::fmt::Debug for LoadedModelPair {

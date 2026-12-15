@@ -517,13 +517,14 @@ pub(crate) fn cmd_dashboard(args: &[String]) {
             "run",
             "--quiet",
             "--locked",
-            "--features",
-            "testing",
+            "-p",
+            "nam-qa",
             "--bin",
             "nam_perf_gate",
             "--",
             "run",
             "--check",
+            "--confirm-regressions",
             "--receipt",
             &reg_receipt_file.to_string_lossy(),
             "--log",
@@ -624,11 +625,7 @@ pub(crate) fn cmd_dashboard(args: &[String]) {
         ok
     };
 
-    let criterion_dir = if criterion_available && (perf_passed || fidelity_only) {
-        Some(criterion_candidate)
-    } else {
-        None
-    };
+    let criterion_dir = criterion_available.then_some(criterion_candidate);
 
     // The build script exports the canonical micro-bench batch size here; feed
     // it to ingest so latency normalization never depends on a hard-coded copy.

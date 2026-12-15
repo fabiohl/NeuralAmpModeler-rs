@@ -11,11 +11,12 @@ use crate::models::a2::ActivationType;
 use crate::models::convnet::{ConvNetBlock, ConvNetModel, LinearHead};
 use crate::models::wavenet::PostStackHead;
 use crate::models::wavenet::common::WAVENET_MAX_NUM_FRAMES;
-use anyhow::Context;
 use log::{info, warn};
 
+use crate::common::diagnostics::NamErrorCode;
 use crate::loader::dispatcher::checked_arith;
 use crate::loader::dispatcher::wavenet::layout;
+use crate::models::ModelError;
 
 /// Builds a `Box<StaticModel::ConvNet>` from the parsed model data.
 ///
@@ -24,8 +25,15 @@ use crate::loader::dispatcher::wavenet::layout;
 ///   pre-fused BatchNorm scale/offset, optional PostStackHead + head_scale.
 /// - **FlatCpp**: C++ NAMCore flat config (`channels` scalar, `dilations` array,
 ///   `batchnorm` bool), raw BatchNorm params, separate linear head.
-pub(crate) fn build_convnet(data: &NamModelData) -> anyhow::Result<Box<StaticModel>> {
-    let topo = get_convnet_topology(data)?.context("ConvNet topology not detectable")?;
+pub(crate) fn build_convnet(data: &NamModelData) -> Result<Box<StaticModel>, ModelError> {
+    let topo = get_convnet_topology(data)
+        .map_err(ModelError::from)?
+        .ok_or_else(|| {
+            ModelError::new(
+                NamErrorCode::TopologyDetectionFailed,
+                "ConvNet topology not detectable",
+            )
+        })?;
 
     match topo.format {
         ConvNetFormat::FlatCpp => build_convnet_flat_cpp(data, &topo),
@@ -37,7 +45,7 @@ pub(crate) fn build_convnet(data: &NamModelData) -> anyhow::Result<Box<StaticMod
 fn build_convnet_flat_cpp(
     data: &NamModelData,
     topo: &crate::loader::nam_json::ConvNetTopology,
-) -> anyhow::Result<Box<StaticModel>> {
+) -> Result<Box<StaticModel>, ModelError> {
     let in_channels = topo.in_channels;
     let out_channels = topo.out_channels;
     let groups = topo.groups;
@@ -59,9 +67,12 @@ fn build_convnet_flat_cpp(
         };
         let out_ch = topo.channels[i];
         let kernel = topo.kernel_sizes[i];
-        let dilation = *topo.dilations[i]
-            .first()
-            .context(format!("ConvNet block {i}: empty dilations list"))?;
+        let dilation = *topo.dilations[i].first().ok_or_else(|| {
+            ModelError::new(
+                NamErrorCode::InvalidModelTopology,
+                format!("ConvNet block {i}: empty dilations list"),
+            )
+        })?;
 
         let do_bias = !batchnorm;
 
@@ -74,7 +85,12 @@ fn build_convnet_flat_cpp(
             activation.clone(),
             alloc_num,
         )
-        .map_err(|e| anyhow::anyhow!("ConvNet block {i}: failed to create: {e}"))?;
+        .map_err(|e| {
+            ModelError::new(
+                NamErrorCode::ModelBuildFailed,
+                format!("ConvNet block {i}: failed to create: {e}"),
+            )
+        })?;
 
         let in_per_group = in_ch / groups;
         let out_per_group = out_ch / groups;
@@ -105,7 +121,7 @@ fn build_convnet_flat_cpp(
         let padded_total =
             checked_arith::checked_conv_padded_total(out_ch.div_ceil(4), 4, in_ch, kernel)?;
         let mut interleaved = AlignedVec::new(padded_total, 0.0f32)
-            .map_err(|e| anyhow::anyhow!("ConvNet block {i}: {e}"))?;
+            .map_err(|e| ModelError::new(e, format!("ConvNet block {i}: {e}")))?;
 
         transpose_cpp_conv_to_interleaved(&dense_conv, &mut interleaved, out_ch, in_ch, kernel);
         block.set_conv_weights(&interleaved);
@@ -145,16 +161,19 @@ fn build_convnet_flat_cpp(
         blocks.push(block);
     }
 
-    let last_out_ch = *topo.channels.last().context("ConvNet: no blocks")?;
+    let last_out_ch = *topo
+        .channels
+        .last()
+        .ok_or_else(|| ModelError::new(NamErrorCode::InvalidModelTopology, "ConvNet: no blocks"))?;
     let out_ch = out_channels;
 
     let head_weight_raw = cursor.read_slice(out_ch * last_out_ch)?;
     let head_bias_raw = cursor.read_slice(out_ch)?;
 
     let mut head_weight = AlignedVec::new(out_ch * last_out_ch, 0.0f32)
-        .map_err(|e| anyhow::anyhow!("head_weight alloc: {e}"))?;
-    let mut head_bias =
-        AlignedVec::new(out_ch, 0.0f32).map_err(|e| anyhow::anyhow!("head_bias alloc: {e}"))?;
+        .map_err(|e| ModelError::new(e, format!("head_weight alloc: {e}")))?;
+    let mut head_bias = AlignedVec::new(out_ch, 0.0f32)
+        .map_err(|e| ModelError::new(e, format!("head_bias alloc: {e}")))?;
     head_bias.copy_from_slice(head_bias_raw);
 
     transpose_cpp_head_to_gemv(head_weight_raw, &mut head_weight, last_out_ch, out_ch);
@@ -284,13 +303,15 @@ fn transpose_cpp_head_to_gemv(src: &[f32], dst: &mut [f32], in_ch: usize, out_ch
 fn build_convnet_layers(
     data: &NamModelData,
     topo: &crate::loader::nam_json::ConvNetTopology,
-) -> anyhow::Result<Box<StaticModel>> {
+) -> Result<Box<StaticModel>, ModelError> {
     if topo.in_channels != 1 || topo.groups != 1 {
-        anyhow::bail!(
-            "ConvNet layers format: in_channels={} groups={} not supported (multi-I/O is FlatCpp-only; E1305)",
-            topo.in_channels,
-            topo.groups,
-        );
+        return Err(ModelError::new(
+            NamErrorCode::InvalidModelTopology,
+            format!(
+                "ConvNet layers format: in_channels={} groups={} not supported (multi-I/O is FlatCpp-only; E1305)",
+                topo.in_channels, topo.groups,
+            ),
+        ));
     }
     let mut cursor = WeightCursor::new(&data.weights, data.weights_layout);
     let mut blocks = Vec::with_capacity(topo.num_blocks);
@@ -304,10 +325,13 @@ fn build_convnet_layers(
         let dilations = &topo.dilations[i];
 
         if dilations.len() != 1 {
-            anyhow::bail!(
-                "ConvNet block {i}: Layers format requires exactly 1 dilation per layer, got {}",
-                dilations.len()
-            );
+            return Err(ModelError::new(
+                NamErrorCode::InvalidModelTopology,
+                format!(
+                    "ConvNet block {i}: Layers format requires exactly 1 dilation per layer, got {}",
+                    dilations.len()
+                ),
+            ));
         }
         let dilation = dilations[0];
 
@@ -330,7 +354,12 @@ fn build_convnet_layers(
         let mut block = ConvNetBlock::new(
             in_ch, out_ch, kernel, dilation, do_bias, activation, alloc_num,
         )
-        .map_err(|e| anyhow::anyhow!("ConvNet block {i}: failed to create: {e}"))?;
+        .map_err(|e| {
+            ModelError::new(
+                NamErrorCode::ModelBuildFailed,
+                format!("ConvNet block {i}: failed to create: {e}"),
+            )
+        })?;
 
         let interleaved = cursor.is_interleaved4();
         let num_blocks = out_ch.div_ceil(4);
@@ -368,10 +397,12 @@ fn build_convnet_layers(
     }
 
     let post_stack_head = if let Some(ref head_config) = topo.head {
-        let in_ch = *topo
-            .channels
-            .last()
-            .context("ConvNet: no blocks, cannot build head")?;
+        let in_ch = *topo.channels.last().ok_or_else(|| {
+            ModelError::new(
+                NamErrorCode::InvalidModelTopology,
+                "ConvNet: no blocks, cannot build head",
+            )
+        })?;
 
         let mut head = PostStackHead::from_config(head_config, in_ch)?;
 

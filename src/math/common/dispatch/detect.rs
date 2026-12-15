@@ -5,7 +5,7 @@
 
 use super::config::SimdMathConfig;
 use super::instruction_set::InstructionSet;
-use crate::config_table;
+use crate::math::common::dispatch::config_table;
 use std::sync::LazyLock;
 use std::sync::atomic::{AtomicU8, Ordering};
 
@@ -24,7 +24,7 @@ pub static SIMD_MATH: LazyLock<SimdMathConfig> = LazyLock::new(detect_best_simd)
 /// This allows integration tests to force a specific ISA (e.g. AVX2 vs AVX-512)
 /// and measure cross-ISA determinism / error floor.
 ///
-/// Encoding: 0 = AVX2, 1 = AVX-512, 2 = AVX-512 VNNI+BF16, u8::MAX = disabled.
+/// Encoding: 0 = AVX2, 1 = AVX-512, 2 = reserved (never produced), u8::MAX = disabled.
 ///
 /// # Safety
 /// This is a `#[doc(hidden)]` test-only facility. Writing an ISA that the host
@@ -39,14 +39,11 @@ pub(crate) static TEST_ISA_OVERRIDE: AtomicU8 = AtomicU8::new(u8::MAX);
 
 /// Encodes an `InstructionSet` enum into the corresponding test override raw byte.
 #[inline]
-#[cfg_attr(nam_avx512, expect(deprecated))]
 pub const fn encode_isa_override(isa: InstructionSet) -> u8 {
     match isa {
         InstructionSet::Avx2 => 0,
         #[cfg(nam_avx512)]
         InstructionSet::Avx512 => 1,
-        #[cfg(nam_avx512)]
-        InstructionSet::Avx512VnniBf16 => 2,
         #[cfg(not(nam_avx512))]
         _ => 0,
     }
@@ -56,14 +53,11 @@ pub const fn encode_isa_override(isa: InstructionSet) -> u8 {
 ///
 /// Returns `None` if the byte does not correspond to a valid ISA enum variant.
 #[inline]
-#[cfg_attr(nam_avx512, expect(deprecated))]
 pub const fn decode_isa_override(raw: u8) -> Option<InstructionSet> {
     match raw {
         0 => Some(InstructionSet::Avx2),
         #[cfg(nam_avx512)]
         1 => Some(InstructionSet::Avx512),
-        #[cfg(nam_avx512)]
-        2 => Some(InstructionSet::Avx512VnniBf16),
         _ => None,
     }
 }
@@ -167,15 +161,12 @@ pub fn missing_avx512_features() -> Vec<&'static str> {
 /// - [`InstructionSet::Avx2`] is always accepted (x86-64-v3 baseline).
 /// - [`InstructionSet::Avx512`] requires the full `F+VL+BW+DQ` matrix and the
 ///   `avx512` Cargo feature.
-/// - [`InstructionSet::Avx512VnniBf16`] additionally requires `avx512bf16`
-///   and `avx512vnni`.
 ///
 /// Returns the previous raw override byte (for restore semantics); callers
 /// may restore it via [`clear_test_isa_override`] or a raw store of the
 /// returned byte.
 #[cfg(any(test, feature = "testing"))]
 #[cfg_attr(docsrs, doc(cfg(feature = "testing")))]
-#[expect(deprecated)]
 pub fn set_test_isa_override(isa: InstructionSet) -> Result<u8, IsaOverrideError> {
     match isa {
         InstructionSet::Avx2 => {}
@@ -188,24 +179,8 @@ pub fn set_test_isa_override(isa: InstructionSet) -> Result<u8, IsaOverrideError
                 });
             }
         }
-        #[cfg(nam_avx512)]
-        InstructionSet::Avx512VnniBf16 => {
-            let mut missing = missing_avx512_features();
-            if !is_x86_feature_detected!("avx512bf16") {
-                missing.push("avx512bf16");
-            }
-            if !is_x86_feature_detected!("avx512vnni") {
-                missing.push("avx512vnni");
-            }
-            if !missing.is_empty() {
-                return Err(IsaOverrideError::UnsupportedIsa {
-                    isa,
-                    missing: missing.join(", "),
-                });
-            }
-        }
         #[cfg(not(nam_avx512))]
-        InstructionSet::Avx512 | InstructionSet::Avx512VnniBf16 => {
+        InstructionSet::Avx512 => {
             return Err(IsaOverrideError::UnsupportedIsa {
                 isa,
                 missing:
@@ -239,7 +214,6 @@ pub fn clear_test_isa_override() -> u8 {
 /// subset (e.g. F+VL without BW/DQ) deterministically falls back to
 /// [`InstructionSet::Avx2`] — the reachable kernels require byte/word and
 /// doubleword/quadword instructions that a partial subset cannot execute.
-/// Production runtime detection never emits `InstructionSet::Avx512VnniBf16`.
 fn detect_best_simd() -> SimdMathConfig {
     #[cfg(nam_avx512)]
     if has_full_avx512() {

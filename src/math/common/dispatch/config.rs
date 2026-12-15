@@ -30,7 +30,6 @@ pub struct SimdMathConfig {
 impl SimdMathConfig {
     /// Returns the active global SIMD configuration, respecting any
     /// `TEST_ISA_OVERRIDE` that may be set by integration tests.
-    #[cfg_attr(nam_avx512, expect(deprecated))]
     pub fn current() -> Self {
         let raw = TEST_ISA_OVERRIDE.load(Ordering::Relaxed);
         if let Some(isa) = decode_isa_override(raw) {
@@ -43,13 +42,11 @@ impl SimdMathConfig {
                     InstructionSet::Avx2 => "AVX2 (overridden)",
                     #[cfg(nam_avx512)]
                     InstructionSet::Avx512 => "AVX-512 (overridden)",
-                    #[cfg(nam_avx512)]
-                    InstructionSet::Avx512VnniBf16 => "AVX-512 VNNI+BF16 (overridden)",
                     #[cfg(not(nam_avx512))]
                     _ => "AVX2 (overridden)",
                 },
                 #[cfg(nam_avx512)]
-                is_avx512: matches!(isa, InstructionSet::Avx512 | InstructionSet::Avx512VnniBf16),
+                is_avx512: matches!(isa, InstructionSet::Avx512),
                 #[cfg(not(nam_avx512))]
                 is_avx512: false,
             }

@@ -3,99 +3,11 @@
 
 use super::*;
 
-#[test]
-fn test_histogram_mapping() {
-    // Organization Test: Verifies that the system stores processing times
-    // in the correct "drawers" (bins), separating ultra-fast from slow.
-    let hist = AtomicHistogram::new();
-
-    hist.record(10); // bin 0 (0..64 ns)
-    hist.record(40); // bin 0 (0..64 ns)
-    hist.record(100); // bin 1 (64..128 ns)
-    hist.record(1000); // bin 4 (512..1024 ns)
-
-    assert_eq!(hist.bins[0].load(Ordering::Relaxed), 2);
-    assert_eq!(hist.bins[1].load(Ordering::Relaxed), 1);
-    assert_eq!(hist.bins[4].load(Ordering::Relaxed), 1);
-    assert_eq!(hist.get_min(), 0); // bin 0 lower edge is 0
-    assert_eq!(hist.get_max(), 1024); // bin 4 upper edge is 1024
-    assert_eq!(hist.get_exact_min(), 10);
-    assert_eq!(hist.get_exact_max(), 1000);
-    assert_eq!(hist.get_mean(), (10 + 40 + 100 + 1000) / 4);
-}
-
-#[test]
-fn test_percentiles() {
-    // Statistics Test: Verifies that the system can correctly identify
-    // the "median" (P50) and "worst cases" (P95 and P99) in a batch of measurements.
-    let hist = AtomicHistogram::new();
-
-    // 100 samples
-    for _ in 0..50 {
-        hist.record(100);
-    } // P50 in bin 1 (upper edge 128)
-    for _ in 0..45 {
-        hist.record(1000);
-    } // P95 in bin 4 (upper edge 1024)
-    for _ in 0..5 {
-        hist.record(10000);
-    } // P99 in bin 8 (upper edge 16384)
-
-    assert_eq!(hist.get_percentile(0.50), 128);
-    assert_eq!(hist.get_percentile(0.95), 1024);
-    assert_eq!(hist.get_percentile(0.99), 16384);
-    assert_eq!(hist.get_exact_min(), 100);
-    assert_eq!(hist.get_exact_max(), 10000);
-}
-
-#[test]
-fn test_histogram_edge_cases() {
-    let hist = AtomicHistogram::new();
-    // Empty population
-    assert_eq!(hist.get_percentile(0.50), 0);
-    assert_eq!(hist.get_percentile_opt(0.50), None);
-    assert_eq!(hist.get_min(), 0);
-    assert_eq!(hist.get_max(), 0);
-
-    // Invalid p
-    hist.record(64);
-    assert_eq!(hist.get_percentile(-0.1), 0);
-    assert_eq!(hist.get_percentile(1.1), 0);
-    assert_eq!(hist.get_percentile(f32::NAN), 0);
-    assert_eq!(hist.get_percentile_opt(-0.1), None);
-    assert_eq!(hist.get_percentile_opt(1.1), None);
-    assert_eq!(hist.get_percentile_opt(f32::NAN), None);
-
-    // Single sample population: rank ceil(1 * p) with min 1 => rank 1 for any p in [0, 1]
-    assert_eq!(hist.get_percentile(0.0), 128); // 64 ns is in bin 1 (64..128)
-    assert_eq!(hist.get_percentile(1.0), 128);
-    assert_eq!(hist.get_min(), 64);
-    assert_eq!(hist.get_max(), 128);
-
-    // Boundary values: 0, 31, 32, 33, 63, 64, 1000 ns
-    let h2 = AtomicHistogram::new();
-    for val in [0u64, 31, 32, 33, 63] {
-        h2.record(val);
-    }
-    // All [0, 63] belong to bin 0 [0, 64)
-    assert_eq!(h2.bins[0].load(Ordering::Relaxed), 5);
-    assert_eq!(h2.get_min(), 0);
-    assert_eq!(h2.get_max(), 64);
-
-    h2.record(64); // bin 1 [64, 128)
-    assert_eq!(h2.bins[1].load(Ordering::Relaxed), 1);
-    assert_eq!(h2.get_max(), 128);
-
-    h2.record(1000); // bin 4 [512, 1024)
-    assert_eq!(h2.bins[4].load(Ordering::Relaxed), 1);
-    assert_eq!(h2.get_max(), 1024);
-}
-
-/// Exact percentiles resolve sub-bucket drift the log2 buckets hide.
+/// Exact percentiles resolve sub-bucket drift the log-linear bins hide.
 /// Unit tests compile with `cfg(test)`, so this runs in every suite.
 #[test]
 fn test_exact_reservoir_resolves_sub_bucket_drift() {
-    let hist = AtomicHistogram::new();
+    let hist = LatencyHistogram::new();
     let exact = ExactLatencyReservoir::<2048>::new();
     for value in [700u64, 750, 800, 950, 1050] {
         for _ in 0..400 {
@@ -103,11 +15,12 @@ fn test_exact_reservoir_resolves_sub_bucket_drift() {
             exact.record(value);
         }
     }
-    // Both bucket populations collapse toward neighboring edges while the
-    // exact p50 tracks the true median sample.
+    // The exact p50 tracks the true median sample (800 ns), while the
+    // log-linear bin reports its exclusive upper edge: 800 ∈ [768, 832).
     assert_eq!(exact.percentile_exact(0.50), 800);
     assert_eq!(exact.percentile_exact(0.80), 950);
     assert_eq!(exact.percentile_exact(0.99), 1050);
+    assert_eq!(hist.get_percentile(0.50), 832);
     assert!(
         hist.get_percentile(0.50) != exact.percentile_exact(0.50),
         "bucket edge must differ from the exact median for this mix"

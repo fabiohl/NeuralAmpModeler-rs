@@ -18,7 +18,7 @@ pub use header::{
     FLAG_HAS_CRC32, NAMB_HEADER_LEN, NambHeader, check_crc, crc32_ieee, crc32_ieee_update,
     layout_name, v1_crc_is_missing,
 };
-pub use parse::{parse_namb, parse_namb_typed};
+pub use parse::parse_namb;
 
 /// Maximum number of floats in the weight section (MAX_MODEL_BYTES / 4).
 pub(crate) const MAX_FLOAT_COUNT: usize = (256 * 1024 * 1024 / 4) as usize;

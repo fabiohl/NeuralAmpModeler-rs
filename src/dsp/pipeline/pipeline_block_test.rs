@@ -3,7 +3,6 @@
 
 #[cfg(test)]
 mod block_tests {
-    use super::super::test_util::infra::{TrackingGuard, get_alloc_count};
     use super::super::*;
     use crate::common::params::AdaptiveComputeMode;
     use crate::common::spsc::RtStatusFlags;
@@ -14,6 +13,7 @@ mod block_tests {
     use crate::loader::dispatcher::build_model;
     use crate::loader::nam_json::parse_nam_json;
     use crate::models::StaticModel;
+    use crate::testing::pipeline_test_util::infra::{TrackingGuard, get_alloc_count};
     use proptest::prelude::*;
     use std::fs;
     use std::path::PathBuf;
@@ -63,7 +63,7 @@ mod block_tests {
 
         // Initializes the Resampler. Here we use 48kHz -> 48kHz (bypass)
         // only to test the resampler buffering infrastructure with odd block sizes.
-        let mut resampler = NamResampler::new_simple(48000, 48000).unwrap();
+        let mut resampler = NamResampler::new(48000, 48000).unwrap();
 
         // Real-time status flags (indicate whether clipping or other issues occurred).
         let rt_status = RtStatusFlags::default();
@@ -102,6 +102,7 @@ mod block_tests {
         for _ in 0..iterations {
             // The Context (ctx) groups all the tools the pipeline needs to work.
             let ctx = DspPipelineContext {
+                channel_mode: crate::loader::ChannelMode::DualMono,
                 resampler: &mut resampler,
                 os_l: &mut os_engine_l,
                 os_r: &mut os_engine_r,
@@ -283,7 +284,7 @@ mod block_tests {
             m.prewarm(2048);
         }
 
-        let mut resampler = NamResampler::new_simple(host_rate, nam_rate).unwrap();
+        let mut resampler = NamResampler::new(host_rate, nam_rate).unwrap();
 
         let rt_status = RtStatusFlags::default();
 
@@ -313,6 +314,7 @@ mod block_tests {
 
         for _ in 0..iterations {
             let ctx = DspPipelineContext {
+                channel_mode: crate::loader::ChannelMode::DualMono,
                 resampler: &mut resampler,
                 os_l: &mut os_engine_l,
                 os_r: &mut os_engine_r,

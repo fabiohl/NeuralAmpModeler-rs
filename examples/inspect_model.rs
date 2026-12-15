@@ -42,8 +42,7 @@ use std::path::{Path, PathBuf};
 use std::process;
 use std::time::Instant;
 
-use neural_amp_modeler_rs::common::diagnostics::SystemSnapshot;
-use neural_amp_modeler_rs::loader::{LoadOptions, LoadedModelPair, load_and_build_model};
+use neural_amp_modeler_rs::prelude::{LoadedModelPair, ModelLoader, SystemSnapshot};
 
 // ─── SHA-256 ──────────────────────────────────────────────────────────────────
 
@@ -474,7 +473,7 @@ fn main() {
             }
             let file_size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
             let sha = sha256_hex(&path);
-            match load_and_build_model(&path, &sys, false, LoadOptions::default()) {
+            match ModelLoader::from_path(&path).load(&sys) {
                 Ok(pair) => entries.push(manifest_entry(&path, &pair, file_size, &sha)),
                 Err(e) => entries.push(manifest_error(&path, &e.to_string())),
             }
@@ -497,7 +496,7 @@ fn main() {
         }
         let file_size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
         let t0 = Instant::now();
-        match load_and_build_model(&path, &sys, false, LoadOptions::default()) {
+        match ModelLoader::from_path(&path).load(&sys) {
             Ok(pair) => {
                 let load_ms = t0.elapsed().as_secs_f64() * 1000.0;
                 if json_mode {

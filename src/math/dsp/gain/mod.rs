@@ -225,12 +225,12 @@ pub fn crossfade_blend_ramp_mono_simd(out: &mut [f32], pending: &[f32], t_start:
 }
 /// Safe wrapper for dither offset addition via SIMD broadcast + vector add.
 ///
-/// Injects a subnormal-safe DC offset (typically `DENORMAL_DITHER_OFFSET` or its
-/// negative) to prevent subnormal floats from propagating through neural network
+/// Injects a caller-supplied, subnormal-safe DC offset (for example a tiny
+/// `1.0e-11`) to prevent subnormal floats from propagating through neural network
 /// activations during fade-out/silence.
 pub fn apply_dither_add_simd(buffer: &mut [f32], offset: f32) {
     // SAFETY: `buffer` is a valid mutable reference provided by the caller;
-    // `offset` is a finite f32 constant (DENORMAL_DITHER_OFFSET or its negative).
+    // `offset` is a finite f32 value supplied by the caller.
     unsafe { apply_dither_add(buffer, offset) };
 }
 

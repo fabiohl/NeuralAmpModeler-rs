@@ -9,10 +9,10 @@ use super::sigmoid::high_fidelity_avx512::simd_sigmoid_poly_avx512;
 #[cfg(nam_avx512)]
 use super::sigmoid::simd_sigmoid_avx512;
 use super::sigmoid::{simd_sigmoid_avx2, simd_sigmoid_dual_avx2};
-use crate::activation_simd_avx2;
-#[cfg(nam_avx512)]
-use crate::activation_simd_avx512;
 use crate::arch::simd::*;
+use crate::math::activations::kernel_macro::activation_simd_avx2;
+#[cfg(nam_avx512)]
+use crate::math::activations::kernel_macro::activation_simd_avx512;
 
 /// Vector approximation of `SiLU(x) = x * sigmoid(x)` using AVX2.
 ///

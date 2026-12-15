@@ -1444,8 +1444,8 @@ fn test_wavenet_a2_dyn_new_rejects_missing_secondary_activation_on_gated_and_ble
         .err()
         .expect("missing secondary activation must fail closed");
         assert_eq!(
-            err.downcast_ref::<NamErrorCode>(),
-            Some(&NamErrorCode::NamJsonUnknownActivation),
+            err.code(),
+            NamErrorCode::NamJsonUnknownActivation,
             "Missing secondary activation for {mode:?} must fail closed with E1221"
         );
     }
@@ -1475,8 +1475,8 @@ fn test_wavenet_a2_dyn_new_rejects_prelu_slope_dimension_mismatch() {
         .err()
         .expect("primary PReLU dimension mismatch must fail");
         assert_eq!(
-            err_primary.downcast_ref::<NamErrorCode>(),
-            Some(&NamErrorCode::InvalidModelTopology),
+            err_primary.code(),
+            NamErrorCode::InvalidModelTopology,
             "Primary PReLU with mismatched slopes {:?} must fail with InvalidModelTopology",
             bad_slopes
         );
@@ -1500,8 +1500,8 @@ fn test_wavenet_a2_dyn_new_rejects_prelu_slope_dimension_mismatch() {
         .err()
         .expect("secondary PReLU dimension mismatch must fail");
         assert_eq!(
-            err_secondary.downcast_ref::<NamErrorCode>(),
-            Some(&NamErrorCode::InvalidModelTopology),
+            err_secondary.code(),
+            NamErrorCode::InvalidModelTopology,
             "Secondary PReLU with mismatched slopes {:?} must fail with InvalidModelTopology",
             bad_slopes
         );

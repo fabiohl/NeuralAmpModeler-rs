@@ -313,9 +313,9 @@ impl StreamingResampleBuffer {
     ) -> Result<Self, NamErrorCode> {
         let max_block = max_block.clamp(1, MAX_STREAM_BLOCK);
         let resampler = if linear_phase {
-            NamResampler::new_linear_simple_typed(host_rate, model_rate)
+            NamResampler::new_linear(host_rate, model_rate)
         } else {
-            NamResampler::new_simple_typed(host_rate, model_rate)
+            NamResampler::new(host_rate, model_rate)
         }
         .inspect_err(|&code| {
             error!(
@@ -328,7 +328,7 @@ impl StreamingResampleBuffer {
             );
         })?;
 
-        let latency_host = resampler.latency_samples(host_rate);
+        let latency_host = resampler.latency_samples();
         let model_cap = Self::max_model_samples(max_block, host_rate, model_rate);
         if model_cap > MAX_MODEL_CAP {
             // Extreme host↔model rate ratio: reject instead of allocating tens

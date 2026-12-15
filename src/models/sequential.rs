@@ -46,7 +46,7 @@
 //!   (asymptotic recurrent state). Feed-exactness keeps the split and
 //!   integral flows bit-identical regardless of caller chunking.
 
-use super::{NamModel, StaticModel};
+use super::{ModelError, NamModel, StaticModel};
 use crate::common::diagnostics::NamErrorCode;
 use crate::loader::loaded_model_pair::DEFAULT_SAMPLE_RATE;
 use crate::math::common::AlignedVec;
@@ -608,14 +608,14 @@ impl NamModel for SequentialModel {
     ///
     /// On stage reset failure the flags are restored before returning the
     /// error, mirroring the C++ try/catch restart guarantees.
-    fn reset(&mut self, sample_rate: u32, max_buffer_size: usize) -> anyhow::Result<()> {
+    fn reset(&mut self, sample_rate: u32, max_buffer_size: usize) -> Result<(), ModelError> {
         self.set_max_buffer_size(max_buffer_size)?;
 
         let saved: Vec<bool> = self.models.iter().map(|m| m.prewarm_on_reset()).collect();
         for model in &mut self.models {
             model.set_prewarm_on_reset(false);
         }
-        let mut child_failure: Option<anyhow::Error> = None;
+        let mut child_failure: Option<ModelError> = None;
         for model in &mut self.models {
             // C++ try/catch: the first failing child aborts the reset chain;
             // later stages are left untouched.
@@ -649,9 +649,8 @@ impl NamModel for SequentialModel {
     /// (C++ `SequentialModel::SetMaxBufferSize`, `sequential.cpp:202-222`).
     /// Stage children are NOT resized — the C++ chain resizes them inside
     /// their own `Reset` calls only.
-    fn set_max_buffer_size(&mut self, max_buf: usize) -> anyhow::Result<()> {
-        self.resize_stage_buffers(max_buf)
-            .map_err(|e| anyhow::anyhow!(e))
+    fn set_max_buffer_size(&mut self, max_buf: usize) -> Result<(), ModelError> {
+        self.resize_stage_buffers(max_buf).map_err(ModelError::from)
     }
 
     /// Saturating sum of the stage stabilization counts (C++

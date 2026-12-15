@@ -447,6 +447,7 @@ impl OversampleEngine {
 /// together on the RT thread, ensuring they always share the same factor.
 /// The `generation` timestamp guarantees stale envelopes from superseded
 /// rebuilds are discarded before installation.
+#[non_exhaustive]
 pub struct OsEnginePair {
     /// Request generation this pair was built for (F-RB-004 protocol).
     pub generation: u64,
@@ -454,6 +455,13 @@ pub struct OsEnginePair {
     pub l: Box<OversampleEngine>,
     /// Right-channel oversampling engine.
     pub r: Box<OversampleEngine>,
+}
+
+impl OsEnginePair {
+    /// Bundles the L/R engines built for `generation` so they install together.
+    pub fn new(generation: u64, l: Box<OversampleEngine>, r: Box<OversampleEngine>) -> Self {
+        Self { generation, l, r }
+    }
 }
 
 #[cfg(test)]

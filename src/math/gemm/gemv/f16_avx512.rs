@@ -3,7 +3,7 @@
 
 //! AVX-512 + F16C half-precision weight GEMV kernels.
 
-use crate::gemv_kernel;
+use crate::math::gemm::gemv::kernel_macro::gemv_kernel;
 use core::arch::x86_64::*;
 
 // ── AVX-512 Small (CH=16 specialized) ──────────────────────────────────────

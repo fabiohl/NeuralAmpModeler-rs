@@ -56,7 +56,7 @@ fn check_streaming_inference(host: u32, model_rate: u32, n: usize, iterations: u
 
     let mut model_opt: Option<Box<StaticModel>> = Some(model);
     let mut model_r_opt: Option<Box<StaticModel>> = None;
-    let mut resampler = NamResampler::new_simple(host, model_rate).unwrap();
+    let mut resampler = NamResampler::new(host, model_rate).unwrap();
     let mut ctx = DspPipelineContext::from_parts(
         &mut resampler,
         &mut os_engine_l,
@@ -166,7 +166,7 @@ fn test_run_inference_streaming_oversized_block_subchunked() {
     let mut adaptive = AdaptiveCompute::new(AdaptiveComputeMode::Off);
     let mut model_opt: Option<Box<StaticModel>> = Some(model);
     let mut model_r_opt: Option<Box<StaticModel>> = None;
-    let mut resampler = NamResampler::new_simple(host, model_rate).unwrap();
+    let mut resampler = NamResampler::new(host, model_rate).unwrap();
     let mut ctx = DspPipelineContext::from_parts(
         &mut resampler,
         &mut os_engine_l,
@@ -250,7 +250,7 @@ fn test_run_inference_streaming_short_output_slice_returns_zero_and_raises_flag(
     let mut adaptive = AdaptiveCompute::new(AdaptiveComputeMode::Off);
     let mut model_opt: Option<Box<StaticModel>> = None;
     let mut model_r_opt: Option<Box<StaticModel>> = None;
-    let mut resampler = NamResampler::new_simple(host, model_rate).unwrap();
+    let mut resampler = NamResampler::new(host, model_rate).unwrap();
     let mut ctx = DspPipelineContext::from_parts(
         &mut resampler,
         &mut os_engine_l,
@@ -315,7 +315,7 @@ fn test_run_inference_48khz_dsp_buffers_new_crossfade_no_contract_violation() {
     assert!(model.supports_layer_skip());
     model.prewarm(2048);
 
-    let mut resampler = NamResampler::new_simple(48_000, 48_000).unwrap();
+    let mut resampler = NamResampler::new(48_000, 48_000).unwrap();
     let mut os_l = OversampleEngine::new(OversampleFactor::Off, MAX_RESAMP_BUF).unwrap();
     let mut os_r = OversampleEngine::new(OversampleFactor::Off, MAX_RESAMP_BUF).unwrap();
     let gate_params = GateParams::default();
@@ -401,7 +401,7 @@ fn test_pure_mono_empty_r_slices_no_panic_no_violation() {
             let mut model = load_test_model("BossWN-nano.nam");
             model.prewarm(2048);
 
-            let mut resampler = NamResampler::new_simple(host_rate, 48_000).unwrap();
+            let mut resampler = NamResampler::new(host_rate, 48_000).unwrap();
             let mut os_l = OversampleEngine::new(OversampleFactor::Off, MAX_RESAMP_BUF).unwrap();
             let mut os_r = OversampleEngine::new(OversampleFactor::Off, MAX_RESAMP_BUF).unwrap();
             let gate_params = GateParams::default();
@@ -509,7 +509,7 @@ fn test_wavenet_crossfade_oversampled_sine_continuity_and_zero_alloc() {
         let mult = factor.multiplier();
         let mut os_l = OversampleEngine::new(factor, MAX_RESAMP_BUF).unwrap();
         let mut os_r = OversampleEngine::new(factor, MAX_RESAMP_BUF).unwrap();
-        let mut resampler = NamResampler::new_simple(SR, SR).unwrap();
+        let mut resampler = NamResampler::new(SR, SR).unwrap();
         let gate_params = GateParams::default();
         let mut silence_hysteresis = DynamicHysteresis::new();
         let mut mono_hysteresis = DynamicHysteresis::new();

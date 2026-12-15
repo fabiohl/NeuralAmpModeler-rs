@@ -16,7 +16,7 @@
 //!
 //! Hardening rules enforced here (missing evidence = failure):
 //! * The oracle is the literal `reset(polluted) == fresh` comparison against a
-//!   cold-built model (`prewarm: Some(false)`); no `reset(fresh)` fallback is
+//!   cold-built model (`PrewarmPolicy::SkipInitial`); no `reset(fresh)` fallback is
 //!   needed because cold container construction is prewarm-free.
 //! * The number of exercised distributed fixtures is checked **exactly**.
 //! * A missing *distributed* fixture, or a build/reset failure of any present
@@ -33,7 +33,7 @@
 use std::path::{Path, PathBuf};
 
 use neural_amp_modeler_rs::SystemSnapshot;
-use neural_amp_modeler_rs::loader::{LoadOptions, load_and_build_model};
+use neural_amp_modeler_rs::loader::{LoadOptions, PrewarmPolicy, load_and_build_model};
 use neural_amp_modeler_rs::models::NamModel;
 use neural_amp_modeler_rs::testing::catalog::{ModelSupportKind, catalog_entries};
 
@@ -69,7 +69,7 @@ fn load_skip_prewarm(path: &Path) -> Option<Box<neural_amp_modeler_rs::models::S
         path,
         &sys,
         false,
-        LoadOptions::new().with_prewarm(Some(false)),
+        LoadOptions::new().with_prewarm(PrewarmPolicy::SkipInitial),
     )
     .ok()
     .and_then(|pair| pair.model_l)
@@ -91,7 +91,7 @@ fn run(model: &mut neural_amp_modeler_rs::models::StaticModel, input: &[f32]) ->
 /// Bit-exact history-independence check for one fixture.
 ///
 /// The oracle is the literal `reset(polluted) == fresh`, where `fresh` is a
-/// model built with `prewarm: Some(false)`. The container loader
+/// model built with `PrewarmPolicy::SkipInitial`. The container loader
 /// honours `prewarm: false`, so no family needs a `reset(fresh)` fallback.
 ///
 /// Returns `Ok(true)` when the fixture was exercised, `Ok(false)` when the

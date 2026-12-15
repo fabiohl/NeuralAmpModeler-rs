@@ -129,13 +129,13 @@ The following pattern illustrates standard manual functional verification:
 
 ```rust
 use neural_amp_modeler_rs::common::diagnostics::SystemSnapshot;
-use neural_amp_modeler_rs::loader::{load_and_build_model, LoadOptions};
+use neural_amp_modeler_rs::loader::ModelLoader;
 use neural_amp_modeler_rs::models::NamModel;
 use std::path::Path;
 
 fn verify_model_invariance(model_path: &Path) -> anyhow::Result<()> {
     let sys = SystemSnapshot::capture();
-    let mut mp = load_and_build_model(model_path, &sys, false, LoadOptions::default())?;
+    let mut mp = ModelLoader::from_path(model_path).load(&sys)?;
     let model = mp.model_l.as_mut().expect("Model instance expected");
 
     let input = vec![0.1f32; 128];
@@ -414,7 +414,7 @@ A build is certified for release only when **all five mandatory receipts** are p
    Run the performance gate to establish the baseline fingerprint:
 
    ```bash
-   cargo run --locked --release --features testing --bin nam_perf_gate -- run --bootstrap-baseline
+   cargo run --locked --release -p nam-qa --bin nam_perf_gate -- run --bootstrap-baseline
    ```
 
    Verify that `.performance-baselines/baseline-fingerprint.json` is generated.
@@ -423,7 +423,7 @@ A build is certified for release only when **all five mandatory receipts** are p
    Validate that the baseline passes self-consistency on the reference commit:
 
    ```bash
-   cargo run --locked --release --features testing --bin nam_perf_gate -- run --check
+   cargo run --locked --release -p nam-qa --bin nam_perf_gate -- run --check
    ```
 
 5. **Record Reference SHA:**

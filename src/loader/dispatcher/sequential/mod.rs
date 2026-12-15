@@ -31,16 +31,19 @@
 
 use log::{info, warn};
 
+use crate::common::diagnostics::NamErrorCode;
+use crate::loader::error::model_error_from_json;
 use crate::loader::nam_json::{NamModelData, get_sequential_topology, validate_model_data};
+use crate::models::ModelError;
 use crate::models::{NamModel, StaticModel, sequential::SequentialModel};
 
 /// Builds a `Sequential` chain from already-validated model data.
-pub(crate) fn build_sequential(data: &NamModelData) -> anyhow::Result<Box<StaticModel>> {
-    if get_sequential_topology(data)
-        .map_err(anyhow::Error::from)?
-        .is_none()
-    {
-        anyhow::bail!("Sequential dispatcher invoked for a non-Sequential model");
+pub(crate) fn build_sequential(data: &NamModelData) -> Result<Box<StaticModel>, ModelError> {
+    if get_sequential_topology(data)?.is_none() {
+        return Err(ModelError::new(
+            NamErrorCode::ModelBuildFailed,
+            "Sequential dispatcher invoked for a non-Sequential model",
+        ));
     }
 
     let raw_children = data.config.models.as_deref().unwrap_or(&[]);
@@ -52,13 +55,15 @@ pub(crate) fn build_sequential(data: &NamModelData) -> anyhow::Result<Box<Static
         // (mirrors `nam::get_dsp` on the child JSON). deserialize via the
         // strict serde path so weight caps, finiteness and the -1.0 unknown
         // marker all apply.
-        let child_data: NamModelData = serde::Deserialize::deserialize(raw_child)?;
+        let child_data: NamModelData = serde::Deserialize::deserialize(raw_child)
+            .map_err(crate::loader::nam_json::JsonError::from)
+            .map_err(model_error_from_json)?;
         if let Err(e) = validate_model_data(&child_data) {
             warn!(
                 "[Dispatcher] Sequential child[{}] rejected by model validation: {}",
                 index, e
             );
-            return Err(anyhow::Error::from(e));
+            return Err(model_error_from_json(e));
         }
         declared_rates.push(crate::loader::sample_rate::effective_known_rate(
             &child_data,
@@ -68,7 +73,7 @@ pub(crate) fn build_sequential(data: &NamModelData) -> anyhow::Result<Box<Static
             // stages so stage calls never chase a second indirection.
             Ok(model) => stages.push(*model),
             // Child failures propagate bare so the typed chain (or family)
-            // error code stays downcastable at the load boundary.
+            // error code survives to the load boundary.
             Err(e) => {
                 warn!("[Dispatcher] Sequential child[{}] build failed: {e}", index);
                 return Err(e);
@@ -80,7 +85,7 @@ pub(crate) fn build_sequential(data: &NamModelData) -> anyhow::Result<Box<Static
         Ok(model) => model,
         Err(e) => {
             warn!("[Dispatcher] Sequential chain rejected: {e}");
-            return Err(anyhow::Error::from(e));
+            return Err(ModelError::from(e));
         }
     };
 

@@ -174,7 +174,6 @@ impl<const H: usize, const H1_IH: usize, const H2_IH: usize, const H_H4: usize>
             crate::math::common::dispatch_simd!(
                 @self,
                 process_avx512,
-                process_avx512,
                 process_avx2,
                 input,
                 output

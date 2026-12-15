@@ -11,10 +11,12 @@
 
 use super::common::MAX_KERNEL;
 use super::conv_input::{store_4_accums, store_8_accums, store_16_accums};
+use crate::common::diagnostics::NamErrorCode;
 use crate::loader::dispatcher::wavenet::layout::select_interleave_width;
 use crate::math::common::{
     AlignedVec, SimdMath, prefetch_strategy_2stage, prefetch_strategy_simple,
 };
+use crate::models::ModelError;
 
 /// Dilated Causal Convolution (WaveNet Conv1D).
 ///
@@ -62,25 +64,46 @@ impl<const IN: usize, const OUT: usize, const K: usize> Conv1d<IN, OUT, K> {
         bias: AlignedVec<f32>,
         do_bias: bool,
         dilation: usize,
-    ) -> anyhow::Result<Self> {
-        anyhow::ensure!(IN > 0, "Conv1d in_ch must be >= 1, got {IN}");
-        anyhow::ensure!(OUT > 0, "Conv1d out_ch must be >= 1, got {OUT}");
-        anyhow::ensure!(K > 0, "Conv1d kernel_size must be >= 1, got {K}");
+    ) -> Result<Self, ModelError> {
+        if IN == 0 {
+            return Err(ModelError::new(
+                NamErrorCode::InvalidModelTopology,
+                format!("Conv1d in_ch must be >= 1, got {IN}"),
+            ));
+        }
+        if OUT == 0 {
+            return Err(ModelError::new(
+                NamErrorCode::InvalidModelTopology,
+                format!("Conv1d out_ch must be >= 1, got {OUT}"),
+            ));
+        }
+        if K == 0 {
+            return Err(ModelError::new(
+                NamErrorCode::InvalidModelTopology,
+                format!("Conv1d kernel_size must be >= 1, got {K}"),
+            ));
+        }
         let interleave_width = select_interleave_width(OUT);
         let num_blocks = OUT.div_ceil(interleave_width);
         let padded_total = num_blocks * interleave_width * IN * K;
-        anyhow::ensure!(
-            weights.len() >= padded_total,
-            "Conv1d weights buffer is too small: expected >= {padded_total} \
-             (SIMD-padded, interleave width {interleave_width}), got {}",
-            weights.len()
-        );
-        if do_bias {
-            anyhow::ensure!(
-                bias.len() >= OUT,
-                "Conv1d bias buffer is too small: expected >= {OUT}, got {}",
-                bias.len()
-            );
+        if weights.len() < padded_total {
+            return Err(ModelError::new(
+                NamErrorCode::WeightCountMismatch,
+                format!(
+                    "Conv1d weights buffer is too small: expected >= {padded_total} \
+                     (SIMD-padded, interleave width {interleave_width}), got {}",
+                    weights.len()
+                ),
+            ));
+        }
+        if do_bias && bias.len() < OUT {
+            return Err(ModelError::new(
+                NamErrorCode::WeightCountMismatch,
+                format!(
+                    "Conv1d bias buffer is too small: expected >= {OUT}, got {}",
+                    bias.len()
+                ),
+            ));
         }
         Ok(Self {
             weights,

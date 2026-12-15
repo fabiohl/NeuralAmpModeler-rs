@@ -7,6 +7,7 @@ use super::super::WeightCursor;
 use super::weights::{read_lstm_head, read_lstm_layer};
 use crate::loader::loaded_model_pair::DEFAULT_SAMPLE_RATE;
 use crate::loader::nam_json::NamModelData;
+use crate::models::ModelError;
 use crate::models::lstm::{LstmModel1, LstmModel2};
 use log::info;
 
@@ -24,7 +25,7 @@ use log::info;
 pub(crate) fn build_lstm_1layer<const H: usize, const H1_IH: usize, const H_H4: usize>(
     data: &NamModelData,
     hidden_size: usize,
-) -> anyhow::Result<LstmModel1<H, H1_IH, H_H4>> {
+) -> Result<LstmModel1<H, H1_IH, H_H4>, ModelError> {
     let mut cursor = WeightCursor::new(&data.weights, data.weights_layout);
     let sample_rate = data.sample_rate.unwrap_or(DEFAULT_SAMPLE_RATE) as f64;
 
@@ -66,7 +67,7 @@ pub(crate) fn build_lstm_2layer<
     data: &NamModelData,
     num_layers: usize,
     hidden_size: usize,
-) -> anyhow::Result<LstmModel2<H, H1_IH, H2_IH, H_H4>> {
+) -> Result<LstmModel2<H, H1_IH, H2_IH, H_H4>, ModelError> {
     let mut cursor = WeightCursor::new(&data.weights, data.weights_layout);
     let sample_rate = data.sample_rate.unwrap_or(DEFAULT_SAMPLE_RATE) as f64;
 

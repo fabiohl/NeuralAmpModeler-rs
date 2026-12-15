@@ -19,7 +19,7 @@
 //!    [`crate::loader::dispatcher`] and [`crate::loader::nam_json::topology`].
 
 use super::slimmable::SlimmableModel;
-use super::{NamModel, StaticModel, plane_adapter};
+use super::{ModelError, NamModel, StaticModel, plane_adapter};
 
 impl NamModel for StaticModel {
     /// Routes sample-by-sample neural inference to the active model variant.
@@ -410,7 +410,7 @@ impl NamModel for StaticModel {
         }
     }
 
-    fn reset(&mut self, sample_rate: u32, max_buffer_size: usize) -> anyhow::Result<()> {
+    fn reset(&mut self, sample_rate: u32, max_buffer_size: usize) -> Result<(), ModelError> {
         match self {
             Self::WavenetStandard(m) => m.reset(sample_rate, max_buffer_size),
             Self::WavenetLite(m) => m.reset(sample_rate, max_buffer_size),
@@ -439,7 +439,7 @@ impl NamModel for StaticModel {
         }
     }
 
-    fn set_max_buffer_size(&mut self, max_buf: usize) -> anyhow::Result<()> {
+    fn set_max_buffer_size(&mut self, max_buf: usize) -> Result<(), ModelError> {
         match self {
             Self::WavenetStandard(m) => m.set_max_buffer_size(max_buf),
             Self::WavenetLite(m) => m.set_max_buffer_size(max_buf),

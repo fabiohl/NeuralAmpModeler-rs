@@ -4,7 +4,7 @@
 //  Integration tests for optional prewarm control via `LoadOptions`.
 //
 //  Validates that:
-//  1. `prewarm: Some(false)` skips the *initial* prewarm during loading while
+//  1. `PrewarmPolicy::SkipInitial` skips the *initial* prewarm during loading while
 //     restoring the persistent `prewarm_on_reset` flag (F-10).
 //  2. `reset()` with `prewarm_on_reset == false` does not execute prewarm.
 //  3. `set_prewarm_on_reset(false)` propagates through ContainerModel submodels.
@@ -15,7 +15,7 @@ use neural_amp_modeler_rs::common::diagnostics::SystemSnapshot;
 use neural_amp_modeler_rs::loader::dispatcher::build_model;
 use neural_amp_modeler_rs::loader::nam_json::parse_nam_json;
 use neural_amp_modeler_rs::loader::{
-    LoadOptions, load_and_build_model, load_and_build_model_from_bytes,
+    LoadOptions, PrewarmPolicy, load_and_build_model, load_and_build_model_from_bytes,
 };
 use neural_amp_modeler_rs::models::{NamModel, StaticModel};
 
@@ -34,7 +34,7 @@ fn sys() -> SystemSnapshot {
 
 fn load_with_opts(
     path: &std::path::Path,
-    prewarm: Option<bool>,
+    prewarm: PrewarmPolicy,
 ) -> neural_amp_modeler_rs::loader::LoadedModelPair {
     load_and_build_model(
         path,
@@ -46,10 +46,10 @@ fn load_with_opts(
 }
 
 // =============================================================================
-// Test 1: prewarm: Some(false) skips initial prewarm
+// Test 1: SkipInitial skips initial prewarm
 // =============================================================================
 
-/// Load a model with `prewarm: Some(false)` and verify the initial prewarm was
+/// Load a model with `PrewarmPolicy::SkipInitial` and verify the initial prewarm was
 /// skipped while the persistent `prewarm_on_reset` flag was restored.
 ///
 /// `LoadOptions.prewarm` mirrors the C++ `ScopedPrewarmOnResetDefault`
@@ -60,7 +60,7 @@ fn load_with_opts(
 fn test_load_with_prewarm_skip() {
     let path = model_path("linear_test.nam");
 
-    let pair_skip = load_with_opts(&path, Some(false));
+    let pair_skip = load_with_opts(&path, PrewarmPolicy::SkipInitial);
     let model_skip = pair_skip.model_l.as_ref().unwrap();
     assert!(
         model_skip.prewarm_on_reset(),
@@ -68,7 +68,7 @@ fn test_load_with_prewarm_skip() {
          initial prewarm (F-10)"
     );
 
-    let pair_default = load_with_opts(&path, None);
+    let pair_default = load_with_opts(&path, PrewarmPolicy::Default);
     let model_default = pair_default.model_l.as_ref().unwrap();
     assert!(
         model_default.prewarm_on_reset(),
@@ -76,13 +76,13 @@ fn test_load_with_prewarm_skip() {
     );
 }
 
-/// Verify that loading with `prewarm: Some(false)` produces a model that
+/// Verify that loading with `PrewarmPolicy::SkipInitial` produces a model that
 /// processes audio correctly (no panics, finite output).
 #[test]
 fn test_skip_prewarm_output_is_valid() {
     let path = model_path("linear_test.nam");
 
-    let mut pair_skip = load_with_opts(&path, Some(false));
+    let mut pair_skip = load_with_opts(&path, PrewarmPolicy::SkipInitial);
     let model = pair_skip.model_l.as_mut().unwrap();
 
     let input = vec![0.5f32; BLOCK_SIZE * 4];
@@ -101,8 +101,8 @@ fn test_skip_prewarm_output_is_valid() {
 fn test_skip_vs_default_deterministic_after_reset() {
     let path = model_path("linear_test.nam");
 
-    let mut pair_skip = load_with_opts(&path, Some(false));
-    let mut pair_default = load_with_opts(&path, None);
+    let mut pair_skip = load_with_opts(&path, PrewarmPolicy::SkipInitial);
+    let mut pair_default = load_with_opts(&path, PrewarmPolicy::Default);
 
     let model_skip = pair_skip.model_l.as_mut().unwrap();
     let model_default = pair_default.model_l.as_mut().unwrap();
@@ -266,7 +266,7 @@ fn test_container_prewarm_propagation() {
     }
 }
 
-/// Verify that loading a slimmable_container.nam with `prewarm: Some(false)`
+/// Verify that loading a slimmable_container.nam with `PrewarmPolicy::SkipInitial`
 /// skips the initial prewarm but restores the container's persistent
 /// `prewarm_on_reset` flag (F-10), for the container and its submodels.
 #[test]
@@ -284,7 +284,7 @@ fn test_container_load_skip_propagation() {
         &path,
         &sys(),
         false,
-        LoadOptions::new().with_prewarm(Some(false)),
+        LoadOptions::new().with_prewarm(PrewarmPolicy::SkipInitial),
     ) else {
         neural_amp_modeler_rs::testing::report_skip(
             "prewarm_test::test_container_load_skip_propagation",
@@ -302,7 +302,7 @@ fn test_container_load_skip_propagation() {
 
     assert!(
         model.prewarm_on_reset(),
-        "Container loaded with prewarm: Some(false) must have prewarm_on_reset restored to true"
+        "Container loaded with PrewarmPolicy::SkipInitial must have prewarm_on_reset restored to true"
     );
 
     if let StaticModel::Container(container) = model.as_ref() {
@@ -316,12 +316,12 @@ fn test_container_load_skip_propagation() {
     }
 }
 
-/// Loading a container with `prewarm: Some(false)` must skip the
+/// Loading a container with `PrewarmPolicy::SkipInitial` must skip the
 /// construction-time stabilization pass. The container's sole (hence active)
 /// submodel is an LSTM whose recurrent state is charged by that pass, so its
 /// output diverges from a freshly built (cleared) LSTM on an excited probe.
 /// Before the fix, `assemble()` prewarmed unconditionally and the
-/// `Some(false)` load was indistinguishable from a prewarmed one.
+/// `SkipInitial` load was indistinguishable from a prewarmed one.
 #[test]
 fn container_load_skip_initial_prewarm() {
     let path = model_path("lstm.nam");
@@ -360,7 +360,7 @@ fn container_load_skip_initial_prewarm() {
         &bytes,
         &sys(),
         false,
-        LoadOptions::new().with_prewarm(Some(false)),
+        LoadOptions::new().with_prewarm(PrewarmPolicy::SkipInitial),
     )
     .expect("container load must succeed");
     let mut model = pair.model_l.expect("container model_l");
@@ -371,7 +371,7 @@ fn container_load_skip_initial_prewarm() {
         assert!(
             a.to_bits() == b.to_bits(),
             "container construction prewarmed the active LSTM despite \
-             prewarm: Some(false): mismatch at {i} (fresh={a} vs container={b})"
+             PrewarmPolicy::SkipInitial: mismatch at {i} (fresh={a} vs container={b})"
         );
     }
 }

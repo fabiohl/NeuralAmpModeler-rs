@@ -35,7 +35,6 @@
 //! In the RT callback, only `process_input()` / `process_output()` are invoked —
 //! zero-alloc operations that manipulate pre-allocated ring buffers.
 
-use anyhow::{Result, bail};
 use log::info;
 use std::ptr;
 
@@ -85,9 +84,9 @@ impl Clone for PhaseType {
 ///
 /// let host_rate = 44_100;
 /// let nam_rate = 48_000;
-/// let resampler = NamResampler::new_simple(host_rate, nam_rate).expect("valid sample rates");
+/// let resampler = NamResampler::new(host_rate, nam_rate).expect("valid sample rates");
 ///
-/// let latency = resampler.latency_samples(host_rate);
+/// let latency = resampler.latency_samples();
 /// assert!(latency > 0);
 /// ```
 pub struct NamResampler {
@@ -105,8 +104,7 @@ pub struct NamResampler {
 }
 
 impl NamResampler {
-    /// Validates the sample-rate window shared by the `anyhow` and typed
-    /// constructors.
+    /// Validates the sample-rate window shared by the public constructors.
     ///
     /// # Errors
     ///
@@ -125,25 +123,7 @@ impl NamResampler {
     }
 
     #[cold]
-    fn new_inner(host_rate: u32, nam_rate: u32, phase: PhaseType) -> Result<Self> {
-        if Self::validate_rates(host_rate, nam_rate).is_err() {
-            bail!(
-                "NamResampler: sample rates must be in range {}-{}, got host={} nam={}",
-                MIN_RATE,
-                MAX_RATE,
-                host_rate,
-                nam_rate
-            );
-        }
-        Self::build_inner(host_rate, nam_rate, phase).map_err(Into::into)
-    }
-
-    #[cold]
-    fn new_typed_inner(
-        host_rate: u32,
-        nam_rate: u32,
-        phase: PhaseType,
-    ) -> Result<Self, NamErrorCode> {
+    fn new_inner(host_rate: u32, nam_rate: u32, phase: PhaseType) -> Result<Self, NamErrorCode> {
         Self::validate_rates(host_rate, nam_rate)?;
         Self::build_inner(host_rate, nam_rate, phase)
     }
@@ -206,81 +186,6 @@ impl NamResampler {
     ///
     /// If `host_rate == nam_rate`, full bypass with no overhead.
     ///
-    /// # Parameters
-    /// - `host_rate`: Host sample rate (e.g., 44100, 48000, 96000).
-    /// - `nam_rate`: NAM model rate (e.g., 48000).
-    /// - `_chunk_size`: intentionally ignored. The polyphase engine is fully
-    ///   variable-block — it consumes/produces arbitrary slice lengths and
-    ///   holds no chunk-dependent buffers, so there is nothing to pre-size
-    ///   from it. The parameter stays in the signature for source
-    ///   compatibility; sample-rate/quantum renegotiation is handled by
-    ///   [`reconfigure`](Self::reconfigure), which documents the same
-    ///   semantics for its own `chunk_size` parameter.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if `host_rate` or `nam_rate` is outside the supported
-    /// range `4_000..=384_000` Hz, or if allocation of the polyphase filter
-    /// banks or internal delay lines fails (out of memory).
-    ///
-    /// For a typed-error counterpart (no `anyhow`), see
-    /// [`new_typed`](NamResampler::new_typed).
-    #[deprecated(note = "use new_simple or new_simple_typed")]
-    #[cold]
-    pub fn new(host_rate: u32, nam_rate: u32, _chunk_size: usize) -> Result<Self> {
-        Self::new_inner(host_rate, nam_rate, PhaseType::Minimum)
-    }
-
-    /// Creates the pair of resamplers (input+output) without the unused chunk-size parameter.
-    ///
-    /// See [`new`](NamResampler::new) for the full parameter and error documentation.
-    #[cold]
-    pub fn new_simple(host_rate: u32, nam_rate: u32) -> Result<Self> {
-        Self::new_inner(host_rate, nam_rate, PhaseType::Minimum)
-    }
-
-    /// Creates the pair of resamplers using **linear-phase** polyphase banks.
-    ///
-    /// Linear-phase preserves perfect phase linearity at the cost of pre-ringing —
-    /// suitable for offline rendering and mixdown where latency is irrelevant and
-    /// phase accuracy is paramount.
-    ///
-    /// If `host_rate == nam_rate`, full bypass with no overhead.
-    ///
-    /// `_chunk_size` is intentionally ignored — see [`new`](Self::new) for the
-    /// rationale (fully variable-block engine, nothing chunk-dependent to
-    /// pre-size).
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if `host_rate` or `nam_rate` is outside the supported
-    /// range `4_000..=384_000` Hz, or if allocation of the polyphase filter
-    /// banks or internal delay lines fails (out of memory).
-    ///
-    /// For a typed-error counterpart (no `anyhow`), see
-    /// [`new_linear_typed`](NamResampler::new_linear_typed).
-    #[deprecated(note = "use new_linear_simple or new_linear_simple_typed")]
-    #[cold]
-    pub fn new_linear(host_rate: u32, nam_rate: u32, _chunk_size: usize) -> Result<Self> {
-        Self::new_inner(host_rate, nam_rate, PhaseType::Linear)
-    }
-
-    /// Creates the linear-phase pair of resamplers without the unused chunk-size parameter.
-    ///
-    /// See [`new_linear`](NamResampler::new_linear) for the full parameter and error documentation.
-    #[cold]
-    pub fn new_linear_simple(host_rate: u32, nam_rate: u32) -> Result<Self> {
-        Self::new_inner(host_rate, nam_rate, PhaseType::Linear)
-    }
-
-    /// Typed-error counterpart of [`new`](NamResampler::new) (minimum-phase).
-    ///
-    /// Identical construction and semantics, but failures are reported as a
-    /// structured [`NamErrorCode`] instead of an opaque `anyhow` error, so a
-    /// consumer can triage the failure without a downcast. The `anyhow`
-    /// constructors remain available; deprecation/replacement is deferred to
-    /// the next breaking release.
-    ///
     /// # Errors
     ///
     /// - [`NamErrorCode::ResamplerBuildFailed`] (E2200) when `host_rate` or
@@ -294,52 +199,33 @@ impl NamResampler {
     /// use neural_amp_modeler_rs::dsp::resampler::NamResampler;
     /// use neural_amp_modeler_rs::common::diagnostics::NamErrorCode;
     ///
-    /// assert!(NamResampler::new_simple_typed(44_100, 48_000).is_ok());
+    /// assert!(NamResampler::new(44_100, 48_000).is_ok());
     /// assert_eq!(
-    ///     NamResampler::new_simple_typed(1_000, 48_000).err(),
+    ///     NamResampler::new(1_000, 48_000).err(),
     ///     Some(NamErrorCode::ResamplerBuildFailed),
     /// );
     /// ```
-    #[deprecated(note = "use new_simple_typed")]
     #[cold]
-    pub fn new_typed(
-        host_rate: u32,
-        nam_rate: u32,
-        _chunk_size: usize,
-    ) -> Result<Self, NamErrorCode> {
-        Self::new_typed_inner(host_rate, nam_rate, PhaseType::Minimum)
+    pub fn new(host_rate: u32, nam_rate: u32) -> Result<Self, NamErrorCode> {
+        Self::new_inner(host_rate, nam_rate, PhaseType::Minimum)
     }
 
-    /// Typed-error counterpart of [`new_simple`](NamResampler::new_simple).
-    #[cold]
-    pub fn new_simple_typed(host_rate: u32, nam_rate: u32) -> Result<Self, NamErrorCode> {
-        Self::new_typed_inner(host_rate, nam_rate, PhaseType::Minimum)
-    }
-
-    /// Typed-error counterpart of [`new_linear`](NamResampler::new_linear)
-    /// (linear-phase).
+    /// Creates the pair of resamplers using **linear-phase** polyphase banks.
+    ///
+    /// Linear-phase preserves perfect phase linearity at the cost of pre-ringing —
+    /// suitable for offline rendering and mixdown where latency is irrelevant and
+    /// phase accuracy is paramount.
+    ///
+    /// If `host_rate == nam_rate`, full bypass with no overhead.
     ///
     /// # Errors
     ///
-    /// Same as [`new_typed`](NamResampler::new_typed):
-    /// [`NamErrorCode::ResamplerBuildFailed`] (E2200) for an out-of-range
-    /// sample rate, [`NamErrorCode::OutOfMemory`] (E5000) on allocation
-    /// failure.
-    #[deprecated(note = "use new_linear_simple_typed")]
+    /// Same as [`new`](Self::new): [`NamErrorCode::ResamplerBuildFailed`] (E2200)
+    /// for an out-of-range sample rate, [`NamErrorCode::OutOfMemory`] (E5000) on
+    /// allocation failure.
     #[cold]
-    pub fn new_linear_typed(
-        host_rate: u32,
-        nam_rate: u32,
-        _chunk_size: usize,
-    ) -> Result<Self, NamErrorCode> {
-        Self::new_typed_inner(host_rate, nam_rate, PhaseType::Linear)
-    }
-
-    /// Typed-error counterpart of
-    /// [`new_linear_simple`](NamResampler::new_linear_simple).
-    #[cold]
-    pub fn new_linear_simple_typed(host_rate: u32, nam_rate: u32) -> Result<Self, NamErrorCode> {
-        Self::new_typed_inner(host_rate, nam_rate, PhaseType::Linear)
+    pub fn new_linear(host_rate: u32, nam_rate: u32) -> Result<Self, NamErrorCode> {
+        Self::new_inner(host_rate, nam_rate, PhaseType::Linear)
     }
 
     /// Returns `true` when `host_rate == nam_rate` (bypass).
@@ -456,13 +342,9 @@ impl NamResampler {
     ///
     /// The output-stage delay is rate-converted to host-rate samples.
     ///
-    /// # Parameters
-    /// - `_host_rate`: Host sample rate (ignored in favor of the configured `self.host_rate`;
-    ///   retained for backward compatibility and scheduled for removal in a future release).
-    ///
     /// # Returns
     /// Total latency in samples at `self.host_rate()`.
-    pub fn latency_samples(&self, _host_rate: u32) -> u32 {
+    pub fn latency_samples(&self) -> u32 {
         if self.is_bypass() {
             return 0;
         }

@@ -38,8 +38,6 @@ pub use context::{DspBuffers, DspPipelineContext, StreamingDspBuffers};
 /// Host-agnostic multichannel planar DSP routing with off-RT sizing and zero-alloc RT execution.
 pub use planar::{MAX_PLANAR_CHANNELS, PlanarGeometry, PlanarRoute};
 
-/// Legacy denormal dither offset retained for API compatibility.
-pub use stages::DENORMAL_DITHER_OFFSET;
 #[cfg(feature = "testing")]
 #[cfg_attr(docsrs, doc(cfg(feature = "testing")))]
 pub use stages::DISABLE_GATE;
@@ -67,49 +65,10 @@ pub use capture::capture_dsp_pipeline;
 /// Full DSP pipeline capture with streaming resampler adapter (strict host cardinality).
 pub use capture::capture_dsp_pipeline_streaming;
 
-#[cfg(any(test, feature = "testing"))]
-#[cfg_attr(docsrs, doc(cfg(feature = "testing")))]
-/// Test utilities for pipeline benchmarks and tests, exposed for plugin integration testing.
-pub mod test_util {
-    /// Shared test infrastructure (allocators, guards) for pipeline tests.
-    pub mod infra {
-        #[cfg(test)]
-        pub use crate::common::alloc_audit::CountingAllocator;
-
-        #[cfg(any(test, feature = "heap-audit"))]
-        #[cfg_attr(docsrs, doc(cfg(feature = "heap-audit")))]
-        pub use crate::common::alloc_audit::{TrackingGuard, get_alloc_count};
-
-        #[cfg(not(any(test, feature = "heap-audit")))]
-        /// No-op tracking guard fallback when `heap-audit` is disabled.
-        pub struct TrackingGuard;
-
-        #[cfg(not(any(test, feature = "heap-audit")))]
-        impl TrackingGuard {
-            /// Creates a no-op guard.
-            pub fn new() -> Self {
-                Self
-            }
-        }
-
-        #[cfg(not(any(test, feature = "heap-audit")))]
-        impl Default for TrackingGuard {
-            fn default() -> Self {
-                Self::new()
-            }
-        }
-
-        #[cfg(not(any(test, feature = "heap-audit")))]
-        /// Returns 0 when `heap-audit` is disabled.
-        pub fn get_alloc_count() -> usize {
-            0
-        }
-    }
-}
-
 #[cfg(test)]
 #[global_allocator]
-static GLOBAL: test_util::infra::CountingAllocator = test_util::infra::CountingAllocator;
+static GLOBAL: crate::testing::pipeline_test_util::infra::CountingAllocator =
+    crate::testing::pipeline_test_util::infra::CountingAllocator;
 
 #[cfg(test)]
 mod pipeline_test;

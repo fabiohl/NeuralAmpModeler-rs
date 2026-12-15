@@ -760,7 +760,7 @@ upstream rejection outcomes:
   `E1309` for `Sequential`/`Container` conflicts and `E1315
   NAM_JSON_SAMPLE_RATE_MISMATCH` for the strict `condition_dsp` comparison.
 - **`LoadOptions.prewarm` is load-scoped.** Mirrors the C++
-  `ScopedPrewarmOnResetDefault` (`get_dsp.cpp:286-296`): `Some(false)` skips the
+  `ScopedPrewarmOnResetDefault` (`get_dsp.cpp:286-296`): `PrewarmPolicy::SkipInitial` (formerly `Some(false)`) skips the
   initial prewarm and restores the model's persistent `prewarm_on_reset`
   afterwards, so later host resets still stabilize.
 
@@ -855,14 +855,14 @@ A deterministic compatible fixture (`tests/fixtures/models/wavenet_condition_lst
 - **Exact-Match Validation:** In `NeuralAmpModeler-rs` (`src/loader/dispatcher/wavenet/static_factory.rs::validate_condition_dsp_lstm`, applied on both the A1-dynamic and A2-dynamic paths), an LSTM `condition_dsp` must emit exactly `condition_size` channels per layer array — the same rule C++ NAMCore enforces at construction (`NAM/wavenet/model.cpp`). Any other geometry (fewer or more channels) is rejected fail-closed with `TopologyError`/`InvalidModelTopology`:
 
   ```rust
-  return Err(anyhow::Error::new(TopologyError {
-      code: NamErrorCode::InvalidModelTopology,
-      reason: format!(
+  return Err(ModelError::new(
+      NamErrorCode::InvalidModelTopology,
+      format!(
           "LSTM condition_dsp output channels ({out}) do not match the condition_size \
            of layer array {i} ({need}); NAMCore requires an exact match between an \
            LSTM condition DSP and every layer array of the parent WaveNet"
       ),
-  }));
+  ));
   ```
 
   A channel-compatible LSTM `condition_dsp` (`out_channels == condition_size` on every layer array, as in `wavenet_condition_lstm_valid.nam`) **loads successfully** via generic dispatch — no fixture-specific special casing. Other `condition_dsp` architectures keep the Rust broadcast semantics unchanged. The invalid `wavenet_condition_lstm.nam` (1 != 3) remains rejected — concordantly, in both engines. This validation is distinct from the `E1215 NAM_JSON_UNSUPPORTED_TOPOLOGY` parse-time checks; no error-code renumbering was introduced.

@@ -19,19 +19,19 @@ pub mod activations;
 /// Direct/grouped 1D causal convolution structures for A2 layers.
 pub mod conv1d;
 /// Channel-specialized A2 convolution kernel dispatch traits.
-pub mod conv1d_ch;
+pub(crate) mod conv1d_ch;
 /// Specialized 3-channel (`CH=3`) WaveNet A2 kernels (scalar & SIMD).
-pub mod conv1d_ch3;
+pub(crate) mod conv1d_ch3;
 /// Specialized 8-channel (`CH=8`) WaveNet A2 kernels (scalar & SIMD).
-pub mod conv1d_ch8;
+pub(crate) mod conv1d_ch8;
 /// Generic scalar/fallback convolution paths for arbitrary A2 widths.
-pub mod conv1d_fallback;
+pub(crate) mod conv1d_fallback;
 /// Feature-wise Linear Modulation (FiLM) layers and precomputed overrides.
 pub mod film;
 /// Gated and blended activation modes (`GatingMode`) for A2 layers.
 pub mod gating;
 /// Grouped 1D convolution kernels (depthwise and multi-group) for A2.
-pub mod grouped_conv1d;
+pub(crate) mod grouped_conv1d;
 /// A2 post-stack head convolution (`A2HeadConv`) and specialized kernels.
 pub mod head;
 /// Single WaveNet A2 layer execution (`A2Layer`) and preconditions.
@@ -41,7 +41,7 @@ pub mod model;
 /// Canonical WaveNet A2 constants, dilations, and layer parameter structs.
 pub mod params;
 /// Weight transposition and layout packing helpers for A2 models.
-pub mod weights_layout;
+pub(crate) mod weights_layout;
 /// Public re-exports for easy access.
 pub use activations::{ActivationFn, ActivationType};
 pub use conv1d::A2Conv1d;
@@ -85,6 +85,7 @@ pub const fn a2_weight_count<const CH: usize>() -> usize {
     total
 }
 
+use crate::models::ModelError;
 use crate::models::NamModel;
 use crate::models::sealed;
 
@@ -120,11 +121,11 @@ impl<const CH: usize> NamModel for model::WaveNetA2<CH> {
         self.receptive_field_size
     }
 
-    fn set_max_buffer_size(&mut self, max_buf: usize) -> anyhow::Result<()> {
+    fn set_max_buffer_size(&mut self, max_buf: usize) -> Result<(), ModelError> {
         self.set_max_buffer_size(max_buf)
     }
 
-    fn reset(&mut self, _sample_rate: u32, max_buffer_size: usize) -> anyhow::Result<()> {
+    fn reset(&mut self, _sample_rate: u32, max_buffer_size: usize) -> Result<(), ModelError> {
         self.reset(_sample_rate, max_buffer_size)
     }
 
@@ -189,11 +190,11 @@ impl NamModel for model::dynamic::WaveNetA2Dyn {
         self.receptive_field_size
     }
 
-    fn set_max_buffer_size(&mut self, max_buf: usize) -> anyhow::Result<()> {
+    fn set_max_buffer_size(&mut self, max_buf: usize) -> Result<(), ModelError> {
         self.set_max_buffer_size(max_buf)
     }
 
-    fn reset(&mut self, _sample_rate: u32, max_buffer_size: usize) -> anyhow::Result<()> {
+    fn reset(&mut self, _sample_rate: u32, max_buffer_size: usize) -> Result<(), ModelError> {
         self.reset(_sample_rate, max_buffer_size)
     }
 
@@ -257,11 +258,11 @@ impl NamModel for model::cascade::WaveNetA2Cascade {
         self.receptive_field_size
     }
 
-    fn set_max_buffer_size(&mut self, max_buf: usize) -> anyhow::Result<()> {
+    fn set_max_buffer_size(&mut self, max_buf: usize) -> Result<(), ModelError> {
         self.set_max_buffer_size(max_buf)
     }
 
-    fn reset(&mut self, _sample_rate: u32, max_buffer_size: usize) -> anyhow::Result<()> {
+    fn reset(&mut self, _sample_rate: u32, max_buffer_size: usize) -> Result<(), ModelError> {
         self.reset(_sample_rate, max_buffer_size)
     }
 

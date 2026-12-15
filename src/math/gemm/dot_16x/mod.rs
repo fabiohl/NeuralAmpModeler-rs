@@ -20,7 +20,6 @@ pub use dot_f32_avx2::*;
 #[cfg(nam_avx512)]
 #[cfg_attr(docsrs, doc(cfg(feature = "avx512")))]
 pub use dot_f32_avx512::*;
-pub use scalar::*;
 
 #[cfg(test)]
 #[path = "dot_16x_test.rs"]

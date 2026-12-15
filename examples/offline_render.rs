@@ -35,10 +35,7 @@ use std::path::{Path, PathBuf};
 use std::process;
 use std::time::Instant;
 
-use neural_amp_modeler_rs::common::diagnostics::{NamErrorCode, SystemSnapshot};
-use neural_amp_modeler_rs::dsp::oversample::{OversampleEngine, OversampleFactor};
-use neural_amp_modeler_rs::loader::{LoadOptions, load_and_build_model};
-use neural_amp_modeler_rs::models::NamModel;
+use neural_amp_modeler_rs::prelude::*;
 
 /// Processing block size in samples at native model rate.
 const BLOCK_SIZE: usize = 512;
@@ -83,7 +80,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("\n[1/4] Loading Model");
     println!("  File Path : {}", path.display());
 
-    let mut model_pair = load_and_build_model(&path, &sys, false, LoadOptions::default())?;
+    let os_factor = OversampleFactor::X4;
+    let mut model_pair = ModelLoader::from_path(&path)
+        .max_buffer_size_for(os_factor, BLOCK_SIZE)
+        .load(&sys)?;
     let model = model_pair
         .model_l
         .as_mut()
@@ -107,7 +107,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // 4. Initialize 4× half-band oversampling engine (HQ Mode).
     println!("\n[3/4] Initializing HQ Quality Engine");
-    let os_factor = OversampleFactor::X4;
     let mut os_engine = OversampleEngine::new(os_factor, BLOCK_SIZE)?;
 
     let os_multiplier = os_factor.multiplier(); // 4x

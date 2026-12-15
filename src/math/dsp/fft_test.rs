@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
 
 use super::*;
-use crate::dispatch_simd;
+use crate::math::common::dispatch_simd;
 
 /// Tolerance for floating-point comparisons.
 const EPS_F32: f32 = 1e-5;

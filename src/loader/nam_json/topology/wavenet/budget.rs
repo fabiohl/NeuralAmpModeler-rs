@@ -3,6 +3,8 @@
 
 //! State budget validation for WaveNet geometries.
 
+use super::TopologyError;
+use crate::common::diagnostics::NamErrorCode;
 use crate::loader::nam_json::validation::MAX_TOTAL_STATE_FRAMES;
 
 /// Validates that total state buffer frames do not exceed `MAX_TOTAL_STATE_FRAMES`.
@@ -15,7 +17,7 @@ pub fn compute_state_budget_per_layer(
     channels: &[usize],
     head_kernel_sizes: &[usize],
     head_dilations: &[usize],
-) -> Result<(), String> {
+) -> Result<(), TopologyError> {
     let total_state_frames: usize = dilations
         .iter()
         .zip(kernel_sizes.iter())
@@ -32,11 +34,14 @@ pub fn compute_state_budget_per_layer(
         })
         .unwrap_or(usize::MAX);
     if total_state_frames > MAX_TOTAL_STATE_FRAMES {
-        Err(format!(
-            "Aggregate state budget exceeded: {} total state frames vs max {} — \
-             OOM/DoS prevention guardrail active.",
-            total_state_frames, MAX_TOTAL_STATE_FRAMES
-        ))
+        Err(TopologyError {
+            code: NamErrorCode::InvalidModelTopology,
+            reason: format!(
+                "Aggregate state budget exceeded: {} total state frames vs max {} — \
+                 OOM/DoS prevention guardrail active.",
+                total_state_frames, MAX_TOTAL_STATE_FRAMES
+            ),
+        })
     } else {
         Ok(())
     }

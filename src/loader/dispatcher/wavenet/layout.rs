@@ -7,6 +7,7 @@ use super::super::WeightCursor;
 use super::super::checked_arith;
 use super::traits::{ConvWeightsOutput, DenseWeightsOutput};
 use crate::math::common::AlignedVec;
+use crate::models::ModelError;
 
 // =============================================================================
 // Unified weight reading for static WaveNet models
@@ -21,7 +22,7 @@ pub(crate) fn read_conv1d_weights_typed<T: ConvWeightsOutput>(
     k_size: usize,
     dilation: usize,
     do_bias: bool,
-) -> anyhow::Result<T> {
+) -> Result<T, ModelError> {
     let width = select_interleave_width(out_size);
     let num_blocks = out_size.div_ceil(width);
     let padded_total =
@@ -86,7 +87,7 @@ pub(crate) fn read_dense_weights_typed<T: DenseWeightsOutput>(
     in_size: usize,
     out_size: usize,
     do_bias: bool,
-) -> anyhow::Result<T> {
+) -> Result<T, ModelError> {
     let total = checked_arith::checked_dense_total(out_size, in_size)?;
     let raw = cursor.read_slice(total)?;
     let mut f32_weights = AlignedVec::new(total, 0.0f32)?;
@@ -113,7 +114,7 @@ pub(crate) fn read_dense_head_weights_typed<T: DenseWeightsOutput>(
     in_size: usize,
     out_size: usize,
     do_bias: bool,
-) -> anyhow::Result<T> {
+) -> Result<T, ModelError> {
     read_dense_weights_typed(cursor, in_size, out_size, do_bias)
 }
 

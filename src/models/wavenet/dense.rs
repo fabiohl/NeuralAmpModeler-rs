@@ -3,7 +3,9 @@
 
 //! Const-generic 1x1 dense channel-mixing layer (`DenseLayer<IN, OUT>`).
 
+use crate::common::diagnostics::NamErrorCode;
 use crate::math::common::{AlignedVec, SimdMath};
+use crate::models::ModelError;
 
 /// 1x1 Dense Layer (The Channel Mixer):
 /// Think of this layer as a 'digital mixing console'. It blends the various
@@ -31,21 +33,37 @@ impl<const IN: usize, const OUT: usize> DenseLayer<IN, OUT> {
         weights: AlignedVec<f32>,
         bias: AlignedVec<f32>,
         do_bias: bool,
-    ) -> anyhow::Result<Self> {
-        anyhow::ensure!(IN > 0, "DenseLayer IN must be >= 1, got {IN}");
-        anyhow::ensure!(OUT > 0, "DenseLayer OUT must be >= 1, got {OUT}");
+    ) -> Result<Self, ModelError> {
+        if IN == 0 {
+            return Err(ModelError::new(
+                NamErrorCode::InvalidModelTopology,
+                format!("DenseLayer IN must be >= 1, got {IN}"),
+            ));
+        }
+        if OUT == 0 {
+            return Err(ModelError::new(
+                NamErrorCode::InvalidModelTopology,
+                format!("DenseLayer OUT must be >= 1, got {OUT}"),
+            ));
+        }
         let min_weights = IN * OUT;
-        anyhow::ensure!(
-            weights.len() >= min_weights,
-            "DenseLayer weights buffer too small: expected >= {min_weights}, got {}",
-            weights.len()
-        );
-        if do_bias {
-            anyhow::ensure!(
-                bias.len() >= OUT,
-                "DenseLayer bias buffer too small: expected >= {OUT}, got {}",
-                bias.len()
-            );
+        if weights.len() < min_weights {
+            return Err(ModelError::new(
+                NamErrorCode::WeightCountMismatch,
+                format!(
+                    "DenseLayer weights buffer too small: expected >= {min_weights}, got {}",
+                    weights.len()
+                ),
+            ));
+        }
+        if do_bias && bias.len() < OUT {
+            return Err(ModelError::new(
+                NamErrorCode::WeightCountMismatch,
+                format!(
+                    "DenseLayer bias buffer too small: expected >= {OUT}, got {}",
+                    bias.len()
+                ),
+            ));
         }
         Ok(Self {
             weights,

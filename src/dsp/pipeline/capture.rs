@@ -94,9 +94,8 @@ pub fn capture_dsp_pipeline(
 
     #[cfg(nam_avx512)]
     {
-        #[expect(deprecated)]
         match effective_instruction_set() {
-            InstructionSet::Avx512 | InstructionSet::Avx512VnniBf16 => {
+            InstructionSet::Avx512 => {
                 // SAFETY: inner invariants upheld by caller.
                 unsafe {
                     capture_dsp_pipeline_inner::<Avx512Math>(
@@ -348,9 +347,8 @@ pub fn capture_dsp_pipeline_streaming<'b>(
 
     #[cfg(nam_avx512)]
     {
-        #[expect(deprecated)]
         match effective_instruction_set() {
-            InstructionSet::Avx512 | InstructionSet::Avx512VnniBf16 => {
+            InstructionSet::Avx512 => {
                 // SAFETY: Target CPU is guaranteed to support AVX-512 when dynamic dispatch returns this branch.
                 unsafe {
                     capture_dsp_pipeline_streaming_inner::<Avx512Math>(

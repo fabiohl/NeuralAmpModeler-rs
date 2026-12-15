@@ -8,9 +8,9 @@
 #[cfg(not(target_arch = "aarch64"))]
 use crate::arch::simd::*;
 #[cfg(not(target_arch = "aarch64"))]
-use crate::gemv_4gate_inner_dual_avx2;
+use crate::math::gemm::gemv_4gate::kernel_macro::gemv_4gate_inner_dual_avx2;
 #[cfg(not(target_arch = "aarch64"))]
-use crate::gemv_4gate_simd_outer_avx2;
+use crate::math::gemm::gemv_4gate::kernel_macro::gemv_4gate_simd_outer_avx2;
 
 /// Performs the linear projection for the 4 "gates" of an LSTM cell simultaneously via AVX2.
 ///

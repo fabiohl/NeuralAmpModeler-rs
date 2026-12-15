@@ -79,8 +79,15 @@ impl LongPhaseStatus {
     }
 }
 
+/// Error returned when parsing an unrecognized long-suite status name.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error(
+    "invalid long-suite status '{0}' (expected one of: PASSED, FAILED, SKIPPED, INCONCLUSIVE, SKIP_CAPABILITY, NOT_RUN, SIMULATED, COMPLETED_WITH_GAPS)"
+)]
+pub struct ParseLongPhaseStatusError(pub String);
+
 impl FromStr for LongPhaseStatus {
-    type Err = String;
+    type Err = ParseLongPhaseStatusError;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s.trim() {
@@ -92,10 +99,7 @@ impl FromStr for LongPhaseStatus {
             "NOT_RUN" => Ok(LongPhaseStatus::NotRun),
             "SIMULATED" => Ok(LongPhaseStatus::Simulated),
             "COMPLETED_WITH_GAPS" => Ok(LongPhaseStatus::CompletedWithGaps),
-            other => Err(format!(
-                "invalid long-suite status '{other}' (expected one of: \
-                 PASSED, FAILED, SKIPPED, INCONCLUSIVE, SKIP_CAPABILITY, NOT_RUN, SIMULATED, COMPLETED_WITH_GAPS)"
-            )),
+            other => Err(ParseLongPhaseStatusError(other.to_string())),
         }
     }
 }
@@ -139,8 +143,15 @@ impl LongReason {
     }
 }
 
+/// Error returned when parsing an unrecognized long-suite reason name.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error(
+    "invalid long-suite reason '{0}' (expected one of: GENERATOR_DRIFT, MISSING_BASELINE, TEST_FAILURE, TIMEOUT, PREFLIGHT_FAILURE)"
+)]
+pub struct ParseLongReasonError(pub String);
+
 impl FromStr for LongReason {
-    type Err = String;
+    type Err = ParseLongReasonError;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s.trim() {
@@ -149,10 +160,7 @@ impl FromStr for LongReason {
             "TEST_FAILURE" => Ok(LongReason::TestFailure),
             "TIMEOUT" => Ok(LongReason::Timeout),
             "PREFLIGHT_FAILURE" => Ok(LongReason::PreflightFailure),
-            other => Err(format!(
-                "invalid long-suite reason '{other}' (expected one of: \
-                 GENERATOR_DRIFT, MISSING_BASELINE, TEST_FAILURE, TIMEOUT, PREFLIGHT_FAILURE)"
-            )),
+            other => Err(ParseLongReasonError(other.to_string())),
         }
     }
 }

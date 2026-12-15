@@ -7,6 +7,8 @@ use super::loaded_model_pair::MetadataError;
 use super::nam_json::JsonError;
 use super::namb::NambError;
 use super::wav::WavError;
+use crate::common::diagnostics::NamErrorCode;
+use crate::models::ModelError;
 use thiserror::Error;
 
 /// Public error returned by [`load_and_build_model`](crate::loader::load_and_build_model)
@@ -14,7 +16,8 @@ use thiserror::Error;
 ///
 /// Each variant represents a distinct failure domain, enabling library consumers
 /// (DAWs, audio hosts, plugins) to implement specialized recovery, user diagnostics,
-/// and fallback logic without inspecting formatted strings or downcasting `anyhow::Error`.
+/// and fallback logic without inspecting formatted strings or downcasting opaque
+/// boxed errors.
 #[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum LoadError {
@@ -89,6 +92,24 @@ pub enum LoadError {
 }
 
 impl LoadError {
+    /// Builds an actionable [`NamDiagnostic`](crate::common::diagnostics::NamDiagnostic)
+    /// for this failure, pairing its message with the code's
+    /// [`user_hint`](crate::common::diagnostics::NamErrorCode::user_hint) and the captured `sys` snapshot.
+    ///
+    /// Pure value construction: nothing is printed. Hosts render the result
+    /// through [`NamDiagnostic::support_block`](crate::common::diagnostics::NamDiagnostic::support_block)
+    /// or their own UI.
+    #[cold]
+    pub fn to_diagnostic(
+        &self,
+        sys: &crate::common::diagnostics::SystemSnapshot,
+    ) -> crate::common::diagnostics::NamDiagnostic {
+        let code = self.code();
+        crate::common::diagnostics::NamDiagnostic::new(code, sys)
+            .message(self.to_string())
+            .hint(code.user_hint())
+    }
+
     /// Returns the typed diagnostic [`NamErrorCode`](crate::common::diagnostics::NamErrorCode) associated with this load failure.
     pub fn code(&self) -> crate::common::diagnostics::NamErrorCode {
         use crate::common::diagnostics::NamErrorCode;
@@ -149,6 +170,40 @@ impl LoadError {
             Self::InvalidTopology { code, .. } => *code,
             Self::ModelBuildFailed(_) => NamErrorCode::ModelBuildFailed,
             Self::Internal(_) => NamErrorCode::ModelBuildFailed,
+        }
+    }
+}
+
+/// Builds a [`ModelError`](crate::models::ModelError) from a [`JsonError`],
+/// reusing the same [`NamErrorCode`](crate::common::diagnostics::NamErrorCode)
+/// classification as [`LoadError::code`] so dispatcher paths carry the same
+/// diagnostic code the load path would have produced.
+pub(crate) fn model_error_from_json(err: JsonError) -> ModelError {
+    let detail = err.to_string();
+    let code = LoadError::from(err).code();
+    ModelError::new(code, detail)
+}
+
+impl From<ModelError> for LoadError {
+    fn from(err: ModelError) -> Self {
+        let code = err.code();
+        if matches!(
+            code,
+            NamErrorCode::InvalidModelTopology
+                | NamErrorCode::InvalidFeatureTopology
+                | NamErrorCode::UnsupportedArchitecture
+                | NamErrorCode::NamJsonUnknownActivation
+                | NamErrorCode::NamJsonSampleRateMismatch
+                | NamErrorCode::SequentialSampleRateMismatch
+        ) {
+            Self::InvalidTopology {
+                code,
+                reason: err.reason().to_owned(),
+            }
+        } else if code == NamErrorCode::WeightCountMismatch {
+            Self::DimensionMismatch(err.to_string())
+        } else {
+            Self::ModelBuildFailed(err.to_string())
         }
     }
 }

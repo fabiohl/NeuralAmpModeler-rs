@@ -13,6 +13,7 @@
 
 use crate::common::diagnostics::NamErrorCode;
 use crate::math::common::AlignedVec;
+use crate::models::ModelError;
 use crate::models::wavenet::conv1d_dyn::Conv1dDyn;
 
 use super::grouped_conv1d::A2GroupedConv1d;
@@ -45,10 +46,11 @@ impl A2Conv1d {
     ///
     /// # Errors
     /// Returns an error if:
-    /// - `kernel_size` is 0;
-    /// - `in_ch` or `out_ch` is 0;
-    /// - `bias.len() < out_ch`;
-    /// - weights buffer size is insufficient for interleaved-4 SIMD padding.
+    /// - `kernel_size` is 0 ([`NamErrorCode::InvalidModelTopology`]);
+    /// - `in_ch` or `out_ch` is 0 ([`NamErrorCode::InvalidModelTopology`]);
+    /// - `bias.len() < out_ch` ([`NamErrorCode::WeightCountMismatch`]);
+    /// - weights buffer size is insufficient for interleaved-4 SIMD padding
+    ///   (code propagated from `Conv1dDyn::try_from_parts`).
     pub fn try_new(
         weights: AlignedVec<f32>,
         bias: AlignedVec<f32>,
@@ -57,15 +59,24 @@ impl A2Conv1d {
         in_ch: usize,
         out_ch: usize,
         kernel_size: usize,
-    ) -> Result<Self, String> {
+    ) -> Result<Self, ModelError> {
         if kernel_size < 1 {
-            return Err("A2 kernel size must be >= 1".to_string());
+            return Err(ModelError::new(
+                NamErrorCode::InvalidModelTopology,
+                "A2 kernel size must be >= 1",
+            ));
         }
         if in_ch == 0 || out_ch == 0 {
-            return Err("channels must be > 0".to_string());
+            return Err(ModelError::new(
+                NamErrorCode::InvalidModelTopology,
+                "channels must be > 0",
+            ));
         }
         if bias.len() < out_ch {
-            return Err("bias buffer length is smaller than out_ch".to_string());
+            return Err(ModelError::new(
+                NamErrorCode::WeightCountMismatch,
+                "bias buffer length is smaller than out_ch",
+            ));
         }
 
         let conv = Conv1dDyn::try_from_parts(
@@ -79,9 +90,10 @@ impl A2Conv1d {
             4,
         )
         .map_err(|e| {
-            let mut msg = String::from("A2 fallback Conv1dDyn validation failed: ");
-            msg.push_str(&e.to_string());
-            msg
+            ModelError::new(
+                e.code(),
+                format!("A2 fallback Conv1dDyn validation failed: {e}"),
+            )
         })?;
 
         Ok(Self::Standard(conv))

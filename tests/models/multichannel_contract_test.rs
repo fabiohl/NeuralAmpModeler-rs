@@ -549,7 +549,7 @@ fn capture_pipeline_routes_1to2_even_in_mono_and_2to2_stereo() {
     // 1->2 model fed via process_mono = true must emit independent L and R outputs!
     for &(host_sr, nam_sr) in &[(48_000u32, 48_000u32), (44_100u32, 48_000u32)] {
         let m1x2 = StaticModel::Linear(Box::new(make_linear(1, 2, vec![0.5, -0.25], vec![])));
-        let mut resamp = NamResampler::new_simple(host_sr, nam_sr).unwrap();
+        let mut resamp = NamResampler::new(host_sr, nam_sr).unwrap();
         let mut stream = StreamingResampleBuffer::new(host_sr, nam_sr, N).unwrap();
         let mut os_l = OversampleEngine::new(OversampleFactor::X2, BUF * 2).unwrap();
         let mut os_r = OversampleEngine::new(OversampleFactor::X2, BUF * 2).unwrap();

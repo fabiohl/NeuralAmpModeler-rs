@@ -212,7 +212,12 @@ impl QualityReport {
             .and_then(|p| p.reason.as_deref())
     }
 
-    /// Whether the performance domain is `NOT_VERIFIED` (never green).
+    /// Whether the performance domain explicitly failed (`regression_gate == FAIL`).
+    pub fn performance_failed(&self) -> bool {
+        self.phase_status("regression_gate") == "FAIL"
+    }
+
+    /// Whether the performance domain is not certified (neither verified green; includes FAIL).
     pub fn performance_not_verified(&self) -> bool {
         self.phase_status("regression_gate") != "PASS"
     }

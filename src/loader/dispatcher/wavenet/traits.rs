@@ -3,7 +3,9 @@
 
 //! Shared builder traits unifying static const-generic and dynamic WaveNet layer construction.
 
+use crate::common::diagnostics::NamErrorCode;
 use crate::math::common::AlignedVec;
+use crate::models::ModelError;
 use crate::models::wavenet::Conv1dDyn;
 use crate::models::wavenet::{Conv1d, DenseLayer, DenseLayerDyn};
 
@@ -25,7 +27,7 @@ pub(crate) trait ConvWeightsOutput: Sized {
         in_ch: usize,
         out_ch: usize,
         k_size: usize,
-    ) -> anyhow::Result<Self>;
+    ) -> Result<Self, ModelError>;
 }
 
 impl<const IN: usize, const OUT: usize, const K: usize> ConvWeightsOutput for Conv1d<IN, OUT, K> {
@@ -38,10 +40,11 @@ impl<const IN: usize, const OUT: usize, const K: usize> ConvWeightsOutput for Co
         _in_ch: usize,
         _out_ch: usize,
         _k_size: usize,
-    ) -> anyhow::Result<Self> {
+    ) -> Result<Self, ModelError> {
         // The release-stable padding/bounds proof (R-2) lives in the validated
         // inherent constructor on the model type (`Conv1d::try_from_parts`).
         Conv1d::try_from_parts(weights, bias, do_bias, dilation)
+            .map_err(|e| ModelError::new(NamErrorCode::ModelBuildFailed, e.to_string()))
     }
 }
 
@@ -55,7 +58,7 @@ impl ConvWeightsOutput for Conv1dDyn {
         in_ch: usize,
         out_ch: usize,
         k_size: usize,
-    ) -> anyhow::Result<Self> {
+    ) -> Result<Self, ModelError> {
         let interleave_width = select_interleave_width(out_ch);
         // The release-stable padding/bounds proof (R-2) lives in the validated
         // inherent constructor on the model type (`Conv1dDyn::try_from_parts`).
@@ -69,6 +72,7 @@ impl ConvWeightsOutput for Conv1dDyn {
             k_size,
             interleave_width,
         )
+        .map_err(|e| ModelError::new(NamErrorCode::ModelBuildFailed, e.to_string()))
     }
 }
 
@@ -80,7 +84,7 @@ pub(crate) trait DenseWeightsOutput: Sized {
         do_bias: bool,
         in_size: usize,
         out_size: usize,
-    ) -> anyhow::Result<Self>;
+    ) -> Result<Self, ModelError>;
 }
 
 impl<const IN: usize, const OUT: usize> DenseWeightsOutput for DenseLayer<IN, OUT> {
@@ -91,8 +95,9 @@ impl<const IN: usize, const OUT: usize> DenseWeightsOutput for DenseLayer<IN, OU
         do_bias: bool,
         _in_size: usize,
         _out_size: usize,
-    ) -> anyhow::Result<Self> {
+    ) -> Result<Self, ModelError> {
         DenseLayer::try_from_parts(weights, bias, do_bias)
+            .map_err(|e| ModelError::new(NamErrorCode::ModelBuildFailed, e.to_string()))
     }
 }
 
@@ -104,7 +109,8 @@ impl DenseWeightsOutput for DenseLayerDyn {
         do_bias: bool,
         in_size: usize,
         out_size: usize,
-    ) -> anyhow::Result<Self> {
+    ) -> Result<Self, ModelError> {
         DenseLayerDyn::try_from_parts(weights, bias, do_bias, in_size, out_size)
+            .map_err(|e| ModelError::new(NamErrorCode::ModelBuildFailed, e.to_string()))
     }
 }

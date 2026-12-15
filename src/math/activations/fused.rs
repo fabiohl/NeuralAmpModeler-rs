@@ -11,10 +11,10 @@ use super::relu::{simd_relu_avx2, simd_relu_dual_avx2};
 #[cfg(nam_avx512)]
 use super::sigmoid::simd_sigmoid_avx512;
 use super::sigmoid::{simd_sigmoid_avx2, simd_sigmoid_dual_avx2};
-use crate::activation_simd_avx2;
-#[cfg(nam_avx512)]
-use crate::activation_simd_avx512;
 use crate::arch::simd::*;
+use crate::math::activations::kernel_macro::activation_simd_avx2;
+#[cfg(nam_avx512)]
+use crate::math::activations::kernel_macro::activation_simd_avx512;
 
 /// Applies Sigmoid followed by ReLU (fused).
 ///

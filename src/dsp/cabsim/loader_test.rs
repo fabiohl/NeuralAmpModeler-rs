@@ -48,7 +48,7 @@ fn create_temp_cab_ir_wav(name: &str) -> std::path::PathBuf {
         })
         .collect();
 
-    // Write PCM16 mono WAV (which is standard and supported by CabSimIr::load)
+    // Write PCM16 mono WAV (which is standard and supported by the CabSim loader)
     write_pcm16_wav(&path, &samples, 48_000).expect("failed to write mock IR WAV");
     path
 }
@@ -57,14 +57,15 @@ fn create_temp_cab_ir_wav(name: &str) -> std::path::PathBuf {
 #[test]
 fn test_load_fat_cab_wav() {
     let path = create_temp_cab_ir_wav("fat_cab");
-    let ir = CabSimIr::load(&path, 0, false).expect("failed to load mock Cab IR WAV");
+    let ir = CabSimLoadedIr::load_from_path(&path, 0, IrLevelPolicy::Preserved)
+        .expect("failed to load mock Cab IR WAV");
 
     assert_eq!(ir.sample_rate, 48_000, "expected 48 kHz effective rate");
     assert_eq!(ir.original_rate, 48_000, "expected 48 kHz original rate");
-    assert!(!ir.samples.is_empty(), "IR samples must not be empty");
-    assert!(!ir.normalized, "normalization should be off");
+    assert!(!ir.samples_l.is_empty(), "IR samples must not be empty");
+    assert_eq!(ir.policy, IrLevelPolicy::Preserved);
     assert!(
-        ir.samples.iter().any(|&s| s.abs() > 0.0),
+        ir.samples_l.iter().any(|&s| s.abs() > 0.0),
         "IR must contain non-zero samples"
     );
     std::fs::remove_file(path).ok();
@@ -74,22 +75,24 @@ fn test_load_fat_cab_wav() {
 #[test]
 fn test_load_with_resample() {
     let path = create_temp_cab_ir_wav("resample");
-    let ir = CabSimIr::load(&path, 44_100, false).expect("failed to load with resample");
+    let ir = CabSimLoadedIr::load_from_path(&path, 44_100, IrLevelPolicy::Preserved)
+        .expect("failed to load with resample");
     assert_eq!(ir.sample_rate, 44_100, "effective rate should be target");
     assert_eq!(ir.original_rate, 48_000);
-    assert!(!ir.samples.is_empty());
+    assert!(!ir.samples_l.is_empty());
     std::fs::remove_file(path).ok();
 }
 
-/// Loads with normalization enabled.
+/// Loads with legacy peak normalization enabled.
 #[test]
-fn test_load_with_normalize() {
+fn test_load_with_peak_normalization() {
     let path = create_temp_cab_ir_wav("normalize");
-    let ir = CabSimIr::load(&path, 0, true).expect("failed to load with normalize");
-    assert!(ir.normalized, "normalization flag should be true");
-    assert!(!ir.samples.is_empty());
+    let ir = CabSimLoadedIr::load_from_path(&path, 0, IrLevelPolicy::PeakNormalized)
+        .expect("failed to load with peak normalization");
+    assert_eq!(ir.policy, IrLevelPolicy::PeakNormalized);
+    assert!(!ir.samples_l.is_empty());
 
-    let peak = ir.samples.iter().fold(0.0f32, |acc, &s| acc.max(s.abs()));
+    let peak = ir.samples_l.iter().fold(0.0f32, |acc, &s| acc.max(s.abs()));
     assert!(
         (peak - 1.0).abs() < 1e-6,
         "normalized peak should be ~1.0, got {}",
@@ -101,7 +104,11 @@ fn test_load_with_normalize() {
 /// Loading a non-existent file must return an error, never panic.
 #[test]
 fn test_load_nonexistent_file() {
-    let result = CabSimIr::load(std::path::Path::new("tests/__nonexistent__.wav"), 0, false);
+    let result = CabSimLoadedIr::load_from_path(
+        std::path::Path::new("tests/__nonexistent__.wav"),
+        0,
+        IrLevelPolicy::Preserved,
+    );
     assert!(result.is_err(), "nonexistent file must error");
 }
 
@@ -110,7 +117,7 @@ fn test_load_nonexistent_file() {
 fn test_load_empty_file() {
     let (_dir, path) = temp_wav_path("nam_rs_test_empty.wav");
     std::fs::write(&path, []).expect("failed to write empty file");
-    let result = CabSimIr::load(&path, 0, false);
+    let result = CabSimLoadedIr::load_from_path(&path, 0, IrLevelPolicy::Preserved);
     assert!(result.is_err(), "empty file must error");
 }
 
@@ -119,7 +126,7 @@ fn test_load_empty_file() {
 fn test_load_too_small() {
     let (_dir, path) = temp_wav_path("nam_rs_test_small.wav");
     std::fs::write(&path, [0u8; 30]).expect("failed to write small file");
-    let result = CabSimIr::load(&path, 0, false);
+    let result = CabSimLoadedIr::load_from_path(&path, 0, IrLevelPolicy::Preserved);
     assert!(result.is_err(), "file too small must error");
 }
 
@@ -132,9 +139,10 @@ fn test_load_pcm16_wav() {
     // Write PCM16 using the format
     write_pcm16_wav(&path, &samples, 48_000).expect("failed to write PCM16 WAV");
 
-    let ir = CabSimIr::load(&path, 0, false).expect("failed to load PCM16 WAV");
+    let ir = CabSimLoadedIr::load_from_path(&path, 0, IrLevelPolicy::Preserved)
+        .expect("failed to load PCM16 WAV");
     assert_eq!(ir.sample_rate, 48_000);
-    assert!(!ir.samples.is_empty());
+    assert!(!ir.samples_l.is_empty());
 }
 
 /// Float32 mono WAV via the testing wav writer.
@@ -145,27 +153,10 @@ fn test_load_float32_wav() {
 
     crate::testing::wav::write_wav_f32(&path, &samples, 48_000).expect("failed to write f32 WAV");
 
-    let ir = CabSimIr::load(&path, 0, false).expect("failed to load f32 WAV");
+    let ir = CabSimLoadedIr::load_from_path(&path, 0, IrLevelPolicy::Preserved)
+        .expect("failed to load f32 WAV");
     assert_eq!(ir.sample_rate, 48_000);
-    assert!(!ir.samples.is_empty());
-}
-
-/// Normalization is a no-op when peak is already 1.0.
-#[test]
-fn test_normalize_noop() {
-    let mut samples = vec![1.0f32, -1.0f32, 0.5];
-    let applied = CabSimIr::normalize_in_place(&mut samples);
-    assert!(!applied, "already normalized — noop expected");
-}
-
-/// Normalization scales correctly.
-#[test]
-fn test_normalize_scale() {
-    let mut samples = vec![0.25f32, -0.5, 0.125];
-    let applied = CabSimIr::normalize_in_place(&mut samples);
-    assert!(applied);
-    let peak = samples.iter().fold(0.0f32, |acc, &s| acc.max(s.abs()));
-    assert!((peak - 1.0).abs() < 1e-6);
+    assert!(!ir.samples_l.is_empty());
 }
 
 /// Creates a minimal 44-byte WAV header with the given sample rate (PCM16 mono).
@@ -194,7 +185,7 @@ fn test_reject_ir_extreme_sample_rate() {
     let buf = make_wav_header(1);
     let (_dir_min, path_min) = temp_wav_path("nam_rs_test_rate_1.wav");
     std::fs::write(&path_min, &buf).unwrap();
-    match CabSimIr::load(&path_min, 0, false) {
+    match CabSimLoadedIr::load_from_path(&path_min, 0, IrLevelPolicy::Preserved) {
         Err(err) => {
             assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
             assert!(
@@ -210,7 +201,7 @@ fn test_reject_ir_extreme_sample_rate() {
     let buf_over = make_wav_header(384_001);
     let (_dir_over, path_over) = temp_wav_path("nam_rs_test_rate_384001.wav");
     std::fs::write(&path_over, &buf_over).unwrap();
-    match CabSimIr::load(&path_over, 0, false) {
+    match CabSimLoadedIr::load_from_path(&path_over, 0, IrLevelPolicy::Preserved) {
         Err(err) => {
             assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
             assert!(
@@ -226,7 +217,7 @@ fn test_reject_ir_extreme_sample_rate() {
     let buf = make_wav_header(u32::MAX);
     let (_dir_max, path_max) = temp_wav_path("nam_rs_test_rate_max.wav");
     std::fs::write(&path_max, &buf).unwrap();
-    match CabSimIr::load(&path_max, 0, false) {
+    match CabSimLoadedIr::load_from_path(&path_max, 0, IrLevelPolicy::Preserved) {
         Err(err) => {
             assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
             let msg = err.to_string();
@@ -279,20 +270,20 @@ fn test_flush_denormal_ir_samples() {
     let (_dir, path) = temp_wav_path("nam_rs_test_denormal.wav");
     write_f32_wav_raw(&path, &samples, 48_000).unwrap();
 
-    let ir = CabSimIr::load(&path, 0, false)
+    let ir = CabSimLoadedIr::load_from_path(&path, 0, IrLevelPolicy::Preserved)
         .expect("loading WAV with denormals should succeed (flushed, not rejected)");
-    assert_eq!(ir.samples[0], 0.5);
+    assert_eq!(ir.samples_l[0], 0.5);
     assert_eq!(
-        ir.samples[1], 0.0,
+        ir.samples_l[1], 0.0,
         "positive subnormal should be flushed to 0.0"
     );
-    assert_eq!(ir.samples[2], -0.3);
+    assert_eq!(ir.samples_l[2], -0.3);
     assert_eq!(
-        ir.samples[3], 0.0,
+        ir.samples_l[3], 0.0,
         "negative subnormal should be flushed to 0.0"
     );
     assert_eq!(
-        ir.samples[4], 0.0,
+        ir.samples_l[4], 0.0,
         "second positive subnormal should be flushed to 0.0"
     );
 }
@@ -415,11 +406,12 @@ fn test_load_extensible_pcm24_wav() {
     write_extensible_wav(&path, &samples, 48_000, true, 24)
         .expect("failed to write extensible PCM24 WAV");
 
-    let ir = CabSimIr::load(&path, 0, false).expect("failed to load extensible PCM24 WAV");
+    let ir = CabSimLoadedIr::load_from_path(&path, 0, IrLevelPolicy::Preserved)
+        .expect("failed to load extensible PCM24 WAV");
     assert_eq!(ir.sample_rate, 48_000);
-    assert_eq!(ir.samples.len(), 512);
+    assert_eq!(ir.samples_l.len(), 512);
 
-    for (orig, read) in samples.iter().zip(ir.samples.iter()) {
+    for (orig, read) in samples.iter().zip(ir.samples_l.iter()) {
         assert!(
             (orig - read).abs() < 1e-4,
             "sample mismatch: orig={}, read={}",
@@ -438,11 +430,12 @@ fn test_load_extensible_float32_wav() {
     write_extensible_wav(&path, &samples, 48_000, false, 32)
         .expect("failed to write extensible Float32 WAV");
 
-    let ir = CabSimIr::load(&path, 0, false).expect("failed to load extensible Float32 WAV");
+    let ir = CabSimLoadedIr::load_from_path(&path, 0, IrLevelPolicy::Preserved)
+        .expect("failed to load extensible Float32 WAV");
     assert_eq!(ir.sample_rate, 48_000);
-    assert_eq!(ir.samples.len(), 512);
+    assert_eq!(ir.samples_l.len(), 512);
 
-    for (orig, read) in samples.iter().zip(ir.samples.iter()) {
+    for (orig, read) in samples.iter().zip(ir.samples_l.iter()) {
         assert!((orig - read).abs() < 1e-6);
     }
 }
@@ -622,7 +615,8 @@ fn test_cab_sim_ir_log_buffer_observability() {
     let path = create_temp_cab_ir_wav("log_obs");
     let file_size = std::fs::metadata(&path).expect("metadata").len() as usize;
 
-    let ir = CabSimIr::load(&path, 0, false).expect("failed to load IR WAV");
+    let ir = CabSimLoadedIr::load_from_path(&path, 0, IrLevelPolicy::Preserved)
+        .expect("failed to load IR WAV");
     assert_eq!(ir.sample_rate, 48_000);
 
     let buffer =
@@ -630,24 +624,22 @@ fn test_cab_sim_ir_log_buffer_observability() {
     let snapshot = buffer.snapshot();
 
     let has_loading = snapshot.iter().any(|r| {
-        r.message.contains("[Loader] Loading IR from")
-            && r.message.contains(&format!("size: {} bytes", file_size))
-    });
-    let has_success = snapshot.iter().any(|r| {
-        r.message.contains("[Loader] IR loaded successfully")
-            && r.message.contains("mono")
+        r.message.contains("[Loader] Loading policy-aware IR from")
             && r.message.contains(&format!("{} bytes", file_size))
     });
+    let has_success = snapshot
+        .iter()
+        .any(|r| r.message.contains("[Loader] Policy IR loaded:") && r.message.contains("mono"));
 
     std::fs::remove_file(path).ok();
 
     assert!(
         has_loading,
-        "LogBuffer must capture '[Loader] Loading IR from' with file size in bytes"
+        "LogBuffer must capture '[Loader] Loading policy-aware IR from' with file size in bytes"
     );
     assert!(
         has_success,
-        "LogBuffer must capture '[Loader] IR loaded successfully' with mono and file size in bytes"
+        "LogBuffer must capture '[Loader] Policy IR loaded:' with mono channel layout"
     );
 }
 
@@ -706,12 +698,6 @@ fn stereo_loaded_ir_preserves_linked_channel_difference() {
     let delta_db = 10.0 * (e_l / e_r).log10();
     // Measured: 6.0206 dB preserved by the single linked scalar
     assert!((delta_db - 6.020_6).abs() < 0.01, "delta {delta_db} dB");
-
-    let legacy = CabSimIr::load(&path, 48_000, false);
-    assert!(
-        legacy.is_err(),
-        "legacy CabSimIr must keep rejecting stereo"
-    );
 }
 
 #[test]

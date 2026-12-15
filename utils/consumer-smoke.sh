@@ -30,8 +30,8 @@ rc=0
   mkdir -p "$d/crate" "$d/consumer/src"
   tar -xzf "$d/pkg/package/NeuralAmpModeler-rs-$ver.crate" -C "$d/crate"
   crate_dir="$d/crate/NeuralAmpModeler-rs-$ver"
-  printf 'use neural_amp_modeler_rs::prelude::*;\npub fn smoke() { let _ = ProcessingParams::default(); let _ = NamErrorCode::FileNotFound; }\n' > "$d/consumer/src/lib.rs"
-  printf '[package]\nname = "nam-consumer"\nversion = "0.0.0"\nedition = "2024"\n[dependencies]\nNeuralAmpModeler-rs = { path = "%s", default-features = false }\n[features]\ndefault = ["NeuralAmpModeler-rs/default"]\ntesting = ["NeuralAmpModeler-rs/testing"]\nfft-radix4-planner = ["NeuralAmpModeler-rs/fft-radix4-planner"]\nrt-hardening = ["NeuralAmpModeler-rs/rt-hardening"]\nheap-audit = ["NeuralAmpModeler-rs/heap-audit"]\n' "$crate_dir" > "$d/consumer/Cargo.toml"
+  printf 'use neural_amp_modeler_rs::prelude::*;\npub fn smoke() { let _ = ProcessingParams::default(); let _ = NamErrorCode::FileNotFound; let _ = (ChannelMode::DualMono, PrewarmPolicy::Default); let _: fn(&neural_amp_modeler_rs::models::StaticModel) -> Result<(), ModelGeometryError> = neural_amp_modeler_rs::loader::validate_host_model_geometry; }\n' > "$d/consumer/src/lib.rs"
+  printf '[package]\nname = "nam-consumer"\nversion = "0.0.0"\nedition = "2024"\n[dependencies]\nNeuralAmpModeler-rs = { path = "%s", default-features = false }\n[features]\ndefault = ["NeuralAmpModeler-rs/default"]\ntesting = ["NeuralAmpModeler-rs/testing"]\nfft-radix4-planner = ["NeuralAmpModeler-rs/fft-radix4-planner"]\nrt-hardening = ["NeuralAmpModeler-rs/rt-hardening"]\nheap-audit = ["NeuralAmpModeler-rs/heap-audit"]\navx512 = ["NeuralAmpModeler-rs/avx512"]\n' "$crate_dir" > "$d/consumer/Cargo.toml"
   cd "$d/consumer"
   installed=$(rustup target list --installed)
   targets=(x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu aarch64-apple-darwin)
@@ -56,10 +56,12 @@ rc=0
   done
   host_t=$(rustc -vV | sed -n 's/^host: //p')
   host_f=""; case "$host_t" in x86_64-*) host_f="-Ctarget-cpu=x86-64-v3" ;; esac
-  for f in "--no-default-features" "--features testing,fft-radix4-planner,rt-hardening" "--no-default-features --features testing,fft-radix4-planner,rt-hardening,heap-audit"; do
+  for f in "--no-default-features" "--features avx512" "--features testing,fft-radix4-planner,rt-hardening" "--no-default-features --features testing,fft-radix4-planner,rt-hardening,heap-audit"; do
     # shellcheck disable=SC2086
     RUSTFLAGS="$host_f" cargo check --target "$host_t" $f || { echo "consumer $host_t ($f): FAIL" >&2; exit 1; }
   done
+  RUSTFLAGS="-Ctarget-cpu=x86-64-v3" cargo check --target x86_64-unknown-linux-gnu --features avx512 || { echo "consumer x86_64 avx512: FAIL" >&2; exit 1; }
+  RUSTFLAGS="" cargo check --target aarch64-unknown-linux-gnu --features avx512 || { echo "consumer aarch64 avx512: FAIL" >&2; exit 1; }
   mkdir -p src/bin
   awk '/^```rust,no_run$/{f=1;next} f&&/^```$/{exit} f' "$crate_dir/README.md" > src/bin/readme_snippet.rs
   awk '/^\/\/! ```no_run$/{f=1;next} f&&/^\/\/! ```$/{exit} f{sub(/^\/\/! ?/,"");print}' "$crate_dir/src/lib.rs" > src/bin/lib_snippet.rs

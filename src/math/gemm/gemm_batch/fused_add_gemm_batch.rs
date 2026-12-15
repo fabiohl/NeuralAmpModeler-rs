@@ -9,9 +9,9 @@
 
 use super::super::gemv::fused_add_gemv_avx2;
 use crate::arch::simd::*;
-use crate::gemm_batch_frame_loop_avx2;
-use crate::gemm_batch_inner_dual_avx2;
-use crate::gemm_batch_outc_loop_avx2;
+use crate::math::gemm::gemm_batch::kernel_macro::gemm_batch_frame_loop_avx2;
+use crate::math::gemm::gemm_batch::kernel_macro::gemm_batch_inner_dual_avx2;
+use crate::math::gemm::gemm_batch::kernel_macro::gemm_batch_outc_loop_avx2;
 
 /// Processes multiple audio frames in batch using the fused technique: Y = X_res + Bias + W * Z.
 ///

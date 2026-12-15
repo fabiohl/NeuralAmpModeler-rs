@@ -39,7 +39,7 @@ pub mod f32_avx512;
 #[doc = "Internal: the `gemv_f32_inner_loop` macro for batched f32 GEMV."]
 mod f32_kernel_macro;
 #[doc = "Internal: the `gemv_kernel!` macro used by f16 AVX2 and AVX-512 kernels."]
-pub mod kernel_macro;
+mod kernel_macro;
 
 pub use f16_avx2::*;
 #[cfg(nam_avx512)]

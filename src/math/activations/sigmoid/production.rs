@@ -10,10 +10,10 @@
 //! This eliminates the previous dependence on the `tanh(x/2)` identity
 //! and its associated rescaling and error propagation.
 
-use crate::activation_simd_avx2;
-#[cfg(nam_avx512)]
-use crate::activation_simd_avx512;
 use crate::arch::simd::*;
+use crate::math::activations::kernel_macro::activation_simd_avx2;
+#[cfg(nam_avx512)]
+use crate::math::activations::kernel_macro::activation_simd_avx512;
 use crate::math::constants::*;
 
 /// Direct minimax polynomial approximation of `sigmoid(x)` (4-wide AArch64 NEON).

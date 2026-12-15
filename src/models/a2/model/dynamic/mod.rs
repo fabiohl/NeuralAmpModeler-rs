@@ -7,8 +7,10 @@
 //! heterogeneous activations, gating/blending, head1x1, grouped layer1x1,
 //! and the full A2 topology spectrum.
 
+use crate::common::diagnostics::NamErrorCode;
 use crate::dsp::mirror_buf::MirroredBuffer;
 use crate::math::common::AlignedVec;
+use crate::models::ModelError;
 use crate::models::StaticModel;
 use crate::models::a2::activations::ActivationType;
 use crate::models::a2::gating::{BlendingActivationConfig, GatingActivationConfig, GatingMode};
@@ -279,43 +281,58 @@ impl WaveNetA2Dyn {
         activations: Vec<ActivationType>,
         gating_modes: Vec<GatingMode>,
         secondary_activations: Vec<Option<ActivationType>>,
-    ) -> anyhow::Result<Self> {
+    ) -> Result<Self, ModelError> {
         let num_layers = kernel_sizes.len();
         // F-02: diverging topology vector lengths are pre-condition errors
         // (previously `assert_eq!` — panicked across the loader API).
         if dilations.len() != num_layers {
-            anyhow::bail!(
-                "WaveNetA2Dyn::new: dilations length ({}) != kernel_sizes length ({num_layers})",
-                dilations.len()
-            );
+            return Err(ModelError::new(
+                NamErrorCode::InvalidModelTopology,
+                format!(
+                    "WaveNetA2Dyn::new: dilations length ({}) != kernel_sizes length ({num_layers})",
+                    dilations.len()
+                ),
+            ));
         }
         if activations.len() != num_layers {
-            anyhow::bail!(
-                "WaveNetA2Dyn::new: activations length ({}) != kernel_sizes length ({num_layers})",
-                activations.len()
-            );
+            return Err(ModelError::new(
+                NamErrorCode::InvalidModelTopology,
+                format!(
+                    "WaveNetA2Dyn::new: activations length ({}) != kernel_sizes length ({num_layers})",
+                    activations.len()
+                ),
+            ));
         }
         if gating_modes.len() != num_layers {
-            anyhow::bail!(
-                "WaveNetA2Dyn::new: gating_modes length ({}) != kernel_sizes length ({num_layers})",
-                gating_modes.len()
-            );
+            return Err(ModelError::new(
+                NamErrorCode::InvalidModelTopology,
+                format!(
+                    "WaveNetA2Dyn::new: gating_modes length ({}) != kernel_sizes length ({num_layers})",
+                    gating_modes.len()
+                ),
+            ));
         }
         if secondary_activations.len() != num_layers {
-            anyhow::bail!(
-                "WaveNetA2Dyn::new: secondary_activations length ({}) != kernel_sizes length ({num_layers})",
-                secondary_activations.len()
-            );
+            return Err(ModelError::new(
+                NamErrorCode::InvalidModelTopology,
+                format!(
+                    "WaveNetA2Dyn::new: secondary_activations length ({}) != kernel_sizes length ({num_layers})",
+                    secondary_activations.len()
+                ),
+            ));
         }
         // Real-time prewarm feed geometry: `prewarm_step` services
         // `max(input_channels, head_size)` from a fixed stack scratch. Wider
         // models have no admissible split-stabilization path, so reject them
         // explicitly here instead of debiting work that is never fed.
         if input_channels > PREWARM_STACK_WIDTH || head_size > PREWARM_STACK_WIDTH {
-            anyhow::bail!(
-                "WaveNetA2Dyn::new: max(input_channels={input_channels}, head_size={head_size}) \
-                 exceeds the {PREWARM_STACK_WIDTH}-channel real-time prewarm scratch bound"
-            );
+            return Err(ModelError::new(
+                NamErrorCode::InvalidModelTopology,
+                format!(
+                    "WaveNetA2Dyn::new: max(input_channels={input_channels}, head_size={head_size}) \
+                     exceeds the {PREWARM_STACK_WIDTH}-channel real-time prewarm scratch bound"
+                ),
+            ));
         }
 
         let max_buf = WAVENET_MAX_NUM_FRAMES;
@@ -329,25 +346,37 @@ impl WaveNetA2Dyn {
             let lookback = kernel
                 .checked_sub(1)
                 .ok_or_else(|| {
-                    anyhow::anyhow!(
-                        "WaveNetA2Dyn::new: kernel_sizes[{i}] must be >= 1, got {kernel}"
+                    ModelError::new(
+                        NamErrorCode::InvalidModelTopology,
+                        format!(
+                            "WaveNetA2Dyn::new: kernel_sizes[{i}] must be >= 1, got {kernel}"
+                        ),
                     )
                 })?
                 .checked_mul(dilation)
                 .ok_or_else(|| {
-                    anyhow::anyhow!(
-                        "WaveNetA2Dyn::new: (kernel_sizes[{i}] - 1) * dilations[{i}] overflows usize"
+                    ModelError::new(
+                        NamErrorCode::ModelBuildFailed,
+                        format!(
+                            "WaveNetA2Dyn::new: (kernel_sizes[{i}] - 1) * dilations[{i}] overflows usize"
+                        ),
                     )
                 })?;
             rf = rf.checked_add(lookback).ok_or_else(|| {
-                anyhow::anyhow!("WaveNetA2Dyn::new: receptive field sum overflows usize")
+                ModelError::new(
+                    NamErrorCode::ModelBuildFailed,
+                    "WaveNetA2Dyn::new: receptive field sum overflows usize",
+                )
             })?;
             per_layer_lookbacks.push(lookback);
         }
         rf += head_kernel_size.saturating_sub(1);
 
         let head_ring_cap = rf.checked_add(max_buf + 1).ok_or_else(|| {
-            anyhow::anyhow!("WaveNetA2Dyn::new: head ring capacity overflows usize")
+            ModelError::new(
+                NamErrorCode::ModelBuildFailed,
+                "WaveNetA2Dyn::new: head ring capacity overflows usize",
+            )
         })?;
         let head_ring_size = head_ring_cap.next_power_of_two();
         let head_ring_mask = head_ring_size - 1;
@@ -359,12 +388,25 @@ impl WaveNetA2Dyn {
 
         for (i, &max_lookback) in per_layer_lookbacks.iter().enumerate() {
             let cap = max_lookback.checked_add(max_buf + 1).ok_or_else(|| {
-                anyhow::anyhow!("WaveNetA2Dyn::new: layer[{i}] buffer capacity overflows usize")
+                ModelError::new(
+                    NamErrorCode::ModelBuildFailed,
+                    format!("WaveNetA2Dyn::new: layer[{i}] buffer capacity overflows usize"),
+                )
             })?;
             let elem_count = cap.checked_mul(channels).ok_or_else(|| {
-                anyhow::anyhow!("WaveNetA2Dyn::new: layer[{i}] buffer size overflows usize")
+                ModelError::new(
+                    NamErrorCode::ModelBuildFailed,
+                    format!("WaveNetA2Dyn::new: layer[{i}] buffer size overflows usize"),
+                )
             })?;
-            let mb = MirroredBuffer::<f32>::new(elem_count)?;
+            let mb = MirroredBuffer::<f32>::new(elem_count).map_err(|e| {
+                ModelError::new(
+                    NamErrorCode::OutOfMemory,
+                    format!(
+                        "WaveNetA2Dyn::new: layer[{i}] MirroredBuffer allocation of {elem_count} f32 elements failed: {e}"
+                    ),
+                )
+            })?;
             let ring_size = mb.size();
             layer_buffers.push(mb);
             layer_ring_sizes.push(ring_size);
@@ -379,18 +421,18 @@ impl WaveNetA2Dyn {
         let validate_prelu = |act: &ActivationType,
                               role: &str,
                               layer_idx: usize|
-         -> anyhow::Result<()> {
+         -> Result<(), ModelError> {
             if let ActivationType::PReLU { negative_slopes } = act
                 && (negative_slopes.is_empty()
                     || (negative_slopes.len() != 1 && negative_slopes.len() != bottleneck))
             {
-                return Err(crate::common::diagnostics::NamErrorCode::InvalidModelTopology.into())
-                    .map_err(|e: anyhow::Error| {
-                        e.context(format!(
-                            "WaveNetA2Dyn::new layer[{layer_idx}] {role} PReLU negative_slopes length ({}) must be 1 or bottleneck ({bottleneck})",
-                            negative_slopes.len()
-                        ))
-                    });
+                return Err(ModelError::new(
+                    NamErrorCode::InvalidModelTopology,
+                    format!(
+                        "WaveNetA2Dyn::new layer[{layer_idx}] {role} PReLU negative_slopes length ({}) must be 1 or bottleneck ({bottleneck})",
+                        negative_slopes.len()
+                    ),
+                ));
             }
             Ok(())
         };
@@ -400,25 +442,31 @@ impl WaveNetA2Dyn {
         let mut blending_configs = Vec::with_capacity(num_layers);
         for i in 0..num_layers {
             activations[i].validate_finite().map_err(|code| {
-                anyhow::Error::from(code).context(format!(
-                    "WaveNetA2Dyn::new layer[{i}] primary activation has non-finite parameter"
-                ))
+                ModelError::new(
+                    code,
+                    format!(
+                        "WaveNetA2Dyn::new layer[{i}] primary activation has non-finite parameter"
+                    ),
+                )
             })?;
             validate_prelu(&activations[i], "primary", i)?;
             let gc = match gating_modes[i] {
                 GatingMode::Gated => {
                     let sec = secondary_activations[i].clone().ok_or_else(|| {
-                        anyhow::Error::from(
-                            crate::common::diagnostics::NamErrorCode::NamJsonUnknownActivation,
+                        ModelError::new(
+                            NamErrorCode::NamJsonUnknownActivation,
+                            format!(
+                                "WaveNetA2Dyn::new layer[{i}] gating_mode=gated missing secondary activation"
+                            ),
                         )
-                        .context(format!(
-                            "WaveNetA2Dyn::new layer[{i}] gating_mode=gated missing secondary activation"
-                        ))
                     })?;
                     sec.validate_finite().map_err(|code| {
-                        anyhow::Error::from(code).context(format!(
-                            "WaveNetA2Dyn::new layer[{i}] secondary activation has non-finite parameter"
-                        ))
+                        ModelError::new(
+                            code,
+                            format!(
+                                "WaveNetA2Dyn::new layer[{i}] secondary activation has non-finite parameter"
+                            ),
+                        )
                     })?;
                     validate_prelu(&sec, "secondary", i)?;
                     Some(GatingActivationConfig::new(activations[i].clone(), sec))
@@ -428,17 +476,20 @@ impl WaveNetA2Dyn {
             let bc = match gating_modes[i] {
                 GatingMode::Blended => {
                     let sec = secondary_activations[i].clone().ok_or_else(|| {
-                        anyhow::Error::from(
-                            crate::common::diagnostics::NamErrorCode::NamJsonUnknownActivation,
+                        ModelError::new(
+                            NamErrorCode::NamJsonUnknownActivation,
+                            format!(
+                                "WaveNetA2Dyn::new layer[{i}] gating_mode=blended missing secondary activation"
+                            ),
                         )
-                        .context(format!(
-                            "WaveNetA2Dyn::new layer[{i}] gating_mode=blended missing secondary activation"
-                        ))
                     })?;
                     sec.validate_finite().map_err(|code| {
-                        anyhow::Error::from(code).context(format!(
-                            "WaveNetA2Dyn::new layer[{i}] secondary activation has non-finite parameter"
-                        ))
+                        ModelError::new(
+                            code,
+                            format!(
+                                "WaveNetA2Dyn::new layer[{i}] secondary activation has non-finite parameter"
+                            ),
+                        )
                     })?;
                     validate_prelu(&sec, "secondary", i)?;
                     Some(BlendingActivationConfig::new(
@@ -465,9 +516,12 @@ impl WaveNetA2Dyn {
             num_layers,
             layers: Vec::with_capacity(num_layers),
             rechannel_w_f32: AlignedVec::new(
-                input_channels
-                    .checked_mul(channels)
-                    .ok_or_else(|| anyhow::anyhow!("Overflow calculating rechannel_w size"))?,
+                input_channels.checked_mul(channels).ok_or_else(|| {
+                    ModelError::new(
+                        NamErrorCode::ModelBuildFailed,
+                        "Overflow calculating rechannel_w size",
+                    )
+                })?,
                 0.0f32,
             )?,
             head_conv: None,
@@ -477,16 +531,24 @@ impl WaveNetA2Dyn {
                     .max(1)
                     .checked_mul(head_kernel_size)
                     .and_then(|s| s.checked_mul(head_accum_size))
-                    .ok_or_else(|| anyhow::anyhow!("Overflow calculating head_rechannel_w size"))?,
+                    .ok_or_else(|| {
+                        ModelError::new(
+                            NamErrorCode::ModelBuildFailed,
+                            "Overflow calculating head_rechannel_w size",
+                        )
+                    })?,
                 0.0f32,
             )?,
             head_rechannel_b: AlignedVec::new(head_size.max(1), 0.0f32)?,
             head_rechannel_scale: AlignedVec::new(head_size.max(1), 0.0f32)?,
             head_bias: true,
             head_accum: AlignedVec::new(
-                head_ring_size
-                    .checked_mul(head_accum_size)
-                    .ok_or_else(|| anyhow::anyhow!("Overflow calculating head_accum size"))?,
+                head_ring_size.checked_mul(head_accum_size).ok_or_else(|| {
+                    ModelError::new(
+                        NamErrorCode::ModelBuildFailed,
+                        "Overflow calculating head_accum size",
+                    )
+                })?,
                 0.0f32,
             )?,
             head_write_pos: rf,
@@ -496,9 +558,12 @@ impl WaveNetA2Dyn {
             layer_lookbacks,
             layer_buffer_starts,
             layer_in: AlignedVec::new(
-                channels
-                    .checked_mul(max_buf)
-                    .ok_or_else(|| anyhow::anyhow!("Overflow calculating layer_in size"))?,
+                channels.checked_mul(max_buf).ok_or_else(|| {
+                    ModelError::new(
+                        NamErrorCode::ModelBuildFailed,
+                        "Overflow calculating layer_in size",
+                    )
+                })?,
                 0.0f32,
             )?,
             kernel_sizes: kernel_sizes.to_vec(),
@@ -796,7 +861,7 @@ impl WaveNetA2Dyn {
         &mut self,
         cond_dsp: Option<Box<StaticModel>>,
         max_buf: usize,
-    ) -> anyhow::Result<()> {
+    ) -> Result<(), ModelError> {
         let cond_size = if cond_dsp.is_some() {
             self.condition_size
         } else {
@@ -846,7 +911,7 @@ impl WaveNetA2Dyn {
     /// deliberate reset must call [`Self::reset`] or `clear_state`. Only a
     /// genuine growth re-zeroes state in-place — avoiding heap allocation on
     /// the RT thread (F9 / RT-Safety).
-    pub fn set_max_buffer_size(&mut self, max_buf: usize) -> anyhow::Result<()> {
+    pub fn set_max_buffer_size(&mut self, max_buf: usize) -> Result<(), ModelError> {
         if max_buf <= self.negotiated_max_buffer_size {
             return Ok(());
         }
@@ -884,7 +949,7 @@ impl WaveNetA2Dyn {
     /// and performs a single buffer clear: via `prewarm()` (which starts with
     /// `prewarm_reset()` -> `a2_prewarm_common`) when `prewarm_on_reset` is
     /// enabled, or `clear_state()` otherwise.
-    pub fn reset(&mut self, _sample_rate: u32, max_buffer_size: usize) -> anyhow::Result<()> {
+    pub fn reset(&mut self, _sample_rate: u32, max_buffer_size: usize) -> Result<(), ModelError> {
         if let Some(ref mut cond_dsp) = self.condition_dsp {
             crate::models::NamModel::set_max_buffer_size(
                 &mut **cond_dsp,

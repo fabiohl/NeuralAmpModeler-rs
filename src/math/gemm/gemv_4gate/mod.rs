@@ -10,6 +10,7 @@ mod avx512; // gemv_4gate_avx512 (ZMM 512-bit — benchmark/parity test only)
 mod avx512_bf16; // gemv_4gate_bf16_avx512 (parity test only)
 #[cfg(nam_avx512)]
 mod avx512vl;
+#[cfg(not(target_arch = "aarch64"))]
 mod kernel_macro;
 
 pub use avx2::gemv_4gate_avx2;

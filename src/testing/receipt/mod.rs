@@ -18,8 +18,9 @@ pub use log_parser::{
     detect_gap_markers, extract_attr, is_benchmark_time_line, marker_gap_entry, strip_ansi,
     tests_passed_from_output,
 };
-pub use long_audit::{LongAuditReceipt, LongReceiptError, now_iso8601};
+pub use long_audit::{LongAuditReceipt, LongAuditVerdictError, LongReceiptError, now_iso8601};
 pub use long_phase::{
     CANONICAL_ROSTER, FIDELITY_PHASE_IDS, LongPhaseReceipt, LongPhaseStatus, LongReason,
-    PERFORMANCE_PHASE_IDS, PREFLIGHT_PHASE_IDS, is_preflight_id,
+    PERFORMANCE_PHASE_IDS, PREFLIGHT_PHASE_IDS, ParseLongPhaseStatusError, ParseLongReasonError,
+    is_preflight_id,
 };

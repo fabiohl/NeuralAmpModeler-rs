@@ -20,7 +20,7 @@ fn fixture_path(name: &str) -> String {
 fn load(name: &str) -> anyhow::Result<Box<StaticModel>> {
     let content = std::fs::read_to_string(fixture_path(name))?;
     let data: NamModelData = serde_json::from_str(&content)?;
-    build_model(&data)
+    Ok(build_model(&data)?)
 }
 
 #[test]

@@ -7,7 +7,6 @@
 //! AVX-512 variants will be added when the AVX-512 kernels are macro-ized.
 
 /// 4-frame batch outer loop — caller owns `$f` and `$num_frames`.
-#[macro_export]
 macro_rules! gemm_batch_frame_loop_avx2 {
     ($f:ident, $num_frames:expr, { $($batch_body:tt)* }, { $($tail_frame:tt)* }) => {
         while $f + 4 <= $num_frames {
@@ -31,7 +30,6 @@ macro_rules! gemm_batch_frame_loop_avx2 {
 /// through to the single-frame tail for a one-frame remainder (`num_frames - f == 1`),
 /// emitting the single-frame tail only once and preserving pre-pairing codegen
 /// on 1-frame and 5-frame blocks.
-#[macro_export]
 macro_rules! gemm_batch_frame_loop_pair_avx2 {
     ($f:ident, $num_frames:expr, $use_pair:expr, { $($batch_body:tt)* }, { $($pair_body:tt)* }, { $($tail_frame:tt)* }) => {
         while $f + 4 <= $num_frames {
@@ -50,7 +48,6 @@ macro_rules! gemm_batch_frame_loop_pair_avx2 {
 }
 
 /// 8-wide output channel loop + scalar tail — caller owns `$out_c`.
-#[macro_export]
 macro_rules! gemm_batch_outc_loop_avx2 {
     ($out_c:ident, $out_len:expr, { $($simd_body:tt)* }, { $($tail_body:tt)* }) => {
         while $out_c + 8 <= $out_len {
@@ -68,7 +65,6 @@ macro_rules! gemm_batch_outc_loop_avx2 {
 ///
 /// Processes 2 input columns per iteration with dual accumulators (lo/hi)
 /// for each frame, breaking FMA dependency chains.
-#[macro_export]
 macro_rules! gemm_batch_inner_dual_avx2 {
     ($in_c:ident, $in_len:expr, { $($simd_body:tt)* }, { $($tail_body:tt)* }) => {
         while $in_c + 2 <= $in_len {
@@ -80,3 +76,7 @@ macro_rules! gemm_batch_inner_dual_avx2 {
         }
     };
 }
+pub(crate) use gemm_batch_frame_loop_avx2;
+pub(crate) use gemm_batch_frame_loop_pair_avx2;
+pub(crate) use gemm_batch_inner_dual_avx2;
+pub(crate) use gemm_batch_outc_loop_avx2;

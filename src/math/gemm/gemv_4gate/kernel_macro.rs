@@ -10,7 +10,6 @@
 /// 8-wide SIMD outer loop + scalar tail — caller owns `$out_c` and `$in_c`.
 ///
 /// Use for the AVX2 variant which processes 2 input columns per iteration.
-#[macro_export]
 macro_rules! gemv_4gate_simd_outer_avx2 {
     ($out_c:ident, $out_len:expr, { $($simd_body:tt)* }, { $($tail_body:tt)* }) => {
         while $out_c + 8 <= $out_len {
@@ -28,7 +27,6 @@ macro_rules! gemv_4gate_simd_outer_avx2 {
 ///
 /// Processes 2 input columns per iteration with double accumulators (lo/hi)
 /// for each gate, breaking the FMA dependency chain.
-#[macro_export]
 macro_rules! gemv_4gate_inner_dual_avx2 {
     ($in_c:ident, $in_len:expr, { $($simd_body:tt)* }, { $($tail_body:tt)* }) => {
         while $in_c + 2 <= $in_len {
@@ -40,3 +38,5 @@ macro_rules! gemv_4gate_inner_dual_avx2 {
         }
     };
 }
+pub(crate) use gemv_4gate_inner_dual_avx2;
+pub(crate) use gemv_4gate_simd_outer_avx2;

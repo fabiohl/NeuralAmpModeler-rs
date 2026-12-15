@@ -30,7 +30,6 @@ pub use instruction_set::InstructionSet;
 /// - `$isa`: The `InstructionSet` variant.
 /// - `$name`: Friendly backend name.
 /// - `$avx512`: Whether the backend is AVX-512 (`true`/`false`).
-#[macro_export]
 macro_rules! config_table {
     ($isa:expr, $name:expr, $avx512:expr) => {
         $crate::math::common::dispatch::config::SimdMathConfig {
@@ -40,3 +39,4 @@ macro_rules! config_table {
         }
     };
 }
+pub(crate) use config_table;

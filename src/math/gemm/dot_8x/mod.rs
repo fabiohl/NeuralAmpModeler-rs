@@ -12,7 +12,6 @@ pub mod dot_f32_avx2;
 pub mod scalar;
 
 pub use dot_f32_avx2::*;
-pub use scalar::*;
 
 #[cfg(test)]
 #[path = "dot_8x_test.rs"]

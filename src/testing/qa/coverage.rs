@@ -25,12 +25,35 @@
 //! coincide for every realistic Criterion id (no leading whitespace), and
 //! the Rust order is deterministic regardless of the host locale.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Fail-closed marker (F-24): the log carried no parseable
 /// `Benchmarking <id>:` line, so the coverage cross-check is blind.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BaselineCoverageGap;
+
+/// Failure to resolve the expected benchmark ids for a suite.
+#[non_exhaustive]
+#[derive(Debug, thiserror::Error)]
+pub enum ExpectedBenchIdsError {
+    /// The benchmark manifest could not be read.
+    #[error("failed to read benchmark manifest at {}: {source}", .path.display())]
+    ManifestUnreadable {
+        /// Manifest path that failed to read.
+        path: PathBuf,
+        /// Underlying filesystem error.
+        #[source]
+        source: std::io::Error,
+    },
+    /// A non-canonical suite was requested without a manifest.
+    #[error(
+        "alternative suite '{suite}' requires a declared benchmark manifest (--manifest <path>)"
+    )]
+    ManifestRequired {
+        /// The suite that requires a manifest.
+        suite: String,
+    },
+}
 
 /// Extracts the benchmark ids executed by a Criterion log — the same mental
 /// `sed -n 's/^Benchmarking \([^:]*\):.*/\1/p'` of `executed_bench_ids`:
@@ -143,20 +166,18 @@ pub fn expected_id_matches(expected: &str, executed: &[String]) -> bool {
 pub fn expected_bench_ids_for_suite(
     suite: &str,
     manifest_path: Option<&Path>,
-) -> Result<Vec<String>, String> {
+) -> Result<Vec<String>, ExpectedBenchIdsError> {
     if suite == "regression_gate" {
         Ok(canonical_regression_bench_ids())
     } else if let Some(path) = manifest_path {
-        read_manifest_bench_ids(path).map_err(|e| {
-            format!(
-                "failed to read benchmark manifest at {}: {e}",
-                path.display()
-            )
+        read_manifest_bench_ids(path).map_err(|source| ExpectedBenchIdsError::ManifestUnreadable {
+            path: path.to_path_buf(),
+            source,
         })
     } else {
-        Err(format!(
-            "alternative suite '{suite}' requires a declared benchmark manifest (--manifest <path>)"
-        ))
+        Err(ExpectedBenchIdsError::ManifestRequired {
+            suite: suite.to_string(),
+        })
     }
 }
 

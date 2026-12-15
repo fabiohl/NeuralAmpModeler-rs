@@ -18,7 +18,7 @@
 use neural_amp_modeler_rs::loader::dispatcher::build_model;
 use neural_amp_modeler_rs::loader::nam_json::{NamModelData, WeightsLayout, parse_nam_json};
 use neural_amp_modeler_rs::loader::namb::{
-    FLAG_HAS_CRC32, NambError, NambHeader, crc32_ieee, parse_namb_typed, test_fix_v2_crc,
+    FLAG_HAS_CRC32, NambError, NambHeader, crc32_ieee, parse_namb, test_fix_v2_crc,
 };
 use neural_amp_modeler_rs::loader::namb_encoder::encode_namb;
 use neural_amp_modeler_rs::math::activations::ActivationPrecision;
@@ -82,8 +82,8 @@ fn test_namb_v2_original_matrix_roundtrip() {
         let source = fixture_data(filename);
         let encoded = encode_namb(&source, 2, WeightsLayout::Original)
             .unwrap_or_else(|e| panic!("[{cell}] encode must succeed: {e}"));
-        let decoded = parse_namb_typed(&encoded)
-            .unwrap_or_else(|e| panic!("[{cell}] decode must succeed: {e}"));
+        let decoded =
+            parse_namb(&encoded).unwrap_or_else(|e| panic!("[{cell}] decode must succeed: {e}"));
 
         assert_eq!(decoded.weights_layout, WeightsLayout::Original, "[{cell}]");
         assert_eq!(decoded.architecture, source.architecture, "[{cell}]");
@@ -115,8 +115,8 @@ fn test_namb_v2_original_matrix_audio_parity() {
         let source = fixture_data(filename);
         let encoded = encode_namb(&source, 2, WeightsLayout::Original)
             .unwrap_or_else(|e| panic!("[{cell}] encode must succeed: {e}"));
-        let decoded = parse_namb_typed(&encoded)
-            .unwrap_or_else(|e| panic!("[{cell}] decode must succeed: {e}"));
+        let decoded =
+            parse_namb(&encoded).unwrap_or_else(|e| panic!("[{cell}] decode must succeed: {e}"));
 
         let mut model_src =
             build_model(&source).unwrap_or_else(|e| panic!("[{cell}] source build: {e}"));
@@ -164,7 +164,7 @@ fn test_namb_v1_fallback_matrix_cell() {
     // WaveNet Standard fallback. A real v1 corpus is not available locally, so
     // audio/oracle comparison for legacy files remains a GAP (see docs).
     let data = build_v1(&[0.0, 0.1, -0.1, 0.2]);
-    let parsed = parse_namb_typed(&data).expect("v1 fallback must parse");
+    let parsed = parse_namb(&data).expect("v1 fallback must parse");
     assert_eq!(parsed.architecture, "WaveNet");
     assert_eq!(parsed.weights_layout, WeightsLayout::Original);
     assert_eq!(parsed.config.layers.len(), 2);
@@ -179,7 +179,7 @@ fn test_namb_negative_matrix_with_recomputed_crc() {
     let mut unknown_layout = encode_namb(&source, 2, WeightsLayout::Original).expect("encode");
     unknown_layout[6] = 7;
     test_fix_v2_crc(&mut unknown_layout);
-    let err = parse_namb_typed(&unknown_layout).expect_err("unknown layout must fail");
+    let err = parse_namb(&unknown_layout).expect_err("unknown layout must fail");
     assert!(matches!(
         err,
         NambError::UnsupportedLayout { layout_type: 7, .. }
@@ -189,7 +189,7 @@ fn test_namb_negative_matrix_with_recomputed_crc() {
     let mut arch_mismatch = encode_namb(&source, 2, WeightsLayout::Original).expect("encode");
     arch_mismatch[6] = WeightsLayout::GateMajorLstm as u8;
     test_fix_v2_crc(&mut arch_mismatch);
-    let err = parse_namb_typed(&arch_mismatch).expect_err("layout/arch mismatch must fail");
+    let err = parse_namb(&arch_mismatch).expect_err("layout/arch mismatch must fail");
     assert!(matches!(
         err,
         NambError::LayoutArchitectureMismatch {
@@ -203,7 +203,7 @@ fn test_namb_negative_matrix_with_recomputed_crc() {
     let mut a2_mismatch = encode_namb(&a2, 2, WeightsLayout::Original).expect("encode A2");
     a2_mismatch[6] = WeightsLayout::Interleaved4WaveNet as u8;
     test_fix_v2_crc(&mut a2_mismatch);
-    let err = parse_namb_typed(&a2_mismatch).expect_err("A2 under Interleaved-4 must fail");
+    let err = parse_namb(&a2_mismatch).expect_err("A2 under Interleaved-4 must fail");
     assert!(matches!(
         err,
         NambError::LayoutGeometryMismatch {
@@ -220,8 +220,7 @@ fn test_namb_negative_matrix_with_recomputed_crc() {
         encode_namb(&a2_scalar, 2, WeightsLayout::Original).expect("encode scalar A2");
     scalar_mismatch[6] = WeightsLayout::Interleaved4WaveNet as u8;
     test_fix_v2_crc(&mut scalar_mismatch);
-    let err =
-        parse_namb_typed(&scalar_mismatch).expect_err("scalar A2 under Interleaved-4 must fail");
+    let err = parse_namb(&scalar_mismatch).expect_err("scalar A2 under Interleaved-4 must fail");
     assert!(matches!(
         err,
         NambError::LayoutGeometryMismatch {
@@ -233,14 +232,14 @@ fn test_namb_negative_matrix_with_recomputed_crc() {
     // CRC still wins over metadata interpretation when the CRC is stale.
     let mut stale = encode_namb(&source, 2, WeightsLayout::Original).expect("encode");
     stale[std::mem::size_of::<NambHeader>()] ^= 0xFF;
-    let err = parse_namb_typed(&stale).expect_err("stale CRC must fail");
+    let err = parse_namb(&stale).expect_err("stale CRC must fail");
     assert!(matches!(err, NambError::CrcMismatch { .. }));
 
     // And a valid v2 header must declare FLAG_HAS_CRC32.
     let mut no_flag = encode_namb(&source, 2, WeightsLayout::Original).expect("encode");
     no_flag[7] &= !FLAG_HAS_CRC32;
     test_fix_v2_crc(&mut no_flag);
-    let err = parse_namb_typed(&no_flag).expect_err("missing CRC flag must fail");
+    let err = parse_namb(&no_flag).expect_err("missing CRC flag must fail");
     assert!(matches!(err, NambError::CrcMissing { version: 2 }));
 }
 
@@ -256,14 +255,13 @@ fn test_namb_reencode_same_layout_does_not_double_transpose() {
         let source = fixture_data(filename);
         let optimized = encode_namb(&source, 2, layout)
             .unwrap_or_else(|e| panic!("[{filename}] forward encode: {e}"));
-        let decoded =
-            parse_namb_typed(&optimized).unwrap_or_else(|e| panic!("[{filename}] decode: {e}"));
+        let decoded = parse_namb(&optimized).unwrap_or_else(|e| panic!("[{filename}] decode: {e}"));
         assert_eq!(decoded.weights_layout, layout, "[{filename}]");
 
         let reencoded = encode_namb(&decoded, 2, layout)
             .unwrap_or_else(|e| panic!("[{filename}] same-layout re-encode: {e}"));
         let again =
-            parse_namb_typed(&reencoded).unwrap_or_else(|e| panic!("[{filename}] re-decode: {e}"));
+            parse_namb(&reencoded).unwrap_or_else(|e| panic!("[{filename}] re-decode: {e}"));
         assert_eq!(
             again.weights, decoded.weights,
             "[{filename}] same-layout re-encode must copy bit-exactly"
@@ -279,7 +277,7 @@ fn test_namb_reencode_optimized_source_without_inverse_is_rejected() {
     // bytes are emitted, never silently relabel weights.
     let source = fixture_data("BossLSTM-1x16.nam");
     let optimized = encode_namb(&source, 2, WeightsLayout::GateMajorLstm).expect("encode");
-    let decoded = parse_namb_typed(&optimized).expect("decode");
+    let decoded = parse_namb(&optimized).expect("decode");
     assert_eq!(decoded.weights_layout, WeightsLayout::GateMajorLstm);
 
     let err = encode_namb(&decoded, 2, WeightsLayout::Original)

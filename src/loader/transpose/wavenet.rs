@@ -9,8 +9,9 @@
 //! interleaved-4 block read pattern.
 
 use super::super::namb_encoder::ensure_capacity;
+use crate::common::diagnostics::NamErrorCode;
 use crate::loader::nam_json::{NamModelData, is_a2_model};
-use anyhow::{Context, Result};
+use crate::models::ModelError;
 
 /// Transposes WaveNet weight tensors into Interleaved-4 memory layout.
 ///
@@ -21,14 +22,18 @@ use anyhow::{Context, Result};
 /// Reordering Conv1D and mixing weights into 4-wide interleaved blocks `[block, tap, in_channel, lane]`
 /// aligns data to hardware SIMD vector boundaries. This eliminates runtime gather or transpose
 /// overhead during real-time inference and accelerates model loading by over 50x in `.namb` v2.
-pub fn transpose_wavenet_interleaved4(data: &NamModelData) -> Result<Vec<f32>> {
+pub fn transpose_wavenet_interleaved4(data: &NamModelData) -> Result<Vec<f32>, ModelError> {
     if data.architecture != "WaveNet" {
-        anyhow::bail!("Layout Interleaved4WaveNet requires WaveNet architecture");
+        return Err(ModelError::new(
+            NamErrorCode::InvalidModelTopology,
+            "Layout Interleaved4WaveNet requires WaveNet architecture",
+        ));
     }
     if is_a2_model(data) {
-        anyhow::bail!(
-            "Layout Interleaved4WaveNet does not support A2 topology (fast-path or scalar dynamic)"
-        );
+        return Err(ModelError::new(
+            NamErrorCode::InvalidModelTopology,
+            "Layout Interleaved4WaveNet does not support A2 topology (fast-path or scalar dynamic)",
+        ));
     }
 
     let mut cursor: usize = 0;
@@ -40,23 +45,31 @@ pub fn transpose_wavenet_interleaved4(data: &NamModelData) -> Result<Vec<f32>> {
         let cond_ch = layer_cfg.condition_size.unwrap_or(1);
         let k = layer_cfg.kernel_size.unwrap_or(3);
         let head_ch = layer_cfg.head_size.unwrap_or(1);
-        let dilations = layer_cfg
-            .dilations
-            .as_ref()
-            .context("WaveNet without dilations")?;
+        let dilations = layer_cfg.dilations.as_ref().ok_or_else(|| {
+            ModelError::new(
+                NamErrorCode::InvalidModelTopology,
+                "WaveNet without dilations",
+            )
+        })?;
         let gated = layer_cfg.gated.unwrap_or(false);
         let conv_out_ch = if gated {
             ch.checked_mul(2).ok_or_else(|| {
-                anyhow::anyhow!("Layer channels overflow for gated conv in layer {li}")
+                ModelError::new(
+                    NamErrorCode::ModelBuildFailed,
+                    format!("Layer channels overflow for gated conv in layer {li}"),
+                )
             })?
         } else {
             ch
         };
 
         // 1. Rechannel projection: Transposes [Output Channels][Input Channels] -> [Input][Output].
-        let size = ch
-            .checked_mul(in_ch)
-            .ok_or_else(|| anyhow::anyhow!("Rechannel weights size overflow in layer {li}"))?;
+        let size = ch.checked_mul(in_ch).ok_or_else(|| {
+            ModelError::new(
+                NamErrorCode::ModelBuildFailed,
+                format!("Rechannel weights size overflow in layer {li}"),
+            )
+        })?;
         ensure_capacity(
             &data.weights,
             cursor,
@@ -70,7 +83,10 @@ pub fn transpose_wavenet_interleaved4(data: &NamModelData) -> Result<Vec<f32>> {
             }
         }
         cursor = cursor.checked_add(size).ok_or_else(|| {
-            anyhow::anyhow!("Cursor overflow after rechannel weights in layer {li}")
+            ModelError::new(
+                NamErrorCode::ModelBuildFailed,
+                format!("Cursor overflow after rechannel weights in layer {li}"),
+            )
         })?;
 
         // 2. Dilated Conv1D Layers & Interleaved-4 Reordering
@@ -80,7 +96,10 @@ pub fn transpose_wavenet_interleaved4(data: &NamModelData) -> Result<Vec<f32>> {
                 .checked_mul(ch)
                 .and_then(|x| x.checked_mul(k))
                 .ok_or_else(|| {
-                    anyhow::anyhow!("Conv1D weights size overflow in layer {li} dilation {di}")
+                    ModelError::new(
+                        NamErrorCode::ModelBuildFailed,
+                        format!("Conv1D weights size overflow in layer {li} dilation {di}"),
+                    )
                 })?;
             ensure_capacity(
                 &data.weights,
@@ -105,7 +124,10 @@ pub fn transpose_wavenet_interleaved4(data: &NamModelData) -> Result<Vec<f32>> {
                 }
             }
             cursor = cursor.checked_add(size).ok_or_else(|| {
-                anyhow::anyhow!("Cursor overflow after Conv1D weights in layer {li} dilation {di}")
+                ModelError::new(
+                    NamErrorCode::ModelBuildFailed,
+                    format!("Cursor overflow after Conv1D weights in layer {li} dilation {di}"),
+                )
             })?;
 
             // Conv1D filter additive bias vector.
@@ -117,12 +139,18 @@ pub fn transpose_wavenet_interleaved4(data: &NamModelData) -> Result<Vec<f32>> {
             )?;
             out_weights.extend_from_slice(&data.weights[cursor..cursor + conv_out_ch]);
             cursor = cursor.checked_add(conv_out_ch).ok_or_else(|| {
-                anyhow::anyhow!("Cursor overflow after Conv1D bias in layer {li} dilation {di}")
+                ModelError::new(
+                    NamErrorCode::ModelBuildFailed,
+                    format!("Cursor overflow after Conv1D bias in layer {li} dilation {di}"),
+                )
             })?;
 
             // Input Mixin projection: Linear mapping from conditioning state to channel dimension.
             let size = ch.checked_mul(cond_ch).ok_or_else(|| {
-                anyhow::anyhow!("Input Mixin weights size overflow in layer {li} dilation {di}")
+                ModelError::new(
+                    NamErrorCode::ModelBuildFailed,
+                    format!("Input Mixin weights size overflow in layer {li} dilation {di}"),
+                )
             })?;
             ensure_capacity(
                 &data.weights,
@@ -137,12 +165,18 @@ pub fn transpose_wavenet_interleaved4(data: &NamModelData) -> Result<Vec<f32>> {
                 }
             }
             cursor = cursor.checked_add(size).ok_or_else(|| {
-                anyhow::anyhow!("Cursor overflow after Input Mixin in layer {li} dilation {di}")
+                ModelError::new(
+                    NamErrorCode::ModelBuildFailed,
+                    format!("Cursor overflow after Input Mixin in layer {li} dilation {di}"),
+                )
             })?;
 
             // 1x1 Pointwise Convolution: Linear channel-mixing matrix across residual features.
             let size = ch.checked_mul(ch).ok_or_else(|| {
-                anyhow::anyhow!("1x1 weights size overflow in layer {li} dilation {di}")
+                ModelError::new(
+                    NamErrorCode::ModelBuildFailed,
+                    format!("1x1 weights size overflow in layer {li} dilation {di}"),
+                )
             })?;
             ensure_capacity(
                 &data.weights,
@@ -157,7 +191,10 @@ pub fn transpose_wavenet_interleaved4(data: &NamModelData) -> Result<Vec<f32>> {
                 }
             }
             cursor = cursor.checked_add(size).ok_or_else(|| {
-                anyhow::anyhow!("Cursor overflow after 1x1 weights in layer {li} dilation {di}")
+                ModelError::new(
+                    NamErrorCode::ModelBuildFailed,
+                    format!("Cursor overflow after 1x1 weights in layer {li} dilation {di}"),
+                )
             })?;
 
             // 1x1 Pointwise Convolution additive bias vector.
@@ -169,7 +206,10 @@ pub fn transpose_wavenet_interleaved4(data: &NamModelData) -> Result<Vec<f32>> {
             )?;
             out_weights.extend_from_slice(&data.weights[cursor..cursor + ch]);
             cursor = cursor.checked_add(ch).ok_or_else(|| {
-                anyhow::anyhow!("Cursor overflow after 1x1 bias in layer {li} dilation {di}")
+                ModelError::new(
+                    NamErrorCode::ModelBuildFailed,
+                    format!("Cursor overflow after 1x1 bias in layer {li} dilation {di}"),
+                )
             })?;
         }
 
@@ -184,12 +224,18 @@ pub fn transpose_wavenet_interleaved4(data: &NamModelData) -> Result<Vec<f32>> {
         let head_k = layer_cfg.head_kernel_size.unwrap_or(1);
         let head_dilation = layer_cfg.head_dilation.unwrap_or(1);
         if head_k == 0 {
-            anyhow::bail!("Head kernel size is 0 in layer {li} — invalid geometry");
+            return Err(ModelError::new(
+                NamErrorCode::InvalidModelTopology,
+                format!("Head kernel size is 0 in layer {li} — invalid geometry"),
+            ));
         }
         if head_k == 1 && head_dilation == 1 {
             // Dense head projection: [OUT][IN] -> [IN][OUT].
             let size = head_ch.checked_mul(ch).ok_or_else(|| {
-                anyhow::anyhow!("Head Rechannel weights size overflow in layer {li}")
+                ModelError::new(
+                    NamErrorCode::ModelBuildFailed,
+                    format!("Head Rechannel weights size overflow in layer {li}"),
+                )
             })?;
             ensure_capacity(
                 &data.weights,
@@ -204,7 +250,10 @@ pub fn transpose_wavenet_interleaved4(data: &NamModelData) -> Result<Vec<f32>> {
                 }
             }
             cursor = cursor.checked_add(size).ok_or_else(|| {
-                anyhow::anyhow!("Cursor overflow after Head Rechannel weights in layer {li}")
+                ModelError::new(
+                    NamErrorCode::ModelBuildFailed,
+                    format!("Cursor overflow after Head Rechannel weights in layer {li}"),
+                )
             })?;
         } else {
             // Conv1D head: [OUT][IN][K] -> Interleaved-4 `[block, tap, in, lane]`.
@@ -212,7 +261,10 @@ pub fn transpose_wavenet_interleaved4(data: &NamModelData) -> Result<Vec<f32>> {
                 .checked_mul(ch)
                 .and_then(|x| x.checked_mul(head_k))
                 .ok_or_else(|| {
-                    anyhow::anyhow!("Head Conv1D weights size overflow in layer {li}")
+                    ModelError::new(
+                        NamErrorCode::ModelBuildFailed,
+                        format!("Head Conv1D weights size overflow in layer {li}"),
+                    )
                 })?;
             ensure_capacity(
                 &data.weights,
@@ -237,7 +289,10 @@ pub fn transpose_wavenet_interleaved4(data: &NamModelData) -> Result<Vec<f32>> {
                 }
             }
             cursor = cursor.checked_add(size).ok_or_else(|| {
-                anyhow::anyhow!("Cursor overflow after Head Conv1D weights in layer {li}")
+                ModelError::new(
+                    NamErrorCode::ModelBuildFailed,
+                    format!("Cursor overflow after Head Conv1D weights in layer {li}"),
+                )
             })?;
         }
 
@@ -251,7 +306,10 @@ pub fn transpose_wavenet_interleaved4(data: &NamModelData) -> Result<Vec<f32>> {
             )?;
             out_weights.extend_from_slice(&data.weights[cursor..cursor + head_ch]);
             cursor = cursor.checked_add(head_ch).ok_or_else(|| {
-                anyhow::anyhow!("Cursor overflow after Head Rechannel bias in layer {li}")
+                ModelError::new(
+                    NamErrorCode::ModelBuildFailed,
+                    format!("Cursor overflow after Head Rechannel bias in layer {li}"),
+                )
             })?;
         }
     }

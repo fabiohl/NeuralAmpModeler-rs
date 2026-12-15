@@ -108,12 +108,17 @@ fn wavenet_standard_json(activation: &str) -> String {
     )
 }
 
-fn build(json: &str) -> anyhow::Result<Box<neural_amp_modeler_rs::models::StaticModel>> {
+fn build(
+    json: &str,
+) -> Result<
+    Box<neural_amp_modeler_rs::models::StaticModel>,
+    neural_amp_modeler_rs::models::ModelError,
+> {
     let data = parse_nam_json(json).expect("JSON parses");
     build_model(&data)
 }
 
-fn build_err(json: &str) -> anyhow::Error {
+fn build_err(json: &str) -> neural_amp_modeler_rs::models::ModelError {
     match build(json) {
         Ok(_) => panic!("expected model build to be rejected: {json}"),
         Err(e) => e,
@@ -171,7 +176,7 @@ fn convnet_leaky_relu_matches_cpp() {
 fn convnet_unknown_activation_is_rejected() {
     let err = build_err(&convnet_flat_json("Gelu"));
     assert_eq!(
-        err.downcast_ref::<NamErrorCode>(),
+        Some(&err.code()),
         Some(&NamErrorCode::NamJsonUnknownActivation),
         "expected E1221, got: {err}"
     );
@@ -181,7 +186,7 @@ fn convnet_unknown_activation_is_rejected() {
 fn wavenet_a1_standard_unknown_activation_is_rejected() {
     let err = build_err(&wavenet_standard_json("Gelu"));
     assert_eq!(
-        err.downcast_ref::<NamErrorCode>(),
+        Some(&err.code()),
         Some(&NamErrorCode::NamJsonUnknownActivation),
         "expected E1221, got: {err}"
     );
@@ -191,7 +196,7 @@ fn wavenet_a1_standard_unknown_activation_is_rejected() {
 fn wavenet_a1_dynamic_unknown_activation_is_rejected() {
     let err = build_err(&wavenet_a1_free_json("Gelu", None));
     assert_eq!(
-        err.downcast_ref::<NamErrorCode>(),
+        Some(&err.code()),
         Some(&NamErrorCode::NamJsonUnknownActivation),
         "expected E1221, got: {err}"
     );
@@ -216,7 +221,7 @@ fn post_stack_head_unknown_activation_is_rejected() {
     }"#;
     let err = build_err(json);
     assert_eq!(
-        err.downcast_ref::<NamErrorCode>(),
+        Some(&err.code()),
         Some(&NamErrorCode::NamJsonUnknownActivation),
         "expected E1221, got: {err}"
     );
@@ -230,7 +235,7 @@ fn wavenet_a2_dynamic_unknown_activation_is_rejected() {
     val["config"]["layers"][0]["activation"] = serde_json::json!("Gelu");
     let err = build_err(&val.to_string());
     assert_eq!(
-        err.downcast_ref::<NamErrorCode>(),
+        Some(&err.code()),
         Some(&NamErrorCode::NamJsonUnknownActivation),
         "expected E1221, got: {err}"
     );
@@ -244,7 +249,7 @@ fn wavenet_a2_cascade_unknown_activation_is_rejected() {
     val["config"]["layers"][0]["activation"] = serde_json::json!("Gelu");
     let err = build_err(&val.to_string());
     assert_eq!(
-        err.downcast_ref::<NamErrorCode>(),
+        Some(&err.code()),
         Some(&NamErrorCode::NamJsonUnknownActivation),
         "expected E1221, got: {err}"
     );
@@ -259,7 +264,7 @@ fn wavenet_a2_unknown_object_is_rejected() {
     val["config"]["layers"][0]["activation"] = serde_json::json!({"type": "UnknownActivation"});
     let err = build_err(&val.to_string());
     assert_eq!(
-        err.downcast_ref::<NamErrorCode>(),
+        Some(&err.code()),
         Some(&NamErrorCode::NamJsonUnknownActivation),
         "expected E1221, got: {err}"
     );
@@ -269,7 +274,7 @@ fn wavenet_a2_unknown_object_is_rejected() {
         serde_json::json!(vec![serde_json::json!({"type": "UnknownActivation"}); 23]);
     let err_arr = build_err(&val.to_string());
     assert_eq!(
-        err_arr.downcast_ref::<NamErrorCode>(),
+        Some(&err_arr.code()),
         Some(&NamErrorCode::NamJsonUnknownActivation),
         "expected E1221, got: {err_arr}"
     );
@@ -295,7 +300,7 @@ fn convnet_layers_activation_object_and_array_contracts() {
     let json_err = base.replace("ACT", r#"{"type": "Gelu"}"#);
     let err = build_err(&json_err);
     assert_eq!(
-        err.downcast_ref::<NamErrorCode>(),
+        Some(&err.code()),
         Some(&NamErrorCode::NamJsonUnknownActivation),
         "expected E1221, got: {err}"
     );
@@ -304,7 +309,7 @@ fn convnet_layers_activation_object_and_array_contracts() {
     let json_err_arr = base.replace("ACT", r#"["Tanh", "Tanh"]"#);
     let err_arr = build_err(&json_err_arr);
     assert_eq!(
-        err_arr.downcast_ref::<NamErrorCode>(),
+        Some(&err_arr.code()),
         Some(&NamErrorCode::NamJsonUnknownActivation),
         "expected E1221, got: {err_arr}"
     );
@@ -313,7 +318,7 @@ fn convnet_layers_activation_object_and_array_contracts() {
     let json_err_null = base.replace("ACT", "null");
     let err_null = build_err(&json_err_null);
     assert_eq!(
-        err_null.downcast_ref::<NamErrorCode>(),
+        Some(&err_null.code()),
         Some(&NamErrorCode::NamJsonUnknownActivation),
         "expected E1221, got: {err_null}"
     );
@@ -355,12 +360,12 @@ fn wavenet_a1_layers_activation_object_and_array_contracts() {
     // 1. Valid object Tanh -> passes activation validation (fails later on weights if weights insufficient, but never E1215 or E1221)
     if let Err(e) = build(&make_json(r#"{"type": "Tanh"}"#)) {
         assert_ne!(
-            e.downcast_ref::<NamErrorCode>(),
+            Some(&e.code()),
             Some(&NamErrorCode::NamJsonUnknownActivation),
             "valid Tanh object must not trigger E1221"
         );
         assert_ne!(
-            e.downcast_ref::<NamErrorCode>(),
+            Some(&e.code()),
             Some(&NamErrorCode::NamJsonUnsupportedTopology),
             "valid Tanh object must not trigger E1215"
         );
@@ -369,7 +374,7 @@ fn wavenet_a1_layers_activation_object_and_array_contracts() {
     // 2. Unsupported valid NAM activation (FastTanh) -> E1215
     let err_topo = build_err(&make_json(r#"{"type": "FastTanh"}"#));
     assert_eq!(
-        err_topo.downcast_ref::<NamErrorCode>(),
+        Some(&err_topo.code()),
         Some(&NamErrorCode::NamJsonUnsupportedTopology),
         "expected E1215, got: {err_topo}"
     );
@@ -377,7 +382,7 @@ fn wavenet_a1_layers_activation_object_and_array_contracts() {
     // 3. Unknown object -> E1221
     let err_unknown = build_err(&make_json(r#"{"type": "Gelu"}"#));
     assert_eq!(
-        err_unknown.downcast_ref::<NamErrorCode>(),
+        Some(&err_unknown.code()),
         Some(&NamErrorCode::NamJsonUnknownActivation),
         "expected E1221, got: {err_unknown}"
     );
@@ -385,7 +390,7 @@ fn wavenet_a1_layers_activation_object_and_array_contracts() {
     // 4. Array -> E1221
     let err_arr = build_err(&make_json(r#"["Tanh", "Tanh"]"#));
     assert_eq!(
-        err_arr.downcast_ref::<NamErrorCode>(),
+        Some(&err_arr.code()),
         Some(&NamErrorCode::NamJsonUnknownActivation),
         "expected E1221, got: {err_arr}"
     );
@@ -393,7 +398,7 @@ fn wavenet_a1_layers_activation_object_and_array_contracts() {
     // 5. Null -> E1221
     let err_null = build_err(&make_json("null"));
     assert_eq!(
-        err_null.downcast_ref::<NamErrorCode>(),
+        Some(&err_null.code()),
         Some(&NamErrorCode::NamJsonUnknownActivation),
         "expected E1221, got: {err_null}"
     );
@@ -657,7 +662,7 @@ fn constructors_reject_non_finite_activation_params() {
         .err()
         .expect("WaveNetA2Dyn::new must reject non-finite primary activation");
         assert_eq!(
-            err_dyn.downcast_ref::<NamErrorCode>(),
+            Some(&err_dyn.code()),
             Some(&NamErrorCode::NamJsonUnknownActivation),
             "expected E1221 for WaveNetA2Dyn primary {act:?}, got {err_dyn}"
         );
@@ -680,7 +685,7 @@ fn constructors_reject_non_finite_activation_params() {
         .err()
         .expect("WaveNetA2Dyn::new must reject non-finite secondary activation");
         assert_eq!(
-            err_dyn_sec.downcast_ref::<NamErrorCode>(),
+            Some(&err_dyn_sec.code()),
             Some(&NamErrorCode::NamJsonUnknownActivation),
             "expected E1221 for WaveNetA2Dyn secondary {act:?}, got {err_dyn_sec}"
         );

@@ -18,10 +18,11 @@
 /// 64-byte aligned memory primitives: `Aligned64` newtype and `AlignedVec`.
 pub mod aligned;
 /// AVX2 kernel implementations: activations, DSP, GEMV, reductions, BF16.
-pub mod avx2_impl;
+pub(crate) mod avx2_impl;
 /// Half-precision (f16/bf16) conversion and helper types.
 pub mod half;
 /// Huge-page allocation support: `HugePageVec` for 2 MB TLB-friendly buffers.
+#[doc(hidden)]
 pub mod huge_alloc;
 pub use huge_alloc::HugePageVec;
 /// AVX-512 kernel implementations: activations, DSP/VNNI-BF16, reductions, BF16.
@@ -40,6 +41,7 @@ pub mod kahan;
 /// Common mathematical operations and SIMD utility functions.
 pub mod ops;
 /// Scalar reference implementations: portable fallback kernels for testing and oracles.
+#[doc(hidden)]
 pub mod scalar_ref;
 /// SIMD traits: abstract interfaces for architecture-specific math kernels.
 pub mod traits;
@@ -57,8 +59,7 @@ pub use avx2_impl::Avx2Math;
 pub type NeonMath = Avx2Math;
 #[cfg(nam_avx512)]
 #[cfg_attr(docsrs, doc(cfg(feature = "avx512")))]
-#[expect(deprecated)]
-pub use avx512::{Avx512Math, Avx512VnniBf16Math};
+pub use avx512::Avx512Math;
 pub use dispatch::{InstructionSet, SIMD_MATH, SimdMathConfig};
 pub use dispatch::{
     IsaOverrideError, avx512_capability_complete, decode_isa_override, effective_instruction_set,
@@ -88,15 +89,13 @@ pub use utility::*;
 /// - **Upward-only Dispatch:** Runtime CPU feature detection (`SIMD_MATH` via `detect_best_simd`)
 ///   checks for AVX-512 (`avx512f` + `avx512vl`). If supported and the `avx512` Cargo feature is enabled,
 ///   [`InstructionSet::Avx512`] is active.
-/// - **VNNI / BF16 is Not Production:** Production neural inference runs strictly in single-precision
-///   `f32`. Runtime detection never returns [`InstructionSet::Avx512VnniBf16`]. Both [`InstructionSet::Avx512`]
-///   and [`InstructionSet::Avx512VnniBf16`] fold into [`Avx512Math`] (f32) to eliminate redundant
-///   monomorphizations and ensure numerical parity with C++ NAMCore.
+/// - **Production Inference is `f32`:** Runtime detection never selects a BF16 backend; the
+///   [`InstructionSet::Avx512`] path runs [`Avx512Math`] (f32) to ensure numerical parity with C++ NAMCore.
 ///
 /// # Modes
 /// - **Mode 1 (Generic Method):** `dispatch_simd!(target, method, args...)`
 ///   Calls `$target.$method::<Avx512Math>(...)` (with feature) or `$target.$method::<Avx2Math>(...)`.
-/// - **Mode 2 (Specific Method / Multi-branch):** `dispatch_simd!(@ target, m512bf16, m512, m256, args...)`
+/// - **Mode 2 (Specific Method / Multi-branch):** `dispatch_simd!(@ target, m512, m256, args...)`
 ///   Calls `$target.$m512(...)` for AVX-512 arms (with feature), and `$target.$m256(...)` for AVX2.
 /// - **Mode 3 (Static Associated Function):** `dispatch_simd!(method(args...))`
 ///   Calls `<Avx512Math as SimdMath>::$method(...)` (with feature) or `<Avx2Math as SimdMath>::$method(...)`.
@@ -108,16 +107,12 @@ pub use utility::*;
 /// `SIMD_MATH.instruction_set`. This allows integration tests (such as `tests/parity/isa_parity.rs`)
 /// to deterministically force an ISA path in serial execution.
 #[cfg(nam_avx512)]
-#[macro_export]
 macro_rules! dispatch_simd {
     // Mode 2: Dispatch to specific methods of an object (e.g.: lstm.rs)
-    (@ $target:expr, $m512bf16:ident, $m512:ident, $m256:ident $(, $arg:expr)*) => {
+    (@ $target:expr, $m512:ident, $m256:ident $(, $arg:expr)*) => {
         {
-            use $crate::math::common::InstructionSet;
             let __isa = $crate::math::common::effective_instruction_set();
-            #[expect(deprecated)]
-            let __avx512 = matches!(__isa, InstructionSet::Avx512 | InstructionSet::Avx512VnniBf16);
-            if __avx512 {
+            if __isa == $crate::math::common::InstructionSet::Avx512 {
                 $target.$m512($($arg),*)
             } else {
                 $target.$m256($($arg),*)
@@ -128,11 +123,8 @@ macro_rules! dispatch_simd {
     // Mode 1: Dispatch to generic method of an object (e.g.: wavenet.rs)
     ($target:expr, $method:ident $(, $arg:expr)*) => {
         {
-            use $crate::math::common::InstructionSet;
             let __isa = $crate::math::common::effective_instruction_set();
-            #[expect(deprecated)]
-            let __avx512 = matches!(__isa, InstructionSet::Avx512 | InstructionSet::Avx512VnniBf16);
-            if __avx512 {
+            if __isa == $crate::math::common::InstructionSet::Avx512 {
                 $target.$method::<$crate::math::common::Avx512Math>($($arg),*)
             } else {
                 $target.$method::<$crate::math::common::Avx2Math>($($arg),*)
@@ -145,12 +137,9 @@ macro_rules! dispatch_simd {
     // `unsafe` context that covers both the kernel and its arguments.
     ($method:ident ($($arg:expr),*)) => {
         {
-            use $crate::math::common::InstructionSet;
             use $crate::math::common::traits::SimdMath;
             let __isa = $crate::math::common::effective_instruction_set();
-            #[expect(deprecated)]
-            let __avx512 = matches!(__isa, InstructionSet::Avx512 | InstructionSet::Avx512VnniBf16);
-            if __avx512 {
+            if __isa == $crate::math::common::InstructionSet::Avx512 {
                 $crate::math::common::Avx512Math::$method($($arg),*)
             } else {
                 $crate::math::common::Avx2Math::$method($($arg),*)
@@ -165,10 +154,9 @@ macro_rules! dispatch_simd {
 /// directly resolve to [`Avx2Math`] with zero branching, zero function pointers,
 /// and no compilation of AVX-512 symbols.
 #[cfg(not(nam_avx512))]
-#[macro_export]
 macro_rules! dispatch_simd {
     // Mode 2: Dispatch to specific methods of an object (e.g.: lstm.rs)
-    (@ $target:expr, $m512bf16:ident, $m512:ident, $m256:ident $(, $arg:expr)*) => {
+    (@ $target:expr, $m512:ident, $m256:ident $(, $arg:expr)*) => {
         {
             $target.$m256($($arg),*)
         }
@@ -199,26 +187,4 @@ macro_rules! dispatch_simd {
 /// builds assume the x86-64-v3 (AVX2 + FMA) baseline, and the `avx512` selection trusts the validated
 /// detection state read by [`effective_instruction_set()`]. Pointer validity, bounds, alignment,
 /// aliasing, and initialized-data requirements of each kernel remain the caller's obligation.
-///
-/// ```compile_fail,E0133
-/// use neural_amp_modeler_rs::math::common::dispatch_simd;
-/// fn kernel_call(coeffs: *const f32, input: *const f32) -> f32 {
-///     dispatch_simd!(convolve_mono(coeffs, input, 1))
-/// }
-/// ```
-///
-/// ```compile_fail,E0133
-/// use neural_amp_modeler_rs::math::common::dispatch_simd;
-/// fn argument_call(coeffs: *const f32, input: *const f32) -> f32 {
-///     dispatch_simd!(convolve_mono(coeffs, input.add(0), 1))
-/// }
-/// ```
-///
-/// ```no_run
-/// use neural_amp_modeler_rs::math::common::dispatch_simd;
-/// fn checked_call(coeffs: *const f32, input: *const f32) -> f32 {
-///     // SAFETY: `coeffs` is 32-byte aligned and both pointers are valid for one tap.
-///     unsafe { dispatch_simd!(convolve_mono(coeffs, input.add(0), 1)) }
-/// }
-/// ```
-pub use dispatch_simd;
+pub(crate) use dispatch_simd;

@@ -7,7 +7,7 @@ use super::prelude::*;
 fn test_prelude_exports_cabsim_and_all_core_types() {
     let _: Option<ConvEngine> = None;
     let _: Option<CabSimAdapter> = None;
-    let _: Option<CabSimIr> = None;
+    let _: Option<CabSimLoadedIr> = None;
     let _: Option<GateParams> = None;
     let _: Option<GateParamsBuilder> = None;
     let _: Option<SystemSnapshot> = None;

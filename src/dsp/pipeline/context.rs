@@ -8,6 +8,7 @@ use crate::dsp::adaptive::AdaptiveCompute;
 use crate::dsp::cabsim::adapter::{CabSimAdapter, CabSimPair};
 use crate::dsp::gate::{DynamicHysteresis, GateParams};
 use crate::dsp::resampler::NamResampler;
+use crate::loader::ChannelMode;
 use crate::models::StaticModel;
 
 use super::bridge::DspBridgeWriter;
@@ -48,6 +49,10 @@ pub struct DspPipelineContext<'a> {
     pub threshold_close_sq: f32,
     /// Flag indicating mono signal path optimization (single channel model run).
     pub process_mono: &'a mut bool,
+    /// Channel topology selected at load time. [`ChannelMode::DualMono`] runs the
+    /// stereo-detection stage and may process L and R independently;
+    /// [`ChannelMode::Mono`] skips detection, forces the mono path and copies L to R.
+    pub channel_mode: ChannelMode,
     /// Atomic real-time status bitmask for communicating non-blocking flags to main thread.
     pub rt_status: &'a RtStatusFlags,
     /// Adaptive compute controller tracking FSM load state and soft-degrade.
@@ -111,12 +116,19 @@ impl<'a> DspPipelineContext<'a> {
             threshold_open_sq,
             threshold_close_sq,
             process_mono,
+            channel_mode: ChannelMode::DualMono,
             rt_status,
             adaptive,
             bridge_writer: None,
             conv: None,
             conv_pair: None,
         }
+    }
+
+    /// Selects the channel topology for the input stage (chainable).
+    pub fn with_channel_mode(mut self, channel_mode: ChannelMode) -> Self {
+        self.channel_mode = channel_mode;
+        self
     }
 
     /// Attaches the audio monitoring bridge writer (chainable).

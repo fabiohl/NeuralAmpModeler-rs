@@ -19,7 +19,9 @@ pub(super) fn verify_performance_domain(
     if contract.performance.is_empty() {
         return (perf_checks, PerformanceVerdict::Fail { violations: 1 });
     }
-    if phase_status(report, REGRESSION_GATE_PHASE) != "PASS" {
+    let reg_status = phase_status(report, REGRESSION_GATE_PHASE);
+    let reg_failed = reg_status == "FAIL";
+    if reg_status != "PASS" && !reg_failed {
         return (perf_checks, PerformanceVerdict::NotVerified);
     }
 
@@ -46,7 +48,12 @@ pub(super) fn verify_performance_domain(
     };
 
     if !hw_compatible {
-        return (perf_checks, PerformanceVerdict::NotVerified);
+        let verdict = if reg_failed {
+            PerformanceVerdict::Fail { violations: 1 }
+        } else {
+            PerformanceVerdict::NotVerified
+        };
+        return (perf_checks, verdict);
     }
 
     let envelopes = &contract.envelopes;
@@ -91,9 +98,14 @@ pub(super) fn verify_performance_domain(
         }
     }
 
-    let verdict = if perf_violations > 0 {
+    let total_violations = if reg_failed {
+        perf_violations.max(1)
+    } else {
+        perf_violations
+    };
+    let verdict = if total_violations > 0 {
         PerformanceVerdict::Fail {
-            violations: perf_violations,
+            violations: total_violations,
         }
     } else {
         PerformanceVerdict::Ok
@@ -125,4 +137,67 @@ fn normalize_bench_label(label: &str) -> String {
         .replace('→', "->")
         .replace("  ", " ")
         .to_lowercase()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::qa::verify::report::{BuildMetadataRecord, PhaseRecord};
+
+    fn sample_contract() -> QualityContract {
+        let mut contract = QualityContract::new_template();
+        contract.provenance.hardware_class = Some("zen3".into());
+        contract.provenance.effective_isa = "AVX2".into();
+        contract
+            .performance
+            .retain(|p| p.id == "RT_A2_Dyn_Blended_CH3");
+        contract.performance[0].median_latency_us = 22.8;
+        contract
+    }
+
+    fn base_report(reg_status: &str) -> VerifyReport {
+        VerifyReport {
+            phases: vec![PhaseRecord {
+                phase_id: REGRESSION_GATE_PHASE.into(),
+                status: reg_status.into(),
+                reason: (reg_status == "FAIL").then(|| "REGRESSION_DETECTED".into()),
+                observed_records: 1,
+                expected_records: 10,
+            }],
+            fidelity: Vec::new(),
+            latency: vec![LatencyRecord {
+                label: "RT_A2_Dyn_Blended_CH3".into(),
+                median_latency_us: 24.1,
+            }],
+            build_metadata: Some(BuildMetadataRecord {
+                target_triple: "x86_64-unknown-linux-gnu".into(),
+                effective_isa: "AVX2".into(),
+                git_commit: "0000000".into(),
+                run_id: "test-run".into(),
+                cargo_profile: "release".into(),
+                hardware_class: Some("zen3".into()),
+            }),
+        }
+    }
+
+    #[test]
+    fn failed_regression_gate_returns_fail_and_records_latencies() {
+        let contract = sample_contract();
+        let report = base_report("FAIL");
+        let (checks, verdict) = verify_performance_domain(&contract, &report);
+        assert!(matches!(verdict, PerformanceVerdict::Fail { violations } if violations >= 1));
+        assert_eq!(checks.len(), 1);
+        assert_eq!(checks[0].id, "RT_A2_Dyn_Blended_CH3");
+    }
+
+    #[test]
+    fn skipped_or_incomparable_regression_gate_remains_not_verified() {
+        let contract = sample_contract();
+        for status in ["NOT_VERIFIED", "NOT_RUN"] {
+            let report = base_report(status);
+            let (checks, verdict) = verify_performance_domain(&contract, &report);
+            assert_eq!(verdict, PerformanceVerdict::NotVerified);
+            assert!(checks.is_empty());
+        }
+    }
 }

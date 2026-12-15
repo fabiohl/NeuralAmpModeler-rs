@@ -626,24 +626,28 @@ fn odd_inter_chunk_padding_and_cabsim_load_from_memory_convolution_parity() {
     let total = (wav.len() - 8) as u32;
     wav[4..8].copy_from_slice(&total.to_le_bytes());
 
-    let ir = crate::prelude::CabSimIr::load_from_memory(&wav, 0, false)
-        .expect("load_from_memory must accept valid extensible WAV after padded JUNK");
+    let ir = crate::prelude::CabSimLoadedIr::load_from_memory(
+        &wav,
+        0,
+        crate::prelude::IrLevelPolicy::Preserved,
+    )
+    .expect("load_from_memory must accept valid extensible WAV after padded JUNK");
     assert_eq!(ir.sample_rate, 48_000);
-    assert_eq!(ir.samples.len(), 1);
-    assert!((ir.samples[0] - 0.5).abs() < 1e-4);
+    assert_eq!(ir.samples_l.len(), 1);
+    assert!((ir.samples_l[0] - 0.5).abs() < 1e-4);
 
     // Validate convolution output with partition_size = 64 (zero-latency UPOLS).
     let mut conv =
-        crate::prelude::ConvEngine::new(&ir.samples, 64).expect("ConvEngine::new must succeed");
+        crate::prelude::ConvEngine::new(&ir.samples_l, 64).expect("ConvEngine::new must succeed");
     let mut input = [0.0f32; 64];
     input[0] = 1.0;
     let mut output = [0.0f32; 64];
     conv.process(&input, &mut output, None);
     assert!(
-        (output[0] - ir.samples[0]).abs() < 1e-5,
-        "impulse convolution output[0]={} != ir.samples[0]={}",
+        (output[0] - ir.samples_l[0]).abs() < 1e-5,
+        "impulse convolution output[0]={} != ir.samples_l[0]={}",
         output[0],
-        ir.samples[0]
+        ir.samples_l[0]
     );
 }
 
@@ -813,16 +817,20 @@ fn valid_pcm_and_float_fixtures_keep_impulse_convolution() {
     ];
     for (fmt, bits, payload) in cases {
         let wav = build_wav_with_data(fmt, bits, payload.len() as u32, payload);
-        let ir = crate::prelude::CabSimIr::load_from_memory(&wav, 0, false)
-            .expect("valid fixture must load");
-        assert_eq!(ir.samples.len(), 1);
-        let mut conv = crate::prelude::ConvEngine::new(&ir.samples, 64).expect("conv engine");
+        let ir = crate::prelude::CabSimLoadedIr::load_from_memory(
+            &wav,
+            0,
+            crate::prelude::IrLevelPolicy::Preserved,
+        )
+        .expect("valid fixture must load");
+        assert_eq!(ir.samples_l.len(), 1);
+        let mut conv = crate::prelude::ConvEngine::new(&ir.samples_l, 64).expect("conv engine");
         let mut input = [0.0f32; 64];
         input[0] = 1.0;
         let mut output = [0.0f32; 64];
         conv.process(&input, &mut output, None);
         assert!(
-            (output[0] - ir.samples[0]).abs() < 1e-5,
+            (output[0] - ir.samples_l[0]).abs() < 1e-5,
             "fmt={fmt} bits={bits}: impulse response mismatch"
         );
     }

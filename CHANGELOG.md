@@ -12,14 +12,63 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-## [Unreleased] — requer SemVer major (5.0.0, D01)
+## [5.0.0] - 2026-12-14
 
-This release contains incompatible changes (notably the `dispatch_simd!` Mode 3 `unsafe` contract) and is not a minor feature release. It adds allocation-free runtime weight updates, host-precomputed FiLM modulation, real-time incremental `ContainerModel` transitions, stricter `.namb` layout/CRC validation, and pipeline/API hygiene fixes.
+This is a major release with incompatible changes to the public API. The migration table maps every `4.x → 5.0` change to its replacement; the detailed entries follow by category. The `4.1.0` development line was never published, so its additions are part of `5.0.0`. The release adds allocation-free runtime A2 weight updates, host-precomputed FiLM modulation, real-time incremental `ContainerModel` transitions, stricter `.namb` layout/CRC validation, typed errors across the public API, and pipeline/API hygiene fixes.
 
-### Added [4.1.0]
+### Migration Guide `4.x → 5.0`
 
+| Area | `4.x` (before) | `5.0` (after) |
+|:-------------------- |:------------------------------------------------------------------------- |:-------------------------------------------------------------------------------------------------- |
+| Cargo feature | `dual-mono` (enabled by default) | Removed. Default is `ChannelMode::DualMono`; use `DspPipelineContext::with_channel_mode(ChannelMode::Mono)` for the lean mono path |
+| Model loading | `load_and_build_model(path, sys, dual_mono: bool, options)` | `ModelLoader::from_path(..).channel_mode(ChannelMode::…).prewarm(PrewarmPolicy::…).load(&sys)`; `load_and_build_model*` remain as thin wrappers |
+| Prewarm option | `LoadOptions::with_prewarm(Some(false))` / `with_prewarm(None)` | `with_prewarm(PrewarmPolicy::SkipInitial)` / `with_prewarm(PrewarmPolicy::Default)` |
+| Resampler | `NamResampler::new_simple*`, `new_typed`, `new_linear_typed`, `latency_samples(host_rate)` | `NamResampler::new(host_rate, nam_rate)` / `new_linear(..)`, both `Result<Self, NamErrorCode>`; `latency_samples()` |
+| Cabinet IR | `CabSimIr::load`, `normalize` | `CabSimLoadedIr::load_from_path` / `load_from_memory` with `IrLevelPolicy::PeakNormalized` |
+| Cabinet pair | `CabSimPair { .. }` struct literal | `CabSimPair::from_loaded_ir`, `from_samples`, `from_path`, `from_bytes` or `new` (`#[non_exhaustive]`) |
+| Telemetry | `dsp::telemetry::AtomicHistogram` | `LatencyHistogram` (`RtStatusFlags::latency_hist`) |
+| Gain lookup | `GainLUT`, `GAIN_*` constants | `math::dsp::gain_lut::db_to_linear_fast` |
+| Denormal dither | `DENORMAL_DITHER_OFFSET` | Removed; the pipeline relies on hardware FTZ/DAZ and never used the offset |
+| AVX-512 VNNI/BF16 | `InstructionSet::Avx512VnniBf16` | Removed; `TEST_ISA_OVERRIDE` value `2` is unassigned |
+| Model lifecycle | `NamModel::reset`, `NamModel::set_max_buffer_size` returning `anyhow::Result<()>` | `Result<(), ModelError>` |
+| A2 weights | `WaveNetA2::set_weights`, `WaveNetA2Dyn::set_weights` returning `Result<(), String>` | `Result<(), ModelError>`; `update_weights`, `runtime_weight_count` and FiLM APIs are unchanged |
+| Errors | `anyhow::Result`, `String` errors and `(usize, usize)` tuples in the public API | `ModelError`, `TopologyError`, `ModelGeometryError::NotSingleChannel { .. }`, typed `testing` errors; `anyhow` is a dev-dependency only |
+| `.namb` parsing | `parse_namb_typed` and the `anyhow` wrapper | `loader::namb::parse_namb(&[u8]) -> Result<NamModelData, NambError>` |
+| Real-time payloads | Exhaustive `match` and literals on `ParamPayload`, `ResamplerSwapPayload`, `CabSimSwapPayload`, `SlimModelPair`, `OsEnginePair`, `RtBenchEntry`, `OutputMode` | Add a wildcard arm that calls `payload.discard_off_rt(gc)`; build payloads with their `::new` constructors |
+| Pipeline context | `DspPipelineContext { .. }` struct literal | Add the `channel_mode` field, or use `DspPipelineContext::from_parts` |
+| `dispatch_simd!` Mode 3 | Callable without an `unsafe` context | Wrap each call site in `unsafe { .. }` with a `// SAFETY:` justification |
+| SIMD kernel macros | 22 `#[macro_export]` kernel macros and `dispatch_simd!` | Not exported (`pub(crate)`); use the public APIs |
+| Pipeline test helpers | `dsp::pipeline::test_util` | `testing::pipeline_test_util` (feature `testing`) |
+| QA binary | `cargo install NeuralAmpModeler-rs --bin nam_perf_gate` | Not published; the binary lives in `tools/qa` |
+
+### Removed
+
+- **`#[macro_export]` on SIMD kernel macros and `dispatch_simd!` (breaking):** The 22 internal kernel macros and `dispatch_simd!` are no longer exported; they are `pub(crate)`. Downstream code must use the public model, DSP and loader APIs instead.
+- **Internal items removed from the public surface (breaking):** `common::atomics`, `models::a2::{conv1d_ch, conv1d_ch3, conv1d_ch8, conv1d_fallback, grouped_conv1d, weights_layout}`, `math::common::avx2_impl` and `math::gemm::{dot_8x, dot_16x}` are `pub(crate)`. `loader::transpose`, `math::common::scalar_ref`, `math::common::huge_alloc` and the `math::gemm` kernels used only by `tests/` and `benches/` are `#[doc(hidden)]` and are not part of the supported API. `dsp::pipeline::test_util` moved to `testing::pipeline_test_util` (feature `testing`).
+- **`nam_perf_gate` removed from the published package (breaking for `cargo install`):** The QA binary moved to the `tools/qa` workspace member (`publish = false`). `cargo install NeuralAmpModeler-rs --bin nam_perf_gate` no longer exists. The package `include` list now ships `docs/*.md` only; `docs/quality-contract_*.json` is not packaged.
+- **Deprecated `NamResampler` constructors (breaking):** Removed `new`, `new_linear`, `new_typed`, `new_linear_typed`, `new_simple`, and `new_linear_simple`. Migrate to `NamResampler::new(host_rate, nam_rate)` and `NamResampler::new_linear(host_rate, nam_rate)`, both returning `Result<Self, NamErrorCode>`. The unused chunk-size argument was removed; `latency_samples()` no longer takes a host-rate argument.
+- **`GainLUT` lookup table (breaking):** Removed `GainLUT`, `GAIN_LUT_SIZE`, `GAIN_MIN_DB`, `GAIN_MAX_DB`, `GAIN_DB_RANGE`, `GAIN_DB_STEP`, `INV_GAIN_DB_STEP`, and their tests. Use `math::dsp::gain_lut::db_to_linear_fast`, which is unchanged.
+- **`Avx512VnniBf16` ISA (breaking):** Removed `InstructionSet::Avx512VnniBf16`, `Avx512VnniBf16Math`, and the VNNI/BF16 kernels. Production inference is `f32`; `TEST_ISA_OVERRIDE` value `2` is now unassigned.
+- **`DENORMAL_DITHER_OFFSET` (breaking):** Removed the constant and its re-exports from `dsp::pipeline`. The pipeline never injected or subtracted it.
+- **`CabSimIr` loader (breaking):** Removed `CabSimIr`, its prelude export, and its `load`/`load_from_memory`/`resample`/`normalize` methods. Use `CabSimLoadedIr::load_from_path` / `load_from_memory` with `IrLevelPolicy::PeakNormalized` for the former peak normalization.
+- **`AtomicHistogram` (breaking):** Removed `dsp::telemetry::AtomicHistogram`. `RtStatusFlags::latency_hist` is now a `LatencyHistogram` (2176 bytes, `align(128)`), giving a single bounded-error (≤ 12.5 %) histogram for telemetry and verification.
+- **`dual-mono` Cargo feature (breaking):** Removed the `dual-mono` feature; the default feature set is now empty. Channel topology is selected at runtime: `ChannelMode::DualMono` (default in `DspPipelineContext::from_parts`) keeps the stereo-detection input stage and independent L/R replicas, and `DspPipelineContext::with_channel_mode(ChannelMode::Mono)` selects the lean single-inference path (L copied to R). Hosts that disabled the feature with `default-features = false` should set `ChannelMode::Mono` on the pipeline context; hosts that kept the default need no change. `DspPipelineContext` gained the public `channel_mode` field, so struct-literal construction must add it (or use `from_parts`).
+
+### Added
+
+- **`ModelLoader` fluent builder:** `ModelLoader::from_path`, `from_bytes`, `from_bytes_named` with `channel_mode`, `prewarm`, `max_buffer_size`, `max_buffer_size_for(OversampleFactor, host_block)`, `load` and `load_with_system_capture`. Prefer it over the positional `load_and_build_model*` family.
+- **`ChannelMode` (`Mono` / `DualMono`) and `PrewarmPolicy` (`Default` / `SkipInitial` / `Force`):** typed replacements for the `dual_mono: bool` and `prewarm: Option<bool>` arguments. Both are `#[non_exhaustive]`.
+- **`LoadedModelPair` helpers:** `into_models()` (consumes the pair into `(left, Option<right>)`), `validate_host_geometry()` (1→1 or coupled 1→2, consistent across containers), `loader::validate_host_model_geometry(&StaticModel)` (single-model geometry check), and `calibration_meta()`.
+- **`ModelGeometryError::UnsupportedHostLayout` & `channels()`:** new variant returned by host geometry checks and accessor returning `(in_channels, out_channels)`.
+- **`CabSimPair` constructors:** `from_loaded_ir`, `from_samples`, `from_path`, `from_bytes`, and `new` for pre-built adapters. The stereo-vs-mono decision (`ir_is_mono`) is derived from the IR bits.
+- **`CabSimPairError`:** typed error for `CabSimPair::from_path` / `from_bytes`.
+- **Swap payload constructors:** `ResamplerSwapPayload::new`, `CabSimSwapPayload::new`, `SlimModelPair::new`, `OsEnginePair::new`.
+- **`ParamPayload::discard_off_rt`:** routes heap-owned content of a payload to the off-RT GC cascade. Required for hosts that match unknown variants.
+- **`NamErrorCode::user_hint`** and **`LoadError::to_diagnostic`:** actionable hints and a ready `NamDiagnostic` for load failures.
+- **`impl Display for NamDate`:** formats `YYYY-MM-DD`, `YYYY-MM` or `YYYY`.
+- **`RtBenchEntry::new`:** constructor that carries the report label and micro-batch flag.
+- **Prelude curation:** `prelude` and the crate root now expose `ModelLoader`, `ChannelMode`, `PrewarmPolicy`, `NamErrorCode`, `CabSimPair`, `CabSimPairError`, `ModelError`, `ModelGeometryError`, `UnifiedNoiseGate`, `NoiseGateMode`, `ParamSmoother`, `StreamingResampleBuffer`, `DiagnosticBundle` and `install_panic_hook`.
 - **RT panic report deferral API (`common::panic_hook`):** Added `set_current_thread_realtime`, `flush_deferred_panic_reports`, and `deferred_panic_reports_dropped`. A panic raised on a thread marked as real-time renders its report into four pre-allocated slots instead of writing files; hosts persist the slots from a non-RT thread with `flush_deferred_panic_reports`. Additive; no existing signature changes.
-
 - **Fail-closed f64 ESR API:** Added `testing::reference_oracle::{try_compute_esr_f64, EsrError}` to reject length mismatches, empty inputs, and non-finite samples before threshold comparisons.
 - **`testing`-gated `RtBenchEntry` report accessors:** `RtBenchEntry::display_label()` and `RtBenchEntry::is_micro_batch()` expose the RT quality-report metadata without adding public fields, preserving the `4.0.0` struct layout so downstream literal construction keeps compiling (no SemVer exception required; see `docs/semver-evolution.md` §2). The struct itself is unchanged (`bench_label`, `contract_id`, `fixture`).
 - **Allocation-free runtime A2 weight updates ([`docs/a2-runtime-weight-updates.md`](docs/a2-runtime-weight-updates.md)):** Added in-place `update_weights` across `WaveNetA2::<3>`, `WaveNetA2::<8>`, `WaveNetA2Dyn`, and `WaveNetA2Cascade` (plus `runtime_weight_count` and typed `#[non_exhaustive]` `A2WeightUpdateError`), validating count and finiteness atomically while preserving causal streaming state and ring cursors.
@@ -31,14 +80,24 @@ This release contains incompatible changes (notably the `dispatch_simd!` Mode 3 
 - **`.namb` layout validation helpers & typed errors:** Added `NambHeader::try_get_layout`, `layout_name`, `v1_crc_is_missing`, and `NambError` variants `UnsupportedLayout`, `LayoutArchitectureMismatch`, and `LayoutGeometryMismatch`.
 - **Signal conditioning and output protection primitives:** Documented and hardened `ParamSmoother` gain ramps, the 5 Hz `f64` `DcBlocker`, stereo-aware `IrLevelPolicy` (`LoudnessNormalized`, `RmsNormalized`, `PeakNormalized`, `Preserved`, `LegacyNamPlugin`) and the `OutputLimiter` (`Off`, `Clamp`, `SoftClip`, `TruePeak`) as the shared contract for every host (see [`docs/gain-staging.md`](docs/gain-staging.md) and [`docs/output-protection.md`](docs/output-protection.md)).
 
-### Changed [4.1.0]
+### Changed
 
+- **`LoadOptions::prewarm` (breaking):** type changed from `Option<bool>` to `PrewarmPolicy`. `with_prewarm(Some(false))` becomes `with_prewarm(PrewarmPolicy::SkipInitial)`; `None` becomes `PrewarmPolicy::Default`.
+- **`LoadedModelPair` no longer builds a redundant right replica for coupled stereo models:** `model_r` is `None` when `model_l` already emits two outputs, even with `dual_mono` requested.
+- **`#[non_exhaustive]` (breaking):** applied to `ParamPayload`, `ResamplerSwapPayload`, `CabSimSwapPayload`, `SlimModelPair`, `OsEnginePair`, `CabSimPair`, `RtBenchEntry` and `OutputMode`. Downstream struct literals and exhaustive matches must migrate to the constructors and to wildcard arms (`ParamPayload` arms route to `discard_off_rt`).
+- **`RtBenchEntry`:** report metadata moved from an internal lookup table into the entry; `display_label()` and `is_micro_batch()` are now plain field reads.
+- **`CabSimPair` construction:** struct literals are no longer possible outside the crate; use `CabSimPair::new` or one of the `from_*` constructors.
+- **`OutputMode::from_u32`:** documents the fallback of unknown indices to `Normalized`.
+- **`anyhow` removed from the public API (breaking):** `anyhow` is no longer a runtime dependency; it remains a dev-dependency for examples and tests only. Every fallible public constructor and trait method now returns `Result<_, ModelError>` instead of `anyhow::Result`: `NamModel::reset`, `NamModel::set_max_buffer_size`, `StaticModel::set_slimmable_size_immediate`, `ContainerModel::new`, `WaveNetA2::{new, set_max_buffer_size, reset, set_weights}`, `WaveNetA2Dyn::{new, set_weights, set_condition_dsp, set_max_buffer_size, reset}`, `WaveNetA2Cascade::{try_new, set_max_buffer_size, reset}`, `SriModelBank::{from_config, reset}`, and the `loader::dispatcher::build_*` family. `ModelError` (`#[non_exhaustive]`) carries a `NamErrorCode` (`code()`) and a `reason()`; `From<ModelError> for LoadError` maps it to the existing loader variants.
+- **`String` errors replaced (breaking):** `WaveNetA2::set_weights`, `WaveNetA2Dyn::set_weights`, `A2Conv1d::try_new` and the A2 weight-loading helpers return `ModelError`. `validate_a1_guardrail`, `validate_a2_layer_topology` and the loader topology budget helpers return `TopologyError`.
+- **Tuple error replaced (breaking):** `dsp::cabsim::validate_single_channel_model` returns `Result<(), ModelGeometryError>` (`NotSingleChannel { in_channels, out_channels }`) instead of `(usize, usize)`.
+- **`testing` feature errors typed (breaking):** Fallible `testing` APIs return typed errors instead of `String`: `receipt::long_audit::LongAuditVerdictError` (returned by `semantic_verdict*`, `campaign_strict_verdict*` and `strict_verdict`), `receipt::jitter_state::JitterStateReadError` (`read_jitter_state`), `qa::simd_parity::SimdParityError` (`append_simd_parity_record`, `reconcile_simd_parity_file`), `qa::coverage::ExpectedBenchIdsError` (`expected_bench_ids_for_suite`). `FromStr` for `FreshnessMode`, `LongPhaseStatus` and `LongReason` now use `ParseFreshnessModeError`, `ParseLongPhaseStatusError` and `ParseLongReasonError`. `Display` text is unchanged, so CLI and log output stay the same; code that matched on `String` errors must use `to_string()` or the typed variants.
+- **`parse_namb_typed` removed (breaking):** `loader::namb::parse_namb` is the single `.namb` entry point and returns `Result<NamModelData, NambError>`; the legacy `anyhow` wrapper is gone. Downcasts such as `err.downcast_ref::<NambError>()` become direct matches on the returned error.
 - **Panic in an RT-marked thread no longer chains the previous hook:** on a thread marked with `set_current_thread_realtime(true)`, the process-wide panic hook no longer calls the previously installed hook; the report is deferred (or counted as dropped) and the host retrieves it via `flush_deferred_panic_reports()`. Off-RT behavior is unchanged.
 - **`nam_perf_gate receipt summary` exits `1` when overall is `FAIL`:** previously it exited `0` regardless of the overall verdict; `0` is now returned only for `PASS`.
 - **`nam_perf_gate run --check` takes no path (migration):** the `--check` flag of the Criterion gate is boolean. Previously `--check <contract>` silently ignored the path; now a path is rejected with exit `2`. Validate the quality contract with `utils/quality-dashboard.sh --check <contract>`, unchanged.
 - **`rt-jitter` outcome is typed:** `tests-long.sh` reads the per-run state written by the jitter test (`nam_long_receipt jitter-state`) instead of grepping human output; a missing or foreign-run state is never a measurement.
 - **`dispatch_simd!` Mode 3 requires an explicit `unsafe` context (breaking for direct macro callers):** static `SimdMath` kernels are `unsafe fn`, and the macro no longer hides that call behind an internal `unsafe` block. Invocations such as `dispatch_simd!(kernel(args))` must sit inside an `unsafe` block that covers the arguments, with a `// SAFETY:` justification. Migration: wrap each call site in `unsafe { ... }`. Modes 1 and 2 are unchanged. Under `feature = "avx512"` the backend selection in all three modes is a conditional instead of an exhaustive `match` over the `#[non_exhaustive]` `InstructionSet`, so the macro compiles from downstream crates.
-
 - **Generic f64 Linear oracle is mono-only:** `oracle_domain` and `try_oracle_forward` now reject multichannel Linear geometry with `OracleError::UnsupportedTopology`; use `oracle_linear_multichannel` for 1→N, N→1, and N→N models.
 - **`LoadError::InvalidTopology` `Display` renders the documented code:** the message now embeds `NamErrorCode`'s documented `Display` (e.g. `[E1309 SEQUENTIAL_SAMPLE_RATE_MISMATCH] …`) instead of the `Debug` variant name.
 - **Release-state-neutral pre-release wording:** the README and `src/lib.rs` notes no longer assert that a specific version is unpublished (they now direct readers to crates.io for the installed release); `docs/testing.md` points at `docs/semver-evolution.md` for the `4.1.0` baseline audit. `utils/consumer-smoke.sh` now additionally compiles the exact `no_run` snippets from the packaged `README.md` and `src/lib.rs` against the extracted `.crate` (default with and without default features).
@@ -52,13 +111,11 @@ This release contains incompatible changes (notably the `dispatch_simd!` Mode 3 
 - **Resampler `min_output_samples` drain capacity for zero-input upsampling (`src/dsp/resampler/mod.rs`):** `NamResampler::min_output_samples` and `min_output_samples_checked` now reserve worst-case pending tail drain capacity when `input_samples == 0` under upsampling (`out_rate > in_rate`) plus `+1` rounding headroom for non-unit ratios (`input_samples > 0 || out_rate > in_rate`), ensuring callers that size drain buffers with `min_output_samples(0, ...)` exhaust fractional phase tails instead of leaving samples behind; the legacy `zero input -> 0 output` upsampling assertion in `src/dsp/resampler_test.rs` was removed accordingly.
 - **Host-qualified quality contract path (`docs/quality-contract_x86_zen3_laptop.json`):** Renamed `docs/quality-contract.json` to `docs/quality-contract_x86_zen3_laptop.json` and updated the default contract path in `nam_quality`, `tests-long.sh`, and CI workflows to identify the calibrated Ryzen 7 5700U baseline explicitly.
 
-### Fixed [4.1.0]
+### Fixed
 
 - **Panic hook performs no file I/O on marked RT threads:** the process-wide hook used to create, write, sync, and rename the crash report on the panicking thread, including the audio thread. On a thread marked by `set_current_thread_realtime` the report is now deferred to a pre-allocated slot (no allocation, no filesystem access); when all slots are occupied the report is counted by `deferred_panic_reports_dropped`. Non-RT threads keep the synchronous path. Crash files that share a second and component get a numeric suffix instead of overwriting each other. On non-RT threads the previous hook in the chain is still called as before; on threads marked as real-time it is not invoked.
-
 - **CabSim IR path opens are non-blocking and file-type checked:** `CabSimIr` / `CabSimLoadedIr` loaders reject FIFOs, sockets, and directories (including symlinks that resolve to them) before blocking on `open`, recheck the opened descriptor, and accept regular files and symlinks to regular files. A FIFO without a writer now returns an error instead of stalling the caller. Device nodes are not covered by a verified cross-platform guarantee.
 - **CabSim IR resampling bounds its allocations:** output lengths are computed with checked integer arithmetic, zero sample rates are rejected without arithmetic on them, output growth uses fallible reservation (`io::ErrorKind::OutOfMemory`), stereo output lengths are validated before the first channel is resampled, and leading null samples are dropped in place instead of by reallocation. No new IR length or aggregate-size limit is introduced; the existing 192 000-frame input bound is unchanged.
-
 - **Mono output-stage mirroring:** `apply_output_stage_inner` and `apply_output_stage_sanitized` now mirror the final processed/sanitized left channel into the right channel at the end of the output stage rather than mid-pipeline.
 - **Preserved A2 JSON metadata on `.namb` round-trip:** Implemented custom `Serialize` on `NamLayerConfig` preserving raw JSON keys (`layer_raw`) overlaid by typed fields so A2 topology keys survive `.namb` re-encoding.
 - **Interleaved-4 WaveNet head transposition:** Aligned `transpose_wavenet_interleaved4` with the decoder (`head_size` default `1`, Conv1D transposition for `head_kernel_size > 1` or `head_dilation > 1`, and explicit rejection of A2 topologies).
@@ -68,6 +125,8 @@ This release contains incompatible changes (notably the `dispatch_simd!` Mode 3 
 - **Adaptive crossfade callback stack usage:** Moved WaveNet double-pass crossfade snapshot scratch arrays from the audio callback stack into `AdaptiveCompute`.
 - **IR alignment & `group_delay` unit contract (`src/dsp/cabsim/ir_resample.rs`):** `resample_ir_aligned` (used by `CabSimLoadedIr`) now trims only effectively null leading samples (`|x| <= 1e-9 * max_abs`, capped at the unit-impulse probe peak) instead of trimming by `max(probe_peak, input_group_delay.round())`, preserving the causal onset and peak of minimum-phase resampled IRs (e.g., `96 → 48 kHz` and `48 → 96 kHz`) while keeping `input_rate / output_rate` physical gain scaling. Clarified `PolyphaseBank::group_delay`, `ResamplerCore::group_delay`, and `NamResampler::input_group_delay` docs as input-rate (`from_rate`) samples.
 - **Non-overwriting `GcOverflowBuffer` slot allocation (`src/common/spsc/gc.rs`):** `GcOverflowBuffer` now probes for free slots with `compare_exchange` (`AcqRel`/`Acquire`) instead of unconditionally overwriting occupied slots, keeping parked pointers intact under saturation.
+
+---
 
 ## [4.0.0] - 2026-11-23
 
@@ -210,7 +269,7 @@ Patch release, fully backward-compatible: public types, functions and `NamErrorC
   - 3-tier lock-free SPSC parameter and model hot-swap mechanism with off-RT garbage collection cascade.
   - Diagnostic error reporting catalogue (`NamErrorCode` E1xxx–E5xxx).
 
-[4.1.0]: https://github.com/fabiohl/NeuralAmpModeler-rs/compare/v4.0.0...v4.1.0
+[5.0.0]: https://github.com/fabiohl/NeuralAmpModeler-rs/compare/v4.0.0...v5.0.0
 
 [4.0.0]: https://github.com/fabiohl/NeuralAmpModeler-rs/compare/v2.0.0...v4.0.0
 

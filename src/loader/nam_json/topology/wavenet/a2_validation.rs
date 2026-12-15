@@ -3,9 +3,18 @@
 
 //! A2 layer topology resolution and validation before dynamic allocation.
 
+use super::TopologyError;
+use crate::common::diagnostics::NamErrorCode;
 use crate::loader::nam_json::model::NamLayerConfig;
 use crate::loader::nam_json::validation::{MAX_DILATION, MAX_DILATIONS_PER_ARRAY, MAX_KERNEL_SIZE};
 use crate::models::a2::params::{A2_DILATIONS, A2_KERNEL_SIZES};
+
+fn topo_err(reason: String) -> TopologyError {
+    TopologyError {
+        code: NamErrorCode::InvalidModelTopology,
+        reason,
+    }
+}
 
 /// Resolved A2 layer-array topology vectors, mirroring the resolution performed
 /// by `build_wavenet_a2_dynamic` (scalar `kernel_size`, plural `kernel_sizes`,
@@ -32,7 +41,9 @@ pub struct A2TopologyVectors {
 /// - F-04: unbounded layer counts are rejected (each layer allocates a
 ///   page-mapped `MirroredBuffer`; a hostile 100k-element array would exhaust
 ///   VMAs/mmap).
-pub fn validate_a2_layer_topology(layer: &NamLayerConfig) -> Result<A2TopologyVectors, String> {
+pub fn validate_a2_layer_topology(
+    layer: &NamLayerConfig,
+) -> Result<A2TopologyVectors, TopologyError> {
     let kernel_sizes = if let Some(ks) = layer.kernel_sizes.clone() {
         ks
     } else if let Some(ks_scalar) = layer.kernel_size {
@@ -51,42 +62,44 @@ pub fn validate_a2_layer_topology(layer: &NamLayerConfig) -> Result<A2TopologyVe
     let num_layers = kernel_sizes.len();
 
     if dilations.len() != num_layers {
-        return Err(format!(
+        return Err(topo_err(format!(
             "A2 layer-array kernel_sizes length ({num_layers}) != dilations length ({}) — \
              topology divergence rejected before allocation (F-02)",
             dilations.len()
-        ));
+        )));
     }
     if num_layers == 0 {
-        return Err("A2 layer-array has zero layers".to_string());
+        return Err(topo_err("A2 layer-array has zero layers".to_string()));
     }
     if num_layers > MAX_DILATIONS_PER_ARRAY {
-        return Err(format!(
+        return Err(topo_err(format!(
             "A2 layer-array has {num_layers} layers, exceeding maximum {} — \
              DoS/OOM protection (F-04)",
             MAX_DILATIONS_PER_ARRAY
-        ));
+        )));
     }
     for (i, &k) in kernel_sizes.iter().enumerate() {
         if k == 0 {
-            return Err(format!(
+            return Err(topo_err(format!(
                 "A2 layer-array kernel_sizes[{i}] is 0 — must be >= 1 (F-03)"
-            ));
+            )));
         }
         if k > MAX_KERNEL_SIZE {
-            return Err(format!(
+            return Err(topo_err(format!(
                 "A2 layer-array kernel_sizes[{i}] ({k}) exceeds maximum {MAX_KERNEL_SIZE}"
-            ));
+            )));
         }
     }
     for (i, &d) in dilations.iter().enumerate() {
         if d == 0 {
-            return Err(format!("A2 layer-array dilations[{i}] is 0 — must be >= 1"));
+            return Err(topo_err(format!(
+                "A2 layer-array dilations[{i}] is 0 — must be >= 1"
+            )));
         }
         if d > MAX_DILATION {
-            return Err(format!(
+            return Err(topo_err(format!(
                 "A2 layer-array dilations[{i}] ({d}) exceeds maximum {MAX_DILATION}"
-            ));
+            )));
         }
     }
 
@@ -103,12 +116,14 @@ pub fn validate_a2_layer_topology(layer: &NamLayerConfig) -> Result<A2TopologyVe
         })
         .unwrap_or(1);
     if head_kernel_size == 0 {
-        return Err("A2 layer-array head kernel_size must be >= 1".to_string());
+        return Err(topo_err(
+            "A2 layer-array head kernel_size must be >= 1".to_string(),
+        ));
     }
     if head_kernel_size > MAX_KERNEL_SIZE {
-        return Err(format!(
+        return Err(topo_err(format!(
             "A2 layer-array head kernel_size ({head_kernel_size}) exceeds maximum {MAX_KERNEL_SIZE}"
-        ));
+        )));
     }
 
     // C++ model.cpp:1228-1232: layer1x1_post_film cannot be active when layer1x1.active is false.
@@ -131,20 +146,20 @@ pub fn validate_a2_layer_topology(layer: &NamLayerConfig) -> Result<A2TopologyVe
         Some(serde_json::Value::Object(obj)) => match obj.get("active") {
             None => true,
             Some(v) => v.as_bool().ok_or_else(|| {
-                "FiLM config 'layer1x1_post_film': 'active' must be a boolean".to_string()
+                topo_err("FiLM config 'layer1x1_post_film': 'active' must be a boolean".to_string())
             })?,
         },
         Some(other) => {
-            return Err(format!(
+            return Err(topo_err(format!(
                 "FiLM config 'layer1x1_post_film': expected an object or boolean false, got {other}"
-            ));
+            )));
         }
     };
 
     if layer1x1_post_film_active && !layer1x1_active {
-        return Err(
+        return Err(topo_err(
             "layer1x1_post_film cannot be active when layer1x1.active is false".to_string(),
-        );
+        ));
     }
 
     // F-02: when activation/gating/secondary vectors are present as arrays,
@@ -154,11 +169,11 @@ pub fn validate_a2_layer_topology(layer: &NamLayerConfig) -> Result<A2TopologyVe
             if let Some(arr) = raw.get(key).and_then(|v| v.as_array())
                 && arr.len() != num_layers
             {
-                return Err(format!(
+                return Err(topo_err(format!(
                     "A2 layer-array `{key}` array length ({}) != num_layers ({num_layers}) — \
                      topology divergence rejected before allocation (F-02)",
                     arr.len()
-                ));
+                )));
             }
         }
     }

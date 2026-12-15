@@ -3,10 +3,10 @@
 
 //! Optimized ReLU (Rectified Linear Unit) activation kernels.
 
-use crate::activation_simd_avx2;
-#[cfg(nam_avx512)]
-use crate::activation_simd_avx512;
 use crate::arch::simd::*;
+use crate::math::activations::kernel_macro::activation_simd_avx2;
+#[cfg(nam_avx512)]
+use crate::math::activations::kernel_macro::activation_simd_avx512;
 
 /// Vector approximation of `ReLU(x) = max(0, x)` using AVX2.
 ///

@@ -255,7 +255,7 @@ exec_phase "preflight-simd-probe" "preflight-simd-probe" 60 0 run_preflight_simd
 # --- Phase 1: catch-all ---
 run_phase_catch_all() {
   local rc=0 blocking skips_rc=0
-  run_cmd cargo test --locked --release --features testing --no-fail-fast -- --include-ignored || rc=$?
+  run_cmd cargo test --locked --release --features testing,rt-hardening --no-fail-fast -- --include-ignored || rc=$?
   blocking=$(run_cmd "$SKIPS_BIN" --path "$SKIPS" --run-id "$NAM_RUN_ID" --format blocking) || skips_rc=$?
   if [ "$skips_rc" -ne 0 ] || ! [[ "$blocking" =~ ^[0-9]+$ ]]; then
     echo "ERROR: invalid or unreadable skip log $SKIPS (rc=$skips_rc)" >&2

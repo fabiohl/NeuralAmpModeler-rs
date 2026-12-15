@@ -3,7 +3,7 @@
 // Architecture-specific intrinsics and internal helper signatures.
 #![allow(
     // SAFETY: All unsafe blocks in this module are guarded by CPU feature detection
-    // (AVX-512F or AVX-512 VNNI+BF16) at dispatch time via SimdMathConfig::current().
+    // (AVX-512F) at dispatch time via SimdMathConfig::current().
     // Each function's doc comment documents specific slice/pointer invariants.
     unsafe_op_in_unsafe_fn,
     clippy::missing_safety_doc,
@@ -12,8 +12,7 @@
 
 //! AVX-512 implementations of the `SimdMath` trait.
 //!
-//! Contains `Avx512Math` and `Avx512VnniBf16Math`.
-//! `Avx512VnniBf16Math` has real implementations (native BF16 dot product via `_mm512_dpbf16_ps`).
+//! Contains `Avx512Math`.
 //! Methods delegate to kernel functions in `math::gemm`, `math::wavenet`,
 //! `math::lstm`, `math::dsp`, `math::common::ops`, and `math::common::utility`.
 //!
@@ -46,14 +45,6 @@ use core::arch::x86_64::*;
 /// and broader deployment stability. See `docs/audio_fidelity_map.md` and `docs/architecture.md`.
 pub struct Avx512Math;
 
-/// Static implementation for AVX-512 with VNNI and BF16 (Brain Float 16) support.
-/// Deprecated marker type for backwards compatibility with test harnesses and ISA overrides.
-#[deprecated(
-    since = "0.7.0",
-    note = "AVX-512 VNNI+BF16 kernels have been unified with Avx512Math to optimize L1i cache utilization."
-)]
-pub struct Avx512VnniBf16Math;
-
 // ── Avx512Math ──
 
 impl SimdMath for Avx512Math {
@@ -66,19 +57,4 @@ impl SimdMath for Avx512Math {
     bf16::impl_avx512_bf16!();
     reduce::impl_avx512_reduce!();
     dsp::impl_avx512_dsp!();
-}
-
-// ── Avx512VnniBf16Math ──
-
-#[expect(deprecated)]
-impl SimdMath for Avx512VnniBf16Math {
-    type V = __m512;
-
-    const ISA: InstructionSet = InstructionSet::Avx512VnniBf16;
-
-    gemv::impl_avx512vnni_bf16_gemv!();
-    activations::impl_avx512vnni_bf16_activations!();
-    bf16::impl_avx512vnni_bf16_bf16!();
-    reduce::impl_avx512vnni_bf16_reduce!();
-    dsp::impl_avx512vnni_bf16_dsp!();
 }

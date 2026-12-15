@@ -59,6 +59,94 @@ impl From<std::io::Error> for LongReceiptError {
     }
 }
 
+/// Typed reason a long-audit receipt fails semantic or strict verification.
+///
+/// The `Display` text of every variant is the verdict message emitted by the
+/// QA tooling, so logs and CLI output are unchanged.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum LongAuditVerdictError {
+    /// The receipt carries no phase entries.
+    #[error("audit strictly invalid: empty receipt")]
+    EmptyReceipt,
+    /// The last entry is not the terminal `overall` phase.
+    #[error("audit strictly invalid: terminal phase must be 'overall', found '{found}'")]
+    TerminalNotOverall {
+        /// `phase_id` of the entry found in the terminal position.
+        found: String,
+    },
+    /// A phase named in `--only` is neither in the roster nor in the receipt.
+    #[error("audit strictly invalid: unknown phase '{phase}' in --only (not in canonical roster)")]
+    UnknownOnlyPhase {
+        /// The unrecognised `--only` item.
+        phase: String,
+    },
+    /// A receipt entry is not part of the canonical roster.
+    #[error("audit strictly invalid: unknown phase '{phase}' (not in canonical roster)")]
+    UnknownPhase {
+        /// The offending `phase_id`.
+        phase: String,
+    },
+    /// A canonical phase appears more than once.
+    #[error("audit strictly invalid: duplicate phase '{phase}'")]
+    DuplicatePhase {
+        /// The repeated `phase_id`.
+        phase: String,
+    },
+    /// A mandatory roster phase is absent from the receipt.
+    #[error("audit strictly invalid: missing required canonical phase '{phase}'")]
+    MissingPhase {
+        /// The missing roster phase.
+        phase: String,
+    },
+    /// A timed phase selected for verification claims `PASSED` with zero tests.
+    #[error("audit strictly invalid: timed phase '{phase}' PASSED with 0 executed tests")]
+    ZeroTestsPassed {
+        /// The timed phase that executed no tests.
+        phase: String,
+    },
+    /// A phase outside `--only` does not carry the `SKIPPED` status.
+    #[error(
+        "audit strictly invalid: phase '{phase}' outside --only was expected to have status SKIPPED, found {status}"
+    )]
+    NotSkippedOutsideOnly {
+        /// The phase outside the selection.
+        phase: String,
+        /// The status it actually declares.
+        status: LongPhaseStatus,
+    },
+    /// The declared terminal verdict disagrees with the verdict derived from evidence.
+    #[error(
+        "audit strictly invalid: declared OVERALL={declared} disagrees with derived verdict {derived}"
+    )]
+    OverallMismatch {
+        /// Verdict declared by the terminal `overall` entry.
+        declared: LongPhaseStatus,
+        /// Verdict derived from the phase and gap evidence.
+        derived: LongPhaseStatus,
+    },
+    /// The terminal `overall` entry is not `PASSED` (strict verification).
+    #[error("audit FAILED: terminal 'overall' status is {status}")]
+    OverallNotPassed {
+        /// The terminal status found.
+        status: LongPhaseStatus,
+    },
+    /// The summary verdict is `FAILED` (strict verification).
+    #[error("audit FAILED: one or more phases failed")]
+    PhasesFailed,
+    /// The summary verdict is `SIMULATED` (strict verification).
+    #[error(
+        "audit SIMULATED: no test was executed — strict-pre-release rejects simulated receipts"
+    )]
+    Simulated,
+    /// The summary verdict carries declared gaps (strict verification).
+    #[error("audit COMPLETED_WITH_GAPS: {count} declared gap(s) — strict-pre-release rejects gaps")]
+    DeclaredGaps {
+        /// Number of declared gaps.
+        count: usize,
+    },
+}
+
 /// Ordered container for the long-suite audit receipt — one entry per emitted
 /// JSONL line, in emission order.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -387,18 +475,17 @@ impl LongAuditReceipt {
         &self,
         roster: &[&str],
         only: Option<&[String]>,
-    ) -> Result<(), String> {
+    ) -> Result<(), LongAuditVerdictError> {
         if self.phases.is_empty() {
-            return Err("audit strictly invalid: empty receipt".to_string());
+            return Err(LongAuditVerdictError::EmptyReceipt);
         }
 
         // 1. Terminal 'overall' entry check
         let last = self.phases.last().unwrap();
         if last.phase_id != "overall" {
-            return Err(format!(
-                "audit strictly invalid: terminal phase must be 'overall', found '{}'",
-                last.phase_id
-            ));
+            return Err(LongAuditVerdictError::TerminalNotOverall {
+                found: last.phase_id.clone(),
+            });
         }
 
         // Validate only items if provided
@@ -413,9 +500,9 @@ impl LongAuditReceipt {
                     p_norm == item_norm
                 });
                 if !found {
-                    return Err(format!(
-                        "audit strictly invalid: unknown phase '{item}' in --only (not in canonical roster)"
-                    ));
+                    return Err(LongAuditVerdictError::UnknownOnlyPhase {
+                        phase: item.clone(),
+                    });
                 }
             }
         }
@@ -424,25 +511,23 @@ impl LongAuditReceipt {
         let mut seen = std::collections::BTreeSet::new();
         for p in &self.phases {
             if !roster.contains(&p.phase_id.as_str()) {
-                return Err(format!(
-                    "audit strictly invalid: unknown phase '{}' (not in canonical roster)",
-                    p.phase_id
-                ));
+                return Err(LongAuditVerdictError::UnknownPhase {
+                    phase: p.phase_id.clone(),
+                });
             }
             if !seen.insert(p.phase_id.as_str()) {
-                return Err(format!(
-                    "audit strictly invalid: duplicate phase '{}'",
-                    p.phase_id
-                ));
+                return Err(LongAuditVerdictError::DuplicatePhase {
+                    phase: p.phase_id.clone(),
+                });
             }
         }
 
         // 3. Every mandatory roster phase present
         for expected in roster {
             if !seen.contains(expected) {
-                return Err(format!(
-                    "audit strictly invalid: missing required canonical phase '{expected}'"
-                ));
+                return Err(LongAuditVerdictError::MissingPhase {
+                    phase: (*expected).to_string(),
+                });
             }
         }
 
@@ -455,17 +540,15 @@ impl LongAuditReceipt {
             let selected = is_phase_selected_by_only(&p.phase_id, &p.name, only);
             if selected {
                 if is_zero_test_pass(p) {
-                    return Err(format!(
-                        "audit strictly invalid: timed phase '{}' PASSED with 0 executed tests",
-                        p.phase_id
-                    ));
+                    return Err(LongAuditVerdictError::ZeroTestsPassed {
+                        phase: p.phase_id.clone(),
+                    });
                 }
             } else if p.status != LongPhaseStatus::Skipped {
-                return Err(format!(
-                    "audit strictly invalid: phase '{}' outside --only was expected to have status SKIPPED, found {}",
-                    p.phase_id,
-                    p.status.as_str()
-                ));
+                return Err(LongAuditVerdictError::NotSkippedOutsideOnly {
+                    phase: p.phase_id.clone(),
+                    status: p.status,
+                });
             }
         }
 
@@ -474,24 +557,26 @@ impl LongAuditReceipt {
         //    verdict it does not back (forged/injected OVERALL line).
         let derived = self.summary_receipt_with_only(only).status;
         if last.status != derived {
-            return Err(format!(
-                "audit strictly invalid: declared OVERALL={} disagrees with derived verdict {}",
-                last.status.as_str(),
-                derived.as_str()
-            ));
+            return Err(LongAuditVerdictError::OverallMismatch {
+                declared: last.status,
+                derived,
+            });
         }
 
         Ok(())
     }
 
     /// Fail-closed semantic verification against a caller-supplied canonical roster.
-    pub fn semantic_verdict_with_roster(&self, roster: &[&str]) -> Result<(), String> {
+    pub fn semantic_verdict_with_roster(
+        &self,
+        roster: &[&str],
+    ) -> Result<(), LongAuditVerdictError> {
         self.semantic_verdict_with_only(roster, None)
     }
 
     /// Fail-closed semantic verification against the engine's canonical
     /// 14-phase roster ([`CANONICAL_ROSTER`]).
-    pub fn semantic_verdict(&self) -> Result<(), String> {
+    pub fn semantic_verdict(&self) -> Result<(), LongAuditVerdictError> {
         self.semantic_verdict_with_roster(&CANONICAL_ROSTER)
     }
 
@@ -500,7 +585,7 @@ impl LongAuditReceipt {
         &self,
         roster: &[&str],
         only: Option<&[String]>,
-    ) -> Result<(), String> {
+    ) -> Result<(), LongAuditVerdictError> {
         // Structural + declared-vs-derived consistency first (fail-closed).
         self.semantic_verdict_with_only(roster, only)?;
 
@@ -508,25 +593,20 @@ impl LongAuditReceipt {
 
         // Terminal 'overall' phase status check
         if last.status != LongPhaseStatus::Passed {
-            return Err(format!(
-                "audit FAILED: terminal 'overall' status is {}",
-                last.status
-            ));
+            return Err(LongAuditVerdictError::OverallNotPassed {
+                status: last.status,
+            });
         }
 
         // Evaluate summary verdict & gaps
         let summary = self.summary_receipt_with_only(only);
         match summary.status {
             LongPhaseStatus::Passed => Ok(()),
-            LongPhaseStatus::Failed => Err("audit FAILED: one or more phases failed".to_string()),
-            LongPhaseStatus::Simulated => Err(
-                "audit SIMULATED: no test was executed — strict-pre-release rejects simulated receipts"
-                    .to_string(),
-            ),
-            _ => Err(format!(
-                "audit COMPLETED_WITH_GAPS: {} declared gap(s) — strict-pre-release rejects gaps",
-                summary.gaps.len()
-            )),
+            LongPhaseStatus::Failed => Err(LongAuditVerdictError::PhasesFailed),
+            LongPhaseStatus::Simulated => Err(LongAuditVerdictError::Simulated),
+            _ => Err(LongAuditVerdictError::DeclaredGaps {
+                count: summary.gaps.len(),
+            }),
         }
     }
 
@@ -534,20 +614,23 @@ impl LongAuditReceipt {
     /// standalone host) reuse the exact schema and semantics with their own
     /// phase matrix: semantic structural verification against `roster`, then a
     /// clean `OVERALL: PASSED` requirement (no gaps, no failures, no simulation).
-    pub fn campaign_strict_verdict_with_roster(&self, roster: &[&str]) -> Result<(), String> {
+    pub fn campaign_strict_verdict_with_roster(
+        &self,
+        roster: &[&str],
+    ) -> Result<(), LongAuditVerdictError> {
         self.campaign_strict_verdict_with_only(roster, None)
     }
 
     /// Fail-closed strict campaign verdict: enforces the canonical 14-phase roster,
     /// presence of terminal 'overall' record, no duplicate or unknown phases,
     /// tests_executed > 0 for timed phases (`phase1`..`phase7`), and zero gaps/failures.
-    pub fn campaign_strict_verdict(&self) -> Result<(), String> {
+    pub fn campaign_strict_verdict(&self) -> Result<(), LongAuditVerdictError> {
         self.campaign_strict_verdict_with_roster(&CANONICAL_ROSTER)
     }
 
     /// Fail-closed strict-pre-release verdict: enforces canonical campaign roster
     /// and clean PASSED status.
-    pub fn strict_verdict(&self) -> Result<(), String> {
+    pub fn strict_verdict(&self) -> Result<(), LongAuditVerdictError> {
         self.campaign_strict_verdict()
     }
 

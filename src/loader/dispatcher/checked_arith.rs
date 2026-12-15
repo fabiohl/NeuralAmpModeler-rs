@@ -9,36 +9,44 @@
 //!
 //! DoS/OOM prevention — unchecked arithmetic on adversarial dimensions.
 
+use crate::{common::diagnostics::NamErrorCode, models::ModelError};
+
 /// Builds a `Layout::from_size_align` with checked element count.
 ///
 /// Returns `Err` on overflow instead of panicking in debug or wrapping in
 /// release. Use this before calling `AlignedVec::with_capacity` with
 /// untrusted dimensions.
-pub fn checked_mul(lhs: usize, rhs: usize) -> anyhow::Result<usize> {
+pub fn checked_mul(lhs: usize, rhs: usize) -> Result<usize, ModelError> {
     lhs.checked_mul(rhs).ok_or_else(|| {
-        anyhow::anyhow!(
-            "Arithmetic overflow: {lhs} * {rhs} would wrap — \
-             DoS protection (F2)."
+        ModelError::new(
+            NamErrorCode::ModelBuildFailed,
+            format!(
+                "Arithmetic overflow: {lhs} * {rhs} would wrap — \
+                 DoS protection (F2)."
+            ),
         )
     })
 }
 
 /// Checked multiplication chain: a * b * c.
-pub fn checked_mul3(a: usize, b: usize, c: usize) -> anyhow::Result<usize> {
+pub fn checked_mul3(a: usize, b: usize, c: usize) -> Result<usize, ModelError> {
     checked_mul(checked_mul(a, b)?, c)
 }
 
 /// Checked multiplication chain: a * b * c * d.
-pub fn checked_mul4(a: usize, b: usize, c: usize, d: usize) -> anyhow::Result<usize> {
+pub fn checked_mul4(a: usize, b: usize, c: usize, d: usize) -> Result<usize, ModelError> {
     checked_mul(checked_mul3(a, b, c)?, d)
 }
 
 /// Checked addition.
-pub fn checked_add(lhs: usize, rhs: usize) -> anyhow::Result<usize> {
+pub fn checked_add(lhs: usize, rhs: usize) -> Result<usize, ModelError> {
     lhs.checked_add(rhs).ok_or_else(|| {
-        anyhow::anyhow!(
-            "Arithmetic overflow: {lhs} + {rhs} would wrap — \
-             DoS protection (F2)."
+        ModelError::new(
+            NamErrorCode::ModelBuildFailed,
+            format!(
+                "Arithmetic overflow: {lhs} + {rhs} would wrap — \
+                 DoS protection (F2)."
+            ),
         )
     })
 }
@@ -51,16 +59,20 @@ pub fn checked_conv_padded_total(
     width: usize,
     in_size: usize,
     k_size: usize,
-) -> anyhow::Result<usize> {
+) -> Result<usize, ModelError> {
     checked_mul4(num_blocks, width, in_size, k_size)
 }
 
 /// Computes `out_size * in_size * k_size` with overflow checking.
-pub fn checked_conv_total(out_size: usize, in_size: usize, k_size: usize) -> anyhow::Result<usize> {
+pub fn checked_conv_total(
+    out_size: usize,
+    in_size: usize,
+    k_size: usize,
+) -> Result<usize, ModelError> {
     checked_mul3(out_size, in_size, k_size)
 }
 
 /// Computes `out_size * in_size` with overflow checking.
-pub fn checked_dense_total(out_size: usize, in_size: usize) -> anyhow::Result<usize> {
+pub fn checked_dense_total(out_size: usize, in_size: usize) -> Result<usize, ModelError> {
     checked_mul(out_size, in_size)
 }

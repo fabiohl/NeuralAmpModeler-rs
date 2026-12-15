@@ -7,8 +7,8 @@ use crate::common::spsc::RtStatusFlags;
 use crate::dsp::adaptive::AdaptiveCompute;
 use crate::dsp::gate::{DynamicHysteresis, GateParams};
 use crate::dsp::oversample::{OversampleEngine, OversampleFactor};
-use crate::dsp::pipeline::test_util::infra::{TrackingGuard, get_alloc_count};
 use crate::dsp::resampler::NamResampler;
+use crate::testing::pipeline_test_util::infra::{TrackingGuard, get_alloc_count};
 use std::sync::atomic::Ordering;
 
 /// TEST: Processing Economy (Gate Closed and Silence).
@@ -20,7 +20,7 @@ fn test_hotpath_gate_closed_and_silence() {
     let input_r = vec![0.0; n]; // Silent input on right channel.
 
     // We prepare the audio tools (resampler and data bridge).
-    let mut resampler = NamResampler::new_simple(48000, 48000).unwrap();
+    let mut resampler = NamResampler::new(48000, 48000).unwrap();
     let rt_status = RtStatusFlags::default();
     let mut bridge = DspBridge::new_boxed();
 
@@ -52,6 +52,7 @@ fn test_hotpath_gate_closed_and_silence() {
 
     // We group everything into the "Context" for processing.
     let ctx = DspPipelineContext {
+        channel_mode: crate::loader::ChannelMode::DualMono,
         resampler: &mut resampler,
         os_l: &mut os_engine_l,
         os_r: &mut os_engine_r,
@@ -138,7 +139,7 @@ fn test_hotpath_gate_fading() {
         input_r[i] = 0.05;
     }
 
-    let mut resampler = NamResampler::new_simple(48000, 48000).unwrap();
+    let mut resampler = NamResampler::new(48000, 48000).unwrap();
     let rt_status = RtStatusFlags::default();
     let mut bridge = DspBridge::new_boxed();
 
@@ -167,6 +168,7 @@ fn test_hotpath_gate_fading() {
     let mut os_engine_r = OversampleEngine::new(OversampleFactor::Off, MAX_RESAMP_BUF).unwrap();
 
     let ctx = DspPipelineContext {
+        channel_mode: crate::loader::ChannelMode::DualMono,
         resampler: &mut resampler,
         os_l: &mut os_engine_l,
         os_r: &mut os_engine_r,
@@ -236,7 +238,7 @@ fn test_hotpath_clipping_detection() {
     // We force an impossible volume (1.5) on a specific sample to cause distortion.
     input_l[10] = 1.5;
 
-    let mut resampler = NamResampler::new_simple(48000, 48000).unwrap();
+    let mut resampler = NamResampler::new(48000, 48000).unwrap();
     let rt_status = RtStatusFlags::default();
     let mut bridge = DspBridge::new_boxed();
 
@@ -262,6 +264,7 @@ fn test_hotpath_clipping_detection() {
     let mut os_engine_r = OversampleEngine::new(OversampleFactor::Off, MAX_RESAMP_BUF).unwrap();
 
     let ctx = DspPipelineContext {
+        channel_mode: crate::loader::ChannelMode::DualMono,
         resampler: &mut resampler,
         os_l: &mut os_engine_l,
         os_r: &mut os_engine_r,
@@ -326,7 +329,7 @@ fn test_hotpath_clipping_detection() {
 #[test]
 fn test_hotpath_dropped_frames() {
     let n = 64;
-    let mut resampler = NamResampler::new_simple(48000, 48000).unwrap();
+    let mut resampler = NamResampler::new(48000, 48000).unwrap();
     let rt_status = RtStatusFlags::default();
     let mut bridge = DspBridge::new_boxed();
 
@@ -351,6 +354,7 @@ fn test_hotpath_dropped_frames() {
     let mut os_engine_r = OversampleEngine::new(OversampleFactor::Off, MAX_RESAMP_BUF).unwrap();
 
     let ctx = DspPipelineContext {
+        channel_mode: crate::loader::ChannelMode::DualMono,
         resampler: &mut resampler,
         os_l: &mut os_engine_l,
         os_r: &mut os_engine_r,
@@ -405,6 +409,7 @@ fn test_hotpath_dropped_frames() {
     let mut os_engine_l2 = OversampleEngine::new(OversampleFactor::Off, MAX_RESAMP_BUF).unwrap();
     let mut os_engine_r2 = OversampleEngine::new(OversampleFactor::Off, MAX_RESAMP_BUF).unwrap();
     let ctx2 = DspPipelineContext {
+        channel_mode: crate::loader::ChannelMode::DualMono,
         resampler: &mut resampler,
         os_l: &mut os_engine_l2,
         os_r: &mut os_engine_r2,

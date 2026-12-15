@@ -145,6 +145,7 @@ pub fn a2_conv1d_single_frame_fallback(
 /// Scalar reference for a block of `num_frames` consecutive frames.
 ///
 /// Iterates the single-frame fallback for each consecutive frame index.
+#[cfg(test)]
 #[expect(
     clippy::too_many_arguments,
     reason = "A2 dilated convolution scalar reference oracle requiring many shape/stride parameters for numerical parity validation"

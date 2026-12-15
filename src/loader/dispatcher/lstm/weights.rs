@@ -4,7 +4,9 @@
 //! LSTM weight unpacking, gate-major transposition, and layer/head cursor readers.
 
 use super::super::WeightCursor;
+use crate::common::diagnostics::NamErrorCode;
 use crate::loader::dispatcher::checked_arith;
+use crate::models::ModelError;
 use crate::models::lstm::{LstmLayer, LstmLayerDyn};
 
 /// Fills `output` (buffer of `f32` with size `4 * hidden * (input + hidden)`)
@@ -49,7 +51,7 @@ pub(crate) fn read_lstm_weights_into(
 /// ```
 pub(crate) fn read_lstm_layer<const I: usize, const H: usize, const IH: usize, const H4: usize>(
     cursor: &mut WeightCursor<'_>,
-) -> anyhow::Result<LstmLayer<I, H, IH, H4>> {
+) -> Result<LstmLayer<I, H, IH, H4>, ModelError> {
     let mut layer = LstmLayer::<I, H, IH, H4>::new();
 
     assert_eq!(H4, 4 * H, "H4 must equal 4*H for LSTM layer");
@@ -102,7 +104,7 @@ pub(crate) fn read_lstm_layer_dyn(
     cursor: &mut WeightCursor<'_>,
     input_size: usize,
     hidden_size: usize,
-) -> anyhow::Result<LstmLayerDyn> {
+) -> Result<LstmLayerDyn, ModelError> {
     let ih = checked_arith::checked_add(input_size, hidden_size)?;
     let h4 = checked_arith::checked_mul(4, hidden_size)?;
     let weights_len = checked_arith::checked_mul(h4, ih)?;
@@ -138,7 +140,7 @@ pub(crate) fn read_lstm_layer_dyn(
 pub(crate) fn read_lstm_head<'a>(
     cursor: &mut WeightCursor<'a>,
     hidden_size: usize,
-) -> anyhow::Result<(&'a [f32], f32)> {
+) -> Result<(&'a [f32], f32), ModelError> {
     let head_weights = cursor.read_slice(hidden_size)?;
     let head_bias = cursor.read_f32_finite()?;
     Ok((head_weights, head_bias))
@@ -155,18 +157,24 @@ pub(crate) fn read_lstm_head_multi<'a>(
     cursor: &mut WeightCursor<'a>,
     hidden_size: usize,
     out_channels: usize,
-) -> anyhow::Result<(&'a [f32], &'a [f32])> {
+) -> Result<(&'a [f32], &'a [f32]), ModelError> {
     let weights_len = checked_arith::checked_mul(out_channels, hidden_size)?;
     let head_weights = cursor.read_slice(weights_len)?;
     for &w in head_weights {
         if !w.is_finite() {
-            anyhow::bail!("Non-finite weight in LSTM head: {}", w);
+            return Err(ModelError::new(
+                NamErrorCode::NamJsonWeightNotFinite,
+                format!("Non-finite weight in LSTM head: {w}"),
+            ));
         }
     }
     let head_biases = cursor.read_slice(out_channels)?;
     for &b in head_biases {
         if !b.is_finite() {
-            anyhow::bail!("Non-finite bias in LSTM head: {}", b);
+            return Err(ModelError::new(
+                NamErrorCode::NamJsonWeightNotFinite,
+                format!("Non-finite bias in LSTM head: {b}"),
+            ));
         }
     }
     Ok((head_weights, head_biases))

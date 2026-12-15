@@ -14,8 +14,8 @@
 //!   pre-calculating FFTs of IR partitions for zero-allocation hot-path convolution.
 //! - **Variable-Block Adapter (`CabSimAdapter`)**: Accumulates sub-blocks of arbitrary
 //!   size (produced by DAW sample-accurate automation) into fixed partitions.
-//! - **IR Loader (`CabSimIr`)**: Reads mono WAV files (PCM16, PCM24, Float32),
-//!   resamples to active sample rate, and normalizes peak level off-RT.
+//! - **IR Loader (`CabSimLoadedIr`)**: Reads mono or stereo WAV files (PCM16, PCM24, Float32),
+//!   resamples to active sample rate, and applies the selected level policy off-RT.
 //!
 //! ## Usage
 //!
@@ -52,13 +52,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             println!("\n[1/3] Loading IR WAV File");
             println!("  File Path : {}", path.display());
-            let ir = CabSimIr::load(&path, SAMPLE_RATE, true)?;
+            let ir =
+                CabSimLoadedIr::load_from_path(&path, SAMPLE_RATE, IrLevelPolicy::PeakNormalized)?;
             println!("  Original Rate : {} Hz", ir.original_rate);
             println!("  Loaded Rate   : {} Hz", ir.sample_rate);
-            println!("  Samples Count : {}", ir.samples.len());
-            println!("  Normalized    : {}", ir.normalized);
+            println!("  Samples Count : {}", ir.samples_l.len());
+            println!("  Policy        : {}", ir.policy);
             (
-                ir.samples.clone(),
+                ir.samples_l.clone(),
                 format!(
                     "WAV: {}",
                     path.file_name().unwrap_or_default().to_string_lossy()
@@ -96,8 +97,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         latency_samples, latency_ms
     );
 
-    // 3. Wrap with CabSimAdapter for variable block size support.
-    let mut adapter = CabSimAdapter::new(Box::new(conv_engine))?;
+    // 3. Build the stereo-capable pair; the left adapter handles variable block sizes.
+    let mut pair = CabSimPair::from_samples(&ir_samples, None, SAMPLE_RATE, PARTITION_SIZE)?;
+    let adapter = &mut pair.l;
 
     // 4. Generate a test audio signal (raw guitar DI style: 110 Hz A2 fundamental + harmonics).
     let duration_secs = 2.0;

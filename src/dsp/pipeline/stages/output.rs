@@ -126,9 +126,8 @@ pub fn apply_output_stage(
     {
         use crate::math::common::Avx512Math;
         use crate::math::common::{Avx2Math, InstructionSet, effective_instruction_set};
-        #[expect(deprecated)]
         match effective_instruction_set() {
-            InstructionSet::Avx512 | InstructionSet::Avx512VnniBf16 => {
+            InstructionSet::Avx512 => {
                 // SAFETY: inner invariants upheld by caller.
                 unsafe {
                     apply_output_stage_inner::<Avx512Math>(

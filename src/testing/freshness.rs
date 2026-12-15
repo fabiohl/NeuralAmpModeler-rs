@@ -33,15 +33,20 @@ pub enum FreshnessMode {
     HardFail,
 }
 
+/// Error returned when parsing an unrecognized freshness mode name.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("unknown freshness mode: {0}")]
+pub struct ParseFreshnessModeError(pub String);
+
 impl FromStr for FreshnessMode {
-    type Err = String;
+    type Err = ParseFreshnessModeError;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s {
             "warn-only" | "soft" => Ok(Self::WarnOnly),
             "artifacts-hard" => Ok(Self::ArtifactsHard),
             "hard-fail" => Ok(Self::HardFail),
-            _ => Err(format!("unknown freshness mode: {s}")),
+            _ => Err(ParseFreshnessModeError(s.to_string())),
         }
     }
 }

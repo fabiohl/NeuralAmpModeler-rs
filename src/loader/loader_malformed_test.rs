@@ -201,7 +201,11 @@ fn test_reject_ir_too_many_samples() {
     std::fs::write(&path, &buf).expect("write oversized IR test WAV");
 
     let t0 = Instant::now();
-    let result = crate::dsp::cabsim::loader::CabSimIr::load(&path, 0, false);
+    let result = crate::dsp::cabsim::loader::CabSimLoadedIr::load_from_path(
+        &path,
+        0,
+        crate::dsp::cabsim::IrLevelPolicy::Preserved,
+    );
     let elapsed = t0.elapsed();
     std::fs::remove_file(&path).ok();
 
@@ -245,7 +249,11 @@ fn test_accept_ir_at_limit() {
 
     std::fs::write(&path, &buf).expect("write limit IR test WAV");
 
-    let result = crate::dsp::cabsim::loader::CabSimIr::load(&path, 0, false);
+    let result = crate::dsp::cabsim::loader::CabSimLoadedIr::load_from_path(
+        &path,
+        0,
+        crate::dsp::cabsim::IrLevelPolicy::Preserved,
+    );
     std::fs::remove_file(&path).ok();
 
     assert!(

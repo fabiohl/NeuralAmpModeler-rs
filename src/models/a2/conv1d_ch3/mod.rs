@@ -47,8 +47,10 @@
 /// CH=3 dilated causal Conv1D alias — see `super::conv1d_ch::A2Conv1dCh` for docs.
 pub type A2Conv1dCh3 = super::conv1d_ch::A2Conv1dCh<3>;
 
+#[cfg(test)]
 mod scalar;
 mod simd;
+#[cfg(test)]
 pub use scalar::*;
 pub use simd::*;
 

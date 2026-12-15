@@ -168,6 +168,9 @@ pub(crate) fn read_ir_reader<R: io::Read>(
 ///
 /// Handles PCM16, PCM24, and IEEE float32 in mono.
 /// Scans for `"fmt "` and `"data"` chunks rather than assuming fixed offsets.
+/// Production loading goes through [`parse_wav_stereo`]; this mono-only entry
+/// point exists for the parser conformance suite.
+#[cfg(test)]
 pub(crate) fn parse_wav(data: &[u8]) -> io::Result<(Vec<f32>, u32)> {
     let (left, right, rate) = parse_wav_inner(data, 1)?;
     debug_assert!(

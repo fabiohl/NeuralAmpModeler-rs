@@ -54,10 +54,9 @@ impl BenchHandler {
     fn new(capacity: usize) -> Self {
         let mut gc_pool = Vec::with_capacity(capacity);
         for _ in 0..capacity {
-            gc_pool.push(GcItem::CabSimSwap(Box::new(CabSimSwapPayload {
-                generation: 0,
-                pair: None,
-            })));
+            gc_pool.push(GcItem::CabSimSwap(Box::new(CabSimSwapPayload::new(
+                0, None,
+            ))));
         }
         Self {
             retained_payloads: Vec::with_capacity(capacity),
@@ -224,10 +223,7 @@ fn bench_swap_drain_budget_exceeded_deferred(c: &mut Criterion) {
 }
 
 fn gc_item() -> GcItem {
-    GcItem::CabSimSwap(Box::new(CabSimSwapPayload {
-        generation: 0,
-        pair: None,
-    }))
+    GcItem::CabSimSwap(Box::new(CabSimSwapPayload::new(0, None)))
 }
 
 const GC_OVERFLOW_CAP: usize = 32;

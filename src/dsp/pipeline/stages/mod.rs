@@ -24,8 +24,6 @@ pub use bridge::write_bridge_stamped;
 pub use inference::run_inference;
 /// Streaming inference pass with strict host cardinality (F-PERF-002).
 pub use inference::run_inference_streaming;
-/// Legacy denormal dither offset retained for API compatibility.
-pub use input::DENORMAL_DITHER_OFFSET;
 #[cfg(feature = "testing")]
 #[cfg_attr(docsrs, doc(cfg(feature = "testing")))]
 pub use input::DISABLE_GATE;

@@ -272,9 +272,9 @@ fn smoother_metrics() {
 
 fn make_resampler(linear: bool, host: u32, nam: u32) -> NamResampler {
     let built = if linear {
-        NamResampler::new_linear_simple_typed(host, nam)
+        NamResampler::new_linear(host, nam)
     } else {
-        NamResampler::new_simple_typed(host, nam)
+        NamResampler::new(host, nam)
     };
     built.expect("resampler construction")
 }

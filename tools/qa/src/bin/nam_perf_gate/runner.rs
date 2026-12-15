@@ -48,6 +48,7 @@ struct RunCtx {
     abs_noise_floor_ns: Option<f64>,
     check_stability: bool,
     strict_stability: bool,
+    confirm_regressions: bool,
 }
 
 impl RunCtx {
@@ -103,6 +104,7 @@ impl RunCtx {
         let abs_noise_floor_ns = parse_f64(flags, "abs-noise-floor-ns", "run");
         let strict_stability = flags.get_bool("strict-stability");
         let check_stability = flags.get_bool("check-stability") || strict_stability;
+        let confirm_regressions = flags.get_bool("confirm-regressions");
 
         Self {
             baseline_dir,
@@ -121,6 +123,7 @@ impl RunCtx {
             abs_noise_floor_ns,
             check_stability,
             strict_stability,
+            confirm_regressions,
         }
     }
 
@@ -315,15 +318,37 @@ fn apply_thermal_cooldown(cooldown: u64) {
     }
 }
 
+fn probe_rt_scheduler_supported() -> bool {
+    #[cfg(unix)]
+    {
+        Command::new("chrt")
+            .args(["-f", "80", "true"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false)
+    }
+    #[cfg(not(unix))]
+    {
+        false
+    }
+}
+
 fn build_bench_command(
     bench_exe: Option<&Path>,
     suite: &str,
     bench_core: Option<u32>,
+    use_rt_priority: bool,
     extra_args: &[&str],
 ) -> Command {
     if let Some(core) = bench_core {
         let mut c = Command::new("taskset");
         c.arg("-c").arg(core.to_string());
+        if use_rt_priority {
+            c.args(["chrt", "-f", "80"]);
+        }
         if let Some(exe) = bench_exe {
             c.arg(exe).arg("--bench").args(extra_args);
         } else {
@@ -396,36 +421,66 @@ fn spawn_log_tee<R: Read + Send + 'static>(
     })
 }
 
-/// Spawns the benchmark binary (optionally pinned with `taskset`) and tees stdout/stderr to `log_path`.
+/// Spawns the benchmark binary (optionally pinned with `taskset` and best-effort `chrt -f 80`)
+/// and tees stdout/stderr to `ctx.log_path`.
 fn run_benchmark_process(
+    ctx: &RunCtx,
     bench_exe: Option<&Path>,
-    suite: &str,
-    bench_core: Option<u32>,
     extra_args: &[&str],
-    log_path: &str,
-    baseline_name: &str,
-    run_id: &str,
+    append_log: bool,
 ) -> io::Result<i32> {
-    if let Some(parent) = Path::new(log_path).parent() {
+    if let Some(parent) = Path::new(&ctx.log_path).parent() {
         fs::create_dir_all(parent)?;
     }
     let date_str = current_utc_iso();
     let exe_display = bench_exe
         .map(|p| p.display().to_string())
-        .unwrap_or_else(|| format!("cargo bench --bench {suite}"));
+        .unwrap_or_else(|| format!("cargo bench --bench {}", ctx.suite));
+    let tag = if append_log {
+        "NAM_REGRESSION_GATE_CONFIRM"
+    } else {
+        "NAM_REGRESSION_GATE"
+    };
     let header = format!(
-        "# [NAM_REGRESSION_GATE] bench_exe={exe_display} baseline={baseline_name} run_id={run_id} date={date_str}\n"
+        "# [{tag}] bench_exe={exe_display} baseline={} run_id={} date={date_str}\n",
+        ctx.baseline, ctx.run_id
     );
-    fs::write(log_path, header)?;
+    if append_log {
+        let mut f = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&ctx.log_path)?;
+        f.write_all(header.as_bytes())?;
+    } else {
+        fs::write(&ctx.log_path, header)?;
+    }
 
-    let mut cmd = build_bench_command(bench_exe, suite, bench_core, extra_args);
+    let use_rt_priority = if ctx.resolved_core.is_some() {
+        let ok = probe_rt_scheduler_supported();
+        if !ok {
+            eprintln!(
+                "WARN: chrt -f 80 unavailable or unpermitted, running pinned without SCHED_FIFO"
+            );
+        }
+        ok
+    } else {
+        false
+    };
+
+    let mut cmd = build_bench_command(
+        bench_exe,
+        &ctx.suite,
+        ctx.resolved_core,
+        use_rt_priority,
+        extra_args,
+    );
 
     // Fall back to unpinned execution if `taskset` is unavailable on the host.
     let mut child = match cmd.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() {
         Ok(child) => child,
-        Err(e) if bench_core.is_some() && e.kind() == io::ErrorKind::NotFound => {
+        Err(e) if ctx.resolved_core.is_some() && e.kind() == io::ErrorKind::NotFound => {
             eprintln!("WARN: taskset not found in PATH, running without CPU pinning");
-            build_bench_command(bench_exe, suite, None, extra_args)
+            build_bench_command(bench_exe, &ctx.suite, None, false, extra_args)
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
                 .spawn()?
@@ -447,7 +502,7 @@ fn run_benchmark_process(
         OpenOptions::new()
             .create(true)
             .append(true)
-            .open(log_path)?,
+            .open(&ctx.log_path)?,
     ));
 
     let t_out = spawn_log_tee(stdout, Arc::clone(&log_file), false);
@@ -556,15 +611,7 @@ fn run_bootstrap(ctx: &RunCtx, bench_exe: Option<&Path>) -> ! {
 
     let t0 = Instant::now();
     let extra = ["--save-baseline", &ctx.baseline];
-    let bench_rc = match run_benchmark_process(
-        bench_exe,
-        &ctx.suite,
-        ctx.resolved_core,
-        &extra,
-        &ctx.log_path,
-        &ctx.baseline,
-        &ctx.run_id,
-    ) {
+    let bench_rc = match run_benchmark_process(ctx, bench_exe, &extra, false) {
         Ok(rc) => rc,
         Err(e) => run_error(format!("Failed to execute benchmark: {e}")),
     };
@@ -588,7 +635,7 @@ fn run_bootstrap(ctx: &RunCtx, bench_exe: Option<&Path>) -> ! {
         Ok(count) => {
             let manifest_p = ctx.manifest.as_deref().map(Path::new);
             let expected_count = expected_bench_ids_for_suite(&ctx.suite, manifest_p)
-                .unwrap_or_else(|e| run_error(e))
+                .unwrap_or_else(|e| run_error(e.to_string()))
                 .len();
             if count != expected_count {
                 run_error(format!(
@@ -682,15 +729,7 @@ fn run_check(ctx: &RunCtx, bench_exe: Option<&Path>) -> ! {
 
     let t0 = Instant::now();
     let extra = ["--baseline", &ctx.baseline];
-    let bench_rc = match run_benchmark_process(
-        bench_exe,
-        &ctx.suite,
-        ctx.resolved_core,
-        &extra,
-        &ctx.log_path,
-        &ctx.baseline,
-        &ctx.run_id,
-    ) {
+    let bench_rc = match run_benchmark_process(ctx, bench_exe, &extra, false) {
         Ok(rc) => rc,
         Err(e) => run_error(format!("Failed to execute benchmark: {e}")),
     };
@@ -701,10 +740,10 @@ fn run_check(ctx: &RunCtx, bench_exe: Option<&Path>) -> ! {
         ctx.fail_check(1, "Benchmark run failed");
     }
 
-    verify_coverage_and_verdict(ctx, &dur_str);
+    verify_coverage_and_verdict(ctx, bench_exe, &dur_str);
 }
 
-fn verify_coverage_and_verdict(ctx: &RunCtx, dur_str: &str) -> ! {
+fn verify_coverage_and_verdict(ctx: &RunCtx, bench_exe: Option<&Path>, dur_str: &str) -> ! {
     // Reconcile executed benchmarks against the expected manifest and saved baseline series.
     let log_text = fs::read_to_string(&ctx.log_path).unwrap_or_default();
 
@@ -739,7 +778,7 @@ fn verify_coverage_and_verdict(ctx: &RunCtx, dur_str: &str) -> ! {
     };
 
     // Evaluate statistical CI bounds from Criterion's `change/estimates.json` artifacts.
-    let outcome = match regression_verdict_with_options(
+    let mut outcome = match regression_verdict_with_options(
         &log_text,
         Path::new(&ctx.criterion_root),
         &opts,
@@ -752,6 +791,51 @@ fn verify_coverage_and_verdict(ctx: &RunCtx, dur_str: &str) -> ! {
         }
         Ok(out) => out,
     };
+
+    let initial_regressions: Vec<String> =
+        outcome.regressions().map(|f| f.id().to_string()).collect();
+    if !initial_regressions.is_empty() && ctx.confirm_regressions {
+        eprintln!(
+            "\n[CONFIRM] Re-running {} flagged benchmark(s) individually to rule out transient jitter: {}",
+            initial_regressions.len(),
+            initial_regressions.join(", ")
+        );
+        for reg_id in &initial_regressions {
+            let confirm_args = [reg_id.as_str(), "--exact", "--baseline", &ctx.baseline];
+            let confirm_rc = match run_benchmark_process(ctx, bench_exe, &confirm_args, true) {
+                Ok(rc) => rc,
+                Err(e) => run_error(format!(
+                    "Failed to execute confirmation benchmark '{reg_id}': {e}"
+                )),
+            };
+            if confirm_rc != 0 {
+                eprintln!(
+                    "\n❌ Confirmation benchmark run failed for '{reg_id}' (status={confirm_rc})"
+                );
+                ctx.fail_check(1, "Benchmark run failed during regression confirmation");
+            }
+        }
+        outcome = match regression_verdict_with_options(
+            &log_text,
+            Path::new(&ctx.criterion_root),
+            &opts,
+        ) {
+            Err(VerdictBlind) => {
+                eprintln!(
+                    "\n❌ REGRESSION VERDICT BLIND — Criterion comparison artifacts missing/unreadable after confirmation"
+                );
+                ctx.fail_check(1, "REGRESSION_BLIND");
+            }
+            Ok(out) => out,
+        };
+        let remaining_ids: std::collections::HashSet<&str> =
+            outcome.regressions().map(|f| f.id()).collect();
+        for reg_id in &initial_regressions {
+            if !remaining_ids.contains(reg_id.as_str()) {
+                eprintln!("  ✓ Transient regression cleared on re-run: {reg_id}");
+            }
+        }
+    }
 
     let regressions: Vec<_> = outcome.regressions().collect();
     if !regressions.is_empty() {
@@ -881,4 +965,83 @@ fn print_run_help() {
     println!("                    [--check-stability] [--strict-stability]");
     println!("                    [--confirm-regressions] [--bench-exe <path>]");
     println!("                    [--strict]");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ffi::OsStr;
+
+    #[test]
+    fn build_bench_command_wraps_chrt_only_when_pinned_and_enabled() {
+        let exe = Path::new("/tmp/regression_gate");
+        let extra = ["--baseline", "ci-baseline"];
+
+        let pinned_rt = build_bench_command(Some(exe), "regression_gate", Some(8), true, &extra);
+        assert_eq!(pinned_rt.get_program(), OsStr::new("taskset"));
+        let args: Vec<&str> = pinned_rt
+            .get_args()
+            .map(|a| a.to_str().expect("utf8"))
+            .collect();
+        assert_eq!(
+            args,
+            [
+                "-c",
+                "8",
+                "chrt",
+                "-f",
+                "80",
+                "/tmp/regression_gate",
+                "--bench",
+                "--baseline",
+                "ci-baseline"
+            ]
+        );
+
+        let pinned_no_rt =
+            build_bench_command(Some(exe), "regression_gate", Some(8), false, &extra);
+        let args_no_rt: Vec<&str> = pinned_no_rt
+            .get_args()
+            .map(|a| a.to_str().expect("utf8"))
+            .collect();
+        assert_eq!(
+            args_no_rt,
+            [
+                "-c",
+                "8",
+                "/tmp/regression_gate",
+                "--bench",
+                "--baseline",
+                "ci-baseline"
+            ]
+        );
+
+        let unpinned = build_bench_command(Some(exe), "regression_gate", None, true, &extra);
+        assert_eq!(unpinned.get_program(), OsStr::new("/tmp/regression_gate"));
+    }
+
+    #[test]
+    fn run_ctx_parses_confirm_regressions_flag() {
+        let args = vec![
+            "--check".to_string(),
+            "--confirm-regressions".to_string(),
+            "--bench-core".to_string(),
+            "0".to_string(),
+        ];
+        let flags = parse_flags_full(
+            &args,
+            &["bench-core"],
+            &[
+                "check",
+                "bootstrap-baseline",
+                "check-stability",
+                "strict-stability",
+                "confirm-regressions",
+                "strict",
+            ],
+        )
+        .expect("parse flags");
+        let ctx = RunCtx::from_flags(&flags);
+        assert!(ctx.confirm_regressions);
+    }
 }

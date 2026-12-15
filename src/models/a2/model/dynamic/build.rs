@@ -7,7 +7,9 @@
 //! the model layers with runtime-dimensioned weights. Supports
 //! gating/blending (2× bottleneck), head1x1, and per-layer FiLM.
 
+use crate::common::diagnostics::NamErrorCode;
 use crate::math::common::AlignedVec;
+use crate::models::ModelError;
 use crate::models::a2::gating::GatingMode;
 use crate::models::a2::head::A2HeadConv;
 use crate::models::a2::layer::A2Layer;
@@ -21,17 +23,20 @@ impl WaveNetA2Dyn {
     /// Loads weights from a flat f32 slice in A2 stream order.
     ///
     /// Convenience wrapper: starts at position 0 and checks exhaustion.
-    pub fn set_weights(&mut self, weights: &[f32]) -> Result<(), String> {
+    pub fn set_weights(&mut self, weights: &[f32]) -> Result<(), ModelError> {
         let total = weights.len();
         let mut pos: usize = 0;
         self.load_weights_inner(weights, &mut pos, total)?;
         if pos != total {
             self.runtime_weight_layout = Err(super::super::A2WeightUpdateError::NotLoaded);
-            return Err(format!(
-                "set_weights: stream has {} unconsumed f32 (consumed {}, total {})",
-                total - pos,
-                pos,
-                total
+            return Err(ModelError::new(
+                NamErrorCode::WeightCountMismatch,
+                format!(
+                    "set_weights: stream has {} unconsumed f32 (consumed {}, total {})",
+                    total - pos,
+                    pos,
+                    total
+                ),
             ));
         }
         Ok(())
@@ -47,7 +52,7 @@ impl WaveNetA2Dyn {
         weights: &[f32],
         pos: &mut usize,
         total: usize,
-    ) -> Result<(), String> {
+    ) -> Result<(), ModelError> {
         self.runtime_weight_layout = Err(super::super::A2WeightUpdateError::NotLoaded);
         self.load_rechannel_weights(weights, pos, total)?;
 
@@ -66,12 +71,25 @@ impl WaveNetA2Dyn {
                 let packed_len = self
                     .max_buffer_size
                     .checked_mul(self.condition_size)
-                    .ok_or_else(|| "A2 condition packed scratch size overflow".to_string())?;
-                self.cond_packed_scratch = AlignedVec::new(packed_len, 0.0f32)
-                    .map_err(|e| format!("A2 condition packed scratch allocation failed: {e}"))?;
+                    .ok_or_else(|| {
+                        ModelError::new(
+                            NamErrorCode::ModelBuildFailed,
+                            "A2 condition packed scratch size overflow",
+                        )
+                    })?;
+                self.cond_packed_scratch = AlignedVec::new(packed_len, 0.0f32).map_err(|e| {
+                    ModelError::new(
+                        NamErrorCode::OutOfMemory,
+                        format!("A2 condition packed scratch allocation failed: {e}"),
+                    )
+                })?;
             } else {
-                self.cond_packed_scratch = AlignedVec::new(0, 0.0f32)
-                    .map_err(|e| format!("A2 condition packed scratch allocation failed: {e}"))?;
+                self.cond_packed_scratch = AlignedVec::new(0, 0.0f32).map_err(|e| {
+                    ModelError::new(
+                        NamErrorCode::OutOfMemory,
+                        format!("A2 condition packed scratch allocation failed: {e}"),
+                    )
+                })?;
             }
             self.cond_packed_frames = 0;
         }
@@ -86,14 +104,18 @@ impl WaveNetA2Dyn {
         weights: &[f32],
         pos: &mut usize,
         total: usize,
-    ) -> Result<(), String> {
+    ) -> Result<(), ModelError> {
         let channels = self.channels;
         let in_ch = self.input_channels;
         let rw_count = in_ch * channels;
         let rw_f32 =
             super::super::set_weights::read_slice(weights, pos, rw_count, total, "rechannel_w")?;
-        self.rechannel_w_f32 = AlignedVec::new(rw_count, 0.0f32)
-            .map_err(|e| format!("A2 weight buffer allocation failed: {e}"))?;
+        self.rechannel_w_f32 = AlignedVec::new(rw_count, 0.0f32).map_err(|e| {
+            ModelError::new(
+                NamErrorCode::OutOfMemory,
+                format!("A2 weight buffer allocation failed: {e}"),
+            )
+        })?;
         self.rechannel_w_f32.copy_from_slice(rw_f32);
         Ok(())
     }
@@ -105,7 +127,7 @@ impl WaveNetA2Dyn {
         pos: &mut usize,
         total: usize,
         i: usize,
-    ) -> Result<A2Layer, String> {
+    ) -> Result<A2Layer, ModelError> {
         let channels = self.channels;
         let bottleneck = self.bottleneck;
         let ksize = self.kernel_sizes[i];
@@ -131,9 +153,12 @@ impl WaveNetA2Dyn {
                 "A2 grouped conv: groups_input={groups_in} does not exactly divide \
                  channels={channels} / conv_out={conv_out} — rejecting weight stream"
             );
-            return Err(format!(
-                "A2 grouped conv: groups_input ({groups_in}) must exactly divide \
-                 channels ({channels}) and conv_out ({conv_out})"
+            return Err(ModelError::new(
+                NamErrorCode::InvalidModelTopology,
+                format!(
+                    "A2 grouped conv: groups_input ({groups_in}) must exactly divide \
+                     channels ({channels}) and conv_out ({conv_out})"
+                ),
             ));
         }
         let conv_w_count = (channels * conv_out / groups_in) * ksize;
@@ -153,8 +178,12 @@ impl WaveNetA2Dyn {
             total,
             &format!("layer[{i}].conv_b"),
         )?;
-        let conv_b = AlignedVec::from_vec(conv_b_f32.to_vec())
-            .map_err(|e| format!("A2 weight buffer allocation failed: {e}"))?;
+        let conv_b = AlignedVec::from_vec(conv_b_f32.to_vec()).map_err(|e| {
+            ModelError::new(
+                NamErrorCode::OutOfMemory,
+                format!("A2 weight buffer allocation failed: {e}"),
+            )
+        })?;
 
         let conv = if groups_in > 1 {
             crate::models::a2::conv1d::A2Conv1d::new_grouped(
@@ -165,12 +194,16 @@ impl WaveNetA2Dyn {
                     "A2 grouped conv rejected (layer[{i}], channels={channels}, \
                      conv_out={conv_out}, kernel={ksize}, groups={groups_in}): {e:?}"
                 );
-                format!("A2 grouped conv creation failed: {e:?}")
+                ModelError::new(e, format!("A2 grouped conv creation failed: {e:?}"))
             })?
         } else {
             let conv_w_padded = conv_out.div_ceil(4) * 4 * channels * ksize;
-            let mut conv_w = AlignedVec::new(conv_w_padded, 0.0f32)
-                .map_err(|e| format!("A2 weight buffer allocation failed: {e}"))?;
+            let mut conv_w = AlignedVec::new(conv_w_padded, 0.0f32).map_err(|e| {
+                ModelError::new(
+                    NamErrorCode::OutOfMemory,
+                    format!("A2 weight buffer allocation failed: {e}"),
+                )
+            })?;
             transpose_conv1d_interleaved_4wide(conv_w_f32, &mut conv_w, channels, conv_out, ksize);
             crate::models::a2::conv1d::A2Conv1d::try_new(
                 conv_w, conv_b, true, dilation, channels, conv_out, ksize,
@@ -197,10 +230,13 @@ impl WaveNetA2Dyn {
                  condition_size={} / conv_out={conv_out} — rejecting weight stream",
                 self.condition_size
             );
-            return Err(format!(
-                "A2 mixin: groups_input_mixin ({mg}) must exactly divide \
-                 condition_size ({}) and conv_out ({conv_out})",
-                self.condition_size
+            return Err(ModelError::new(
+                NamErrorCode::InvalidModelTopology,
+                format!(
+                    "A2 mixin: groups_input_mixin ({mg}) must exactly divide \
+                     condition_size ({}) and conv_out ({conv_out})",
+                    self.condition_size
+                ),
             ));
         }
         let mixin_in_pg = self.condition_size / mg as usize;
@@ -213,8 +249,12 @@ impl WaveNetA2Dyn {
             total,
             &format!("layer[{i}].mixin_w"),
         )?;
-        let mut mixin_w_row = AlignedVec::new(mixin_count, 0.0f32)
-            .map_err(|e| format!("A2 weight buffer allocation failed: {e}"))?;
+        let mut mixin_w_row = AlignedVec::new(mixin_count, 0.0f32).map_err(|e| {
+            ModelError::new(
+                NamErrorCode::OutOfMemory,
+                format!("A2 weight buffer allocation failed: {e}"),
+            )
+        })?;
         // Reorder from group-major to per-output-channel-major:
         // Stream: for each group g, then oc, then ic.
         // Storage: mixin_w_row[oc * in_per_group + ic_local].
@@ -235,8 +275,12 @@ impl WaveNetA2Dyn {
         // [in_pg][out_per_g] within each group block, so the hot path can
         // use contiguous 8-wide SIMD loads across output channels with
         // Broadcast condition.
-        let mut mixin_w = AlignedVec::new(mixin_count, 0.0f32)
-            .map_err(|e| format!("A2 weight buffer allocation failed: {e}"))?;
+        let mut mixin_w = AlignedVec::new(mixin_count, 0.0f32).map_err(|e| {
+            ModelError::new(
+                NamErrorCode::OutOfMemory,
+                format!("A2 weight buffer allocation failed: {e}"),
+            )
+        })?;
         for g in 0..mg as usize {
             let group_base = g * mixin_out_per_g * mixin_in_pg;
             let out_start = g * mixin_out_per_g;
@@ -259,9 +303,12 @@ impl WaveNetA2Dyn {
                 "A2 layer1x1: groups={lg} does not exactly divide \
                  bottleneck={bottleneck} / channels={channels} — rejecting weight stream"
             );
-            return Err(format!(
-                "A2 layer1x1: groups ({lg}) must exactly divide \
-                 bottleneck ({bottleneck}) and channels ({channels})"
+            return Err(ModelError::new(
+                NamErrorCode::InvalidModelTopology,
+                format!(
+                    "A2 layer1x1: groups ({lg}) must exactly divide \
+                     bottleneck ({bottleneck}) and channels ({channels})"
+                ),
             ));
         }
         let l1x1_in_pg = bottleneck / lg as usize;
@@ -279,8 +326,12 @@ impl WaveNetA2Dyn {
             &format!("layer[{i}].l1x1_w"),
         )?;
         let l1x1_w = if lg > 1 {
-            let mut w = AlignedVec::new(l1x1_w_count, 0.0f32)
-                .map_err(|e| format!("A2 weight buffer allocation failed: {e}"))?;
+            let mut w = AlignedVec::new(l1x1_w_count, 0.0f32).map_err(|e| {
+                ModelError::new(
+                    NamErrorCode::OutOfMemory,
+                    format!("A2 weight buffer allocation failed: {e}"),
+                )
+            })?;
             let mut src_idx = 0usize;
             for g in 0..lg as usize {
                 let out_start = g * l1x1_out_per_g;
@@ -294,8 +345,12 @@ impl WaveNetA2Dyn {
             }
             w
         } else {
-            let mut w = AlignedVec::new(l1x1_w_count, 0.0f32)
-                .map_err(|e| format!("A2 weight buffer allocation failed: {e}"))?;
+            let mut w = AlignedVec::new(l1x1_w_count, 0.0f32).map_err(|e| {
+                ModelError::new(
+                    NamErrorCode::OutOfMemory,
+                    format!("A2 weight buffer allocation failed: {e}"),
+                )
+            })?;
             transpose_dense_f32(l1x1_w_f32, &mut w, bottleneck, channels);
             w
         };
@@ -307,8 +362,12 @@ impl WaveNetA2Dyn {
             total,
             &format!("layer[{i}].l1x1_b"),
         )?;
-        let l1x1_b = AlignedVec::from_vec(l1x1_b_f32.to_vec())
-            .map_err(|e| format!("A2 weight buffer allocation failed: {e}"))?;
+        let l1x1_b = AlignedVec::from_vec(l1x1_b_f32.to_vec()).map_err(|e| {
+            ModelError::new(
+                NamErrorCode::OutOfMemory,
+                format!("A2 weight buffer allocation failed: {e}"),
+            )
+        })?;
 
         let mut layer = A2Layer::new_dyn(
             conv,
@@ -351,8 +410,7 @@ impl WaveNetA2Dyn {
 
         // FiLM layers (if active in layer_raw JSON) — read weights after l1x1 bias.
         if let Some(ref raw) = self.layer_raw {
-            let configs =
-                super::super::set_weights::parse_film_configs(raw).map_err(|e| e.to_string())?;
+            let configs = super::super::set_weights::parse_film_configs(raw)?;
             super::super::set_weights::load_film_for_layer_dynamic(
                 &mut layer,
                 &configs,
@@ -383,7 +441,7 @@ impl WaveNetA2Dyn {
         total: usize,
         i: usize,
         bottleneck: usize,
-    ) -> Result<(), String> {
+    ) -> Result<(), ModelError> {
         if !self.head1x1_active {
             return Ok(());
         }
@@ -403,9 +461,12 @@ impl WaveNetA2Dyn {
                 "A2 head1x1: h1_in={h1_in} does not exactly divide \
                  bottleneck={bottleneck} / head_accum_size={h1_out} — rejecting weight stream"
             );
-            return Err(format!(
-                "A2 head1x1: h1_in ({h1_in}) must exactly divide \
-                 bottleneck ({bottleneck}) and head_accum_size ({h1_out})"
+            return Err(ModelError::new(
+                NamErrorCode::InvalidModelTopology,
+                format!(
+                    "A2 head1x1: h1_in ({h1_in}) must exactly divide \
+                     bottleneck ({bottleneck}) and head_accum_size ({h1_out})"
+                ),
             ));
         } else {
             bottleneck / h1_in
@@ -421,8 +482,12 @@ impl WaveNetA2Dyn {
         )?;
         let h1_w = if h1_is_grouped {
             // Grouped head1x1 keeps contiguous per-group `[out_per_g][in_per_g]` rows.
-            let mut w = AlignedVec::new(h1_w_count, 0.0f32)
-                .map_err(|e| format!("A2 weight buffer allocation failed: {e}"))?;
+            let mut w = AlignedVec::new(h1_w_count, 0.0f32).map_err(|e| {
+                ModelError::new(
+                    NamErrorCode::OutOfMemory,
+                    format!("A2 weight buffer allocation failed: {e}"),
+                )
+            })?;
             let out_per_g = h1_out / h1_groups;
             let in_per_g = h1_in;
             let mut src_idx = 0usize;
@@ -439,8 +504,12 @@ impl WaveNetA2Dyn {
             w
         } else {
             // Un-grouped dense head1x1 transposes `[out][in]` -> `[in][out]` for GEMV SIMD loads.
-            let mut w = AlignedVec::new(h1_w_count, 0.0f32)
-                .map_err(|e| format!("A2 weight buffer allocation failed: {e}"))?;
+            let mut w = AlignedVec::new(h1_w_count, 0.0f32).map_err(|e| {
+                ModelError::new(
+                    NamErrorCode::OutOfMemory,
+                    format!("A2 weight buffer allocation failed: {e}"),
+                )
+            })?;
             transpose_dense_f32(h1_w_f32, &mut w, h1_in, h1_out);
             w
         };
@@ -451,8 +520,12 @@ impl WaveNetA2Dyn {
             total,
             &format!("layer[{i}].head1x1_b"),
         )?;
-        let mut h1_b = AlignedVec::new(h1_out, 0.0f32)
-            .map_err(|e| format!("A2 weight buffer allocation failed: {e}"))?;
+        let mut h1_b = AlignedVec::new(h1_out, 0.0f32).map_err(|e| {
+            ModelError::new(
+                NamErrorCode::OutOfMemory,
+                format!("A2 weight buffer allocation failed: {e}"),
+            )
+        })?;
         h1_b.copy_from_slice(h1_b_f32);
         debug_assert_eq!(
             h1_w.len(),
@@ -480,7 +553,7 @@ impl WaveNetA2Dyn {
         weights: &[f32],
         pos: &mut usize,
         total: usize,
-    ) -> Result<(), String> {
+    ) -> Result<(), ModelError> {
         let channels = self.head_accum_size;
         let head_k = self.head_kernel_size;
         let head_size = self.head_size;
@@ -493,16 +566,20 @@ impl WaveNetA2Dyn {
                 total,
                 "head_w",
             )?;
-            let mut head_w = AlignedVec::new(head_k * channels, 0.0f32)
-                .map_err(|e| format!("A2 weight buffer allocation failed: {e}"))?;
+            let mut head_w = AlignedVec::new(head_k * channels, 0.0f32).map_err(|e| {
+                ModelError::new(
+                    NamErrorCode::OutOfMemory,
+                    format!("A2 weight buffer allocation failed: {e}"),
+                )
+            })?;
             transpose_head_w(head_w_f32, &mut head_w, channels, head_k);
 
             let head_b = {
                 let s = super::super::set_weights::read_slice(weights, pos, 1, total, "head_b")?;
                 if !s[0].is_finite() {
-                    return Err(format!(
-                        "set_weights: head_b is not finite (value: {:e})",
-                        s[0]
+                    return Err(ModelError::new(
+                        NamErrorCode::NamJsonWeightNotFinite,
+                        format!("set_weights: head_b is not finite (value: {:e})", s[0]),
                     ));
                 }
                 s[0]
@@ -512,9 +589,9 @@ impl WaveNetA2Dyn {
                 let s =
                     super::super::set_weights::read_slice(weights, pos, 1, total, "head_scale")?;
                 if !s[0].is_finite() {
-                    return Err(format!(
-                        "set_weights: head_scale is not finite (value: {:e})",
-                        s[0]
+                    return Err(ModelError::new(
+                        NamErrorCode::NamJsonWeightNotFinite,
+                        format!("set_weights: head_scale is not finite (value: {:e})", s[0]),
                     ));
                 }
                 s[0]
@@ -534,16 +611,24 @@ impl WaveNetA2Dyn {
                 total,
                 "head_rechannel_w",
             )?;
-            let mut head_w = AlignedVec::new(total_w_count, 0.0f32)
-                .map_err(|e| format!("A2 weight buffer allocation failed: {e}"))?;
+            let mut head_w = AlignedVec::new(total_w_count, 0.0f32).map_err(|e| {
+                ModelError::new(
+                    NamErrorCode::OutOfMemory,
+                    format!("A2 weight buffer allocation failed: {e}"),
+                )
+            })?;
             for oc in 0..head_size {
                 let src = &head_w_f32[oc * per_oc_w_count..(oc + 1) * per_oc_w_count];
                 let dst = &mut head_w[oc * per_oc_w_count..(oc + 1) * per_oc_w_count];
                 transpose_head_w(src, dst, channels, head_k);
             }
 
-            let mut head_b = AlignedVec::new(head_size, 0.0f32)
-                .map_err(|e| format!("A2 weight buffer allocation failed: {e}"))?;
+            let mut head_b = AlignedVec::new(head_size, 0.0f32).map_err(|e| {
+                ModelError::new(
+                    NamErrorCode::OutOfMemory,
+                    format!("A2 weight buffer allocation failed: {e}"),
+                )
+            })?;
             if self.head_bias {
                 let head_b_f32 = super::super::set_weights::read_slice(
                     weights,
@@ -554,9 +639,12 @@ impl WaveNetA2Dyn {
                 )?;
                 for &b in head_b_f32 {
                     if !b.is_finite() {
-                        return Err(format!(
-                            "set_weights: head_rechannel_b contains non-finite value (value: {:e})",
-                            b
+                        return Err(ModelError::new(
+                            NamErrorCode::NamJsonWeightNotFinite,
+                            format!(
+                                "set_weights: head_rechannel_b contains non-finite value (value: {:e})",
+                                b
+                            ),
                         ));
                     }
                 }
@@ -566,8 +654,12 @@ impl WaveNetA2Dyn {
             // Head scale is a model-level scalar in C++ NAMCore WaveNet::_head_scale,
             // NOT a per-channel array consumed during head rechannel. Allocate 1.0f32
             // without consuming floats from weights.
-            let head_scale = AlignedVec::new(head_size, 1.0f32)
-                .map_err(|e| format!("A2 weight buffer allocation failed: {e}"))?;
+            let head_scale = AlignedVec::new(head_size, 1.0f32).map_err(|e| {
+                ModelError::new(
+                    NamErrorCode::OutOfMemory,
+                    format!("A2 weight buffer allocation failed: {e}"),
+                )
+            })?;
 
             self.head_rechannel_w = head_w;
             self.head_rechannel_b = head_b;

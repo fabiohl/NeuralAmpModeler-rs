@@ -22,6 +22,7 @@
 //! computed with the oldest-to-newest history window plus the scalar bias,
 //! without tanh or head_scale (those are exclusive to WaveNet).
 
+use super::ModelError;
 use super::NamModel;
 use super::linear_fft::LinearFftState;
 use super::sealed;
@@ -496,7 +497,7 @@ impl NamModel for LinearModel {
         self.prewarm_pending == 0
     }
 
-    fn reset(&mut self, sample_rate: u32, max_buffer_size: usize) -> anyhow::Result<()> {
+    fn reset(&mut self, sample_rate: u32, max_buffer_size: usize) -> Result<(), ModelError> {
         // State cleanup is unconditional: the FIR history and the FFT tail must
         // always be silenced, regardless of `prewarm_on_reset`. The flag only
         // gates the optional priming pass afterwards.

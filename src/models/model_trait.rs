@@ -3,6 +3,7 @@
 
 //! Sealed [`NamModel`] trait contract and shared prewarm/cost helpers.
 
+use super::ModelError;
 use super::plane_adapter;
 
 // =============================================================================
@@ -526,7 +527,7 @@ pub trait NamModel: Send + Sync + sealed::Sealed {
     /// model.reset(48_000, 128)?;
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
-    fn reset(&mut self, _sample_rate: u32, max_buffer_size: usize) -> anyhow::Result<()> {
+    fn reset(&mut self, _sample_rate: u32, max_buffer_size: usize) -> Result<(), ModelError> {
         self.clear_state();
         if self.prewarm_on_reset() {
             self.prewarm(max_buffer_size);
@@ -543,7 +544,7 @@ pub trait NamModel: Send + Sync + sealed::Sealed {
     /// Implementations may return an error if the scratch buffer cannot be
     /// (re)allocated for `max_buf` (out of memory). The default implementation
     /// (no-op) never fails.
-    fn set_max_buffer_size(&mut self, _max_buf: usize) -> anyhow::Result<()> {
+    fn set_max_buffer_size(&mut self, _max_buf: usize) -> Result<(), ModelError> {
         Ok(())
     }
 

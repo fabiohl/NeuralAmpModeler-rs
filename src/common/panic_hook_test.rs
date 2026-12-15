@@ -349,7 +349,7 @@ fn test_rt_thread_panic_defers_disk_io_until_flush() {
 
     let dir = unique_test_dir("rt-child");
     let exe = std::env::current_exe().expect("test binary path");
-    let status = std::process::Command::new(exe)
+    let output = std::process::Command::new(exe)
         .args([
             "--exact",
             "common::panic_hook::tests::test_rt_thread_panic_defers_disk_io_until_flush",
@@ -358,9 +358,15 @@ fn test_rt_thread_panic_defers_disk_io_until_flush() {
         ])
         .env("NAM_PANIC_RT_CHILD", "1")
         .env("NAM_CRASH_DIR", &dir)
-        .status()
+        .output()
         .expect("spawn isolated child test");
-    assert!(status.success(), "isolated RT panic child failed: {status}");
+    assert!(
+        output.status.success(),
+        "isolated RT panic child failed: {}\nstdout:\n{}\nstderr:\n{}",
+        output.status,
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
     assert_eq!(count_crash_files(&dir), 1, "exactly one report after flush");
 
     let _ = std::fs::remove_dir_all(&dir);
@@ -401,7 +407,7 @@ fn test_rt_panic_skips_previous_hook_and_defers() {
 
     let dir = unique_test_dir("rt-hook-skip");
     let exe = std::env::current_exe().expect("test binary path");
-    let status = std::process::Command::new(exe)
+    let output = std::process::Command::new(exe)
         .args([
             "--exact",
             "common::panic_hook::tests::test_rt_panic_skips_previous_hook_and_defers",
@@ -410,11 +416,14 @@ fn test_rt_panic_skips_previous_hook_and_defers() {
         ])
         .env("NAM_PANIC_RT_HOOK_CHILD", "1")
         .env("NAM_CRASH_DIR", &dir)
-        .status()
+        .output()
         .expect("spawn isolated child test");
     assert!(
-        status.success(),
-        "isolated RT hook-skip child failed: {status}"
+        output.status.success(),
+        "isolated RT hook-skip child failed: {}\nstdout:\n{}\nstderr:\n{}",
+        output.status,
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
     );
     // One file from the deferred RT report (explicit flush) plus one from the
     // non-RT control panic (persisted directly).

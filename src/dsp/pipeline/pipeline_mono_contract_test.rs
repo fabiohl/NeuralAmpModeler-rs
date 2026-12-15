@@ -86,7 +86,7 @@ impl MonoFixture {
         Self {
             streaming,
             output_gain,
-            resampler: NamResampler::new_simple(48_000, 48_000).expect("resampler"),
+            resampler: NamResampler::new(48_000, 48_000).expect("resampler"),
             stream: StreamingResampleBuffer::new(48_000, 48_000, MAX_RESAMP_BUF)
                 .expect("streaming adapter"),
             bridge: DspBridge::new_boxed(),
@@ -124,6 +124,7 @@ impl MonoFixture {
         let mut samples_r = input_r.to_vec();
 
         let ctx = DspPipelineContext {
+            channel_mode: crate::loader::ChannelMode::DualMono,
             resampler: &mut self.resampler,
             os_l: &mut self.os_l,
             os_r: &mut self.os_r,

@@ -30,7 +30,7 @@ pub mod dot_f32_avx512;
 #[cfg(nam_avx512)]
 #[cfg_attr(docsrs, doc(cfg(feature = "avx512")))]
 pub mod dot_f32_avx512vl;
-mod kernel_macro;
+pub(crate) mod kernel_macro;
 /// Scalar reference 4x dot-product kernels.
 pub mod scalar;
 

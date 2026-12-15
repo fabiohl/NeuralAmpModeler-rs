@@ -11,7 +11,6 @@
 /// The input values `vs0..vs7` and the weight-load/FMA chain for all 8 accumulators
 /// are inlined into the loop. The caller provides a `$vs` expression that computes
 /// the broadcast state value at a given index.
-#[macro_export]
 macro_rules! gemv_f32_inner_loop_avx2 {
     (
         $in_c:ident, $in_len:expr, $out_len:expr, $out_c:expr,
@@ -51,3 +50,4 @@ macro_rules! gemv_f32_inner_loop_avx2 {
         }
     };
 }
+pub(crate) use gemv_f32_inner_loop_avx2;

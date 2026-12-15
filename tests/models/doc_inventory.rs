@@ -49,7 +49,6 @@ fn strip_markdown_links(text: &str) -> String {
 /// Extracts feature flag names from text.
 fn extract_feature_refs(text: &str) -> HashSet<String> {
     const KNOWN: &[&str] = &[
-        "dual-mono",
         "testing",
         "heap-audit",
         "pinned",

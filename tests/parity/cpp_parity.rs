@@ -435,12 +435,12 @@ fn run_render_comparison(
 
     use neural_amp_modeler_rs::dsp::resampler::NamResampler;
     let mut resampler_cpp = if actual_sr != model_sr {
-        Some(NamResampler::new_simple(actual_sr, model_sr).expect("Failed to create NamResampler"))
+        Some(NamResampler::new(actual_sr, model_sr).expect("Failed to create NamResampler"))
     } else {
         None
     };
     let mut resampler_rust = if actual_sr != model_sr {
-        Some(NamResampler::new_simple(actual_sr, model_sr).expect("Failed to create NamResampler"))
+        Some(NamResampler::new(actual_sr, model_sr).expect("Failed to create NamResampler"))
     } else {
         None
     };
@@ -3447,7 +3447,7 @@ fn test_planar_route_and_pipeline_multichannel_cpp_parity() {
         // 2. Pipeline `capture_dsp_pipeline_streaming` @ sr == model_sr (bypass resampler, unity thresholds)
         let mut model_pipe = build_model(&model_data).expect("build model_pipe");
         model_pipe.reset(sr, max_blk).expect("reset pipe");
-        let mut resampler = NamResampler::new_simple(sr, sr).expect("resampler");
+        let mut resampler = NamResampler::new(sr, sr).expect("resampler");
         let mut stream = StreamingResampleBuffer::new(sr, sr, max_blk).expect("stream");
         let mut os_l = OversampleEngine::new(OversampleFactor::Off, 8192).unwrap();
         let mut os_r = OversampleEngine::new(OversampleFactor::Off, 8192).unwrap();

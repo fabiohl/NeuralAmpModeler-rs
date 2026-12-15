@@ -7,7 +7,7 @@
 //!
 //! Engine-level gates for the stereo-decoupled `CabSimPair`:
 //!
-//! 1. **Full-pipeline stereo fidelity vs dual mono** (`feature = "dual-mono"`):
+//! 1. **Full-pipeline stereo fidelity vs dual mono**:
 //!    a unified stereo pipeline (independent L/R models + `CabSimPair`) must be
 //!    bit-exact against two 100% isolated mono pipelines (single adapter each)
 //!    — `MSE == 0.0`, `SNR > 120 dB`.
@@ -35,7 +35,9 @@ static GLOBAL: CountingAllocator = CountingAllocator;
 use neural_amp_modeler_rs::dsp::adaptive::{AdaptiveCompute, AdaptiveComputeMode};
 use neural_amp_modeler_rs::dsp::cabsim::adapter::{CabSimAdapter, CabSimPair};
 use neural_amp_modeler_rs::dsp::cabsim::conv::ConvEngine;
-use neural_amp_modeler_rs::dsp::cabsim::loader::CabSimIr;
+use neural_amp_modeler_rs::dsp::cabsim::level_policy::IrLevelPolicy;
+use neural_amp_modeler_rs::dsp::cabsim::loader::CabSimLoadedIr;
+use neural_amp_modeler_rs::dsp::cabsim::resample_ir_aligned;
 use neural_amp_modeler_rs::dsp::gate::{DynamicHysteresis, GateParams};
 use neural_amp_modeler_rs::dsp::oversample::{OversampleEngine, OversampleFactor};
 use neural_amp_modeler_rs::dsp::pipeline::{
@@ -100,7 +102,7 @@ impl CabsimPipeline {
         let close_lin =
             neural_amp_modeler_rs::math::dsp::db_to_linear_fast(gate_params.threshold_close_db);
         Self {
-            resampler: NamResampler::new_simple(host_rate, nam_rate).expect("resampler"),
+            resampler: NamResampler::new(host_rate, nam_rate).expect("resampler"),
             os_l: OversampleEngine::new(OversampleFactor::Off, MAX_RESAMP_BUF).expect("os"),
             os_r: OversampleEngine::new(OversampleFactor::Off, MAX_RESAMP_BUF).expect("os"),
             model_l: None,
@@ -139,6 +141,7 @@ impl CabsimPipeline {
         let bridge_ref = unsafe { BridgeRef::new(&raw mut *self.bridge) };
         let writer = unsafe { DspBridgeWriter::from_ref(bridge_ref) }.expect("bridge non-null");
         let ctx = DspPipelineContext {
+            channel_mode: neural_amp_modeler_rs::loader::ChannelMode::DualMono,
             resampler: &mut self.resampler,
             os_l: &mut self.os_l,
             os_r: &mut self.os_r,
@@ -216,12 +219,12 @@ fn adapter_from_ir(ir: &[f32]) -> CabSimAdapter {
 }
 
 fn pair_from_ir(ir_l: &[f32], ir_r: &[f32]) -> Box<CabSimPair> {
-    Box::new(CabSimPair {
-        l: Box::new(adapter_from_ir(ir_l)),
-        r: Box::new(adapter_from_ir(ir_r)),
-        sample_rate: SAMPLE_RATE,
-        ir_is_mono: ir_l == ir_r,
-    })
+    Box::new(CabSimPair::new(
+        Box::new(adapter_from_ir(ir_l)),
+        Box::new(adapter_from_ir(ir_r)),
+        SAMPLE_RATE,
+        ir_l == ir_r,
+    ))
 }
 
 /// Deterministic stereo signal pair (L != R).
@@ -242,12 +245,11 @@ fn signal_pair(n: usize) -> (Vec<f32>, Vec<f32>) {
     (l, r)
 }
 
-// ── 1. Stereo cabsim fidelity vs dual mono (feature = "dual-mono") ──────────
+// ── 1. Stereo cabsim fidelity vs dual mono ───────────────────────────────────────────
 
 /// A unified stereo pipeline (independent L/R models + `CabSimPair`) is
 /// bit-exact against two isolated mono pipelines (single adapter each) across
 /// multiple blocks: `MSE == 0.0`, `SNR > 120 dB`.
-#[cfg(feature = "dual-mono")]
 #[test]
 fn cabsim_stereo_pipeline_bit_exact_vs_dual_mono() {
     const N_BLOCKS: usize = 96;
@@ -359,7 +361,7 @@ fn cabsim_ir_multirate_resample_is_consistent() {
     let ir_48k = synth_ir(4096, 440.0, 10.0);
 
     // Resample 48 kHz → 44.1 kHz (common host rate).
-    let ir_44100 = CabSimIr::resample(&ir_48k, 48_000, 44_100).expect("resample IR");
+    let ir_44100 = resample_ir_aligned(&ir_48k, 48_000, 44_100).expect("resample IR");
 
     assert!(!ir_44100.is_empty(), "resampled IR must not be empty");
     assert!(
@@ -422,20 +424,30 @@ fn cabsim_ir_multirate_load_metadata() {
     // Canonical IEEE-float WAV writer (src/testing/wav.rs via tests/common).
     common::wav::write_wav_f32(&path, &samples, sr).expect("write IR wav");
 
-    let ir = CabSimIr::load(&path, 48_000, true).expect("load IR at target rate");
+    let ir = CabSimLoadedIr::load_from_path(&path, 48_000, IrLevelPolicy::PeakNormalized)
+        .expect("load IR at target rate");
     assert_eq!(
         ir.sample_rate, 48_000,
         "IR must be recalibrated to the target rate (multirate)"
     );
     assert_eq!(ir.original_rate, 44_100);
-    assert!(ir.normalized, "IR normalization must be requested");
-    assert!(ir.samples.iter().all(|s| s.is_finite()));
+    assert_eq!(
+        ir.policy,
+        IrLevelPolicy::PeakNormalized,
+        "IR peak normalization must be requested"
+    );
+    assert!(ir.samples_l.iter().all(|s| s.is_finite()));
 
-    let peak = ir.samples.iter().fold(0.0f32, |a, &s| a.max(s.abs()));
+    let peak = ir.samples_l.iter().fold(0.0f32, |a, &s| a.max(s.abs()));
     assert!(
         (peak - 1.0).abs() < 1e-3,
         "normalized IR peak must be ~1.0, got {peak}"
     );
+
+    let pair = CabSimPair::from_loaded_ir(&ir, PARTITION).expect("pair from calibrated IR");
+    assert_eq!(pair.sample_rate, 48_000, "pair runs at the calibrated rate");
+    assert!(pair.ir_is_mono, "mono IR must share one kernel");
+    assert_eq!(pair.partition_size(), PARTITION);
     let _ = std::fs::remove_file(&path);
 }
 

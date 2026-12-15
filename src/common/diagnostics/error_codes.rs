@@ -26,7 +26,7 @@
 //! [`InvalidCabsimPartitionSize`](NamErrorCode::InvalidCabsimPartitionSize)
 //! (E2202, `ConvEngine::new` with `partition_size == 0`),
 //! [`ResamplerBuildFailed`](NamErrorCode::ResamplerBuildFailed) (E2200, the
-//! typed `NamResampler::new_typed` / `new_linear_typed` constructors when a
+//! typed `NamResampler::new` / `new_linear` constructors when a
 //! sample rate is outside `4_000..=384_000` Hz), and
 //! [`InvalidSpscCapacity`](NamErrorCode::InvalidSpscCapacity) (E3103, the
 //! `setup_spsc` constructor when `capacity == 0` or `capacity * 4` overflows).
@@ -187,8 +187,8 @@ pub enum NamErrorCode {
     StreamError,
     /// Failed to build the NamResampler (native Polyphase Sinc).
     ///
-    /// Constructed by the core crate's own typed `NamResampler::new_typed` /
-    /// `new_linear_typed` constructors (E2200) when a sample rate is outside
+    /// Constructed by the core crate's own `NamResampler::new` /
+    /// `new_linear` constructors (E2200) when a sample rate is outside
     /// the supported `4_000..=384_000` Hz window; allocation failures surface
     /// separately as [`OutOfMemory`](Self::OutOfMemory). Downstream host
     /// integrations also emit this code for their own generic rebuild
@@ -505,6 +505,139 @@ impl NamErrorCode {
             Self::OutOfMemory => "Out of memory",
             Self::UnsupportedCpuArchitecture => {
                 "Host CPU lacks required x86-64-v3 feature set (AVX2/FMA)"
+            }
+        }
+    }
+
+    /// Returns an actionable, en-US suggestion for resolving this error.
+    ///
+    /// Used as the default hint when a diagnostic is built from a code alone
+    /// (for example [`crate::loader::LoadError::to_diagnostic`]).
+    pub fn user_hint(self) -> &'static str {
+        match self {
+            Self::FileNotFound => {
+                "Check that the model path exists and points to the expected file."
+            }
+            Self::FileReadError => {
+                "Check the file permissions and make sure no other process holds the file."
+            }
+            Self::UnknownExtension => {
+                "Use a .nam, .namb or .wav file; other extensions are not loaded."
+            }
+            Self::NamJsonParseError | Self::NamJsonInvalidEnvelope => {
+                "Re-export the model from its trainer; the file is not a valid .nam JSON envelope."
+            }
+            Self::NamJsonWeightsExceedLimit
+            | Self::NamJsonTrainingTooLarge
+            | Self::NamJsonTrainingTooDeep
+            | Self::NamJsonSubmodelsExceedLimit
+            | Self::NamJsonSubmodelsTooDeep
+            | Self::NamJsonValueExceedsLimit
+            | Self::NamJsonValueTooDeep
+            | Self::ModelTooLarge => {
+                "The model exceeds an engine safety limit; use a smaller or simpler model."
+            }
+            Self::NamJsonWeightNotFinite | Self::NambNonFiniteWeight => {
+                "The model contains NaN or infinite values; re-train or re-export it."
+            }
+            Self::NamJsonInvalidSampleRate
+            | Self::NamJsonSampleRateMismatch
+            | Self::SequentialSampleRateMismatch => {
+                "Re-export the model with a single positive integer sample rate."
+            }
+            Self::NamJsonUnsupportedTopology
+            | Self::NamJsonUnsupportedVersion
+            | Self::NamJsonUnsupportedMultiChannel
+            | Self::NamJsonUnknownActivation
+            | Self::UnsupportedArchitecture
+            | Self::TopologyDetectionFailed => {
+                "Update the engine or re-export the model with an architecture this build supports."
+            }
+            Self::NamJsonInvalidVersionFormat => {
+                "Re-export the model with a valid SemVer version string."
+            }
+            Self::InvalidMetadata => {
+                "Model metadata has out-of-range values; correct the metadata and re-export."
+            }
+            Self::NambInvalidHeaderField | Self::NambInvalidMagic => {
+                "The .namb header is invalid; re-export the file with a current exporter."
+            }
+            Self::NambCrc32Mismatch | Self::NambCrc32Missing | Self::NambTruncated => {
+                "The .namb file is corrupted; obtain a fresh copy or re-export it."
+            }
+            Self::NambUnsupportedVersion => {
+                "This .namb format version is not supported; re-export it with a supported version."
+            }
+            Self::WeightCountMismatch
+            | Self::ModelBuildFailed
+            | Self::InvalidModelTopology
+            | Self::InvalidFeatureTopology
+            | Self::SlimmableSliceFailed => {
+                "The model layout is inconsistent; verify the architecture configuration and channel counts."
+            }
+            Self::SequentialEmptyModels
+            | Self::SequentialIncompleteChild
+            | Self::SequentialChannelMismatch
+            | Self::SequentialTopLevelWeightsNotEmpty
+            | Self::SequentialRecursionDepthExceeded
+            | Self::SequentialChildrenExceedLimit => {
+                "Check the container composition: child models, channel counts and sample rates must agree."
+            }
+            Self::LinearInvalidChannels | Self::LinearWeightCountMismatch => {
+                "Check the linear model channel and weight dimensions in the exported file."
+            }
+            Self::WavInvalidFormat | Self::WavInvalidFile => {
+                "Use a mono or stereo PCM16, PCM24 or float32 WAV impulse response."
+            }
+            Self::AudioInitFailed
+            | Self::StreamError
+            | Self::HostFormatContractViolation
+            | Self::NonFiniteInputContained
+            | Self::RateMismatch
+            | Self::BackendFailure => {
+                "Check the host audio backend configuration and restart the audio device."
+            }
+            Self::ResamplerBuildFailed
+            | Self::PmQosWriteFailed
+            | Self::PmQosAccessDenied
+            | Self::PageSizeQueryFailed
+            | Self::CpuOutOfBounds
+            | Self::CtrlCHandlerFailed => {
+                "Check the operating system configuration for this resource and retry."
+            }
+            Self::ResamplerChannelFull
+            | Self::HostLogQuiescenceStalled
+            | Self::HostCallQuiescenceStalled
+            | Self::ParamChannelFull
+            | Self::GcOverflow
+            | Self::GcCorrupted
+            | Self::SlimmableResetFailed => {
+                "Retry the operation; if it persists, restart the host session."
+            }
+            Self::InvalidCabsimPartitionSize
+            | Self::InvalidSpscCapacity
+            | Self::InvalidGainValue
+            | Self::UnknownCommand => {
+                "The parameter value is outside the supported range; adjust it and retry."
+            }
+            Self::RtPriorityDenied
+            | Self::CpuAffinityFailed
+            | Self::RtGetSchedFailed
+            | Self::RtSchedFailed => {
+                "Grant real-time scheduling permissions to the audio process or run without RT priority."
+            }
+            Self::ProcessingOverload | Self::OsScratchCapacity => {
+                "Lower the processing load: use a smaller model, disable oversampling or raise the buffer size."
+            }
+            Self::HwSinkProbeFailed | Self::HwSinkProbeTimeout | Self::HwSinkProbeTruncated => {
+                "Check that the audio hardware is connected and not claimed by another application."
+            }
+            Self::IrLoadFailed => {
+                "Check the impulse response file: mono or stereo WAV at a supported sample rate."
+            }
+            Self::OutOfMemory => "Close other applications or load a smaller model.",
+            Self::UnsupportedCpuArchitecture => {
+                "Use a CPU with the required instruction set (x86-64-v3: AVX2, FMA)."
             }
         }
     }

@@ -33,9 +33,13 @@
 //!     sub-block sizes.
 
 use super::conv::ConvEngine;
+use super::level_policy::IrLevelPolicy;
+use super::loader::CabSimLoadedIr;
 use crate::common::diagnostics::NamErrorCode;
 use crate::common::spsc::{RT_STATUS_CABSIM_CONTRACT_VIOLATION, RtStatusFlags};
 use crate::math::common::AlignedVec;
+use std::io;
+use std::path::Path;
 
 /// RT-safe adapter that bridges fixed-partition [`ConvEngine`] to
 /// variable-size sub-blocks (as produced by host sample-accurate events).
@@ -463,6 +467,11 @@ impl CabSimAdapter {
 /// inserted. Consumers compare it against their effective output rate to
 /// detect rate drift and request a recalibrated rebuild: an IR must always
 /// represent the rate where it runs.
+///
+/// Build pairs with [`CabSimPair::from_loaded_ir`], [`CabSimPair::from_samples`],
+/// [`CabSimPair::from_path`] or [`CabSimPair::from_bytes`]; the fields stay public
+/// for inspection, but construction is closed so the adapter invariants hold.
+#[non_exhaustive]
 pub struct CabSimPair {
     /// Left-channel adapter (owns its engine, FIFO, and FDL state).
     pub l: Box<CabSimAdapter>,
@@ -478,7 +487,112 @@ pub struct CabSimPair {
     pub ir_is_mono: bool,
 }
 
+/// Failure while building a [`CabSimPair`] directly from an IR file or byte slice.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum CabSimPairError {
+    /// The IR could not be read, parsed, or resampled.
+    #[error("cab-sim IR load failed: {0}")]
+    Ir(#[from] io::Error),
+    /// The convolution engine or adapter could not be allocated for the IR.
+    #[error("cab-sim convolution build failed: {0}")]
+    Build(#[from] NamErrorCode),
+}
+
+/// Returns `true` when both kernels hold identical samples (bitwise, so NaN never matches).
+fn same_kernel(a: &[f32], b: &[f32]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits())
+}
+
+fn build_adapter(
+    kernel: &[f32],
+    partition_size: usize,
+) -> Result<Box<CabSimAdapter>, NamErrorCode> {
+    let engine = ConvEngine::new(kernel, partition_size)?;
+    Ok(Box::new(CabSimAdapter::new(Box::new(engine))?))
+}
+
 impl CabSimPair {
+    /// Assembles a pair from two already-built adapters.
+    ///
+    /// Both adapters must share the same partition size and be built from the
+    /// same configuration; `ir_is_mono` must be `true` only when both kernels
+    /// are bit-identical. Prefer the `from_*` constructors, which derive these
+    /// invariants from the IR.
+    pub fn new(
+        l: Box<CabSimAdapter>,
+        r: Box<CabSimAdapter>,
+        sample_rate: u32,
+        ir_is_mono: bool,
+    ) -> Self {
+        debug_assert_eq!(
+            l.partition_size(),
+            r.partition_size(),
+            "stereo pair channels must share one partition size"
+        );
+        Self {
+            l,
+            r,
+            sample_rate,
+            ir_is_mono,
+        }
+    }
+
+    /// Builds a pair from raw IR samples at `sample_rate`, one adapter per channel.
+    ///
+    /// `samples_r` of `None` is a mono IR: both channels convolve `samples_l`
+    /// and `ir_is_mono` is `true`. A stereo IR sets `ir_is_mono` only when both
+    /// kernels are bit-identical. Runs off-RT: allocates both engines.
+    pub fn from_samples(
+        samples_l: &[f32],
+        samples_r: Option<&[f32]>,
+        sample_rate: u32,
+        partition_size: usize,
+    ) -> Result<Box<Self>, NamErrorCode> {
+        let ir_is_mono = samples_r.is_none_or(|r| same_kernel(samples_l, r));
+        let l = build_adapter(samples_l, partition_size)?;
+        let r = build_adapter(samples_r.unwrap_or(samples_l), partition_size)?;
+        Ok(Box::new(Self::new(l, r, sample_rate, ir_is_mono)))
+    }
+
+    /// Builds a pair from a loaded IR, honouring its channel layout and rate.
+    ///
+    /// The pair runs at [`CabSimLoadedIr::sample_rate`]; the IR must already be
+    /// resampled to the insertion rate.
+    pub fn from_loaded_ir(
+        ir: &CabSimLoadedIr,
+        partition_size: usize,
+    ) -> Result<Box<Self>, NamErrorCode> {
+        Self::from_samples(
+            &ir.samples_l,
+            ir.samples_r.as_deref(),
+            ir.sample_rate,
+            partition_size,
+        )
+    }
+
+    /// Loads a mono or stereo WAV IR from `path` and builds the pair off-RT.
+    pub fn from_path(
+        path: &Path,
+        target_rate: u32,
+        policy: IrLevelPolicy,
+        partition_size: usize,
+    ) -> Result<Box<Self>, CabSimPairError> {
+        let ir = CabSimLoadedIr::load_from_path(path, target_rate, policy)?;
+        Ok(Self::from_loaded_ir(&ir, partition_size)?)
+    }
+
+    /// Loads a mono or stereo WAV IR from memory and builds the pair off-RT.
+    pub fn from_bytes(
+        data: &[u8],
+        target_rate: u32,
+        policy: IrLevelPolicy,
+        partition_size: usize,
+    ) -> Result<Box<Self>, CabSimPairError> {
+        let ir = CabSimLoadedIr::load_from_memory(data, target_rate, policy)?;
+        Ok(Self::from_loaded_ir(&ir, partition_size)?)
+    }
+
     /// Returns the partition size in samples (identical on both channels by
     /// construction).
     #[inline(always)]

@@ -39,8 +39,10 @@ const MAX_KERNEL_FRAMES: usize = WAVENET_MAX_NUM_FRAMES;
 /// CH=8 dilated causal Conv1D alias — see `super::conv1d_ch::A2Conv1dCh` for docs.
 pub type A2Conv1dCh8 = super::conv1d_ch::A2Conv1dCh<8>;
 
+#[cfg(test)]
 mod scalar;
 mod simd;
+#[cfg(test)]
 pub use scalar::*;
 pub use simd::*;
 

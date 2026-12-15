@@ -187,7 +187,7 @@ pub unsafe fn tanh_poly_slice_avx512(slice: &mut [f32]) {
     // loads/stores only at offset `i`), so the 16-lane access stays within
     // `slice`; `loadu`/`storeu` need no alignment.
     unsafe {
-        crate::activation_simd_avx512!(i, len, {
+        crate::math::activations::kernel_macro::activation_simd_avx512!(i, len, {
             let x = _mm512_loadu_ps(slice.as_ptr().add(i));
             let y = simd_tanh_poly_avx512(x);
             _mm512_storeu_ps(slice.as_mut_ptr().add(i), y);

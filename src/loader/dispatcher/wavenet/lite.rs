@@ -7,9 +7,12 @@
 //! compute cost of Standard.
 
 use crate::loader::nam_json::{NamModelData, NamWavenetTopology};
+use crate::models::ModelError;
 use crate::models::wavenet::WaveNetModel;
 
 /// Constructs a WaveNet Lite model (channels=12, kernel_size=3, head_scale=6).
-pub(crate) fn build_wavenet_lite(data: &NamModelData) -> anyhow::Result<WaveNetModel<12, 3, 6>> {
+pub(crate) fn build_wavenet_lite(
+    data: &NamModelData,
+) -> Result<WaveNetModel<12, 3, 6>, ModelError> {
     super::standard::build_wavenet_typed::<12, 3, 6>(data, NamWavenetTopology::Lite)
 }

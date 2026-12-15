@@ -3,9 +3,10 @@
 
 //! WaveNet A1/A2 model dispatcher routing canonical profiles to const-generic or dynamic builders.
 
+use crate::common::diagnostics::NamErrorCode;
 use crate::loader::nam_json::{NamModelData, is_a2_shape};
+use crate::models::ModelError;
 use crate::models::StaticModel;
-use anyhow::bail;
 
 pub(crate) mod dynamic;
 pub(crate) mod feather;
@@ -23,7 +24,7 @@ pub use layout::transpose_conv1d_interleaved_16wide;
 pub use static_factory::MAX_CONDITION_SIZE;
 
 /// Detects the WaveNet topology and branches to the correct const-generic builder.
-pub(crate) fn build_wavenet(data: &NamModelData) -> anyhow::Result<Box<StaticModel>> {
+pub(crate) fn build_wavenet(data: &NamModelData) -> Result<Box<StaticModel>, ModelError> {
     // ── A2: first-class branch (detected by shape) ──
     if let Some(topo) = is_a2_shape(data) {
         return static_factory::build_wavenet_a2(data, topo);
@@ -41,14 +42,16 @@ pub(crate) fn build_wavenet(data: &NamModelData) -> anyhow::Result<Box<StaticMod
                 (ch, k)
             })
             .collect();
-        bail!(
-            "WaveNet A2 model detected but architecture shape not recognized — \
-             channels or dilations do not match any known A2 topology. \
-             Real A2 inference requires channels=3 (Lite) or 8 (Full) with the \
-             canonical 23-layer dilation pattern. \
-             Geometry: {:?}",
-            layer_info
-        );
+        return Err(ModelError::new(
+            NamErrorCode::TopologyDetectionFailed,
+            format!(
+                "WaveNet A2 model detected but architecture shape not recognized — \
+                 channels or dilations do not match any known A2 topology. \
+                 Real A2 inference requires channels=3 (Lite) or 8 (Full) with the \
+                 canonical 23-layer dilation pattern. \
+                 Geometry: {layer_info:?}"
+            ),
+        ));
     }
 
     // ── A1: topology detection (3-way) ──

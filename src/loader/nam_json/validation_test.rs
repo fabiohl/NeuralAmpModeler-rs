@@ -986,7 +986,7 @@ fn test_training_budget_on_real_nam_namb_and_peek_paths() {
     }
 
     // `.namb` with a valid v1 header and CRC32.
-    match crate::loader::namb::parse_namb_typed(&build_namb_v1(
+    match crate::loader::namb::parse_namb(&build_namb_v1(
         &nam_envelope_with_training(&over),
         &[0.5],
     )) {
@@ -995,11 +995,8 @@ fn test_training_budget_on_real_nam_namb_and_peek_paths() {
         )) => {}
         other => panic!(".namb metadata path must surface TrainingTooLarge: {other:?}"),
     }
-    crate::loader::namb::parse_namb_typed(&build_namb_v1(
-        &nam_envelope_with_training(&under),
-        &[0.5],
-    ))
-    .expect("valid .namb metadata below the limit must parse");
+    crate::loader::namb::parse_namb(&build_namb_v1(&nam_envelope_with_training(&under), &[0.5]))
+        .expect("valid .namb metadata below the limit must parse");
 
     // Metadata peek (top-level `metadata` only).
     // The peek path streams through serde without the typed-error side channel,

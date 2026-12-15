@@ -15,9 +15,10 @@
 
 use super::dynamic_builder::build_lstm_dynamic;
 use super::static_builder::{build_lstm_1layer, build_lstm_2layer};
+use crate::common::diagnostics::NamErrorCode;
 use crate::loader::nam_json::{NamModelData, get_lstm_topology};
+use crate::models::ModelError;
 use crate::models::StaticModel;
-use anyhow::Context;
 
 /// Builds a boxed [`StaticModel`] by matching LSTM layer count and hidden
 /// size against the ten known static profiles, falling back to
@@ -37,9 +38,15 @@ use anyhow::Context;
 /// | 2      | 16     | `Lstm2x16`        | 16      | 17      | 32     | 64       |
 /// | 2      | 24     | `Lstm2x24`        | 24      | 25      | 48     | 96       |
 /// | _      | _      | `LstmDyn`         | dynamic | dynamic | dynamic | dynamic |
-pub(crate) fn build_lstm(data: &NamModelData) -> anyhow::Result<Box<StaticModel>> {
-    let result = get_lstm_topology(data).map_err(|e| anyhow::anyhow!(e))?;
-    let topo = result.context("LSTM geometry not detectable (check num_layers and hidden_size)")?;
+pub(crate) fn build_lstm(data: &NamModelData) -> Result<Box<StaticModel>, ModelError> {
+    let topo = get_lstm_topology(data)
+        .map_err(ModelError::from)?
+        .ok_or_else(|| {
+            ModelError::new(
+                NamErrorCode::TopologyDetectionFailed,
+                "LSTM geometry not detectable (check num_layers and hidden_size)",
+            )
+        })?;
 
     // Multi-channel LSTM (in != 1 or out != 1) routes to the dynamic engine,
     // which handles arbitrary input vector strides and multi-output head projection.

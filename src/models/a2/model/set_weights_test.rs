@@ -57,8 +57,8 @@ fn test_read_slice_exhausted() {
     let result = read_slice(&weights, &mut pos, 2, weights.len(), "over");
     assert!(result.is_err());
     let err = result.unwrap_err();
-    assert!(err.contains("stream exhausted"));
-    assert!(err.contains("\"over\""));
+    assert!(err.reason().contains("stream exhausted"));
+    assert!(err.reason().contains("\"over\""));
 }
 
 #[test]
@@ -77,7 +77,7 @@ fn test_read_slice_from_empty() {
     let mut pos = 0;
     let result = read_slice(&weights, &mut pos, 1, weights.len(), "empty");
     assert!(result.is_err());
-    assert!(result.unwrap_err().contains("stream exhausted"));
+    assert!(result.unwrap_err().reason().contains("stream exhausted"));
 }
 
 #[test]
@@ -86,7 +86,7 @@ fn test_read_slice_label_in_error() {
     let mut pos = 0;
     let result = read_slice(&weights, &mut pos, 3, weights.len(), "my_label");
     assert!(result.is_err());
-    assert!(result.unwrap_err().contains("\"my_label\""));
+    assert!(result.unwrap_err().reason().contains("\"my_label\""));
 }
 
 // =============================================================================
@@ -751,7 +751,7 @@ fn test_set_layer_film_out_of_range() {
     let film = FiLMLayer::load(config, 1, 4, vec![0.0f32; 8], vec![0.0f32; 8]).unwrap();
     let result = set_layer_film(&mut layer, &config, 8, film);
     assert!(result.is_err());
-    assert!(result.unwrap_err().contains("out of range"));
+    assert!(result.unwrap_err().reason().contains("out of range"));
 }
 
 #[test]
@@ -896,7 +896,7 @@ fn test_load_film_exhausted_mid_stream() {
         0,
     );
     assert!(result.is_err());
-    assert!(result.unwrap_err().contains("stream exhausted"));
+    assert!(result.unwrap_err().reason().contains("stream exhausted"));
 }
 
 #[test]

@@ -726,6 +726,10 @@ fn test_f32_to_bf16_avx512_regression() {
 #[test]
 fn test_dot_product_bf16_avx512_regression() {
     if !is_x86_feature_detected!("avx512bf16") {
+        eprintln!(
+            "[STATUS] SKIP_CAPABILITY reason=\"avx512bf16_not_detected\" \
+             test=\"common_test::test_dot_product_bf16_avx512_regression\""
+        );
         return;
     }
 
@@ -752,77 +756,6 @@ fn test_dot_product_bf16_avx512_regression() {
             error,
             tol
         );
-    }
-}
-
-/// Validates that gemv_overwrite_bf16_avx512 matches the scalar fallback.
-#[cfg(nam_avx512)]
-#[test]
-fn test_gemv_overwrite_bf16_avx512_regression() {
-    if !is_x86_feature_detected!("avx512bf16") {
-        return;
-    }
-
-    let configs = [
-        (1, 1),
-        (2, 1),
-        (4, 4),
-        (8, 8),
-        (16, 16),
-        (17, 16),
-        (32, 32),
-        (33, 16),
-        (47, 32),
-        (64, 64),
-        (128, 128),
-    ];
-
-    for &(in_len, out_len) in &configs {
-        let in_frame = gen_bf16_data(in_len, 0.3);
-        let weights: Vec<u16> = (0..(in_len * out_len))
-            .map(|j| {
-                let v = (j as f32 * 0.23).sin() * 0.6;
-                (v.to_bits() >> 16) as u16
-            })
-            .collect();
-        let bias: Vec<f32> = (0..out_len).map(|j| (j as f32 * 0.1).cos()).collect();
-
-        let mut out_simd = vec![0.0f32; out_len];
-        let mut out_ref = vec![0.0f32; out_len];
-
-        // SAFETY: Preconditions (alignment, bounds, size) are guaranteed by caller of this SIMD/unsafe function.
-        unsafe {
-            crate::math::gemm::gemv_bf16::gemv_overwrite_bf16_avx512(
-                &in_frame,
-                &weights,
-                &bias,
-                &mut out_simd,
-                true,
-            );
-            crate::math::common::gemv_overwrite_bf16_fallback(
-                &in_frame,
-                &weights,
-                &bias,
-                &mut out_ref,
-                true,
-            );
-        }
-
-        for j in 0..out_len {
-            let error = (out_simd[j] - out_ref[j]).abs();
-            let tol = 1e-4_f32.max(out_ref[j].abs() * 1e-5);
-            assert!(
-                error < tol,
-                "BF16 GEMV diverged: in={} out={} ch={}: simd={}, ref={}, err={}, tol={}",
-                in_len,
-                out_len,
-                j,
-                out_simd[j],
-                out_ref[j],
-                error,
-                tol
-            );
-        }
     }
 }
 

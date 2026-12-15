@@ -8,7 +8,6 @@
 //! when the AVX-512 kernels are macro-ized.
 
 /// 8-wide SIMD loop only (caller handles scalar tail via `#[cold]` fn).
-#[macro_export]
 macro_rules! wavenet_simd_avx2 {
     ($i:ident, $len:expr, { $($simd:tt)* }) => {
         while $i + 8 <= $len {
@@ -17,3 +16,4 @@ macro_rules! wavenet_simd_avx2 {
         }
     };
 }
+pub(crate) use wavenet_simd_avx2;

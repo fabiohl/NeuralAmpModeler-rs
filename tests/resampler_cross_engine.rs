@@ -11,9 +11,9 @@
 //  arithmetic parity at the model rate — it does **not** compare resamplers.
 //  This file builds the independent cross-engine comparison:
 //
-//  * **Rust production default** — `NamResampler::new_simple` (minimum-phase
+//  * **Rust production default** — `NamResampler::new` (minimum-phase
 //    polyphase sinc, `src/dsp/sinc_kernel.rs:25-39`), plus its linear-phase
-//    option (`new_linear_simple`) as a documented alternative;
+//    option (`new_linear`) as a documented alternative;
 //  * **C++ Lanczos** — the real vendor `dsp::ResamplingContainer<T,1,12>` of
 //    the C++ plugin (`AudioDSPTools/dsp/ResamplingContainer/
 //    ResamplingContainer.h:84`, `NeuralAmpModeler.h:187`; the plugin runs
@@ -171,9 +171,9 @@ fn read_wav_mono(path: &Path) -> Result<(u32, Vec<f32>), String> {
 /// everything the engine emits for the whole input in one deterministic feed.
 fn rust_convert(in_rate: u32, out_rate: u32, mono: &[f32], linear: bool) -> Vec<f32> {
     let mut res = if linear {
-        NamResampler::new_linear_simple(in_rate, out_rate)
+        NamResampler::new_linear(in_rate, out_rate)
     } else {
-        NamResampler::new_simple(in_rate, out_rate)
+        NamResampler::new(in_rate, out_rate)
     }
     .expect("resampler construction");
     assert!(
@@ -195,9 +195,9 @@ fn rust_convert(in_rate: u32, out_rate: u32, mono: &[f32], linear: bool) -> Vec<
 /// variáveis), identical in shape to the production streaming path.
 fn rust_convert_blocked(in_rate: u32, out_rate: u32, mono: &[f32], linear: bool) -> Vec<f32> {
     let mut res = if linear {
-        NamResampler::new_linear_simple(in_rate, out_rate)
+        NamResampler::new_linear(in_rate, out_rate)
     } else {
-        NamResampler::new_simple(in_rate, out_rate)
+        NamResampler::new(in_rate, out_rate)
     }
     .expect("resampler construction");
     assert!(
@@ -776,9 +776,9 @@ fn rust_stage_ns_per_out(
     let mut out = vec![0.0f32; expected as usize + 4096];
     let mut out_r = vec![0.0f32; expected as usize + 4096];
     let mut res = if linear {
-        NamResampler::new_linear_simple(r_in, r_out)
+        NamResampler::new_linear(r_in, r_out)
     } else {
-        NamResampler::new_simple(r_in, r_out)
+        NamResampler::new(r_in, r_out)
     }
     .expect("resampler construction");
     // Warm pass (banks, delay line, caches).

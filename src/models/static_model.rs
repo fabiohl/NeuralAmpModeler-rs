@@ -4,7 +4,9 @@
 //! [`StaticModel`] enum definition, dispatch helpers, and [`NamModel`] trait forwarding.
 
 use super::slimmable::SlimmableModel;
-use super::{NamModel, a2, container, convnet, linear, lstm, sealed, sequential, wavenet};
+use super::{
+    ModelError, NamModel, a2, container, convnet, linear, lstm, sealed, sequential, wavenet,
+};
 use crate::common::diagnostics::NamErrorCode;
 use std::sync::Arc;
 
@@ -273,7 +275,7 @@ impl StaticModel {
     /// For `Container`, resets the target submodel and activates it directly
     /// (matching C++ `ContainerModel::SetSlimmableSize`). For `WavenetDyn`,
     /// delegates to `set_slimmable_size(val, None)`. Other variants are a no-op.
-    pub fn set_slimmable_size_immediate(&mut self, val: f32) -> anyhow::Result<()> {
+    pub fn set_slimmable_size_immediate(&mut self, val: f32) -> Result<(), ModelError> {
         match self {
             Self::Container(c) => c.set_slimmable_size_immediate(val),
             Self::WavenetDyn(m) => {

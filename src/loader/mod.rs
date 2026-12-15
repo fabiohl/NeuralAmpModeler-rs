@@ -15,6 +15,8 @@ pub mod dispatcher;
 pub mod error;
 /// Struct, constants, and Debug impl for `LoadedModelPair`.
 pub mod loaded_model_pair;
+/// Fluent [`ModelLoader`] builder with typed [`ChannelMode`] and [`PrewarmPolicy`].
+pub mod model_loader;
 /// `.nam` (JSON) format parser: schema validation, topology parsing, activation detection.
 pub mod nam_json;
 /// `.namb` (binary) format: header parsing, layout decoding, buffer-to-model construction.
@@ -26,6 +28,7 @@ pub mod peek;
 /// Sample-rate provenance resolution across nested model graphs.
 pub(crate) mod sample_rate;
 /// Weight matrix transposition utilities for interleaved memory layouts.
+#[doc(hidden)]
 pub mod transpose;
 /// WAV impulse response parser and Linear model converter.
 pub mod wav;
@@ -37,6 +40,7 @@ pub use build::{
 };
 pub use error::LoadError;
 pub use loaded_model_pair::*;
+pub use model_loader::{ChannelMode, ModelLoader, PrewarmPolicy};
 pub use nam_json::JsonError;
 pub use namb::NAMB_HEADER_LEN;
 pub use namb::NambError;
@@ -51,30 +55,36 @@ mod loader_malformed_test;
 #[path = "loader_log_test.rs"]
 mod loader_log_test;
 
+#[cfg(test)]
+#[path = "model_loader_test.rs"]
+mod model_loader_test;
+
 /// Controls loading behaviour and model initialization.
 ///
 /// Produced by the main/UI thread and consumed by the loader before passing
-/// the ready-to-render model pair to the RT thread.
+/// the ready-to-render model pair to the RT thread. Prefer [`ModelLoader`] for
+/// new code; `LoadOptions` configures the `load_and_build_model*` wrappers.
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct LoadOptions {
-    /// `None`  → use default (prewarm runs normally).
-    /// `Some(false)` → skip the *initial* prewarm pass (fast preview / preset
-    /// browsing). The model's persistent `prewarm_on_reset` flag is restored
-    /// afterwards, so later `reset()` calls still stabilize normally
-    /// (mirrors the C++ `ScopedPrewarmOnResetDefault`, `get_dsp.cpp:286-296`).
-    /// `Some(true)`  → force prewarm on (explicit override).
-    pub prewarm: Option<bool>,
+    /// Initial prewarm policy. [`PrewarmPolicy::SkipInitial`] skips the *initial*
+    /// prewarm pass (fast preview / preset browsing). The model's persistent
+    /// `prewarm_on_reset` flag is restored afterwards, so later `reset()` calls
+    /// still stabilize normally (mirrors the C++ `ScopedPrewarmOnResetDefault`,
+    /// `get_dsp.cpp:286-296`).
+    pub prewarm: PrewarmPolicy,
 }
 
 impl LoadOptions {
     /// Creates a default `LoadOptions` configuration.
     pub const fn new() -> Self {
-        Self { prewarm: None }
+        Self {
+            prewarm: PrewarmPolicy::Default,
+        }
     }
 
     /// Configures explicit prewarm behavior.
-    pub const fn with_prewarm(mut self, prewarm: Option<bool>) -> Self {
+    pub const fn with_prewarm(mut self, prewarm: PrewarmPolicy) -> Self {
         self.prewarm = prewarm;
         self
     }

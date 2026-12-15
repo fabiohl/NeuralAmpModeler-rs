@@ -28,8 +28,12 @@ pub const MIN_LOUDNESS_DB: f32 = -120.0;
 pub const MAX_LOUDNESS_DB: f32 = 60.0;
 
 /// Output gain compensation mode for neural amp models.
+///
+/// `#[non_exhaustive]`: match with a wildcard arm. Unknown numeric values
+/// resolve through [`OutputMode::from_u32`] to [`OutputMode::Normalized`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[repr(u32)]
+#[non_exhaustive]
 pub enum OutputMode {
     /// Unity model output (`0.0 dB` compensation).
     Raw = 0,
@@ -42,6 +46,9 @@ pub enum OutputMode {
 
 impl OutputMode {
     /// Converts a discrete numeric index into [`OutputMode`].
+    ///
+    /// Only `0` (`Raw`) and `2` (`Calibrated`) are explicit; every other value,
+    /// including indices reserved for future modes, falls back to `Normalized`.
     #[inline]
     pub const fn from_u32(val: u32) -> Self {
         match val {

@@ -8,9 +8,10 @@
 //! ensuring the resulting `Box<StaticModel>` is ready for injection into the
 //! DSP thread via SPSC without any allocation on the RT path.
 
+use crate::common::diagnostics::NamErrorCode;
 use crate::loader::nam_json::NamModelData;
+use crate::models::ModelError;
 use crate::models::StaticModel;
-use anyhow::bail;
 
 // =============================================================================
 // Public Entry Point
@@ -20,7 +21,7 @@ use anyhow::bail;
 ///
 /// Branches by architecture (`"WaveNet"` / `"LSTM"` / `"SlimmableContainer"`) and delegates to the
 /// specialized builders with const generics.
-pub fn build_model(data: &NamModelData) -> anyhow::Result<Box<StaticModel>> {
+pub fn build_model(data: &NamModelData) -> Result<Box<StaticModel>, ModelError> {
     build_model_with_prewarm(data, true)
 }
 
@@ -33,7 +34,7 @@ pub fn build_model(data: &NamModelData) -> anyhow::Result<Box<StaticModel>> {
 pub(crate) fn build_model_with_prewarm(
     data: &NamModelData,
     prewarm: bool,
-) -> anyhow::Result<Box<StaticModel>> {
+) -> Result<Box<StaticModel>, ModelError> {
     #[cfg(nam_avx512)]
     {
         // Force SIMD_MATH LazyLock initialization off-RT during model building
@@ -48,7 +49,10 @@ pub(crate) fn build_model_with_prewarm(
         "Linear" => linear::build_linear(data),
         "ConvNet" => convnet::build_convnet(data),
         "Sequential" => sequential::build_sequential(data),
-        other => bail!("Unsupported architecture: '{}'", other),
+        other => Err(ModelError::new(
+            NamErrorCode::UnsupportedArchitecture,
+            format!("Unsupported architecture: '{other}'"),
+        )),
     }
 }
 

@@ -3,7 +3,7 @@
 
 //! Benchmarks of auxiliary DSP blocks: `NamResampler`, `Gate FSM`, telemetry
 //! (`LatencyHistogram`), `ParamSmoother`, `DcBlocker`, `OutputLimiter`,
-//! `GainLUT`/`db_to_linear_fast`, `OversampleEngine`, `RfftPlan`, and `DelayLine`.
+//! `db_to_linear_fast`, `OversampleEngine`, `RfftPlan`, and `DelayLine`.
 //!
 //! ## Running
 //!
@@ -21,7 +21,7 @@ use std::hint::black_box;
 fn bench_resampler_44100_to_48000_256samp(c: &mut Criterion) {
     use neural_amp_modeler_rs::dsp::resampler::NamResampler;
     let size = 256;
-    let mut rs = NamResampler::new_simple(44_100, 48_000).unwrap();
+    let mut rs = NamResampler::new(44_100, 48_000).unwrap();
     let in_l = vec![0.0f32; size];
     let in_r = vec![0.0f32; size];
     let mut out_l = vec![0.0f32; size * 2];
@@ -55,7 +55,7 @@ fn bench_resampler_44100_to_48000_256samp(c: &mut Criterion) {
 fn bench_resampler_96000_to_48000_256samp(c: &mut Criterion) {
     use neural_amp_modeler_rs::dsp::resampler::NamResampler;
     let size = 256;
-    let mut rs = NamResampler::new_simple(96_000, 48_000).unwrap();
+    let mut rs = NamResampler::new(96_000, 48_000).unwrap();
     let in_l = vec![0.0f32; size];
     let in_r = vec![0.0f32; size];
     let mut out_l = vec![0.0f32; size * 2];
@@ -107,7 +107,7 @@ fn bench_record(c: &mut Criterion) {
 fn bench_resampler_48000_bypass(c: &mut Criterion) {
     use neural_amp_modeler_rs::dsp::resampler::NamResampler;
     let size = 256;
-    let mut rs = NamResampler::new_simple(48_000, 48_000).unwrap();
+    let mut rs = NamResampler::new(48_000, 48_000).unwrap();
     let in_l = vec![0.0f32; size];
     let in_r = vec![0.0f32; size];
     let mut out_l = vec![0.0f32; size];
@@ -581,31 +581,20 @@ fn bench_dc_soft_clip(c: &mut Criterion) {
     group.finish();
 }
 
-#[expect(deprecated)]
 fn bench_gain_conversion(c: &mut Criterion) {
-    use neural_amp_modeler_rs::math::dsp::gain_lut::{GainLUT, db_to_linear_fast};
+    use neural_amp_modeler_rs::math::dsp::gain_lut::db_to_linear_fast;
 
     const BLOCK_SIZE: usize = 64;
     let mut group = c.benchmark_group("GainConversion");
     group.throughput(Throughput::Elements(BLOCK_SIZE as u64));
     let db_values: [f32; BLOCK_SIZE] =
         std::array::from_fn(|i| -24.0 + i as f32 * (48.0 / (BLOCK_SIZE - 1) as f32));
-    let lut = GainLUT::new();
 
     group.bench_function("db_to_linear_fast64", |b| {
         b.iter(|| {
             let mut sum = 0.0_f32;
             for &db in &db_values {
                 sum += black_box(db_to_linear_fast(black_box(db)));
-            }
-            black_box(sum);
-        });
-    });
-    group.bench_function("gain_lut64", |b| {
-        b.iter(|| {
-            let mut sum = 0.0_f32;
-            for &db in &db_values {
-                sum += black_box(lut.db_to_linear(black_box(db)));
             }
             black_box(sum);
         });

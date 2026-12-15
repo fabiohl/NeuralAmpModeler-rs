@@ -56,7 +56,7 @@ mod tests {
     #[test]
     fn test_fractional_sample_rate_rejected() {
         let data = build_valid_namb_v1_with_rate(0.5);
-        let err = parse_namb_typed(&data).expect_err("fractional header rate must be rejected");
+        let err = parse_namb(&data).expect_err("fractional header rate must be rejected");
         assert!(
             matches!(
                 err,
@@ -74,7 +74,7 @@ mod tests {
     #[test]
     fn test_above_u32_sample_rate_rejected() {
         let data = build_valid_namb_v1_with_rate(4_294_967_296.0);
-        let err = parse_namb_typed(&data).expect_err("2^32 header rate must be rejected");
+        let err = parse_namb(&data).expect_err("2^32 header rate must be rejected");
         assert!(
             matches!(
                 err,
@@ -127,9 +127,7 @@ mod tests {
         header.crc32 = 0xDEADBEEF;
 
         let err = parse_namb(&data).unwrap_err();
-        let namb_err = err
-            .downcast_ref::<NambError>()
-            .expect("Error should be NambError::CrcMissing");
+        let namb_err = &err;
         assert!(
             matches!(namb_err, NambError::CrcMissing { version: 2 }),
             "Expected CrcMissing, got: {:?}",
@@ -189,9 +187,7 @@ mod tests {
         data[header_size..header_size + 4].copy_from_slice(&w.to_le_bytes());
 
         let err = parse_namb(&data).unwrap_err();
-        let namb_err = err
-            .downcast_ref::<NambError>()
-            .expect("Error should be NambError::CrcMissingV1");
+        let namb_err = &err;
         assert!(
             matches!(namb_err, NambError::CrcMissingV1),
             "Expected CrcMissingV1, got: {:?}",
@@ -217,9 +213,7 @@ mod tests {
         header.crc32 = 0;
 
         let err = parse_namb(&data).unwrap_err();
-        let namb_err = err
-            .downcast_ref::<NambError>()
-            .expect("Error should be NambError::CrcMissingV1");
+        let namb_err = &err;
         assert!(
             matches!(namb_err, NambError::CrcMissingV1),
             "Expected CrcMissingV1, got: {:?}",
@@ -240,9 +234,7 @@ mod tests {
         header.weights_offset = header_size as u32;
 
         let err = parse_namb(&data).unwrap_err();
-        let namb_err = err
-            .downcast_ref::<NambError>()
-            .expect("Error should be NambError::InvalidMagic");
+        let namb_err = &err;
         assert!(
             matches!(namb_err, NambError::InvalidMagic(m) if *m == 0x424D414E),
             "Expected InvalidMagic(0x424D414E), got: {:?}",
@@ -256,9 +248,7 @@ mod tests {
         for len in 0..80 {
             let data = vec![0u8; len];
             let err = parse_namb(&data).unwrap_err();
-            let namb_err = err
-                .downcast_ref::<NambError>()
-                .expect("Error should be NambError::Truncated");
+            let namb_err = &err;
             assert!(
                 matches!(namb_err, NambError::Truncated { got: _, need: _ }),
                 "Expected Truncated, got: {:?}",
@@ -288,9 +278,7 @@ mod tests {
             header.crc32 = crc32_ieee(&data[header_size..]);
 
             let err = parse_namb(&data).unwrap_err();
-            let namb_err = err
-                .downcast_ref::<NambError>()
-                .expect("Error should be NambError::Truncated");
+            let namb_err = &err;
             assert!(
                 matches!(namb_err, NambError::Truncated { got: _, need: _ }),
                 "Residue of {} byte(s) should be rejected as Truncated, got: {:?}",
@@ -405,9 +393,7 @@ mod tests {
         for len in 0..header_size {
             let truncated = &full[..len];
             let err = parse_namb(truncated).unwrap_err();
-            let namb_err = err
-                .downcast_ref::<NambError>()
-                .expect("Error should be NambError::Truncated");
+            let namb_err = &err;
             assert!(
                 matches!(namb_err, NambError::Truncated { got: _, need: _ }),
                 "Truncation at {} bytes: expected Truncated, got {:?}",
@@ -436,9 +422,7 @@ mod tests {
                 assert_eq!(parsed.weights.len(), weights.len());
             } else {
                 let err = result.unwrap_err();
-                let namb_err = err
-                    .downcast_ref::<NambError>()
-                    .expect("Error should be NambError variant");
+                let namb_err = &err;
                 assert!(
                     matches!(
                         namb_err,
@@ -471,9 +455,7 @@ mod tests {
                 }
                 let truncated = &full[..truncate_at];
                 let err = parse_namb(truncated).unwrap_err();
-                let namb_err = err
-                    .downcast_ref::<NambError>()
-                    .expect("Error should be NambError variant");
+                let namb_err = &err;
                 assert!(
                     matches!(
                         namb_err,
@@ -542,9 +524,7 @@ mod tests {
         header.crc32 = crc;
 
         let err = parse_namb(&data).unwrap_err();
-        let namb_err = err
-            .downcast_ref::<NambError>()
-            .expect("Error should be NambError::Truncated");
+        let namb_err = &err;
         assert!(
             matches!(namb_err, NambError::Truncated { .. }),
             "v2 residue after header: expected Truncated, got {:?}",
@@ -575,9 +555,7 @@ mod tests {
         header.crc32 = crc32_ieee(&data[header_size..]);
 
         let err = parse_namb(&data).unwrap_err();
-        let namb_err = err
-            .downcast_ref::<NambError>()
-            .expect("Error should be NambError::NonFiniteWeight");
+        let namb_err = &err;
         assert!(
             matches!(namb_err, NambError::NonFiniteWeight { index: 0, .. }),
             "Expected NonFiniteWeight at index 0, got: {:?}",
@@ -609,9 +587,7 @@ mod tests {
         header.crc32 = crc32_ieee(&data[header_size..]);
 
         let err = parse_namb(&data).unwrap_err();
-        let namb_err = err
-            .downcast_ref::<NambError>()
-            .expect("Error should be NambError::NonFiniteWeight");
+        let namb_err = &err;
         assert!(
             matches!(namb_err, NambError::NonFiniteWeight { index: 1, .. }),
             "Expected NonFiniteWeight at index 1, got: {:?}",
@@ -643,9 +619,7 @@ mod tests {
         header.crc32 = crc32_ieee(&data[header_size..]);
 
         let err = parse_namb(&data).unwrap_err();
-        let namb_err = err
-            .downcast_ref::<NambError>()
-            .expect("Error should be NambError::NonFiniteWeight");
+        let namb_err = &err;
         assert!(
             matches!(namb_err, NambError::NonFiniteWeight { index: 2, .. }),
             "Expected NonFiniteWeight at index 2, got: {:?}",
@@ -676,9 +650,7 @@ mod tests {
         header.crc32 = crc32_ieee(&data[header_size..]);
 
         let err = parse_namb(&data).unwrap_err();
-        let namb_err = err
-            .downcast_ref::<NambError>()
-            .expect("Error should be NambError::InvalidHeaderField");
+        let namb_err = &err;
         assert!(
             matches!(
                 namb_err,
@@ -712,9 +684,7 @@ mod tests {
         header.crc32 = crc32_ieee(&data[header_size..]);
 
         let err = parse_namb(&data).unwrap_err();
-        let namb_err = err
-            .downcast_ref::<NambError>()
-            .expect("Error should be NambError::InvalidHeaderField");
+        let namb_err = &err;
         assert!(
             matches!(
                 namb_err,
@@ -748,9 +718,7 @@ mod tests {
         header.crc32 = crc32_ieee(&data[header_size..]);
 
         let err = parse_namb(&data).unwrap_err();
-        let namb_err = err
-            .downcast_ref::<NambError>()
-            .expect("Error should be NambError::InvalidHeaderField");
+        let namb_err = &err;
         assert!(
             matches!(
                 namb_err,
@@ -784,9 +752,7 @@ mod tests {
         header.crc32 = crc32_ieee(&data[header_size..]);
 
         let err = parse_namb(&data).unwrap_err();
-        let namb_err = err
-            .downcast_ref::<NambError>()
-            .expect("Error should be NambError::InvalidHeaderField");
+        let namb_err = &err;
         assert!(
             matches!(
                 namb_err,
@@ -820,9 +786,7 @@ mod tests {
         header.crc32 = crc32_ieee(&data[header_size..]);
 
         let err = parse_namb(&data).unwrap_err();
-        let namb_err = err
-            .downcast_ref::<NambError>()
-            .expect("Error should be NambError::InvalidHeaderField");
+        let namb_err = &err;
         assert!(
             matches!(
                 namb_err,
@@ -874,7 +838,7 @@ mod tests {
         let mut corrupted_header = data.clone();
         corrupted_header[64] ^= 0xFF; // Flip bits in sample_rate
         let err = parse_namb(&corrupted_header).unwrap_err();
-        let namb_err = err.downcast_ref::<NambError>().unwrap();
+        let namb_err = &err;
         assert!(
             matches!(namb_err, NambError::CrcMismatch { .. }),
             "Expected CrcMismatch for corrupted sample_rate in v2, got {:?}",
@@ -885,7 +849,7 @@ mod tests {
         let mut corrupted_weights = data.clone();
         corrupted_weights[header_size] ^= 0xFF; // Flip bits in weights section
         let err2 = parse_namb(&corrupted_weights).unwrap_err();
-        let namb_err2 = err2.downcast_ref::<NambError>().unwrap();
+        let namb_err2 = &err2;
         assert!(
             matches!(namb_err2, NambError::CrcMismatch { .. }),
             "Expected CrcMismatch for corrupted weights in v2, got {:?}",
@@ -970,14 +934,14 @@ mod tests {
 
             // v2 parser must fail with CrcMismatch
             let err = parse_namb(&corrupted).unwrap_err();
-            let namb_err = err.downcast_ref::<NambError>().unwrap();
+            let namb_err = &err;
             assert_matches!(namb_err, NambError::CrcMismatch { .. });
         }
 
         Ok(())
     }
 
-    // ── Typed API: parse_namb_typed (D2 / finding D-6) ────────────────────
+    // ── Typed API: parse_namb (D2 / finding D-6) ────────────────────
 
     /// Builds a .namb v1 file with a JSON metadata gap between the header and
     /// the weights (the optional metadata section covered by D-6/D2).
@@ -1009,7 +973,7 @@ mod tests {
     }
 
     #[test]
-    fn test_parse_namb_typed_error_without_downcast() {
+    fn test_parse_namb_error_without_downcast() {
         // D2: the typed entry point exposes `NambError` directly — no `downcast_ref`.
         let header_size = std::mem::size_of::<NambHeader>();
         let mut data = vec![0u8; header_size];
@@ -1024,7 +988,7 @@ mod tests {
         header.weights_offset = header_size as u32;
         header.crc32 = 0xDEADBEEF;
 
-        let err = parse_namb_typed(&data).unwrap_err();
+        let err = parse_namb(&data).unwrap_err();
         assert!(
             matches!(err, NambError::CrcMissing { version: 2 }),
             "Expected typed NambError::CrcMissing, got: {:?}",
@@ -1033,13 +997,13 @@ mod tests {
     }
 
     #[test]
-    fn test_parse_namb_typed_parity_with_legacy() -> Result<()> {
+    fn test_parse_namb_parity_with_legacy() -> Result<()> {
         // D2: typed and legacy entry points must agree on valid input.
         let w = [0.1f32, -0.5f32, 1.0f32];
         let data = build_valid_namb_v1(&w);
 
         let legacy = parse_namb(&data)?;
-        let typed = parse_namb_typed(&data)?;
+        let typed = parse_namb(&data)?;
 
         assert_eq!(legacy.weights, typed.weights);
         assert_eq!(legacy.weights_layout, typed.weights_layout);
@@ -1048,10 +1012,10 @@ mod tests {
     }
 
     #[test]
-    fn test_parse_namb_typed_metadata_not_utf8() {
+    fn test_parse_namb_metadata_not_utf8() {
         // D2: malformed (non-UTF-8) metadata section → typed MetadataNotUtf8.
         let data = build_namb_v1_with_json_gap(&[0xFF, 0xFE, 0x80], &[0.5f32]);
-        let err = parse_namb_typed(&data).unwrap_err();
+        let err = parse_namb(&data).unwrap_err();
         let header_size = std::mem::size_of::<NambHeader>();
         assert!(
             matches!(
@@ -1067,10 +1031,10 @@ mod tests {
     }
 
     #[test]
-    fn test_parse_namb_typed_metadata_invalid_json() {
+    fn test_parse_namb_metadata_invalid_json() {
         // D2: valid UTF-8 but invalid JSON in the metadata section → typed MetadataJson.
         let data = build_namb_v1_with_json_gap(b"this is not json", &[0.5f32]);
-        let err = parse_namb_typed(&data).unwrap_err();
+        let err = parse_namb(&data).unwrap_err();
         assert!(
             matches!(err, NambError::MetadataJson(_)),
             "Expected typed NambError::MetadataJson, got: {:?}",
@@ -1094,9 +1058,7 @@ mod tests {
         header.crc32 = 0xDEADBEEF;
 
         let err = parse_namb(&data).unwrap_err();
-        let namb_err = err
-            .downcast_ref::<NambError>()
-            .expect("Error should be NambError::CrcMissing");
+        let namb_err = &err;
         assert!(
             matches!(namb_err, NambError::CrcMissing { version: 2 }),
             "Expected CrcMissing, got: {:?}",
@@ -1130,7 +1092,7 @@ mod tests {
         data[6] = 9; // layout_type
         test_fix_v2_crc(&mut data);
 
-        let err = parse_namb_typed(&data).expect_err("unknown layout byte must be rejected");
+        let err = parse_namb(&data).expect_err("unknown layout byte must be rejected");
         assert_matches!(
             err,
             NambError::UnsupportedLayout {
@@ -1147,7 +1109,7 @@ mod tests {
         data[6] = WeightsLayout::Interleaved4WaveNet as u8;
         test_fix_v2_crc(&mut data);
 
-        let err = parse_namb_typed(&data).expect_err("WaveNet layout on LSTM must be rejected");
+        let err = parse_namb(&data).expect_err("WaveNet layout on LSTM must be rejected");
         assert_matches!(
             err,
             NambError::LayoutArchitectureMismatch {
@@ -1175,8 +1137,8 @@ mod tests {
         encoded[6] = WeightsLayout::Interleaved4WaveNet as u8;
         test_fix_v2_crc(&mut encoded);
 
-        let err = parse_namb_typed(&encoded)
-            .expect_err("A2 geometry with Interleaved-4 must be rejected");
+        let err =
+            parse_namb(&encoded).expect_err("A2 geometry with Interleaved-4 must be rejected");
         assert_matches!(
             err,
             NambError::LayoutGeometryMismatch {
@@ -1197,7 +1159,7 @@ mod tests {
         let header = unsafe { &mut *data.as_mut_ptr().cast::<NambHeader>() };
         header.layout_type = WeightsLayout::GateMajorLstm as u8;
 
-        let parsed = parse_namb_typed(&data).expect("v1 stays readable");
+        let parsed = parse_namb(&data).expect("v1 stays readable");
         assert_eq!(parsed.weights_layout, WeightsLayout::Original);
     }
 
@@ -1260,13 +1222,13 @@ mod tests {
         assert_eq!(data[header_size], b'{');
         data[header_size] = b'}';
 
-        let err = parse_namb_typed(&data).expect_err("stale CRC must win over JSON errors");
+        let err = parse_namb(&data).expect_err("stale CRC must win over JSON errors");
         assert_matches!(err, NambError::CrcMismatch { .. });
 
         // With a valid CRC the same bytes are reported as invalid JSON,
         // proving the fixture really carries a JSON failure.
         test_fix_v2_crc(&mut data);
-        let err = parse_namb_typed(&data).expect_err("invalid JSON must still be rejected");
+        let err = parse_namb(&data).expect_err("invalid JSON must still be rejected");
         assert_matches!(err, NambError::MetadataJson(_));
     }
 }

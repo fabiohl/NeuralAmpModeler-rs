@@ -10,10 +10,10 @@
 // Architecture-specific AVX-512 convolution helpers and parameter lists.
 #![allow(clippy::too_many_arguments)]
 
-use crate::impl_convolve_mono;
-use crate::impl_convolve_mono_dual;
-use crate::impl_convolve_stereo;
-use crate::impl_convolve_stereo_dual;
+use crate::math::dsp::stereo::conv_kernels::impl_convolve_mono;
+use crate::math::dsp::stereo::conv_kernels::impl_convolve_mono_dual;
+use crate::math::dsp::stereo::conv_kernels::impl_convolve_stereo;
+use crate::math::dsp::stereo::conv_kernels::impl_convolve_stereo_dual;
 use core::arch::x86_64::*;
 
 const AVX512_STEP_DBL: usize = 32;
