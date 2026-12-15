@@ -48,14 +48,14 @@ jobs:
           - name: x86_64-linux
             os: ubuntu-26.04
             timeout: 120
-            phase_timeout: ''
+            phase_timeout: 1800
             x86_gates: true
             strict: '--strict'
             phases: 'preflight-render,preflight-catalog,preflight-package,preflight-freshness,preflight-simd-probe,phase1,phase2,phase3,phase4,phase7'
           - name: linux-arm64
             os: ubuntu-26.04-arm
             timeout: 120
-            phase_timeout: ''
+            phase_timeout: 1800
             x86_gates: false
             strict: '--strict'
             phases: 'preflight-render,preflight-catalog,preflight-package,preflight-freshness,preflight-simd-probe,phase1,phase2,phase3,phase4,phase7'
