@@ -93,7 +93,7 @@ WaveNet_Standard_CH16_64samp_48kHz
 
 The canonical source of truth for the bare-metal `x86-64-v3` performance baseline is [`docs/quality-contract_x86_zen3_laptop.json`](quality-contract_x86_zen3_laptop.json) (cloud VM tracking uses [`docs/quality-contract_aarch64_graviton4_c8g.json`](quality-contract_aarch64_graviton4_c8g.json) for AWS `c8g.4xlarge` ARM64/NEON and [`docs/quality-contract_x86_avx2_c8i.json`](quality-contract_x86_avx2_c8i.json) for AWS `c8i.4xlarge` x86-64 AVX2 without `avx512`; see [§3.1](#31-cross-architecture-cloud-vm-baselines-c8i4xlarge--c8g4xlarge) and [testing.md §10.3](testing.md#103-platform--cloud-vm-contracts-c8g4xlarge--c8i4xlarge)).
 
-> **Historical snapshot, not the current contract.** The table below was captured at commit `a2183e3` and was not regenerated from the current contract. The authoritative bare-metal contract is [`quality-contract_x86_zen3_laptop.json`](quality-contract_x86_zen3_laptop.json), which records `git_commit` `c412eaa…` with `git_dirty: false`. The numbers below must not be read as reproducible at `c412eaa`; compare new captures against the contract only through `utils/quality-dashboard.sh --check`.
+> **Historical snapshot, not the current contract.** The table below was captured at commit `a2183e3` and was not regenerated from the current contract. The authoritative bare-metal contract is [`quality-contract_x86_zen3_laptop.json`](quality-contract_x86_zen3_laptop.json), which records `git_commit` `05010fc…` with `git_dirty: false`. The numbers below must not be read as reproducible at `05010fc`; compare new captures against the contract only through `utils/quality-dashboard.sh --check` (see [§3.3](#33-rust-vs-c-namcore-comparison-05010fc) for the current `05010fc` contract latencies alongside C++ NAMCore).
 
 Below is the committed historical reference snapshot measured on release builds under an isolated x86-64-v3 environment (AMD Ryzen 7 5700U, `core 8`, `performance` governor, AVX2/FMA, `rustc 1.100.1`, commit `a2183e3`, 64-sample blocks @ 48 kHz) across the 26 canonical `RT_BENCH_TABLE` targets:
 
@@ -209,6 +209,39 @@ block, 48 kHz):
 The worst observed row consumes **0.53%** of the real-time budget, and the
 1→2 oversampled path stays below 0.6%. This suite is deliberately outside the
 `regression_gate` contract: it is new-route evidence, not a baseline renewal.
+
+### 3.3 Rust vs. C++ NAMCore Comparison (`05010fc`)
+
+Measured via `utils/compare_namcore_bench.py` against the pinned C++ `NAMCore` `benchmodel_bufsize` binary (`Contract: 05010fca7cdf`, CPU: `AMD Ryzen 7 5700U with Radeon Graphics`, `NAM_BENCH_CORE=8`, `iters=10`):
+
+| Contract ID | Block | Rust Contract (µs) | NAMCore C++ (µs) | Rust Speedup | Notes |
+| :--- | ---: | ---: | ---: | ---: | :--- |
+| `RT_WaveNet_Std_CH16` | 64 | 41.08 | 101.55 | 2.47× | |
+| `RT_WaveNet_Std_CH16_FastAct` | 64 | 36.72 | 52.19 | 1.42× | `fast_tanh` ON |
+| `RT_WaveNet_Lite_CH12` | 64 | 54.33 | 99.27 | 1.83× | |
+| `RT_WaveNet_Nano_CH4` | 64 | 12.23 | 46.35 | 3.79× | |
+| `RT_A2_Full_CH8` | 64 | 19.15 | 65.97 | 3.44× | |
+| `RT_A2_Lite_CH3` | 64 | 13.60 | 30.93 | 2.27× | |
+| `RT_A2_FiLM_Full_CH8` | 64 | 186.66 | 142.28 | 0.76× | |
+| `RT_LSTM_1x16` | 64 | 6.43 | 21.17 | 3.29× | |
+| `RT_LSTM_2x24` | 64 | 24.04 | 67.50 | 2.81× | |
+| `RT_Linear_Direct_RF4` | 64 | 0.02 | 0.11 | 5.58× | |
+| `RT_Linear_Fft_RF2048` | 64 | 4.94 | 10.49 | 2.12× | fixture vs synthetic |
+| `RT_ConvNet` | 64 | 9.38 | 17.36 | 1.85× | |
+| `RT_WaveNet_ConditionDsp` | 64 | 14.26 | 18.29 | 1.28× | |
+| `RT_WaveNet_Dyn_Free` | 64 | 17.20 | 21.60 | 1.26× | |
+| `RT_LSTM_Dyn_1x7` | 64 | 8.07 | 11.15 | 1.38× | |
+| `RT_A2_Dyn_Gated_CH8` | 64 | 33.89 | 80.58 | 2.38× | |
+| `RT_A2_Dyn_Blended_CH3` | 64 | 23.63 | 90.73 | 3.84× | |
+| `RT_A2_Max_CH4` | 64 | 140.15 | 90.36 | 0.64× | |
+| `RT_Container_Slimmable_A2` | 64 | 18.82 | 65.35 | 3.47× | |
+| `RT_Block32_WaveNet_Standard` | 32 | 21.26 | 54.68 | 2.57× | |
+| `RT_Block32_A2_Full` | 32 | 10.02 | 37.20 | 3.71× | |
+| `RT_Block32_A2_Dyn_Gated_CH8` | 32 | 17.87 | 48.08 | 2.69× | |
+| `RT_Block32_LSTM_1x16` | 32 | 3.33 | 10.67 | 3.21× | |
+
+* **Summary:** Rust is faster on **21/23** matched targets (**2.24×** geometric-mean speedup); C++ `NAMCore` is faster on `RT_A2_FiLM_Full_CH8` (`0.76×`) and `RT_A2_Max_CH4` (`0.64×`).
+* **Omitted (7):** 6 Rust-only DSP/pipeline targets (`RT_DSP_*`) plus `RT_Sequential_Chain` (`sequential_linear_wavenet.nam` omits `sample_rate` and throws in `benchmodel_bufsize`).
 
 ## 4. Regression Gate — Automated Performance Defense
 

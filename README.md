@@ -43,7 +43,7 @@ The crate is host-agnostic, standalone, and general-purpose: its public API does
 |:-------------------------------- |:----------------------------------------------------------------------------------------------------------------------------------------------------------------- |:---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Inference Topologies**         | WaveNet (A1/A2), LSTM (1- & 2-layer, multi-I/O), ConvNet, Linear FIR/FFT, Sequential                                                                              | Broad NAM ecosystem coverage with native Rust execution speed (unsupported topologies rejected fail-closed; see `docs/cpp_parity_map.md` §7)                                             |
 | **RT Safety Determinism**        | Zero heap allocation, zero RT `drop_glue`, zero mutex locks, 3-tier lock-free GC cascade                                                                          | Guaranteed real-time audio stability without dropouts/xruns under sub-millisecond deadlines                                                                                              |
-| **SIMD Acceleration**            | Mandatory baseline (`x86-64-v3` on `x86_64`, NEON on `aarch64`); static `dispatch_simd!` dispatch                                                                 | WaveNet Standard ≈ 41.61 µs / LSTM 1×16 ≈ 6.50 µs (Ryzen 7 5700U); 35.53 µs / 6.09 µs (Xeon `c8i` AVX2); 68.55 µs / 12.35 µs (Graviton4 `c8g` NEON)                                      |
+| **SIMD Acceleration**            | Mandatory baseline (`x86-64-v3` on `x86_64`, NEON on `aarch64`); static `dispatch_simd!` dispatch                                                                 | WaveNet Standard ≈ 41.08 µs / LSTM 1×16 ≈ 6.43 µs (Ryzen 7 5700U); 35.53 µs / 6.09 µs (Xeon `c8i` AVX2); 68.55 µs / 12.35 µs (Graviton4 `c8g` NEON)                                      |
 | **Const-Generic Profiles**       | 24 model variants (16 static const-generic profiles + 8 dynamic/composite/linear profiles)                                                                        | Compile-time LLVM loop unrolling and register allocation for canonical channel counts (CH = 16, 12, 8, 4, 3)                                                                             |
 | **Numerical Parity**             | Dual-oracle validation: canonical C++ NAMCore f32 + double-precision f64                                                                                      | Near bit-exact accuracy on covered models (110–150 dB SNR; see `docs/quality-contract_x86_zen3_laptop.json` for per-model baselines)                                                     |
 | **Native Polyphase Resampler**   | 256 phases × 64 taps Kaiser sinc resampler (minimum-phase cepstrum, 0 pre-ringing)                                                                                | Multi-rate conversion; design target >105 dB stopband above the transition band, measured roundtrip ripple 0.042–0.048 dB over 20 Hz–16 kHz (see `docs/audio_fidelity_map.md`) in 0.65–1.31 µs                                                                                                      |
@@ -388,23 +388,25 @@ Execution times measured per 64-sample block at 48 kHz (1.33 ms real-time deadli
 
 | Component / Profile                                  | Execution Time | RT Deadline Budget Used |
 |:---------------------------------------------------- |:-------------- |:----------------------- |
-| **WaveNet Standard (CH=16)**                         | **41.61 µs**   | 3.12%                   |
-| **WaveNet Standard (CH=16, Fast Activation)**        | **37.39 µs**   | 2.80%                   |
-| **WaveNet Lite (CH=12)**                             | **52.34 µs**   | 3.93%                   |
-| **WaveNet Nano (CH=4)**                              | **12.05 µs**   | 0.90%                   |
-| **WaveNet A2 Full (CH=8)**                           | **19.05 µs**   | 1.43%                   |
-| **WaveNet A2 Lite (CH=3)**                           | **13.92 µs**   | 1.04%                   |
-| **WaveNet A2-FiLM Full (CH=8)**                      | **186.39 µs**  | 13.98%                  |
-| **LSTM 1-Layer (Hidden=16)**                         | **6.50 µs**    | 0.49%                   |
-| **LSTM 2-Layer (Hidden=24)**                         | **23.89 µs**   | 1.79%                   |
-| **ConvNet**                                          | **9.44 µs**    | 0.71%                   |
-| **Linear FIR (RF=4 Direct)**                         | **0.03 µs**    | < 0.01%                 |
-| **Linear Partitioned FFT (RF=2048)**                 | **4.98 µs**    | 0.37%                   |
-| **Sequential Chain (Linear + WaveNet)**              | **8.25 µs**    | 0.62%                   |
-| **DSP Resampler (44.1 kHz → 48 kHz)**                | **1.31 µs**    | 0.10%                   |
-| **Cabinet IR Simulation (UPOLS 2048 taps)**          | **1.26 µs**    | 0.09%                   |
-| **Full Pipeline Dual-Mono (L+R Model + Stereo Cab)** | **89.45 µs**   | 6.71%                   |
-| **Full Pipeline HQ (Model + 4× OS)**                 | **172.42 µs**  | 12.93%                  |
+| **WaveNet Standard (CH=16)**                         | **41.08 µs**   | 3.08%                   |
+| **WaveNet Standard (CH=16, Fast Activation)**        | **36.72 µs**   | 2.75%                   |
+| **WaveNet Lite (CH=12)**                             | **54.33 µs**   | 4.07%                   |
+| **WaveNet Nano (CH=4)**                              | **12.23 µs**   | 0.92%                   |
+| **WaveNet A2 Full (CH=8)**                           | **19.15 µs**   | 1.44%                   |
+| **WaveNet A2 Lite (CH=3)**                           | **13.60 µs**   | 1.02%                   |
+| **WaveNet A2-FiLM Full (CH=8)**                      | **186.66 µs**  | 14.00%                  |
+| **LSTM 1-Layer (Hidden=16)**                         | **6.43 µs**    | 0.48%                   |
+| **LSTM 2-Layer (Hidden=24)**                         | **24.04 µs**   | 1.80%                   |
+| **ConvNet**                                          | **9.38 µs**    | 0.70%                   |
+| **Linear FIR (RF=4 Direct)**                         | **0.02 µs**    | < 0.01%                 |
+| **Linear Partitioned FFT (RF=2048)**                 | **4.94 µs**    | 0.37%                   |
+| **Sequential Chain (Linear + WaveNet)**              | **8.10 µs**    | 0.61%                   |
+| **DSP Resampler (44.1 kHz → 48 kHz)**                | **1.30 µs**    | 0.10%                   |
+| **Cabinet IR Simulation (UPOLS 2048 taps)**          | **1.25 µs**    | 0.09%                   |
+| **Full Pipeline Dual-Mono (L+R Model + Stereo Cab)** | **88.68 µs**   | 6.65%                   |
+| **Full Pipeline HQ (Model + 4× OS)**                 | **170.53 µs**  | 12.79%                  |
+
+> **vs. C++ NAMCore (`utils/compare_namcore_bench.py`, commit `05010fca7cdf`, Ryzen 7 5700U, `NAM_BENCH_CORE=8`):** `NeuralAmpModeler-rs` is faster on **21 of 23** matched targets (**2.24×** geometric-mean speedup — e.g., **2.47×** on WaveNet Standard, **3.44×** on A2 Full, **3.29×** on LSTM 1×16, and **3.71×** on Block-32 A2 Full), while C++ NAMCore is faster on `RT_A2_FiLM_Full_CH8` (142.28 µs vs. 186.66 µs, `0.76×`) and `RT_A2_Max_CH4` (90.36 µs vs. 140.15 µs, `0.64×`). See [`docs/benchmarks.md`](docs/benchmarks.md#33-rust-vs-c-namcore-comparison-05010fc) for the full 23-target breakdown.
 
 > Detailed benchmarking methodologies, throughput curves, and regression envelopes are documented in [`docs/benchmarks.md`](docs/benchmarks.md).
 >
@@ -416,11 +418,11 @@ Beyond the bare-metal development reference, the repository tracks dedicated AWS
 
 | Workload (`RT_*`)               | Zen 3 Laptop (AVX2) | EC2 `c8i.4xlarge` Xeon `6975P-C` (`AVX2`, no `avx512`) | EC2 `c8g.4xlarge` Graviton4 (`NEON`) |
 |:------------------------------- |:------------------- |:------------------------------------------------------ |:------------------------------------ |
-| **WaveNet Standard (CH=16)**    | 41.61 µs (3.12%)    | **35.53 µs** (2.66%)                                   | **68.55 µs** (5.14%)                 |
-| **WaveNet A2-FiLM Full (CH=8)** | 186.39 µs (13.98%)  | **141.32 µs** (10.60%)                                 | **135.76 µs** (10.18%)               |
-| **LSTM 1×16 / 2×24**            | 6.50 / 23.89 µs     | **6.09 / 20.31 µs**                                    | **12.35 / 46.20 µs**                 |
-| **WaveNet Condition DSP**       | 14.14 µs (1.06%)    | **11.61 µs** (0.87%)                                   | **10.71 µs** (0.80%)                 |
-| **Full Pipeline HQ (4× OS)**    | 172.42 µs (12.93%)  | **146.92 µs** (11.02%)                                 | **278.06 µs** (20.85%)               |
+| **WaveNet Standard (CH=16)**    | 41.08 µs (3.08%)    | **35.53 µs** (2.66%)                                   | **68.55 µs** (5.14%)                 |
+| **WaveNet A2-FiLM Full (CH=8)** | 186.66 µs (14.00%)  | **141.32 µs** (10.60%)                                 | **135.76 µs** (10.18%)               |
+| **LSTM 1×16 / 2×24**            | 6.43 / 24.04 µs     | **6.09 / 20.31 µs**                                    | **12.35 / 46.20 µs**                 |
+| **WaveNet Condition DSP**       | 14.26 µs (1.07%)    | **11.61 µs** (0.87%)                                   | **10.71 µs** (0.80%)                 |
+| **Full Pipeline HQ (4× OS)**    | 170.53 µs (12.79%)  | **146.92 µs** (11.02%)                                 | **278.06 µs** (20.85%)               |
 
 * **Numerical parity across ISAs:** Audio fidelity holds across `x86-64-v3` and `aarch64` NEON (`worst_esr_parity = 9.995e-12` on `bosslstm-2x8`, `110–150 dB` SNR).
 * **Observed bottlenecks & headroom:** Even on 128-bit NEON (`c8g.4xlarge`), the heaviest 4× oversampled pipeline uses `20.85%` of the real-time deadline budget (~4.8× headroom), while WaveNet Standard `CH=16` (+92.9% vs `c8i`) and static LSTM (+102.8–127.5% vs `c8i`) identify the primary future targets for native `aarch64` tuning. See [`docs/benchmarks.md#31-cross-architecture-cloud-vm-baselines-c8i4xlarge--c8g4xlarge`](docs/benchmarks.md#31-cross-architecture-cloud-vm-baselines-c8i4xlarge--c8g4xlarge) for all 26 targets.
