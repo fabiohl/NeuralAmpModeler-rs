@@ -16,7 +16,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **Long QA matrix:** `long.yml` runs the strict long suite in parallel on five legs: `x86_64-linux`, `linux-arm64`, `macos-arm64`, `windows-x64` and `windows-arm64`. The AVX-512 cross-ISA gate and the fidelity dashboard remain on the x86_64 Linux reference leg.
+- **Long QA matrix:** `long.yml` runs the long suite in parallel on five legs: `x86_64-linux`, `linux-arm64` and `macos-arm64` with the identical strict phase list, and `windows-x64` / `windows-arm64` with the reduced scope (no `preflight-render`, no `preflight-package`, no `--strict`), since no MSVC C++ oracle exists. The AVX-512 cross-ISA gate and the fidelity dashboard remain on the x86_64 Linux reference leg.
+
+### Changed
+
+- **Live C++ parity ESR tolerance on aarch64:** the WaveNet HF ESR cap in `tests/parity/cpp_parity.rs` gets a documented 2× factor on `aarch64` only (measured 1.0476e-10 on `ubuntu-26.04-arm` and 1.0453e-10 on `macos-arm64` against the 1.0e-10 cap calibrated on x86_64); x86_64 thresholds are unchanged.
 
 ### Fixed
 
@@ -24,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`tests-long.sh` loom phase:** `--cfg loom` applies to every target, so `loom_tests` no longer compiles zero tests outside x86_64.
 - **Windows QA binaries:** `utils/_lib.sh` normalizes cargo's JSON executable paths (escaped backslashes and `cygpath`), so `ensure_qa_bin` resolves `.exe` artifacts under Git Bash.
 - **Freshness preflight on Windows:** `nam_freshness` receives a native `--root` path.
+- **Third-party mirrors on Windows:** `utils/setup-third-party.sh` clones with `core.autocrlf=false`, so the pinned C++ mirrors keep byte-exact `.nam` fixtures and the catalog SHA-256 verification passes.
 
 ## [5.0.0] - 2026-12-14
 

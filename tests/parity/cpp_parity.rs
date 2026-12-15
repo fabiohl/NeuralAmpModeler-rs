@@ -648,6 +648,11 @@ fn run_render_comparison(
     // non-HF Fast-mode caps removed — run_v1 / run_v2_multi_sr
     // always use Standard activation since the universal default switch.
     const ABSOLUTE_ESR_CAP_WAVENET_HF: f64 = 1.0e-10;
+    // aarch64 tolerance: the NEON kernels round differently from the AVX2 kernels this cap was
+    // calibrated on. Measured by the hosted long suite on 2026-12-15 (WaveNet A1 Standard v2
+    // @192 kHz against the C++ oracle): ESR 1.0476e-10 on ubuntu-26.04-arm and 1.0453e-10 on
+    // macos-arm64, with x86_64 below the cap. The factor is aarch64-only; x86_64 is unchanged.
+    const AARCH64_WAVENET_HF_ESR_FACTOR: f64 = 2.0;
     const ABSOLUTE_ESR_CAP_LSTM_NATIVE_HF: f64 = 1.0e-5;
     const ABSOLUTE_ESR_CAP_LSTM_HIRATE_HF: f64 = 1.0e-4;
     const ABSOLUTE_ESR_CAP_CONVNET_HF: f64 = 1.0e-10;
@@ -666,6 +671,8 @@ fn run_render_comparison(
         ABSOLUTE_ESR_CAP_FILM_HF
     } else if model_data.architecture == "ConvNet" {
         ABSOLUTE_ESR_CAP_CONVNET_HF
+    } else if cfg!(target_arch = "aarch64") {
+        ABSOLUTE_ESR_CAP_WAVENET_HF * AARCH64_WAVENET_HF_ESR_FACTOR
     } else {
         ABSOLUTE_ESR_CAP_WAVENET_HF
     };

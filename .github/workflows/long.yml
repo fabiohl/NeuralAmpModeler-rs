@@ -7,16 +7,19 @@ name: Long QA Suite
 # zero-input: the GitHub "Run workflow" button must not ask questions. Strict
 # engine QA and the documented phase list are the defaults.
 #
-# The matrix mirrors the platforms of the quick CI (ci.yml), so every target
-# executes the same strict phase list in parallel (fail-fast disabled):
-#   - x86_64-linux   (ubuntu-26.04)        reference host; also runs the AVX-512
-#                                          cross-ISA gate and the fidelity dashboard.
-#   - linux-arm64    (ubuntu-26.04-arm)
-#   - macos-arm64    (macos-latest, Apple Silicon)
-#   - windows-x64    (windows-2025, x86-64-v3 MSVC)
-#   - windows-arm64  (windows-11-arm, aarch64 MSVC)
+# The matrix mirrors the platforms of the quick CI (ci.yml); the legs run in
+# parallel (fail-fast disabled):
+#   - x86_64-linux   (ubuntu-26.04)        reference host; strict, also runs the
+#                                          AVX-512 cross-ISA gate and the fidelity dashboard.
+#   - linux-arm64    (ubuntu-26.04-arm)    strict.
+#   - macos-arm64    (macos-latest, Apple Silicon) strict.
+#   - windows-x64    (windows-2025, x86-64-v3 MSVC) reduced scope, non-strict.
+#   - windows-arm64  (windows-11-arm, aarch64 MSVC) reduced scope, non-strict.
 # The remote AVX-512 gate and the contract dashboard are x86_64-Linux-only by design:
 # their references are AVX-512 and the calibrated x86 Zen3 host class.
+# Windows legs omit `preflight-render` (no MSVC C++ oracle) and `preflight-package`
+# (consumer-smoke needs POSIX cross-target tooling) and run without `--strict`, so the
+# oracle-dependent cases become typed `skip-capability` gaps instead of hard failures.
 on:
   workflow_dispatch:
 
@@ -47,26 +50,41 @@ jobs:
             timeout: 120
             phase_timeout: ''
             x86_gates: true
+            strict: '--strict'
+            phases: 'preflight-render,preflight-catalog,preflight-package,preflight-freshness,preflight-simd-probe,phase1,phase2,phase3,phase4,phase7'
           - name: linux-arm64
             os: ubuntu-26.04-arm
             timeout: 120
             phase_timeout: ''
             x86_gates: false
+            strict: '--strict'
+            phases: 'preflight-render,preflight-catalog,preflight-package,preflight-freshness,preflight-simd-probe,phase1,phase2,phase3,phase4,phase7'
           - name: macos-arm64
             os: macos-latest
             timeout: 240
             phase_timeout: 1800
             x86_gates: false
+            strict: '--strict'
+            phases: 'preflight-render,preflight-catalog,preflight-package,preflight-freshness,preflight-simd-probe,phase1,phase2,phase3,phase4,phase7'
+          # Windows legs run the reduced scope: no MSVC C++ oracle exists, so
+          # `preflight-render` (oracle build) and `preflight-package`
+          # (consumer-smoke, POSIX cross-target tooling) are not selected and
+          # the suite runs without `--strict`, turning oracle-dependent cases
+          # into typed `skip-capability` gaps instead of hard failures.
           - name: windows-x64
             os: windows-2025
             timeout: 240
             phase_timeout: 1800
             x86_gates: false
+            strict: ''
+            phases: 'preflight-catalog,preflight-freshness,preflight-simd-probe,phase1,phase2,phase3,phase4,phase7'
           - name: windows-arm64
             os: windows-11-arm
             timeout: 240
             phase_timeout: 1800
             x86_gates: false
+            strict: ''
+            phases: 'preflight-catalog,preflight-freshness,preflight-simd-probe,phase1,phase2,phase3,phase4,phase7'
     # Git Bash on Windows and Homebrew bash on macOS keep one POSIX shell
     # contract (`set -o pipefail`, `timeout`, `sha256sum`) across every leg.
     defaults:
@@ -137,11 +155,11 @@ jobs:
         # Zero-input workflow: the GitHub "Run workflow" button always uses this
         # recommended configuration. Strict is the engine's release-gate default;
         # the phase list covers all non-isolated-core gates on shared CI runners.
+        # Windows legs use the reduced scope defined in the matrix.
         env:
           NAM_PHASE_TIMEOUT_S: ${{ matrix.phase_timeout }}
         run: >-
-          ./utils/tests-long.sh --strict --only
-          'preflight-render,preflight-catalog,preflight-package,preflight-freshness,preflight-simd-probe,phase1,phase2,phase3,phase4,phase7'
+          ./utils/tests-long.sh ${{ matrix.strict }} --only '${{ matrix.phases }}'
       - name: AVX-512 Cross-ISA Parity Gate
         if: ${{ always() && matrix.x86_gates }}
         run: ./utils/remote-simd-gate.sh --skip-bench
