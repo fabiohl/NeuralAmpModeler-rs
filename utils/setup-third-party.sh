@@ -55,6 +55,7 @@ sync_git_pin() {
         echo -e "  Found $name at $dir — updating to pin..."
         (
             cd "$dir"
+            git config core.autocrlf false
             git fetch --depth 1 origin tag "$tag" 2>/dev/null || git fetch origin "$tag" 2>/dev/null || git fetch origin
             if ! git checkout "$commit" 2>/dev/null; then
                 git fetch --depth 1 origin "$commit" 2>/dev/null || git fetch origin "$commit" 2>/dev/null || git fetch origin
@@ -68,7 +69,7 @@ sync_git_pin() {
     else
         echo -e "  Cloning $name for the first time..."
         rm -rf "$dir"
-        git clone --depth 1 --branch "$tag" "$repo" "$dir"
+        git -c core.autocrlf=false clone --depth 1 --branch "$tag" "$repo" "$dir"
         (
             cd "$dir"
             if ! git checkout "$commit" 2>/dev/null; then

@@ -186,6 +186,8 @@ ensure_qa_bin() {
     echo "ERROR: cargo build failed for QA binary $bin_name" >&2; cat "$build_log" >&2 || true; return 1
   }
   exe=$(grep -F '"reason":"compiler-artifact"' "$build_log" | grep -F "\"name\":\"$bin_name\"" | grep -F '"executable":"' | tail -1 | sed -n 's/.*"executable":"\([^"]*\)".*/\1/p')
+  exe=$(printf '%s' "$exe" | sed 's/\\\\/\\/g')
+  if [ -n "$exe" ] && command -v cygpath >/dev/null 2>&1; then exe=$(cygpath -u "$exe" 2>/dev/null || echo "$exe"); fi
   [ -n "$exe" ] && [ -x "$exe" ] || { echo "ERROR: executable artifact not found in cargo compiler-artifact stream for $bin_name" >&2; return 1; }
   echo "$exe"
 }

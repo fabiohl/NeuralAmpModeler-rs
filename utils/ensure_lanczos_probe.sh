@@ -16,7 +16,7 @@ ensure_lanczos_probe() {
     local core_dir="${NAM_CORE_DIR:-$CORE_DIR}"
     local container_dir="$plugin_dir/AudioDSPTools/dsp/ResamplingContainer"
     local src="$PROJECT_DIR/tests/resampler_cxx/lanczos_probe.cpp"
-    local flags="-w -O2 -std=c++20 -ffp-contract=off -fno-fast-math"
+    local flags="-w -O2 -std=c++20 -ffp-contract=off -fno-fast-math -fsigned-char"
     local cxx="${CXX:-$(command -v g++ >/dev/null 2>&1 && echo g++ || echo clang++)}"
     command -v "$cxx" >/dev/null 2>&1 || { warn "no C++ compiler found ($cxx)"; return 1; }
     [ -f "$src" ] || { warn "probe source missing: $src"; return 2; }

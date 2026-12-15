@@ -12,6 +12,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [Unreleased]
+
+### Added
+
+- **Long QA matrix:** `long.yml` runs the long suite in parallel on five legs: `x86_64-linux`, `linux-arm64` and `macos-arm64` with the identical strict phase list, and `windows-x64` / `windows-arm64` with the reduced scope (no `preflight-render`, no `preflight-package`, no `--strict`), since no MSVC C++ oracle exists. The AVX-512 cross-ISA gate and the fidelity dashboard remain on the x86_64 Linux reference leg.
+
+### Changed
+
+- **Live C++ parity ESR tolerance on aarch64:** the WaveNet HF ESR cap in `tests/parity/cpp_parity.rs` gets a documented 2× factor on `aarch64` only (measured 1.0476e-10 on `ubuntu-26.04-arm` and 1.0453e-10 on `macos-arm64` against the 1.0e-10 cap calibrated on x86_64); x86_64 thresholds are unchanged.
+
+### Fixed
+
+- **Loom phase regression (`generator` 0.8.14):** `test_rt_status_production_relaxed_fails` aborts with a non-unwinding panic under `generator` 0.8.14, so `Cargo.lock` pins `generator` to 0.8.13 (verified: 7/7 loom tests pass on both the baseline and `-Ctarget-cpu=x86-64-v3` builds).
+- **`tests-long.sh` loom phase:** `--cfg loom` applies to every target, so `loom_tests` no longer compiles zero tests outside x86_64.
+- **Windows QA binaries:** `utils/_lib.sh` normalizes cargo's JSON executable paths (escaped backslashes and `cygpath`), so `ensure_qa_bin` resolves `.exe` artifacts under Git Bash.
+- **Freshness preflight on Windows:** `nam_freshness` receives a native `--root` path.
+- **Third-party mirrors on Windows:** `utils/setup-third-party.sh` clones with `core.autocrlf=false`, so the pinned C++ mirrors keep byte-exact `.nam` fixtures and the catalog SHA-256 verification passes.
+- **Lanczos probe on aarch64:** `utils/ensure_lanczos_probe.sh` compiles with `-fsigned-char`, because `char` is unsigned on Linux aarch64 and the vendored WDL headers static-assert a signed `char`.
+- **C++ parity gates without oracle (non-strict):** `require_completed` and the live v1 tests accept the typed `render_tool_unavailable` skip in non-strict runs (Windows reduced scope) and keep failing closed under `--strict`.
+
 ## [5.0.0] - 2026-12-14
 
 This is a major release with incompatible changes to the public API. The migration table maps every `4.x → 5.0` change to its replacement; the detailed entries follow by category. The `4.1.0` development line was never published, so its additions are part of `5.0.0`. The release adds allocation-free runtime A2 weight updates, host-precomputed FiLM modulation, real-time incremental `ContainerModel` transitions, stricter `.namb` layout/CRC validation, typed errors across the public API, and pipeline/API hygiene fixes.
