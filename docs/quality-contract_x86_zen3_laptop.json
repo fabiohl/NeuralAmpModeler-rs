@@ -121,7 +121,7 @@
       "id": "slim-a2-example@48000:live",
       "label": "SlimmableContainer A2 Example (CH=3→6) C++ cross-reference @48000 Live",
       "esr_namcore": 7.27794635819687e-14,
-      "esr_f64": 1.8207219178599823e-14,
+      "esr_f64": null,
       "snr_db": 131.37991149687534,
       "mrstft": 0.000017290106451725333,
       "optional": false

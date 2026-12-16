@@ -508,6 +508,11 @@ fn test_jitter_characterization_baseline_wavenet_standard() {
             record_jitter_state(&JitterRunState::Error {
                 reason: reason.to_string(),
             });
+            if !preflight_ok {
+                println!(
+                    "[WaveNet-Std-char] INCONCLUSIVE_ENVIRONMENT — tail/max values not certified ({reason})"
+                );
+            }
             panic!("[STRICT] rt_jitter failed under NAM_RT_STRICT=1 ({reason})");
         }
         JitterOutcome::Skip { reason } => {

@@ -11,21 +11,11 @@
 mod tests {
     use std::fs;
     use std::sync::atomic::Ordering;
-    use std::sync::{Mutex, MutexGuard};
     use std::time::Instant;
 
-    /// Serializes the RSS-measuring soak tests within this process. RSS is a
-    /// process-wide gauge: running `test_pipeline_soak_*` concurrently lets one
-    /// test's allocations inflate another's measured delta (and trips the
-    /// 10 MB limit spuriously). Holding this lock for the whole measurement
-    /// window makes the assertion deterministic.
-    static RSS_MEASUREMENT_LOCK: Mutex<()> = Mutex::new(());
-
-    fn rss_measurement_guard() -> MutexGuard<'static, ()> {
-        RSS_MEASUREMENT_LOCK
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-    }
+    use crate::common::alloc_audit::{
+        TrackingGuard, get_alloc_count, get_dealloc_count, get_realloc_count,
+    };
 
     use neural_amp_modeler_rs::common::params::AdaptiveComputeMode;
     use neural_amp_modeler_rs::common::spsc::RtStatusFlags;
@@ -63,28 +53,12 @@ mod tests {
         }
     }
 
-    /// Read Resident Set Size (RSS) in bytes on Linux by parsing `/proc/self/status`.
-    fn get_rss_bytes() -> usize {
-        if let Ok(status) = fs::read_to_string("/proc/self/status") {
-            for line in status.lines() {
-                if line.starts_with("VmRSS:") {
-                    let parts: Vec<&str> = line.split_whitespace().collect();
-                    if let Some(kb) = parts.get(1).and_then(|part| part.parse::<usize>().ok()) {
-                        return kb * 1024;
-                    }
-                }
-            }
-        }
-        0
-    }
-
     fn run_pipeline_soak_core(
         model_file: &str,
         total_frames: usize,
         budget_mult: f64,
         label: &str,
     ) {
-        let _rss_guard = rss_measurement_guard();
         let path = model_path(model_file);
         if !path.exists() {
             neural_amp_modeler_rs::testing::report_skip(
@@ -110,6 +84,8 @@ mod tests {
 
         let mut resampler =
             NamResampler::new(input_sr, output_sr).expect("Failed to create NamResampler");
+        let mut os_engine_l = OversampleEngine::new(OversampleFactor::Off, MAX_RESAMP_BUF).unwrap();
+        let mut os_engine_r = OversampleEngine::new(OversampleFactor::Off, MAX_RESAMP_BUF).unwrap();
 
         let rt_status = RtStatusFlags::default();
 
@@ -121,6 +97,7 @@ mod tests {
         let mut resamp_out_r = vec![0.0; MAX_RESAMP_BUF];
         let mut model_out_l = vec![0.0; MAX_RESAMP_BUF];
         let mut model_out_r = vec![0.0; MAX_RESAMP_BUF];
+        let mut os_buf: [f32; MAX_RESAMP_BUF * 6] = [0.0f32; MAX_RESAMP_BUF * 6];
 
         let gate_params = GateParams::default();
         let mut silence_hysteresis = DynamicHysteresis::new();
@@ -143,10 +120,6 @@ mod tests {
                 samples_l[j] = pcg.next_f32();
                 samples_r[j] = pcg.next_f32();
             }
-            let mut os_engine_l =
-                OversampleEngine::new(OversampleFactor::Off, MAX_RESAMP_BUF).unwrap();
-            let mut os_engine_r =
-                OversampleEngine::new(OversampleFactor::Off, MAX_RESAMP_BUF).unwrap();
 
             let ctx = DspPipelineContext {
                 channel_mode: neural_amp_modeler_rs::loader::ChannelMode::DualMono,
@@ -170,7 +143,6 @@ mod tests {
                 conv_pair: None,
             };
 
-            let mut os_buf: [f32; MAX_RESAMP_BUF * 6] = [0.0f32; MAX_RESAMP_BUF * 6];
             let (os_in_l_slice, rest) = os_buf.split_at_mut(MAX_RESAMP_BUF);
             let (os_in_r_slice, rest) = rest.split_at_mut(MAX_RESAMP_BUF);
             let (os_model_l_slice, rest) = rest.split_at_mut(MAX_RESAMP_BUF);
@@ -201,110 +173,112 @@ mod tests {
             );
         }
 
-        let initial_rss = get_rss_bytes();
-        println!("Initial RSS: {} bytes", initial_rss);
+        let threshold_open_sq = (10.0f32.powf(-60.0 / 20.0)).powi(2);
+        let threshold_close_sq = (10.0f32.powf(-80.0 / 20.0)).powi(2);
 
         let audio_duration_s = total_frames as f64 / input_sr as f64;
         let start_time = Instant::now();
 
         let mut generation_counter: u64 = bridge.generation.load(Ordering::Relaxed);
 
-        while processed_frames < total_frames {
-            let is_noise = (processed_frames / 50_000) % 2 == 0;
+        // Thread-local allocation guard isolates this soak loop from sibling
+        // `concurrency_stress` tests that intentionally leak in other threads.
+        let (allocs, deallocs, reallocs) = {
+            let _alloc_guard = TrackingGuard::new();
 
-            if is_noise {
-                for j in 0..block_size {
-                    samples_l[j] = pcg.next_f32();
-                    samples_r[j] = pcg.next_f32();
+            while processed_frames < total_frames {
+                let is_noise = (processed_frames / 50_000) % 2 == 0;
+
+                if is_noise {
+                    for j in 0..block_size {
+                        samples_l[j] = pcg.next_f32();
+                        samples_r[j] = pcg.next_f32();
+                    }
+                } else {
+                    for j in 0..block_size {
+                        samples_l[j] = 0.0;
+                        samples_r[j] = 0.0;
+                    }
                 }
-            } else {
-                for j in 0..block_size {
-                    samples_l[j] = 0.0;
-                    samples_r[j] = 0.0;
+
+                let start_cycle = Instant::now();
+
+                let ctx = DspPipelineContext {
+                    channel_mode: neural_amp_modeler_rs::loader::ChannelMode::DualMono,
+                    resampler: &mut resampler,
+                    os_l: &mut os_engine_l,
+                    os_r: &mut os_engine_r,
+                    active_model_l: &mut opt_model_l,
+                    active_model_r: &mut opt_model_r,
+                    input_gain_mult: 1.0,
+                    output_gain_mult: 1.0,
+                    gate_params: &gate_params,
+                    silence_hysteresis: &mut silence_hysteresis,
+                    mono_hysteresis: &mut mono_hysteresis,
+                    threshold_open_sq,
+                    threshold_close_sq,
+                    process_mono: &mut process_mono,
+                    rt_status: &rt_status,
+                    adaptive: &mut adaptive,
+                    bridge_writer: unsafe { Some(DspBridgeWriter::new(&raw mut *bridge)) },
+                    conv: None,
+                    conv_pair: None,
+                };
+
+                let (os_in_l_slice, rest) = os_buf.split_at_mut(MAX_RESAMP_BUF);
+                let (os_in_r_slice, rest) = rest.split_at_mut(MAX_RESAMP_BUF);
+                let (os_model_l_slice, rest) = rest.split_at_mut(MAX_RESAMP_BUF);
+                let (os_model_r_slice, rest) = rest.split_at_mut(MAX_RESAMP_BUF);
+                let (crossfade_scratch_l, crossfade_scratch_r) = rest.split_at_mut(MAX_RESAMP_BUF);
+
+                let bufs = DspBuffers {
+                    resamp_mid_l: &mut resamp_mid_l,
+                    resamp_mid_r: &mut resamp_mid_r,
+                    resamp_out_l: &mut resamp_out_l,
+                    resamp_out_r: &mut resamp_out_r,
+                    model_out_l: &mut model_out_l,
+                    model_out_r: &mut model_out_r,
+                    os_in_l: os_in_l_slice,
+                    os_in_r: os_in_r_slice,
+                    os_model_l: os_model_l_slice,
+                    os_model_r: os_model_r_slice,
+                    crossfade_scratch_l,
+                    crossfade_scratch_r,
+                };
+
+                capture_dsp_pipeline(
+                    &mut samples_l,
+                    &mut samples_r,
+                    block_size,
+                    ctx,
+                    bufs,
+                    output_sr,
+                );
+
+                let elapsed_cycle_ns = start_cycle.elapsed().as_nanos() as u64;
+                rt_status.latency_hist.record(elapsed_cycle_ns);
+
+                for &s in &resamp_out_l[..block_size / 2] {
+                    assert!(s.is_finite(), "NaN/Inf detected in resamp_out_l!");
                 }
+                for &s in &resamp_out_r[..block_size / 2] {
+                    assert!(s.is_finite(), "NaN/Inf detected in resamp_out_r!");
+                }
+
+                let new_generation = bridge.generation.load(Ordering::Relaxed);
+                assert!(
+                    new_generation >= generation_counter,
+                    "DspBridge generation count decreased! ({} < {})",
+                    new_generation,
+                    generation_counter
+                );
+                generation_counter = new_generation;
+
+                processed_frames += block_size;
             }
 
-            let start_cycle = Instant::now();
-
-            let mut os_engine_l =
-                OversampleEngine::new(OversampleFactor::Off, MAX_RESAMP_BUF).unwrap();
-            let mut os_engine_r =
-                OversampleEngine::new(OversampleFactor::Off, MAX_RESAMP_BUF).unwrap();
-
-            let ctx = DspPipelineContext {
-                channel_mode: neural_amp_modeler_rs::loader::ChannelMode::DualMono,
-                resampler: &mut resampler,
-                os_l: &mut os_engine_l,
-                os_r: &mut os_engine_r,
-                active_model_l: &mut opt_model_l,
-                active_model_r: &mut opt_model_r,
-                input_gain_mult: 1.0,
-                output_gain_mult: 1.0,
-                gate_params: &gate_params,
-                silence_hysteresis: &mut silence_hysteresis,
-                mono_hysteresis: &mut mono_hysteresis,
-                threshold_open_sq: -60.0f32.powf(10.0 / 20.0),
-                threshold_close_sq: -80.0f32.powf(10.0 / 20.0),
-                process_mono: &mut process_mono,
-                rt_status: &rt_status,
-                adaptive: &mut adaptive,
-                bridge_writer: unsafe { Some(DspBridgeWriter::new(&raw mut *bridge)) },
-                conv: None,
-                conv_pair: None,
-            };
-
-            let mut os_buf: [f32; MAX_RESAMP_BUF * 6] = [0.0f32; MAX_RESAMP_BUF * 6];
-            let (os_in_l_slice, rest) = os_buf.split_at_mut(MAX_RESAMP_BUF);
-            let (os_in_r_slice, rest) = rest.split_at_mut(MAX_RESAMP_BUF);
-            let (os_model_l_slice, rest) = rest.split_at_mut(MAX_RESAMP_BUF);
-            let (os_model_r_slice, rest) = rest.split_at_mut(MAX_RESAMP_BUF);
-            let (crossfade_scratch_l, crossfade_scratch_r) = rest.split_at_mut(MAX_RESAMP_BUF);
-
-            let bufs = DspBuffers {
-                resamp_mid_l: &mut resamp_mid_l,
-                resamp_mid_r: &mut resamp_mid_r,
-                resamp_out_l: &mut resamp_out_l,
-                resamp_out_r: &mut resamp_out_r,
-                model_out_l: &mut model_out_l,
-                model_out_r: &mut model_out_r,
-                os_in_l: os_in_l_slice,
-                os_in_r: os_in_r_slice,
-                os_model_l: os_model_l_slice,
-                os_model_r: os_model_r_slice,
-                crossfade_scratch_l,
-                crossfade_scratch_r,
-            };
-
-            capture_dsp_pipeline(
-                &mut samples_l,
-                &mut samples_r,
-                block_size,
-                ctx,
-                bufs,
-                output_sr,
-            );
-
-            let elapsed_cycle_ns = start_cycle.elapsed().as_nanos() as u64;
-            rt_status.latency_hist.record(elapsed_cycle_ns);
-
-            for &s in &resamp_out_l[..block_size / 2] {
-                assert!(s.is_finite(), "NaN/Inf detected in resamp_out_l!");
-            }
-            for &s in &resamp_out_r[..block_size / 2] {
-                assert!(s.is_finite(), "NaN/Inf detected in resamp_out_r!");
-            }
-
-            let new_generation = bridge.generation.load(Ordering::Relaxed);
-            assert!(
-                new_generation >= generation_counter,
-                "DspBridge generation count decreased! ({} < {})",
-                new_generation,
-                generation_counter
-            );
-            generation_counter = new_generation;
-
-            processed_frames += block_size;
-        }
+            (get_alloc_count(), get_dealloc_count(), get_realloc_count())
+        };
 
         let elapsed = start_time.elapsed().as_secs_f64();
         println!(
@@ -319,18 +293,11 @@ mod tests {
             budget_mult * audio_duration_s
         );
 
-        let final_rss = get_rss_bytes();
-        println!("Final RSS: {} bytes", final_rss);
-        if initial_rss > 0 && final_rss > 0 {
-            let rss_diff = (final_rss as isize - initial_rss as isize).unsigned_abs();
-            let limit = 10 * 1024 * 1024;
-            println!("Memory variation: {} bytes", rss_diff);
-            assert!(
-                rss_diff < limit,
-                "Memory leak detected! RSS variation ({} bytes) exceeds limit (10 MB)",
-                rss_diff
-            );
-        }
+        assert_eq!(
+            (allocs, deallocs, reallocs),
+            (0, 0, 0),
+            "Heap activity detected in soak loop: allocs={allocs}, deallocs={deallocs}, reallocs={reallocs}"
+        );
 
         let count = rt_status.latency_hist.total_count();
         assert!(count > 0, "Telemetry latency_hist was never populated!");

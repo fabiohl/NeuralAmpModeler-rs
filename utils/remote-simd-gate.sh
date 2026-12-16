@@ -90,7 +90,7 @@ if [ "$USE_SDE" -eq 0 ] && [ "$SKIP_BENCH" -eq 0 ]; then
   PHASE_NAME=bench; phase bench
   log_bench="$LOG_DIR/remote-simd-bench.log"; rc_bench=0
   cargo bench --features avx512 --bench inference_bench -- ISA_Compare > "$log_bench" 2>&1 || rc_bench=$?
-  cargo run --quiet -p nam-qa --bin nam_remote_simd_receipt -- --criterion-dir "target/criterion" --out "$RECEIPT_OUT" >> "$log_bench" 2>&1 || rc_bench=$?
+  cargo run --quiet -p nam-qa --bin nam_remote_simd_receipt -- --criterion-dir "target/criterion" --out "$RECEIPT_OUT" --check >> "$log_bench" 2>&1 || rc_bench=$?
   if [ "$rc_bench" -eq 0 ]; then emit "PHASE: bench PASS log=$log_bench"
   else FAILS+=("bench"); emit "PHASE: bench FAIL rc=$rc_bench log=$log_bench"; finish || true; exit 1
   fi

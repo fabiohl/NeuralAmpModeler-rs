@@ -18,7 +18,7 @@ use neural_amp_modeler_rs::testing::qa::metrics::{FidelityRecord, MetricValue};
 use neural_amp_modeler_rs::testing::qa::verify::{
     MANDATORY_FIDELITY_PHASES, PROVENANCE_PHASE, parse_verify_report_file,
 };
-use neural_amp_modeler_rs::testing::qa::{PerformanceEntry, QualityContract};
+use neural_amp_modeler_rs::testing::qa::{FidelityEntry, PerformanceEntry, QualityContract};
 
 use crate::cli::{HELP_REQUEST, parse_flags, required, run_error, usage_error};
 use crate::ingest::read_jsonl_lines;
@@ -242,62 +242,7 @@ pub(crate) fn save_dashboard_contract(
         run_error("contract NOT saved: fidelity contract has no entries".to_string());
     }
 
-    let mut worst_esr: f64 = 0.0;
-    for entry in &mut contract.fidelity {
-        if let Some(record) = report_by_label.get(entry.label.as_str()).copied() {
-            let esr = parse_non_negative_metric(&record.esr, &entry.label, "esr");
-            entry.esr_namcore = esr;
-
-            match &record.esr_f64 {
-                MetricValue::Na | MetricValue::Null => {
-                    if entry.esr_f64.is_some() {
-                        run_error(format!(
-                            "contract NOT saved: missing required esr_f64 metric for '{}'",
-                            entry.label
-                        ));
-                    }
-                }
-                _ => {
-                    let esr_f64 =
-                        parse_non_negative_metric(&record.esr_f64, &entry.label, "esr_f64");
-                    let is_proxy = record
-                        .f64_oracle_provenance
-                        .as_deref()
-                        .is_some_and(|p| p.starts_with("proxy:"));
-                    if !is_proxy || entry.esr_f64.is_some() {
-                        entry.esr_f64 = Some(esr_f64);
-                    }
-                }
-            }
-
-            match &record.snr_db {
-                MetricValue::Null => {
-                    if esr > 0.0 {
-                        run_error(format!(
-                            "contract NOT saved: inconsistent snr_db=null with esr={esr} > 0 for '{}'",
-                            entry.label
-                        ));
-                    }
-                    entry.snr_db = None;
-                }
-                raw => {
-                    let snr = parse_finite_metric(raw, &entry.label, "snr_db");
-                    entry.snr_db = Some(snr);
-                }
-            }
-
-            let mrstft = parse_non_negative_metric(&record.mrstft, &entry.label, "mrstft");
-            entry.mrstft = mrstft;
-        } else if !entry.optional {
-            run_error(format!(
-                "contract NOT saved: missing mandatory fidelity record '{}'",
-                entry.label
-            ));
-        }
-        if !entry.optional {
-            worst_esr = worst_esr.max(entry.esr_namcore);
-        }
-    }
+    let worst_esr = update_contract_fidelity(&mut contract, &report_by_label);
 
     if !fidelity_only {
         let mut updated_perf = Vec::with_capacity(ids::RT_BENCH_TABLE.len());
@@ -411,6 +356,100 @@ fn atomic_write(path: &Path, content: &str) -> io::Result<()> {
     }
 }
 
+/// Updates `contract.fidelity` from measured `report_by_label` records.
+///
+/// - Re-introduces any optional spec from `CANONICAL_FIDELITY_SPECS` that was
+///   previously omitted once the optional fixture becomes available in the report.
+/// - Drops absent optional entries that only carry unmeasured template zeros
+///   (`esr_namcore == 0.0 && mrstft == 0.0 && snr_db.is_none()`), preventing
+///   a `0.0` baseline from poisoning future `--check` runs.
+/// - Never persists substitute (`proxy:*`) `esr_f64` values as the entry's own
+///   f64 baseline.
+fn update_contract_fidelity(
+    contract: &mut QualityContract,
+    report_by_label: &HashMap<&str, &FidelityRecord>,
+) -> f64 {
+    for (idx, spec) in ids::CANONICAL_FIDELITY_SPECS.iter().enumerate() {
+        if spec.optional
+            && report_by_label.contains_key(spec.label)
+            && !contract.fidelity.iter().any(|e| e.id == spec.id)
+        {
+            let pos = idx.min(contract.fidelity.len());
+            contract
+                .fidelity
+                .insert(pos, FidelityEntry::from_canonical_spec(spec));
+        }
+    }
+
+    let mut worst_esr: f64 = 0.0;
+    let mut updated = Vec::with_capacity(contract.fidelity.len());
+    for mut entry in std::mem::take(&mut contract.fidelity) {
+        if let Some(record) = report_by_label.get(entry.label.as_str()).copied() {
+            let esr = parse_non_negative_metric(&record.esr, &entry.label, "esr");
+            entry.esr_namcore = esr;
+
+            match &record.esr_f64 {
+                MetricValue::Na | MetricValue::Null => {
+                    if entry.esr_f64.is_some() {
+                        run_error(format!(
+                            "contract NOT saved: missing required esr_f64 metric for '{}'",
+                            entry.label
+                        ));
+                    }
+                }
+                _ => {
+                    let is_proxy = record
+                        .f64_oracle_provenance
+                        .as_deref()
+                        .is_some_and(|p| p.starts_with("proxy:"));
+                    if is_proxy {
+                        // Substitute f64 oracle metrics describe a different fixture and must
+                        // never be persisted as this entry's baseline.
+                        entry.esr_f64 = None;
+                    } else {
+                        let esr_f64 =
+                            parse_non_negative_metric(&record.esr_f64, &entry.label, "esr_f64");
+                        entry.esr_f64 = Some(esr_f64);
+                    }
+                }
+            }
+
+            match &record.snr_db {
+                MetricValue::Null => {
+                    if esr > 0.0 {
+                        run_error(format!(
+                            "contract NOT saved: inconsistent snr_db=null with esr={esr} > 0 for '{}'",
+                            entry.label
+                        ));
+                    }
+                    entry.snr_db = None;
+                }
+                raw => {
+                    let snr = parse_finite_metric(raw, &entry.label, "snr_db");
+                    entry.snr_db = Some(snr);
+                }
+            }
+
+            let mrstft = parse_non_negative_metric(&record.mrstft, &entry.label, "mrstft");
+            entry.mrstft = mrstft;
+        } else if !entry.optional {
+            run_error(format!(
+                "contract NOT saved: missing mandatory fidelity record '{}'",
+                entry.label
+            ));
+        } else if entry.esr_namcore == 0.0 && entry.mrstft == 0.0 && entry.snr_db.is_none() {
+            continue;
+        }
+
+        if !entry.optional {
+            worst_esr = worst_esr.max(entry.esr_namcore);
+        }
+        updated.push(entry);
+    }
+    contract.fidelity = updated;
+    worst_esr
+}
+
 /// Creates `path` (with parent directories) and writes `content`; used by
 /// `ingest --out` so the wrapper does not need to pre-create directories.
 pub(crate) fn write_new_file(path: &str, content: &str) -> io::Result<()> {
@@ -420,4 +459,79 @@ pub(crate) fn write_new_file(path: &str, content: &str) -> io::Result<()> {
         fs::create_dir_all(parent)?;
     }
     fs::write(path, content)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_record(label: &str, provenance: Option<&str>) -> FidelityRecord {
+        use neural_amp_modeler_rs::testing::qa::verify::parse_verify_report;
+        let mut obj = serde_json::json!({
+            "kind": "fidelity",
+            "label": label,
+            "esr": 1.0e-13,
+            "esr_f64": 2.0e-14,
+            "snr_db": 130.0,
+            "mrstft": 5.0e-6
+        });
+        if let Some(prov) = provenance {
+            obj["f64_oracle_provenance"] = serde_json::Value::String(prov.to_string());
+        }
+        parse_verify_report(&obj.to_string())
+            .expect("sample record must parse")
+            .fidelity
+            .into_iter()
+            .next()
+            .expect("sample record must yield one fidelity entry")
+    }
+
+    #[test]
+    fn absent_optional_template_entry_is_omitted_and_restored_when_measured() {
+        let mut contract = QualityContract::new_template();
+        let slim_label = "SlimmableContainer A2 Example (CH=3→6) C++ cross-reference @48000 Live";
+        let records: Vec<FidelityRecord> = contract
+            .fidelity
+            .iter()
+            .filter(|e| !e.optional)
+            .map(|e| {
+                let prov = (e.label == slim_label).then_some("proxy:wavenet_a2_lite.nam");
+                sample_record(&e.label, prov)
+            })
+            .collect();
+        let by_label: HashMap<&str, &FidelityRecord> =
+            records.iter().map(|r| (r.label.as_str(), r)).collect();
+
+        update_contract_fidelity(&mut contract, &by_label);
+
+        assert!(
+            !contract
+                .fidelity
+                .iter()
+                .any(|e| e.id == "evh-5150-lite@48000:live"),
+            "unmeasured optional entry must not be persisted with template zeros"
+        );
+        let slim = contract
+            .fidelity
+            .iter()
+            .find(|e| e.id == "slim-a2-example@48000:live")
+            .unwrap();
+        assert_eq!(
+            slim.esr_f64, None,
+            "proxy f64 oracle metric must not be persisted as slim-a2-example baseline"
+        );
+
+        let evh = sample_record("EVH-5150-Lite @48000 Live", Some("EVH-5150-Lite.nam"));
+        let mut with_evh = by_label.clone();
+        with_evh.insert(evh.label.as_str(), &evh);
+        update_contract_fidelity(&mut contract, &with_evh);
+
+        let restored = contract
+            .fidelity
+            .iter()
+            .find(|e| e.id == "evh-5150-lite@48000:live")
+            .expect("optional entry must be restored once measured");
+        assert_eq!(restored.esr_namcore, 1.0e-13);
+        assert_eq!(restored.esr_f64, Some(2.0e-14));
+    }
 }

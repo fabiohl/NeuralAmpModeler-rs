@@ -35,7 +35,7 @@ Uso: utils/tests-long.sh [--strict] [--only <fase>[,<fase>]]
   rt-deadline           prazos RT no núcleo escolhido por pick-core
   rt-jitter             jitter RT
   loom                  testes loom (target/long/loom)
-  perf                  nam_perf_gate run --check
+  perf                  nam_perf_gate run --check --confirm-regressions
 EOF
 }
 
@@ -336,7 +336,7 @@ run_phase_perf() {
   [ "$STRICT" -eq 1 ] && pick_args+=("--strict")
   local core
   core=$(run_cmd "$PERF_GATE_BIN" pick-core "${pick_args[@]}") || return $?
-  local perf_args=(run --check)
+  local perf_args=(run --check --confirm-regressions)
   [ "$core" != "GAP" ] && perf_args+=(--bench-core "$core")
   [ "$STRICT" -eq 1 ] && perf_args+=(--strict)
   run_cmd "$PERF_GATE_BIN" "${perf_args[@]}"

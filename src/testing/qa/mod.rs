@@ -76,19 +76,7 @@ impl QualityContract {
     pub fn new_template() -> Self {
         let fidelity = ids::CANONICAL_FIDELITY_SPECS
             .iter()
-            .map(|spec| FidelityEntry {
-                id: spec.id.to_string(),
-                label: spec.label.to_string(),
-                esr_namcore: 0.0,
-                esr_f64: if spec.expects_f64_oracle {
-                    Some(0.0)
-                } else {
-                    None
-                },
-                snr_db: None,
-                mrstft: 0.0,
-                optional: spec.optional,
-            })
+            .map(FidelityEntry::from_canonical_spec)
             .collect();
 
         let performance = ids::RT_BENCH_TABLE
@@ -126,7 +114,7 @@ impl QualityContract {
                     alert_above: 3e-11,
                 },
                 rt_p99_9_under_contention_us: MonitoringAlertUs {
-                    measured_us: 0,
+                    measured_us: None,
                     threshold_us: 1330,
                     alert_above_us: 200,
                 },
@@ -246,6 +234,25 @@ pub struct FidelityEntry {
     pub optional: bool,
 }
 
+impl FidelityEntry {
+    /// Initializes an unmeasured [`FidelityEntry`] from a canonical spec.
+    pub fn from_canonical_spec(spec: &ids::CanonicalFidelitySpec) -> Self {
+        Self {
+            id: spec.id.to_string(),
+            label: spec.label.to_string(),
+            esr_namcore: 0.0,
+            esr_f64: if spec.expects_f64_oracle {
+                Some(0.0)
+            } else {
+                None
+            },
+            snr_db: None,
+            mrstft: 0.0,
+            optional: spec.optional,
+        }
+    }
+}
+
 /// Trend-monitoring alerts for the long-suite (`pernoite.sh`) health metrics.
 ///
 /// These values record the **worst observed** numbers of the most recent
@@ -284,8 +291,9 @@ pub struct MonitoringAlertF64 {
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MonitoringAlertUs {
-    /// Worst measured value of the reference run, in µs.
-    pub measured_us: u64,
+    /// Worst measured value of the reference run, in µs (`None` when not measured).
+    #[serde(default)]
+    pub measured_us: Option<u64>,
     /// Hard deadline budget, in µs.
     pub threshold_us: u64,
     /// Alert when the next measurement exceeds this value, in µs.

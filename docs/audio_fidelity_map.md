@@ -381,5 +381,5 @@ To distinguish genuine algorithmic changes from benign compiler code-generation 
 - [`docs/architecture.md`](architecture.md) — Architectural overview, pipeline lifecycle, and memory layouts.
 - [`docs/quality-contract_x86_zen3_laptop.json`](quality-contract_x86_zen3_laptop.json) — Automated Quality Dashboard Baseline (Bare-metal `x86-64-v3` Zen 3).
 - [`docs/quality-contract_x86_avx2_c8i.json`](quality-contract_x86_avx2_c8i.json) — Cloud VM Quality Dashboard Baseline (AWS `c8i.4xlarge`, Xeon AVX2 without `avx512`; `worst_esr_parity = 9.995e-12`).
-- [`docs/quality-contract_aarch64_graviton4_c8g.json`](quality-contract_aarch64_graviton4_c8g.json) — Cloud VM Quality Dashboard Baseline (AWS `c8g.4xlarge`, Graviton4 NEON; `worst_esr_parity = 9.995e-12`).
+- [`docs/quality-contract_aarch64_graviton4_c8g.json`](quality-contract_aarch64_graviton4_c8g.json) — Cloud VM Quality Dashboard Baseline (AWS `c8g.4xlarge`, Graviton4 NEON; `worst_esr_parity = 8.412e-12`).
 - [`docs/fixtures.md`](fixtures.md) — Golden vector test supply chain contract.

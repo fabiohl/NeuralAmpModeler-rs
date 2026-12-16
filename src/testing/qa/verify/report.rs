@@ -51,6 +51,10 @@ pub struct BuildMetadataRecord {
     pub cargo_profile: String,
     /// Hardware class for baseline comparability (R-12, R-23, S6-T03).
     pub hardware_class: Option<String>,
+    /// CPU model name reported by the host, when present.
+    pub cpu_model: Option<String>,
+    /// Whether the opt-in `avx512` Cargo feature was active at build time.
+    pub avx512_feature_active: Option<bool>,
 }
 
 /// Parsed verify report: phases + fidelity + latency streams.
@@ -176,6 +180,13 @@ fn build_metadata_from_json(value: &Value) -> BuildMetadataRecord {
             .get("hardware_class")
             .and_then(Value::as_str)
             .map(|s| s.to_string()),
+        cpu_model: value
+            .get("cpu_model")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string),
+        avx512_feature_active: value.get("avx512_feature_active").and_then(Value::as_bool),
     }
 }
 

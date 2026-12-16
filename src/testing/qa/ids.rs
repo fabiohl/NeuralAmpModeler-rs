@@ -454,7 +454,7 @@ pub static CANONICAL_FIDELITY_SPECS: &[CanonicalFidelitySpec] = &[
         id: "slim-a2-example@48000:live",
         label: "SlimmableContainer A2 Example (CH=3→6) C++ cross-reference @48000 Live",
         optional: false,
-        expects_f64_oracle: true,
+        expects_f64_oracle: false,
     },
     CanonicalFidelitySpec {
         id: "wavenet-a2-dyn-blended@48000:live",

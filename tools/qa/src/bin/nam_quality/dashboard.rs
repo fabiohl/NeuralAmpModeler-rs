@@ -498,6 +498,7 @@ pub(crate) fn cmd_dashboard(args: &[String]) {
             "run_id": run_id,
             "effective_isa": active_isa,
             "host_isa": probe.effective_isa,
+            "cpu_model": probe.cpu_model,
             "engine_backend": SIMD_MATH.name,
             "avx512_feature_active": SIMD_MATH.is_avx512,
             "hardware_class": probe.hardware_class.as_str(),

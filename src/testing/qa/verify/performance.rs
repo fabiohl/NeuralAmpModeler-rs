@@ -42,7 +42,32 @@ pub(super) fn verify_performance_domain(
                     (Some(contract_hw), Some(report_hw)) => contract_hw != report_hw,
                     _ => false,
                 };
-            !is_isa_incompatible && !is_triple_incompatible && !is_hw_class_incompatible
+            let is_avx512_incompatible = match (
+                contract.provenance.avx512_feature_active,
+                meta.avx512_feature_active,
+            ) {
+                (Some(contract_avx512), Some(report_avx512)) => contract_avx512 != report_avx512,
+                _ => false,
+            };
+            let is_cpu_model_incompatible = {
+                let contract_cpu = contract.provenance.cpu_model.trim();
+                match meta.cpu_model.as_deref().map(str::trim) {
+                    Some(report_cpu)
+                        if !contract_cpu.is_empty()
+                            && !contract_cpu.eq_ignore_ascii_case("unknown")
+                            && !report_cpu.is_empty()
+                            && !report_cpu.eq_ignore_ascii_case("unknown") =>
+                    {
+                        !contract_cpu.eq_ignore_ascii_case(report_cpu)
+                    }
+                    _ => false,
+                }
+            };
+            !is_isa_incompatible
+                && !is_triple_incompatible
+                && !is_hw_class_incompatible
+                && !is_avx512_incompatible
+                && !is_cpu_model_incompatible
         }
         None => false, // missing build_metadata
     };
@@ -176,6 +201,8 @@ mod tests {
                 run_id: "test-run".into(),
                 cargo_profile: "release".into(),
                 hardware_class: Some("zen3".into()),
+                cpu_model: None,
+                avx512_feature_active: Some(false),
             }),
         }
     }
@@ -199,5 +226,43 @@ mod tests {
             assert_eq!(verdict, PerformanceVerdict::NotVerified);
             assert!(checks.is_empty());
         }
+    }
+
+    #[test]
+    fn cpu_model_or_avx512_mismatch_marks_performance_not_verified() {
+        let mut contract = sample_contract();
+        contract.provenance.hardware_class = Some("x86_avx512_server".into());
+        contract.provenance.cpu_model = "Intel(R) Xeon(R) 6975P-C".into();
+        contract.provenance.avx512_feature_active = Some(false);
+
+        let mut mismatch_cpu = base_report("PASS");
+        if let Some(meta) = mismatch_cpu.build_metadata.as_mut() {
+            meta.hardware_class = Some("x86_avx512_server".into());
+            meta.cpu_model = Some("AMD EPYC 9654".into());
+            meta.avx512_feature_active = Some(false);
+        }
+        let (checks, verdict) = verify_performance_domain(&contract, &mismatch_cpu);
+        assert_eq!(verdict, PerformanceVerdict::NotVerified);
+        assert!(checks.is_empty());
+
+        let mut mismatch_avx512 = base_report("PASS");
+        if let Some(meta) = mismatch_avx512.build_metadata.as_mut() {
+            meta.hardware_class = Some("x86_avx512_server".into());
+            meta.cpu_model = Some("Intel(R) Xeon(R) 6975P-C".into());
+            meta.avx512_feature_active = Some(true);
+        }
+        let (checks, verdict) = verify_performance_domain(&contract, &mismatch_avx512);
+        assert_eq!(verdict, PerformanceVerdict::NotVerified);
+        assert!(checks.is_empty());
+
+        let mut matching = base_report("PASS");
+        if let Some(meta) = matching.build_metadata.as_mut() {
+            meta.hardware_class = Some("x86_avx512_server".into());
+            meta.cpu_model = Some("Intel(R) Xeon(R) 6975P-C".into());
+            meta.avx512_feature_active = Some(false);
+        }
+        let (checks, verdict) = verify_performance_domain(&contract, &matching);
+        assert_eq!(verdict, PerformanceVerdict::Ok);
+        assert_eq!(checks.len(), 1);
     }
 }

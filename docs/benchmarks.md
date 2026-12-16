@@ -139,48 +139,52 @@ Below is the committed historical reference snapshot measured on release builds 
 
 ### 3.1 Cross-Architecture Cloud VM Baselines (`c8i.4xlarge` & `c8g.4xlarge`)
 
-Two dedicated AWS EC2 Nitro VM contracts were captured at commit `c71ff54` (`rustc 1.100.1`, release profile) across all 26 `RT_BENCH_TABLE` targets (`1333.3 µs` deadline budget @ 64 samples / 48 kHz) and verified with `utils/quality-dashboard.sh --check` (the bare-metal `zen3_laptop` column below reflects commit `a2183e3`):
+Two dedicated AWS EC2 Nitro VM contracts (`c8i.4xlarge` on `bb045b6`, `c8g.4xlarge` on `ff35e7e`, `rustc 1.100.1`, release profile) track all 30 `RT_BENCH_TABLE` targets (`1333.3 µs` deadline budget @ 64 samples / 48 kHz) alongside the bare-metal `zen3_laptop` contract (`05010fc`) and are verified with `utils/quality-dashboard.sh --check`:
 
-* **`c8i.4xlarge` ([`quality-contract_x86_avx2_c8i.json`](quality-contract_x86_avx2_c8i.json)):** `Intel(R) Xeon(R) 6975P-C`, `hardware_class: "x86_avx512_server"`, **`engine_backend: "AVX2"`, `avx512_feature_active: false`** (evaluates the standard production `x86-64-v3` AVX2 code path with AVX-512 compilation disabled by policy; dashboard `--check` ran in `195 s`).
-* **`c8g.4xlarge` ([`quality-contract_aarch64_graviton4_c8g.json`](quality-contract_aarch64_graviton4_c8g.json)):** `ARM Neoverse-V2` (Graviton4), `hardware_class: "aarch64_linux_server"`, **`engine_backend: "NEON (AVX2-compatible layer)"`**, `avx512_feature_active: false` (dashboard `--check` ran in `207 s`).
+* **`c8i.4xlarge` ([`quality-contract_x86_avx2_c8i.json`](quality-contract_x86_avx2_c8i.json)):** `Intel(R) Xeon(R) 6975P-C`, `hardware_class: "x86_avx512_server"`, **`engine_backend: "AVX2"`, `avx512_feature_active: false`** (evaluates the standard production `x86-64-v3` AVX2 code path with AVX-512 compilation disabled by policy).
+* **`c8g.4xlarge` ([`quality-contract_aarch64_graviton4_c8g.json`](quality-contract_aarch64_graviton4_c8g.json)):** `ARM Neoverse-V2` (Graviton4), `hardware_class: "aarch64_linux_server"`, **`engine_backend: "NEON (AVX2-compatible layer)"`**, `avx512_feature_active: false`.
 
 > Note: Cloud VM baselines track relative regression stability on identical EC2 instance types (`frequency_governor: "unknown"` under Nitro) and do not replace bare-metal real-time deadline certification.
 
 | Target ID                              | `zen3_laptop` (µs / % RT) | `c8i` Xeon AVX2 (µs / vs Zen3 / % RT) | `c8g` Graviton4 NEON (µs / vs Zen3 / vs `c8i` / % RT) |
 |:-------------------------------------- | -------------------------:| -------------------------------------:| -----------------------------------------------------:|
-| `RT_WaveNet_Std_CH16`                  | 42.05 (3.15%)             | 35.53 (`-15.5%`, 2.66%)               | 68.55 (`+63.0%`, `+92.9%`, 5.14%)                     |
-| `RT_WaveNet_Std_CH16_FastAct`          | 37.84 (2.84%)             | 32.68 (`-13.6%`, 2.45%)               | 54.50 (`+44.0%`, `+66.8%`, 4.09%)                     |
-| `RT_WaveNet_Lite_CH12`                 | 52.57 (3.94%)             | 43.91 (`-16.5%`, 3.29%)               | 57.53 (`+9.4%`, `+31.0%`, 4.31%)                      |
-| `RT_WaveNet_Nano_CH4`                  | 12.00 (0.90%)             | 10.03 (`-16.4%`, 0.75%)               | 12.16 (`+1.3%`, `+21.2%`, 0.91%)                      |
-| `RT_A2_Full_CH8`                       | 19.49 (1.46%)             | 18.40 (`-5.6%`, 1.38%)                | 25.76 (`+32.2%`, `+40.0%`, 1.93%)                     |
-| `RT_A2_Lite_CH3`                       | 13.96 (1.05%)             | 9.97 (`-28.6%`, 0.75%)                | 11.14 (`-20.2%`, `+11.7%`, 0.84%)                     |
-| `RT_A2_FiLM_Full_CH8`                  | 186.82 (14.01%)           | 141.32 (`-24.4%`, 10.60%)             | 135.76 (`-27.3%`, `-3.9%`, 10.18%)                    |
-| `RT_LSTM_1x16`                         | 6.54 (0.49%)              | 6.09 (`-6.9%`, 0.46%)                 | 12.35 (`+88.8%`, `+102.8%`, 0.93%)                    |
-| `RT_LSTM_2x24`                         | 24.12 (1.81%)             | 20.31 (`-15.8%`, 1.52%)               | 46.20 (`+91.5%`, `+127.5%`, 3.47%)                    |
-| `RT_Linear_Direct_RF4` *(÷64)*         | 0.03 (<0.01%)             | 0.03 (`0.0%`, <0.01%)                 | 0.04 (`+33.3%`, `+33.3%`, <0.01%)                     |
-| `RT_Linear_Fft_RF2048`                 | 4.99 (0.37%)              | 4.08 (`-18.2%`, 0.31%)                | 6.24 (`+25.1%`, `+52.9%`, 0.47%)                      |
-| `RT_ConvNet`                           | 9.35 (0.70%)              | 6.49 (`-30.6%`, 0.49%)                | 9.37 (`+0.2%`, `+44.4%`, 0.70%)                       |
-| `RT_WaveNet_ConditionDsp`              | 14.03 (1.05%)             | 11.61 (`-17.2%`, 0.87%)               | 10.71 (`-23.7%`, `-7.8%`, 0.80%)                      |
-| `RT_WaveNet_Dyn_Free`                  | 17.60 (1.32%)             | 14.56 (`-17.3%`, 1.09%)               | 14.62 (`-16.9%`, `+0.4%`, 1.10%)                      |
-| `RT_LSTM_Dyn_1x7`                      | 8.20 (0.61%)              | 8.27 (`+0.9%`, 0.62%)                 | 10.39 (`+26.7%`, `+25.6%`, 0.78%)                     |
-| `RT_A2_Dyn_Gated_CH8`                  | 34.23 (2.57%)             | 30.25 (`-11.6%`, 2.27%)               | 42.47 (`+24.1%`, `+40.4%`, 3.19%)                     |
-| `RT_A2_Dyn_Blended_CH3`                | 22.90 (1.72%)             | 16.90 (`-26.2%`, 1.27%)               | 19.95 (`-12.9%`, `+18.0%`, 1.50%)                     |
-| `RT_A2_Max_CH4`                        | 149.48 (11.21%)           | 102.15 (`-31.7%`, 7.66%)              | 117.86 (`-21.2%`, `+15.4%`, 8.84%)                    |
-| `RT_Container_Slimmable_A2`            | 19.17 (1.44%)             | 18.41 (`-4.0%`, 1.38%)                | 25.75 (`+34.3%`, `+39.9%`, 1.93%)                     |
-| `RT_Sequential_Chain`                  | 8.14 (0.61%)              | 6.80 (`-16.5%`, 0.51%)                | 6.54 (`-19.7%`, `-3.8%`, 0.49%)                       |
-| `RT_DSP_Resampler_44k1_to_48k` *(÷64)* | 1.32 (0.10%)              | 1.16 (`-12.1%`, 0.09%)                | 1.27 (`-3.8%`, `+9.5%`, 0.10%)                        |
+| `RT_WaveNet_Std_CH16`                  | 41.08 (3.08%)             | 35.45 (`-13.7%`, 2.66%)               | 65.14 (`+58.6%`, `+83.8%`, 4.89%)                     |
+| `RT_WaveNet_Std_CH16_FastAct`          | 36.72 (2.75%)             | 32.31 (`-12.0%`, 2.42%)               | 57.74 (`+57.2%`, `+78.7%`, 4.33%)                     |
+| `RT_WaveNet_Lite_CH12`                 | 54.33 (4.07%)             | 43.78 (`-19.4%`, 3.28%)               | 54.87 (`+1.0%`, `+25.3%`, 4.12%)                      |
+| `RT_WaveNet_Nano_CH4`                  | 12.23 (0.92%)             | 10.04 (`-17.9%`, 0.75%)               | 11.40 (`-6.8%`, `+13.5%`, 0.85%)                      |
+| `RT_A2_Full_CH8`                       | 19.15 (1.44%)             | 18.59 (`-2.9%`, 1.39%)                | 24.58 (`+28.4%`, `+32.2%`, 1.84%)                     |
+| `RT_A2_Lite_CH3`                       | 13.60 (1.02%)             | 9.94 (`-26.9%`, 0.75%)                | 7.95 (`-41.5%`, `-20.0%`, 0.60%)                      |
+| `RT_A2_FiLM_Full_CH8`                  | 186.66 (14.00%)           | 141.78 (`-24.0%`, 10.63%)             | 85.38 (`-54.3%`, `-39.8%`, 6.40%)                     |
+| `RT_LSTM_1x16`                         | 6.43 (0.48%)              | 6.14 (`-4.5%`, 0.46%)                 | 9.98 (`+55.2%`, `+62.5%`, 0.75%)                      |
+| `RT_LSTM_2x24`                         | 24.04 (1.80%)             | 20.29 (`-15.6%`, 1.52%)               | 40.82 (`+69.8%`, `+101.2%`, 3.06%)                    |
+| `RT_Linear_Direct_RF4` *(÷64)*         | 0.02 (0.00%)              | 0.03 (`+50.0%`, 0.00%)                | 0.04 (`+100.0%`, `+33.3%`, 0.00%)                     |
+| `RT_Linear_Fft_RF2048`                 | 4.94 (0.37%)              | 4.12 (`-16.6%`, 0.31%)                | 6.20 (`+25.5%`, `+50.5%`, 0.47%)                      |
+| `RT_ConvNet`                           | 9.38 (0.70%)              | 6.50 (`-30.7%`, 0.49%)                | 8.67 (`-7.6%`, `+33.4%`, 0.65%)                       |
+| `RT_WaveNet_ConditionDsp`              | 14.26 (1.07%)             | 11.52 (`-19.2%`, 0.86%)               | 10.16 (`-28.8%`, `-11.8%`, 0.76%)                     |
+| `RT_WaveNet_Dyn_Free`                  | 17.20 (1.29%)             | 14.24 (`-17.2%`, 1.07%)               | 14.18 (`-17.6%`, `-0.4%`, 1.06%)                      |
+| `RT_LSTM_Dyn_1x7`                      | 8.07 (0.61%)              | 8.28 (`+2.6%`, 0.62%)                 | 7.94 (`-1.6%`, `-4.1%`, 0.60%)                        |
+| `RT_A2_Dyn_Gated_CH8`                  | 33.89 (2.54%)             | 30.73 (`-9.3%`, 2.30%)                | 30.25 (`-10.7%`, `-1.6%`, 2.27%)                      |
+| `RT_A2_Dyn_Blended_CH3`                | 23.63 (1.77%)             | 16.63 (`-29.6%`, 1.25%)               | 10.53 (`-55.4%`, `-36.7%`, 0.79%)                     |
+| `RT_A2_Max_CH4`                        | 140.15 (10.51%)           | 96.15 (`-31.4%`, 7.21%)               | 70.81 (`-49.5%`, `-26.4%`, 5.31%)                     |
+| `RT_Container_Slimmable_A2`            | 18.82 (1.41%)             | 18.57 (`-1.3%`, 1.39%)                | 24.59 (`+30.7%`, `+32.4%`, 1.84%)                     |
+| `RT_Sequential_Chain`                  | 8.10 (0.61%)              | 6.83 (`-15.7%`, 0.51%)                | 6.33 (`-21.9%`, `-7.3%`, 0.47%)                       |
+| `RT_DSP_Resampler_44k1_to_48k` *(÷64)* | 1.30 (0.10%)              | 1.16 (`-10.8%`, 0.09%)                | 1.27 (`-2.3%`, `+9.5%`, 0.10%)                        |
 | `RT_DSP_Resampler_96k_to_48k` *(÷64)*  | 0.65 (0.05%)              | 0.61 (`-6.2%`, 0.05%)                 | 0.68 (`+4.6%`, `+11.5%`, 0.05%)                       |
-| `RT_DSP_CabSim_IR_Medium` *(÷64)*      | 1.26 (0.09%)              | 1.12 (`-11.1%`, 0.08%)                | 1.56 (`+23.8%`, `+39.3%`, 0.12%)                      |
-| `RT_DSP_Pipeline_DualMono_CabSim`      | 90.19 (6.76%)             | 75.05 (`-16.8%`, 5.63%)               | 139.94 (`+55.2%`, `+86.5%`, 10.50%)                   |
-| `RT_DSP_Pipeline_HQ_4xOS`              | 174.12 (13.06%)           | 146.92 (`-15.6%`, 11.02%)             | 278.06 (`+59.7%`, `+89.3%`, 20.85%)                   |
-| `RT_DSP_Pipeline_AdaptiveOn`           | 29.98 (2.25%)             | 25.51 (`-14.9%`, 1.91%)               | 50.21 (`+67.5%`, `+96.8%`, 3.77%)                     |
+| `RT_DSP_CabSim_IR_Medium` *(÷64)*      | 1.25 (0.09%)              | 1.10 (`-12.0%`, 0.08%)                | 1.55 (`+24.0%`, `+40.9%`, 0.12%)                      |
+| `RT_DSP_Pipeline_DualMono_CabSim`      | 88.68 (6.65%)             | 74.52 (`-16.0%`, 5.59%)               | 133.06 (`+50.0%`, `+78.6%`, 9.98%)                    |
+| `RT_DSP_Pipeline_HQ_4xOS`              | 170.53 (12.79%)           | 144.61 (`-15.2%`, 10.85%)             | 267.26 (`+56.7%`, `+84.8%`, 20.04%)                   |
+| `RT_DSP_Pipeline_AdaptiveOn`           | 29.45 (2.21%)             | 25.16 (`-14.6%`, 1.89%)               | 46.62 (`+58.3%`, `+85.3%`, 3.50%)                     |
+| `RT_Block32_WaveNet_Standard`          | 21.26 (1.59%)             | 17.76 (`-16.5%`, 1.33%)               | 34.94 (`+64.3%`, `+96.7%`, 2.62%)                     |
+| `RT_Block32_A2_Full`                   | 10.02 (0.75%)             | 9.93 (`-0.9%`, 0.74%)                 | 13.56 (`+35.3%`, `+36.6%`, 1.02%)                     |
+| `RT_Block32_A2_Dyn_Gated_CH8`          | 17.87 (1.34%)             | 15.81 (`-11.5%`, 1.19%)               | 16.45 (`-7.9%`, `+4.0%`, 1.23%)                       |
+| `RT_Block32_LSTM_1x16`                 | 3.33 (0.25%)              | 3.05 (`-8.4%`, 0.23%)                 | 4.99 (`+49.8%`, `+63.6%`, 0.37%)                      |
 
 #### Key Cross-Architecture Findings
 
-* **Xeon `6975P-C` AVX2 vs. Zen 3 Laptop:** Even without enabling `avx512`, `c8i.4xlarge` reduces median latency by **11.1%–31.7%** on most workloads (`RT_A2_Max_CH4` `-31.7%`, `RT_ConvNet` `-30.6%`, `RT_A2_Lite_CH3` `-28.6%`, `RT_A2_FiLM_Full_CH8` `-24.4%`, `RT_WaveNet_Std_CH16` `-15.5%`), capping peak RT deadline consumption at **11.02%** (`RT_DSP_Pipeline_HQ_4xOS`). By contrast, `RT_A2_Full_CH8` (`-5.6%`), `RT_Container_Slimmable_A2` (`-4.0%`), and `RT_LSTM_Dyn_1x7` (`+0.9%`) remain nearly flat.
-* **Where Graviton4 NEON excels:** Neoverse-V2 outperforms `c8i` Xeon AVX2 on three targets (`RT_WaveNet_ConditionDsp` `-7.8%`, `RT_A2_FiLM_Full_CH8` `-3.9%`, `RT_Sequential_Chain` `-3.8%`) and ties on `RT_WaveNet_Dyn_Free` (`+0.4%`), keeping peak RT deadline utilization (`RT_DSP_Pipeline_HQ_4xOS`) at **20.85%** (~4.8× RT headroom).
-* **NEON bottlenecks exposed by the 26-target suite:** Relative to `c8i` AVX2, `c8g.4xlarge` shows a ~1.9×–2.3× slowdown on `RT_WaveNet_Std_CH16` (`68.55` vs `35.53 µs`, `+92.9%` — propagating directly into the three WaveNet-Standard pipelines at `+86.5%` to `+96.8%`) and on static LSTM (`RT_LSTM_1x16` `+102.8%`, `RT_LSTM_2x24` `+127.5%`). Switching `WaveNet Standard CH16` to `Fast` activation cuts latency on Graviton4 by **20.5%** (`68.55` $\to$ `54.50 µs`), pointing to activation cost and the `"NEON (AVX2-compatible layer)"` 128-bit pairing overhead as the primary future `aarch64` optimization targets.
-* **Cross-ISA numerical equivalence:** Fidelity baselines across all 34 mandatory contract models match closely across `zen3_laptop`, `c8i`, and `c8g` (`worst_esr_parity.measured = 9.995106992892204e-12` on `bosslstm-2x8@48000:live` across all three contracts).
+* **Xeon `6975P-C` AVX2 vs. Zen 3 Laptop:** Even without enabling `avx512`, `c8i.4xlarge` reduces median latency by **10.8%–31.4%** on most workloads (`RT_A2_Max_CH4` `-31.4%`, `RT_ConvNet` `-30.7%`, `RT_A2_Dyn_Blended_CH3` `-29.6%`, `RT_A2_Lite_CH3` `-26.9%`, `RT_A2_FiLM_Full_CH8` `-24.0%`), capping peak RT deadline consumption at **10.85%** (`RT_DSP_Pipeline_HQ_4xOS`). By contrast, `RT_Block32_A2_Full` (`-0.9%`), `RT_Container_Slimmable_A2` (`-1.3%`), `RT_A2_Full_CH8` (`-2.9%`), and `RT_LSTM_Dyn_1x7` (`+2.6%`) remain nearly flat.
+* **Where Graviton4 NEON excels:** Neoverse-V2 outperforms `c8i` Xeon AVX2 on `RT_A2_FiLM_Full_CH8` (`-39.8%`), `RT_A2_Dyn_Blended_CH3` (`-36.7%`), `RT_A2_Max_CH4` (`-26.4%`), `RT_A2_Lite_CH3` (`-20.0%`), `RT_WaveNet_ConditionDsp` (`-11.8%`), `RT_Sequential_Chain` (`-7.3%`), and `RT_LSTM_Dyn_1x7` (`-4.1%`), keeping peak RT deadline utilization (`RT_DSP_Pipeline_HQ_4xOS`) at **20.04%** (~5.0× RT headroom).
+* **NEON bottlenecks exposed by the 30-target suite:** Relative to `c8i` AVX2, `c8g.4xlarge` shows a ~1.6×–2.0× slowdown on `RT_WaveNet_Std_CH16` (`65.14` vs `35.45 µs`, `+83.8%` — propagating into the three WaveNet-Standard pipelines at `+78.6%` to `+85.3%` and `RT_Block32_WaveNet_Standard` at `+96.7%`) and on static LSTM (`RT_LSTM_1x16` `+62.5%`, `RT_LSTM_2x24` `+101.2%`). Switching `WaveNet Standard CH16` to `Fast` activation cuts latency on Graviton4 by **11.4%** (`65.14` $\to$ `57.74 µs`), pointing to activation cost and the `"NEON (AVX2-compatible layer)"` 128-bit pairing overhead as the primary future `aarch64` optimization targets.
+* **Cross-ISA numerical equivalence:** Fidelity baselines across all 35 contract models match closely across `zen3_laptop`, `c8i`, and `c8g` (`worst_esr_parity.measured = 9.995106992892204e-12` on `x86` and `8.412351146204952e-12` on `c8g` NEON).
 
 ---
 
