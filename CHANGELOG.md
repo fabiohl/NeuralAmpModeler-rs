@@ -17,10 +17,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **Long QA matrix:** `long.yml` runs the long suite in parallel on five legs: `x86_64-linux`, `linux-arm64` and `macos-arm64` with the identical strict phase list, and `windows-x64` / `windows-arm64` with the reduced scope (no `preflight-render`, no `preflight-package`, no `--strict`), since no MSVC C++ oracle exists. The AVX-512 cross-ISA gate and the fidelity dashboard remain on the x86_64 Linux reference leg.
+- **Isolated polyphase (`SriModelBank`) `4x` benchmark suite:** `benches/sri_bench.rs` measures the full `4x` bank path (`RT_SRI_4x_Bank_Process`) and the `x4` phase-plane transposition kernels in isolation (`RT_SRI_4x_Kernels_Deinterleave` / `RT_SRI_4x_Kernels_Reinterleave`). The suite lives in its own binary and its own `RT_SRI_*` id namespace, deliberately outside the frozen `regression_gate` id set (`RT_BENCH_TABLE`), so the shipped contract baselines stay valid.
 
 ### Changed
 
 - **Live C++ parity ESR tolerance on aarch64:** the WaveNet HF ESR cap in `tests/parity/cpp_parity.rs` gets a documented 2× factor on `aarch64` only (measured 1.0476e-10 on `ubuntu-26.04-arm` and 1.0453e-10 on `macos-arm64` against the 1.0e-10 cap calibrated on x86_64); x86_64 thresholds are unchanged.
+- **`x4` phase-plane kernels use a full 4x4 SIMD transpose:** `deinterleave_x4` (`src/dsp/oversample/kernels.rs`) replaces the broadcast-plus-scalar-store scheme (four `_mm256_shuffle_ps` and eight scalar writes per 8 samples) with a 4×4 transpose that consumes 16 interleaved samples per iteration and writes each phase plane with contiguous 128-bit stores. `reinterleave_x4` is no longer a scalar loop relying on auto-vectorization: it is the explicit inverse transpose. The transposition is a pure permutation, so the output stays **bit-identical** to the scalar reference for every length, including the scalar tails. Measured on an isolated core of the reference host: deinterleave 151.9 ns → 100.3 ns (−34.0%), reinterleave 119.9 ns → 95.3 ns (−20.6%), full `4x` bank block (64 samples) 196.5 µs → 191.3 µs (−2.7%). The `Off` path and the legacy rate-shifting path are untouched: the legacy `OversampleEngine` does not use the phase-plane kernels, so the frozen regression-gate contract baselines are unaffected.
+- **NEON shim completeness:** the aarch64 shim (`src/arch/aarch64/float.rs`) exposes `_mm_unpacklo_ps`, `_mm_unpackhi_ps` and `_mm_movelh_ps` so the `x4` transpose compiles unchanged on `aarch64` (NEON), with per-lane operation order identical to the AVX2 path.
 
 ### Fixed
 

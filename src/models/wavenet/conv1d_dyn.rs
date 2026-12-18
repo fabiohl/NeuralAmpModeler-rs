@@ -50,6 +50,14 @@ pub struct Conv1dDyn {
 }
 
 impl Conv1dDyn {
+    /// Returns the number of heap bytes owned by this convolution.
+    ///
+    /// Covers the interleaved weight matrix and the bias vector.
+    #[inline]
+    pub fn memory_bytes(&self) -> usize {
+        self.weights.memory_bytes() + self.bias.memory_bytes()
+    }
+
     /// Validated constructor (release-stable, off-RT) for a runtime-dimensional
     /// `Conv1dDyn`.
     ///

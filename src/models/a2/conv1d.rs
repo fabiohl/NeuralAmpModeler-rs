@@ -32,6 +32,17 @@ pub enum A2Conv1d {
 }
 
 impl A2Conv1d {
+    /// Returns the number of heap bytes owned by this convolution.
+    ///
+    /// Dispatches to the standard or grouped layout.
+    #[inline]
+    pub fn memory_bytes(&self) -> usize {
+        match self {
+            Self::Standard(conv) => conv.memory_bytes(),
+            Self::Grouped(conv) => conv.memory_bytes(),
+        }
+    }
+
     /// Builds an A2 conv1d with pre-validated A2 parameters (groups=1).
     ///
     /// The A2 loader always stores the fallback `Conv1dDyn` weights in

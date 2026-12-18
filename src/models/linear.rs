@@ -126,6 +126,20 @@ pub(crate) fn select_partition_size(receptive_field: usize) -> usize {
 }
 
 impl LinearModel {
+    /// Returns the number of heap bytes owned by this model.
+    ///
+    /// Covers the FIR weight buffer, the input history ring, the optional
+    /// FFT convolution state and the optional multichannel engine.
+    #[inline]
+    pub fn memory_bytes(&self) -> usize {
+        let fft = match &self.mode {
+            LinearMode::Direct => 0,
+            LinearMode::Fft(state) => state.memory_bytes(),
+        };
+        let multichannel = self.multichannel.as_ref().map_or(0, |m| m.memory_bytes());
+        self.weights.memory_bytes() + self.history.memory_bytes() + fft + multichannel
+    }
+
     /// Creates a new LinearModel with the given weights, bias, and implementation.
     ///
     /// Weights are expected in **forward-time order** as stored in the `.nam`

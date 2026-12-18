@@ -789,3 +789,82 @@ fn test_required_scratch_len() {
         16384
     );
 }
+
+// ---------------------------------------------------------------------------
+// `convert_os_latency_to_host` — host-rate latency conversion (Tarefa 1.2)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn test_convert_os_latency_to_host_same_rate_is_identity() {
+    // A host running at the model rate declares the native latency unchanged.
+    assert_eq!(convert_os_latency_to_host(12, 48_000, 48_000), 12);
+    assert_eq!(convert_os_latency_to_host(18, 48_000, 48_000), 18);
+    assert_eq!(convert_os_latency_to_host(0, 48_000, 48_000), 0);
+}
+
+#[test]
+fn test_convert_os_latency_to_host_scales_with_the_host_rate() {
+    // A host running twice as fast sees twice as many samples of delay.
+    assert_eq!(convert_os_latency_to_host(12, 96_000, 48_000), 24);
+    assert_eq!(convert_os_latency_to_host(18, 96_000, 48_000), 36);
+    // A 44.1 kHz host on a 48 kHz model rounds *up*: ceil(12 * 44100 / 48000)
+    // = ceil(11.025) = 12 and ceil(18 * 44100 / 48000) = ceil(16.5375) = 17.
+    assert_eq!(convert_os_latency_to_host(12, 44_100, 48_000), 12);
+    assert_eq!(convert_os_latency_to_host(18, 44_100, 48_000), 17);
+}
+
+#[test]
+fn test_convert_os_latency_to_host_degenerate_inputs_are_returned_unchanged() {
+    // Zero rates must not divide by zero: the native value is returned.
+    assert_eq!(convert_os_latency_to_host(12, 0, 48_000), 12);
+    assert_eq!(convert_os_latency_to_host(12, 48_000, 0), 12);
+    assert_eq!(convert_os_latency_to_host(12, 0, 0), 12);
+    // A bypassed oversampler adds no latency.
+    assert_eq!(convert_os_latency_to_host(0, 48_000, 48_000), 0);
+    assert_eq!(convert_os_latency_to_host(0, 96_000, 44_100), 0);
+}
+
+#[test]
+fn test_convert_os_latency_to_host_does_not_overflow() {
+    // `12 * u32::MAX` does not fit in a `u32`; the `u64` intermediate absorbs
+    // it and the result must still match the exact ceiling.
+    let expected = (12u64 * u32::MAX as u64).div_ceil(48_000) as u32;
+    assert_eq!(convert_os_latency_to_host(12, u32::MAX, 48_000), expected);
+}
+
+#[test]
+fn test_oversample_engine_memory_bytes_is_reported() {
+    // The bypassed engine owns only a placeholder scratch buffer.
+    let off = OversampleEngine::new(OversampleFactor::Off, 256).expect("off");
+    // An active engine owns the half-band delay lines.
+    let x2 = OversampleEngine::new(OversampleFactor::X2, 256).expect("x2");
+    let x4 = OversampleEngine::new(OversampleFactor::X4, 256).expect("x4");
+
+    assert!(
+        off.memory_bytes() > 0,
+        "the engine must report its footprint"
+    );
+    assert!(
+        x2.memory_bytes() > off.memory_bytes(),
+        "X2 ({} B) must exceed Off ({} B)",
+        x2.memory_bytes(),
+        off.memory_bytes()
+    );
+    assert!(
+        x4.memory_bytes() > x2.memory_bytes(),
+        "X4 ({} B) must exceed X2 ({} B)",
+        x4.memory_bytes(),
+        x2.memory_bytes()
+    );
+}
+
+#[test]
+fn os_engine_pair_defaults_to_legacy_path_without_sri() {
+    let pair = OsEnginePair::new(
+        7,
+        Box::new(OversampleEngine::new(OversampleFactor::Off, 256).unwrap()),
+        Box::new(OversampleEngine::new(OversampleFactor::Off, 256).unwrap()),
+    );
+    assert_eq!(pair.generation, 7);
+    assert!(pair.sri.is_none());
+}

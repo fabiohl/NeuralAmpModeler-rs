@@ -129,6 +129,27 @@ impl fmt::Debug for LinearFftState {
 }
 
 impl LinearFftState {
+    /// Returns the number of heap bytes owned by this FFT convolution state.
+    ///
+    /// Covers the pre-computed tail spectra, the frequency delay line (real
+    /// and imaginary halves) and every FFT working buffer. The RFFT planner
+    /// is not counted — it owns its own internal allocation that this crate
+    /// does not expose.
+    #[inline]
+    pub fn memory_bytes(&self) -> usize {
+        self.h_fdl_re.memory_bytes()
+            + self.h_fdl_im.memory_bytes()
+            + self.fdl_re.memory_bytes()
+            + self.fdl_im.memory_bytes()
+            + self.input_buf.memory_bytes()
+            + self.fft_re.memory_bytes()
+            + self.fft_im.memory_bytes()
+            + self.acc_re.memory_bytes()
+            + self.acc_im.memory_bytes()
+            + self.output_buf.memory_bytes()
+            + self.tail_output_buf.memory_bytes()
+    }
+
     /// Returns whether this state can safely be consumed by the unchecked
     /// hot-path kernels of a Linear model whose receptive field is
     /// `receptive_field`.

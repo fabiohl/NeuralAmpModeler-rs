@@ -26,6 +26,14 @@ pub struct DenseLayerDyn {
 }
 
 impl DenseLayerDyn {
+    /// Returns the number of heap bytes owned by this dense projection.
+    ///
+    /// Covers the weight matrix and the bias vector.
+    #[inline]
+    pub fn memory_bytes(&self) -> usize {
+        self.weights.memory_bytes() + self.bias.memory_bytes()
+    }
+
     /// Validated constructor (release-stable, off-RT) for a dynamic `DenseLayerDyn`.
     ///
     /// # Errors

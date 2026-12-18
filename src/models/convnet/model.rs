@@ -70,6 +70,14 @@ pub struct LinearHead {
 }
 
 impl LinearHead {
+    /// Returns the number of heap bytes owned by this linear head.
+    ///
+    /// Covers the column-major weight matrix and the bias vector.
+    #[inline]
+    pub fn memory_bytes(&self) -> usize {
+        self.weight.memory_bytes() + self.bias.memory_bytes()
+    }
+
     /// Returns the column-major weight matrix (`[in_ch * out_ch]`).
     #[inline(always)]
     pub fn weight(&self) -> &[f32] {
@@ -96,6 +104,21 @@ impl LinearHead {
 }
 
 impl ConvNetModel {
+    /// Returns the number of heap bytes owned by this model.
+    ///
+    /// Covers every block, the optional post-stack head and its scratch, the
+    /// ping-pong relay buffers and the optional linear head.
+    #[inline]
+    pub fn memory_bytes(&self) -> usize {
+        let blocks: usize = self.blocks.iter().map(|b| b.memory_bytes()).sum();
+        let head = match &self.post_stack_head {
+            Some(head) => head.memory_bytes() + self.head_output_scratch.memory_bytes(),
+            None => self.head_output_scratch.memory_bytes(),
+        };
+        let linear = self.linear_head.as_ref().map_or(0, |h| h.memory_bytes());
+        blocks + head + linear + self.scratch_a.memory_bytes() + self.scratch_b.memory_bytes()
+    }
+
     /// Constructs a `ConvNetModel` from pre-validated components and scratch buffers.
     #[expect(
         clippy::too_many_arguments,

@@ -32,6 +32,16 @@ pub struct LinearManyToManyShared {
 }
 
 impl LinearManyToManyShared {
+    /// Returns the number of heap bytes owned by this multichannel engine.
+    ///
+    /// Covers the shared filter weights and the per-channel history ring
+    /// buffers.
+    #[inline]
+    pub fn memory_bytes(&self) -> usize {
+        let histories: usize = self.histories.iter().map(|h| h.memory_bytes()).sum();
+        self.weights.memory_bytes() + histories
+    }
+
     /// Returns whether this variant can safely reach its unchecked kernels.
     pub fn is_sound(&self) -> bool {
         let rf = self.receptive_field;

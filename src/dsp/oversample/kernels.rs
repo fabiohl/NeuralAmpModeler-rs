@@ -23,6 +23,14 @@
 //! the tail is scalar. On aarch64 the project's NEON shim exposes the same
 //! `__m256` surface and per-lane operation order, so the kernels compile
 //! unchanged.
+//!
+//! The `x4` kernels use a full 4x4 transpose: 16 interleaved samples are read
+//! with two 256-bit loads, transposed with four 128-bit unpack pairs and four
+//! lane-crossing 128-bit moves, and written as four 128-bit stores (one per
+//! phase plane). That replaces the previous broadcast-plus-scalar-store scheme
+//! (4x `_mm256_shuffle_ps` and 8 scalar writes per 8 samples) with 4 vector
+//! stores per 16 samples, doubling the store throughput and removing the
+//! scalar write tail.
 
 #[cfg(target_arch = "x86_64")]
 use crate::arch::simd::*;
@@ -150,21 +158,30 @@ pub fn deinterleave_x4(
     {
         let mut i = 0;
         let mut k = 0;
-        // SAFETY: `i + 8 <= n * 4` keeps the 256-bit load in bounds; the two
-        // scalar stores per phase stay within `[..n]`.
+        // SAFETY: `i + 16 <= n * 4` keeps both 256-bit loads inside
+        // `interleaved`; the four 128-bit stores write `p0..p3` at offset `k`,
+        // and `k + 4 <= n` keeps them inside the phase planes.
         unsafe {
-            while i + 8 <= n * 4 {
-                let x = _mm256_loadu_ps(interleaved.as_ptr().add(i));
-                let a = _mm256_shuffle_ps(x, x, 0x00);
-                let b = _mm256_shuffle_ps(x, x, 0x55);
-                let c = _mm256_shuffle_ps(x, x, 0xAA);
-                let d = _mm256_shuffle_ps(x, x, 0xFF);
-                store_pair(p0.as_mut_ptr().add(k), a);
-                store_pair(p1.as_mut_ptr().add(k), b);
-                store_pair(p2.as_mut_ptr().add(k), c);
-                store_pair(p3.as_mut_ptr().add(k), d);
-                i += 8;
-                k += 2;
+            while i + 16 <= n * 4 {
+                // 16 interleaved samples = 4 frames x 4 phases.
+                let v0 = _mm256_loadu_ps(interleaved.as_ptr().add(i));
+                let v1 = _mm256_loadu_ps(interleaved.as_ptr().add(i + 8));
+                let r0 = _mm256_castps256_ps128(v0);
+                let r1 = _mm256_extractf128_ps(v0, 1);
+                let r2 = _mm256_castps256_ps128(v1);
+                let r3 = _mm256_extractf128_ps(v1, 1);
+                // 4x4 transpose: interleave the two halves of each 256-bit
+                // register, then join the low/high halves of the result.
+                let t0 = _mm_unpacklo_ps(r0, r1);
+                let t1 = _mm_unpackhi_ps(r0, r1);
+                let t2 = _mm_unpacklo_ps(r2, r3);
+                let t3 = _mm_unpackhi_ps(r2, r3);
+                _mm_storeu_ps(p0.as_mut_ptr().add(k), _mm_movelh_ps(t0, t2));
+                _mm_storeu_ps(p1.as_mut_ptr().add(k), _mm_movehl_ps(t2, t0));
+                _mm_storeu_ps(p2.as_mut_ptr().add(k), _mm_movelh_ps(t1, t3));
+                _mm_storeu_ps(p3.as_mut_ptr().add(k), _mm_movehl_ps(t3, t1));
+                i += 16;
+                k += 4;
             }
         }
         while k < n {
@@ -186,21 +203,6 @@ pub fn deinterleave_x4(
     }
 }
 
-/// Stores the first two lanes of `v` (which repeat the phase values).
-#[inline(always)]
-#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
-unsafe fn store_pair(dst: *mut f32, v: __m256) {
-    // SAFETY: caller guarantees two writable floats at `dst`.
-    unsafe {
-        let lo = _mm256_castps256_ps128(v);
-        let hi = _mm256_extractf128_ps(v, 1);
-        // The shuffle replicates the phase sample across its 128-bit lane, so
-        // lane 0 of each half holds the two consecutive phase samples.
-        core::ptr::write(dst, _mm_cvtss_f32(lo));
-        core::ptr::write(dst.add(1), _mm_cvtss_f32(hi));
-    }
-}
-
 /// Reinterleaves four contiguous phase planes into one `x4` oversampled stream.
 ///
 /// Writes `4 * min(p0..p3 lengths)` samples into `interleaved`.
@@ -212,14 +214,52 @@ pub fn reinterleave_x4(p0: &[f32], p1: &[f32], p2: &[f32], p3: &[f32], interleav
         .min(p2.len())
         .min(p3.len())
         .min(interleaved.len() / 4);
-    // The interleave is a pure permutation; the compiler auto-vectorises it
-    // into contiguous 128-bit stores. Keeping it scalar here avoids a
-    // lane-crossing gather that would be slower than the store pattern below.
-    for k in 0..n {
-        interleaved[4 * k] = p0[k];
-        interleaved[4 * k + 1] = p1[k];
-        interleaved[4 * k + 2] = p2[k];
-        interleaved[4 * k + 3] = p3[k];
+    if n == 0 {
+        return;
+    }
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+    {
+        let mut k = 0;
+        let mut i = 0;
+        // SAFETY: `k + 4 <= n` keeps the four 128-bit phase loads inside
+        // `p0..p3`; the four 128-bit stores write `interleaved` at offset `i`,
+        // and `i + 16 <= 4 * n <= interleaved.len()` keeps them in bounds.
+        unsafe {
+            while k + 4 <= n {
+                // Inverse 4x4 transpose: pair the phases, then split each pair
+                // back into its even/odd interleaved groups.
+                let a = _mm_loadu_ps(p0.as_ptr().add(k));
+                let b = _mm_loadu_ps(p1.as_ptr().add(k));
+                let c = _mm_loadu_ps(p2.as_ptr().add(k));
+                let d = _mm_loadu_ps(p3.as_ptr().add(k));
+                let t0 = _mm_unpacklo_ps(a, b);
+                let t1 = _mm_unpackhi_ps(a, b);
+                let t2 = _mm_unpacklo_ps(c, d);
+                let t3 = _mm_unpackhi_ps(c, d);
+                _mm_storeu_ps(interleaved.as_mut_ptr().add(i), _mm_movelh_ps(t0, t2));
+                _mm_storeu_ps(interleaved.as_mut_ptr().add(i + 4), _mm_movehl_ps(t2, t0));
+                _mm_storeu_ps(interleaved.as_mut_ptr().add(i + 8), _mm_movelh_ps(t1, t3));
+                _mm_storeu_ps(interleaved.as_mut_ptr().add(i + 12), _mm_movehl_ps(t3, t1));
+                k += 4;
+                i += 16;
+            }
+        }
+        while k < n {
+            interleaved[4 * k] = p0[k];
+            interleaved[4 * k + 1] = p1[k];
+            interleaved[4 * k + 2] = p2[k];
+            interleaved[4 * k + 3] = p3[k];
+            k += 1;
+        }
+    }
+    #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+    {
+        for k in 0..n {
+            interleaved[4 * k] = p0[k];
+            interleaved[4 * k + 1] = p1[k];
+            interleaved[4 * k + 2] = p2[k];
+            interleaved[4 * k + 3] = p3[k];
+        }
     }
 }
 

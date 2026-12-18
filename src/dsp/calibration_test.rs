@@ -84,6 +84,7 @@ fn loudness_outside_sane_bounds_is_rejected() {
             ..Default::default()
         }),
         weights_layout: "Original".to_string(),
+        model_data: None,
     };
 
     for extreme in [-300.0, -120.1, 60.1, 200.0, f32::NAN, f32::INFINITY] {

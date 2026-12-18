@@ -49,6 +49,25 @@ pub struct WaveNetLayerArray<
 impl<const IN: usize, const COND: usize, const CH: usize, const K: usize, const HEAD: usize>
     WaveNetLayerArray<IN, COND, CH, K, HEAD>
 {
+    /// Returns the number of heap bytes owned by this layer array.
+    ///
+    /// Covers every layer (weights, projections and scratch), the per-layer
+    /// ring-buffer states, the input/head rechannel projections and the
+    /// array-level scratch buffers.
+    #[inline]
+    pub fn memory_bytes(&self) -> usize {
+        let layers: usize = self.layers.iter().map(|l| l.memory_bytes()).sum();
+        let states: usize = self.states.iter().map(|s| s.memory_bytes()).sum();
+        layers
+            + states
+            + self.rechannel.memory_bytes()
+            + self.head_rechannel.memory_bytes()
+            + self.array_outputs.memory_bytes()
+            + self.head_accum.memory_bytes()
+            + self.head_outputs.memory_bytes()
+            + self.block_buffer.memory_bytes()
+    }
+
     /// Constructs a validated static `WaveNetLayerArray`.
     ///
     /// Pre-allocates internal working buffers and validates all topology,

@@ -86,6 +86,15 @@ pub struct FiLMLayer {
 }
 
 impl FiLMLayer {
+    /// Returns the number of heap bytes owned by this FiLM modulation layer.
+    ///
+    /// Covers the modulation weight matrix, the bias vector and the
+    /// pre-allocated scale/shift scratch buffer.
+    #[inline]
+    pub fn memory_bytes(&self) -> usize {
+        self.weights.memory_bytes() + self.bias.memory_bytes() + self.scale_shift_buf.memory_bytes()
+    }
+
     /// Allocates a FiLM layer with the given topology and copies in the weights.
     ///
     /// `weights` must hold at least `groups * out_per_group * cond_per_group`

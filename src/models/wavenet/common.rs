@@ -75,6 +75,16 @@ pub struct WaveNetLayerState {
 }
 
 impl WaveNetLayerState {
+    /// Returns the number of heap bytes owned by this layer state.
+    ///
+    /// The state is backed by a single [`MirroredBuffer`]; the mirrored
+    /// mapping reserves two virtual views over one physical allocation, so
+    /// the resident cost is one buffer's worth of bytes.
+    #[inline]
+    pub fn memory_bytes(&self) -> usize {
+        self.layer_buffer.memory_bytes()
+    }
+
     /// Static allocator constructor for State (execute before DSP Thread).
     ///
     /// # Errors

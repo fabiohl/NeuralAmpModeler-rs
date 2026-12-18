@@ -34,6 +34,7 @@ use crate::common::diagnostics::NamErrorCode;
 use crate::common::spsc::RtStatusFlags;
 use crate::loader::nam_json::NamModelData;
 use crate::math::common::AlignedVec;
+use crate::math::dsp::gain::crossfade_blend_ramp_mono_simd;
 use crate::models::{ModelError, NamModel, StaticModel};
 use std::sync::Arc;
 
@@ -65,6 +66,33 @@ pub struct SriModelBank {
     phase_out: AlignedVec<f32>,
     /// Interleaved oversampled output (`max_block × M`).
     os_out: AlignedVec<f32>,
+    /// Scratch plane for the second pass of the adaptive crossfade.
+    ///
+    /// Holds the first-pass output while the second pass runs, so the blend
+    /// can mix them without allocating. Sized `max_block × M` (one plane per
+    /// polyphase class) because the blend happens in the oversampled domain.
+    xfade_scratch: AlignedVec<f32>,
+    /// Snapshot of every phase's WaveNet `buffer_start` pointers, taken
+    /// before the first crossfade pass.
+    ///
+    /// Sized for the maximum number of layer states across all phases, so the
+    /// RT thread never allocates. Each phase consumes its own contiguous
+    /// range, addressed through the `offset` cursor protocol.
+    backup_starts: Vec<usize>,
+    /// Snapshot of every phase's `buffer_start` pointers, taken *after* the
+    /// first crossfade pass.
+    ///
+    /// Only needed when the first pass exercised more layers than the second
+    /// (`first_eff > second_eff`); the extra layers must be rewound to keep
+    /// them aligned with the retained ones across blocks.
+    post_first_starts: Vec<usize>,
+    /// Base offset of each phase's cursors inside
+    /// [`backup_starts`](Self::backup_starts) and
+    /// [`post_first_starts`](Self::post_first_starts).
+    ///
+    /// Every phase owns a contiguous range of the shared snapshot buffers, so
+    /// phase `p` never reads or writes another phase's cursors.
+    phase_state_bases: Vec<usize>,
     /// Maximum native-rate block size accepted by [`process`](Self::process).
     max_block: usize,
 }
@@ -155,6 +183,19 @@ impl SriModelBank {
         let m = effective_factor.multiplier();
         let os = OversampleEngine::new(effective_factor, max_block)?;
         let scratch = max_block.checked_mul(m).ok_or(NamErrorCode::OutOfMemory)?;
+        // Every phase owns its own contiguous range of `buffer_start` cursors,
+        // so the crossfade snapshots need room for the sum over all phases.
+        // The `2x` factor covers the second (`post_first`) snapshot, which is
+        // only taken when the first pass ran deeper than the second.
+        let mut phase_state_bases = Vec::with_capacity(phases.len());
+        let mut cursor = 0usize;
+        for phase in &phases {
+            phase_state_bases.push(cursor);
+            cursor = cursor
+                .checked_add(phase.buffer_state_count())
+                .ok_or(NamErrorCode::OutOfMemory)?;
+        }
+        let state_slots = cursor.checked_mul(2).ok_or(NamErrorCode::OutOfMemory)?;
         Ok(Self {
             configured_factor,
             effective_factor,
@@ -165,6 +206,10 @@ impl SriModelBank {
             phase_in: AlignedVec::new(scratch, 0.0)?,
             phase_out: AlignedVec::new(scratch, 0.0)?,
             os_out: AlignedVec::new(scratch, 0.0)?,
+            xfade_scratch: AlignedVec::new(scratch, 0.0)?,
+            backup_starts: vec![0usize; state_slots],
+            post_first_starts: vec![0usize; state_slots],
+            phase_state_bases,
             max_block,
         })
     }
@@ -197,6 +242,92 @@ impl SriModelBank {
     #[inline]
     pub fn phase_count(&self) -> usize {
         self.phases.len()
+    }
+
+    /// Maximum native-rate block size the bank accepts per call.
+    ///
+    /// The pipeline must not hand the bank a block larger than this: the
+    /// bank clamps its input to this bound, which would break the
+    /// host-sample cardinality contract.
+    #[inline]
+    pub fn max_block(&self) -> usize {
+        self.max_block
+    }
+
+    /// Returns the number of **heap** bytes owned by this bank.
+    ///
+    /// Sums the footprint of every polyphase model instance plus the bank's
+    /// own scratch planes (deinterleaved input/output, interleaved
+    /// input/output) and the half-band resampler state.
+    ///
+    /// The figure is a lower bound: allocator alignment padding is excluded.
+    /// A bank with `M` phases costs roughly `M` times a single model, which
+    /// is the budget an OOM rollback must reserve before committing to a
+    /// factor.
+    pub fn memory_bytes(&self) -> usize {
+        let phases: usize = self.phases.iter().map(|m| m.memory_bytes()).sum();
+        let snapshots = self.backup_starts.len() * std::mem::size_of::<usize>()
+            + self.post_first_starts.len() * std::mem::size_of::<usize>();
+        phases
+            + snapshots
+            + self.os.memory_bytes()
+            + self.os_in.memory_bytes()
+            + self.phase_in.memory_bytes()
+            + self.phase_out.memory_bytes()
+            + self.os_out.memory_bytes()
+            + self.xfade_scratch.memory_bytes()
+    }
+
+    /// Returns `true` when every phase supports the adaptive layer-skip
+    /// crossfade.
+    ///
+    /// The crossfade mechanism relies on the WaveNet A1 double-pass buffer
+    /// rewind (`backup_buffer_starts` / `restore_buffer_starts`), which only
+    /// the A1 family implements. A bank is usable with the crossfade **only**
+    /// when *all* of its phases agree — a single divergent phase would break
+    /// the lockstep invariant and inject a spurious carrier.
+    pub fn supports_layer_skip(&self) -> bool {
+        let mut phases = self.phases.iter();
+        match phases.next() {
+            Some(first) => first.supports_layer_skip() && phases.all(|m| m.supports_layer_skip()),
+            None => false,
+        }
+    }
+
+    /// Returns the number of layers in the model's graph.
+    ///
+    /// All phases are built from the same weights, so the count is taken from
+    /// the first phase. A linear model reports `0` layers.
+    pub fn layer_count(&self) -> usize {
+        self.phases.first().map_or(0, |m| m.layer_count())
+    }
+
+    /// Returns `true` when the model is a recurrent (LSTM) architecture.
+    ///
+    /// All phases share the same architecture, so the first phase decides.
+    pub fn is_lstm(&self) -> bool {
+        self.phases.first().is_some_and(|m| m.is_lstm())
+    }
+
+    /// Returns `true` when the model is a WaveNet architecture.
+    ///
+    /// All phases share the same architecture, so the first phase decides.
+    pub fn is_wavenet(&self) -> bool {
+        self.phases.first().is_some_and(|m| m.is_wavenet())
+    }
+
+    /// Returns `true` when every phase is a mono `(1, 1)` model.
+    ///
+    /// The bank is a mono-only construct: it processes one channel at a time.
+    /// A coupled model (`(1, 2)`, `(2, 1)`, `(2, 2)`) must keep the legacy
+    /// oversampling path — the host is expected to leave `sri_l`/`sri_r`
+    /// unset for such models (the explicit fallback).
+    pub fn is_mono_model(&self) -> bool {
+        !self.phases.is_empty()
+            && self
+                .phases
+                .iter()
+                .all(|m| m.in_channels() == 1 && m.num_output_channels() == 1)
     }
 
     /// Group delay in native samples. Always `0` for `Off`/linear bypass.
@@ -251,6 +382,18 @@ impl SriModelBank {
     pub fn set_effective_layers(&mut self, layers: usize) {
         for model in &mut self.phases {
             model.set_effective_layers(layers);
+        }
+    }
+
+    /// Mirrors `set_slimmable_size` across all phases in lockstep.
+    ///
+    /// The RT-safe path (`rt_status = Some(..)`) is used, so no phase may
+    /// allocate or reset a submodel on the audio thread. Every phase
+    /// receives the exact same quality value, which keeps the polyphase
+    /// classes aligned.
+    pub fn set_slimmable_size(&mut self, val: f32, rt_status: Option<&RtStatusFlags>) {
+        for model in &mut self.phases {
+            model.set_slimmable_size(val, rt_status);
         }
     }
 
@@ -315,6 +458,329 @@ impl SriModelBank {
             flag_contract(rt_status);
         }
         n
+    }
+
+    /// Crossfades the bank between two effective-layer counts.
+    ///
+    /// Mirrors the single-model adaptive crossfade of
+    /// `dsp::pipeline::stages::inference`, but keeps **all `M` polyphase
+    /// phases in strict lockstep**: every phase sees the same `old_eff`,
+    /// `new_eff`, `t_start`, `t_end` and the same ramp, so the phases stay
+    /// phase-aligned and the bank introduces no spurious carrier at `f_s / M`.
+    ///
+    /// The oversampled path upsamples **once** (preserving the half-band FIR
+    /// delay-line state), then each phase runs the double-pass
+    /// backup/rewind dance before the two branches are blended with
+    /// [`crossfade_blend_ramp_mono_simd`], and the result is downsampled
+    /// **once**.
+    ///
+    /// When `old_eff == new_eff` (or the model does not support the layer
+    /// skip), the call degrades to a plain [`process`](Self::process) with the
+    /// effective-layer count applied in lockstep.
+    ///
+    /// Returns the number of native samples written. Zero-allocation and
+    /// lock-free on the RT path.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "crossfade entry point needs the ramp bounds, the layer counts and the RT status"
+    )]
+    #[inline]
+    pub fn process_crossfade(
+        &mut self,
+        input: &[f32],
+        output: &mut [f32],
+        old_eff: usize,
+        new_eff: usize,
+        t_start: f32,
+        t_end: f32,
+        rt_status: Option<&RtStatusFlags>,
+    ) -> usize {
+        let n = input.len().min(output.len()).min(self.max_block);
+        if n == 0 {
+            return 0;
+        }
+
+        // Degenerate case: nothing to crossfade. Apply the layer count in
+        // lockstep and delegate to the plain path.
+        if old_eff == new_eff || !self.supports_layer_skip() {
+            for phase in &mut self.phases {
+                phase.set_effective_layers(new_eff);
+            }
+            return self.process(&input[..n], &mut output[..n], rt_status);
+        }
+
+        if self.effective_factor == OversampleFactor::Off {
+            self.process_crossfade_native(
+                &input[..n],
+                &mut output[..n],
+                old_eff,
+                new_eff,
+                t_start,
+                t_end,
+            );
+            return n;
+        }
+
+        self.process_crossfade_oversampled(
+            &input[..n],
+            &mut output[..n],
+            old_eff,
+            new_eff,
+            t_start,
+            t_end,
+            rt_status,
+        );
+        n
+    }
+
+    /// Native-rate (no oversampling) double-pass crossfade over `phases[0]`.
+    ///
+    /// The second-pass output lands in `xfade_scratch`, which is sized for one
+    /// native block — the bypassed bank has a single phase.
+    fn process_crossfade_native(
+        &mut self,
+        input: &[f32],
+        output: &mut [f32],
+        old_eff: usize,
+        new_eff: usize,
+        t_start: f32,
+        t_end: f32,
+    ) {
+        let mid_t = 0.5 * (t_start + t_end);
+        let old_second = mid_t < 0.5;
+        let (first_eff, second_eff) = if old_second {
+            (new_eff, old_eff)
+        } else {
+            (old_eff, new_eff)
+        };
+
+        let n = input.len().min(output.len()).min(self.xfade_scratch.len());
+        let scratch = &mut self.xfade_scratch[..n];
+        // The bypassed bank has a single phase, so the cursor range starts at
+        // offset 0.
+        let base = self.phase_state_bases.first().copied().unwrap_or(0);
+
+        // Pass 1 — snapshot the delay-line cursors, then run the branch that
+        // will be blended *under* the other one.
+        let mut offset = base;
+        self.phases[0].backup_buffer_starts(&mut self.backup_starts, &mut offset);
+        self.phases[0].set_effective_layers(first_eff);
+        if old_second {
+            self.phases[0].process(input, scratch);
+        } else {
+            self.phases[0].process(input, output);
+        }
+
+        // The first pass advanced the cursors of the layers it exercised. When
+        // it ran *more* layers than the second pass will, those extra layers
+        // must be rewound afterwards so they stay aligned with the retained
+        // ones across blocks.
+        if first_eff > second_eff {
+            let mut post_off = base;
+            self.phases[0].backup_buffer_starts(&mut self.post_first_starts, &mut post_off);
+        }
+
+        // Pass 2 — restore the cursors so the second branch starts from the
+        // same state, then run it.
+        let mut offset_restore = base;
+        self.phases[0].restore_buffer_starts(&self.backup_starts, &mut offset_restore);
+        self.phases[0].set_effective_layers(second_eff);
+        if old_second {
+            self.phases[0].process(input, output);
+        } else {
+            self.phases[0].process(input, scratch);
+        }
+
+        if first_eff > second_eff {
+            let mut post_restore = base;
+            self.phases[0].restore_buffer_starts(&self.post_first_starts, &mut post_restore);
+        }
+
+        let t_step = if n > 0 {
+            (t_end - t_start) / n as f32
+        } else {
+            0.0
+        };
+        crossfade_blend_ramp_mono_simd(&mut output[..n], &scratch[..n], t_start, t_step);
+    }
+
+    /// Oversampled double-pass crossfade, keeping every phase in lockstep.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "crossfade kernel needs the ramp bounds, the layer counts and the RT status"
+    )]
+    fn process_crossfade_oversampled(
+        &mut self,
+        input: &[f32],
+        output: &mut [f32],
+        old_eff: usize,
+        new_eff: usize,
+        t_start: f32,
+        t_end: f32,
+        rt_status: Option<&RtStatusFlags>,
+    ) {
+        let m = self.effective_factor.multiplier();
+        let n = input.len();
+
+        // Upsample once so the half-band FIR delay lines advance continuously.
+        let n_os = self.os.upsample(input, &mut self.os_in, rt_status);
+        debug_assert_eq!(n_os, n * m);
+        if n_os == 0 {
+            output.fill(0.0);
+            return;
+        }
+        let frames = n_os / m;
+
+        // The ramp is defined over the *native* block; the oversampled block
+        // spans the same time span, so the per-sample step scales by `m`.
+        let t_step_os = (t_end - t_start) / n_os as f32;
+
+        // Every phase walks the same ramp and the same branch order.
+        let mid_t = 0.5 * (t_start + t_end);
+        let old_second = mid_t < 0.5;
+        let (first_eff, second_eff) = if old_second {
+            (new_eff, old_eff)
+        } else {
+            (old_eff, new_eff)
+        };
+
+        // The scratch plane holds the first-pass output of *every* phase, so
+        // the second pass can be blended into the phase outputs afterwards.
+        let scratch_frames = frames.min(self.xfade_scratch.len() / m);
+
+        // --- Deinterleave the oversampled block into the per-phase planes ---
+        {
+            let Self {
+                os_in, phase_in, ..
+            } = self;
+            deinterleave_phases(&os_in[..n_os], phase_in, m, frames);
+        }
+
+        // --- Pass 1: snapshot + run the under-weighted branch -------------
+        //
+        // Each phase writes its cursor snapshot into its *own* contiguous
+        // range of `backup_starts`, addressed through `phase_state_bases`, so
+        // the phases never disturb each other's delay-line state.
+        {
+            let Self {
+                phases,
+                phase_in,
+                phase_out,
+                xfade_scratch,
+                backup_starts,
+                phase_state_bases,
+                ..
+            } = self;
+            for (p, phase) in phases.iter_mut().enumerate() {
+                let in_slice = phase_plane(phase_in, frames, p);
+                let mut offset = phase_state_bases[p];
+                phase.backup_buffer_starts(backup_starts, &mut offset);
+                phase.set_effective_layers(first_eff);
+                if old_second {
+                    phase.process(in_slice, phase_plane_mut(xfade_scratch, scratch_frames, p));
+                } else {
+                    phase.process(in_slice, phase_plane_mut(phase_out, frames, p));
+                }
+            }
+        }
+
+        // --- Snapshot the post-first state where the first pass ran deeper --
+        if first_eff > second_eff {
+            let Self {
+                phases,
+                post_first_starts,
+                phase_state_bases,
+                ..
+            } = self;
+            for (p, phase) in phases.iter().enumerate() {
+                let mut post_off = phase_state_bases[p];
+                phase.backup_buffer_starts(post_first_starts, &mut post_off);
+            }
+        }
+
+        // --- Pass 2: restore + run the dominant branch ----------------------
+        {
+            let Self {
+                phases,
+                phase_in,
+                phase_out,
+                xfade_scratch,
+                backup_starts,
+                phase_state_bases,
+                ..
+            } = self;
+            for (p, phase) in phases.iter_mut().enumerate() {
+                let in_slice = phase_plane(phase_in, frames, p);
+                let mut offset_restore = phase_state_bases[p];
+                phase.restore_buffer_starts(backup_starts, &mut offset_restore);
+                phase.set_effective_layers(second_eff);
+                if old_second {
+                    phase.process(in_slice, phase_plane_mut(phase_out, frames, p));
+                } else {
+                    phase.process(in_slice, phase_plane_mut(xfade_scratch, scratch_frames, p));
+                }
+            }
+        }
+
+        if first_eff > second_eff {
+            let Self {
+                phases,
+                post_first_starts,
+                phase_state_bases,
+                ..
+            } = self;
+            for (p, phase) in phases.iter_mut().enumerate() {
+                let mut post_restore = phase_state_bases[p];
+                phase.restore_buffer_starts(post_first_starts, &mut post_restore);
+            }
+        }
+
+        // --- Blend both branches with the shared ramp -----------------------
+        //
+        // The ramp is a function of the *interleaved* oversampled timeline:
+        // plane `p`, sample `k` sits at interleaved index `M * k + p`, so its
+        // ramp value is `t_start + (M * k + p) * t_step_os`. Blending each
+        // plane with that phase-specific start and step reproduces exactly the
+        // interleaved ramp, and keeps every phase on the same continuous
+        // blend curve. Blending the planes with a shared per-plane ramp would
+        // advance the blend `M` times too fast and fold a spurious carrier
+        // down to `fs / M`.
+        let ramp_step = t_step_os * m as f32;
+        for p in 0..self.phases.len() {
+            let phase_t_start = t_start + p as f32 * t_step_os;
+            crossfade_blend_ramp_mono_simd(
+                phase_plane_mut(&mut self.phase_out, frames, p),
+                phase_plane(&self.xfade_scratch, scratch_frames, p),
+                phase_t_start,
+                ramp_step,
+            );
+        }
+
+        // --- Reinterleave + downsample once -------------------------------
+        {
+            let Self {
+                phase_out, os_out, ..
+            } = self;
+            reinterleave_phases(phase_out, os_out, m, frames);
+        }
+        let written = self
+            .os
+            .downsample(&self.os_out[..n_os], &mut output[..n], rt_status);
+        if written < n {
+            output[written..n].fill(0.0);
+            flag_contract(rt_status);
+        }
+    }
+
+    /// Applies the slimmable quality tier to every phase in lockstep.
+    ///
+    /// Off-RT helper: it mutates the model topology, so it must not be called
+    /// from the audio thread.
+    pub fn set_slimmable_size_immediate(&mut self, size_value: f32) -> Result<(), ModelError> {
+        for phase in &mut self.phases {
+            phase.set_slimmable_size_immediate(size_value)?;
+        }
+        Ok(())
     }
 
     /// Renders the oversampled (pre-downsample) bank output into `os_out`.
@@ -412,6 +878,63 @@ fn run_oversampled(
 fn flag_contract(rt_status: Option<&RtStatusFlags>) {
     if let Some(rt) = rt_status {
         rt.set_flag(crate::common::spsc::RT_STATUS_HOST_CONTRACT_VIOLATION);
+    }
+}
+
+/// Returns the `p`-th phase plane of a deinterleaved buffer.
+///
+/// The planes are laid out contiguously: plane `p` occupies
+/// `[p * frames, (p + 1) * frames)`.
+#[inline(always)]
+fn phase_plane(planes: &[f32], frames: usize, p: usize) -> &[f32] {
+    let base = p * frames;
+    &planes[base..base + frames]
+}
+
+/// Mutable counterpart of [`phase_plane`].
+#[inline(always)]
+fn phase_plane_mut(planes: &mut [f32], frames: usize, p: usize) -> &mut [f32] {
+    let base = p * frames;
+    &mut planes[base..base + frames]
+}
+
+/// Deinterleaves an oversampled block into `m` contiguous phase planes.
+///
+/// Dispatches to the SIMD `x2` / `x4` kernels. `m` is either `2` or `4`.
+#[inline]
+fn deinterleave_phases(interleaved: &[f32], planes: &mut [f32], m: usize, frames: usize) {
+    match m {
+        2 => {
+            let (p0, p1) = planes[..frames * 2].split_at_mut(frames);
+            deinterleave_x2(interleaved, p0, p1);
+        }
+        4 => {
+            let (p0, rest) = planes[..frames * 4].split_at_mut(frames);
+            let (p1, rest) = rest.split_at_mut(frames);
+            let (p2, p3) = rest.split_at_mut(frames);
+            deinterleave_x4(interleaved, p0, p1, p2, p3);
+        }
+        _ => unreachable!("OversampleFactor only yields M ∈ {{1, 2, 4}}"),
+    }
+}
+
+/// Reinterleaves `m` contiguous phase planes into one oversampled block.
+///
+/// The inverse of [`deinterleave_phases`].
+#[inline]
+fn reinterleave_phases(planes: &[f32], interleaved: &mut [f32], m: usize, frames: usize) {
+    match m {
+        2 => {
+            let (p0, p1) = planes[..frames * 2].split_at(frames);
+            reinterleave_x2(p0, p1, interleaved);
+        }
+        4 => {
+            let (p0, rest) = planes[..frames * 4].split_at(frames);
+            let (p1, rest) = rest.split_at(frames);
+            let (p2, p3) = rest.split_at(frames);
+            reinterleave_x4(p0, p1, p2, p3, interleaved);
+        }
+        _ => unreachable!("OversampleFactor only yields M ∈ {{1, 2, 4}}"),
     }
 }
 

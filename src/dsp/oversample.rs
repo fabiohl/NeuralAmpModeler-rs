@@ -246,6 +246,24 @@ impl OversampleEngine {
         matches!(self.stages, OsStages::Off)
     }
 
+    /// Returns the number of heap bytes owned by this engine.
+    ///
+    /// Covers the half-band delay lines of every cascaded stage plus the
+    /// inter-stage scratch buffer. The bypassed (`Off`) engine owns only the
+    /// one-element scratch placeholder, so it reports a negligible footprint.
+    ///
+    /// Used by hosts to size their OOM rollback budget before committing to an
+    /// oversampling factor.
+    #[inline]
+    pub fn memory_bytes(&self) -> usize {
+        let stages = match &self.stages {
+            OsStages::Off => 0,
+            OsStages::X2 { stage1 } => stage1.memory_bytes(),
+            OsStages::X4 { stage1, stage2 } => stage1.memory_bytes() + stage2.memory_bytes(),
+        };
+        stages + self.inter_buf.memory_bytes()
+    }
+
     /// Returns the group delay in samples at the native (model) rate.
     ///
     /// ## Mathematical Derivation
@@ -441,12 +459,55 @@ impl OversampleEngine {
     }
 }
 
+/// Converts native oversampling latency (in model-rate samples) into the
+/// equivalent host-rate sample count.
+///
+/// The oversampler contributes `os_native` samples of group delay measured at
+/// the **model** rate (`12` for `X2`, `18` for `X4`). A host running at a
+/// different rate must be told the delay in **its own** samples, otherwise it
+/// declares half (or more) of the real latency to the plugin host and the
+/// dry/wet and bypass crossfades lose phase alignment.
+///
+/// The conversion is an integer ceiling, `ceil(os_native * host_rate /
+/// model_rate)`, computed in `u64` so the product cannot overflow `u32`.
+///
+/// Returns `os_native` unchanged when any rate is zero or the oversampler is
+/// bypassed (`os_native == 0`), which keeps the caller free of special-case
+/// branches.
+///
+/// # Examples
+///
+/// ```
+/// use neural_amp_modeler_rs::dsp::oversample::convert_os_latency_to_host;
+///
+/// // Same rate: no conversion.
+/// assert_eq!(convert_os_latency_to_host(12, 48_000, 48_000), 12);
+/// // 48 kHz model on a 96 kHz host: 12 native samples become 24 host samples.
+/// assert_eq!(convert_os_latency_to_host(12, 96_000, 48_000), 24);
+/// // 48 kHz model on a 44.1 kHz host: ceil(12 * 44100 / 48000) = 12.
+/// assert_eq!(convert_os_latency_to_host(12, 44_100, 48_000), 12);
+/// ```
+#[inline]
+pub const fn convert_os_latency_to_host(os_native: u32, host_rate: u32, model_rate: u32) -> u32 {
+    if host_rate == 0 || model_rate == 0 || os_native == 0 {
+        os_native
+    } else {
+        // `u64` intermediate: `os_native * host_rate` can exceed `u32::MAX`
+        // for high host rates, and the ceiling division must not wrap.
+        (((os_native as u64) * (host_rate as u64)).div_ceil(model_rate as u64)) as u32
+    }
+}
+
 /// Atomic bundle of stereo oversampling engines delivered via SPSC.
 ///
 /// L and R engines are built together on the main thread and consumed
 /// together on the RT thread, ensuring they always share the same factor.
 /// The `generation` timestamp guarantees stale envelopes from superseded
 /// rebuilds are discarded before installation.
+///
+/// The optional `sri` bank pair travels in the same envelope so the polyphase
+/// path swaps atomically with the half-band engines. `None` means the
+/// consumer must run the legacy half-band path and retire any active bank.
 #[non_exhaustive]
 pub struct OsEnginePair {
     /// Request generation this pair was built for (F-RB-004 protocol).
@@ -455,12 +516,26 @@ pub struct OsEnginePair {
     pub l: Box<OversampleEngine>,
     /// Right-channel oversampling engine.
     pub r: Box<OversampleEngine>,
+    /// Polyphase SRI bank pair, or `None` for the legacy half-band path.
+    pub sri: Option<SriBankPair>,
 }
 
 impl OsEnginePair {
     /// Bundles the L/R engines built for `generation` so they install together.
     pub fn new(generation: u64, l: Box<OversampleEngine>, r: Box<OversampleEngine>) -> Self {
-        Self { generation, l, r }
+        Self {
+            generation,
+            l,
+            r,
+            sri: None,
+        }
+    }
+
+    /// Attaches the polyphase bank pair built for the same `generation`.
+    #[must_use]
+    pub fn with_sri(mut self, sri: SriBankPair) -> Self {
+        self.sri = Some(sri);
+        self
     }
 }
 

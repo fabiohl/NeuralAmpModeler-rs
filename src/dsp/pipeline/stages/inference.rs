@@ -6,7 +6,10 @@
 use super::super::bridge::MAX_RESAMP_BUF;
 use super::super::context::DspPipelineContext;
 use super::adaptive_ctrl::configure_adaptive_model;
-use super::routing::{finish_downsample, model_process_stereo_with_os, passthru};
+use super::routing::{
+    crossfade_sri_channel, finish_downsample, model_process_channel_with_os,
+    model_process_stereo_with_os, passthru, process_sri_channel,
+};
 use crate::common::spsc::{RT_STATUS_HOST_CONTRACT_VIOLATION, RtStatusFlags};
 use crate::dsp::oversample::OversampleEngine;
 use crate::dsp::resampler::NamResampler;
@@ -168,6 +171,250 @@ fn crossfade_wavenet_channel(
     }
 }
 
+/// Runs the channels through the polyphase oversampling banks.
+///
+/// A bank attached to a channel owns that channel's oversampling entirely.
+/// Channels without a bank fall back to the legacy half-band path, so a
+/// partially-attached context (for example a bank on the left channel only)
+/// still works.
+///
+/// Returns `false` when the block was failed closed, in which case the
+/// caller must not process the remaining channels.
+#[inline(always)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the SRI routing needs both channels, the four OS buffers and the pipeline context"
+)]
+fn process_sri_channels(
+    model_in_l: &[f32],
+    model_in_r: &[f32],
+    m_out_l: &mut [f32],
+    m_out_r: &mut [f32],
+    os_in_l: &mut [f32],
+    os_in_r: &mut [f32],
+    os_model_l: &mut [f32],
+    os_model_r: &mut [f32],
+    scratch_l: &mut [f32],
+    scratch_r: &mut [f32],
+    ctx: &mut DspPipelineContext<'_>,
+) -> bool {
+    let process_mono = *ctx.process_mono;
+
+    // The adaptive layer-skip crossfade needs the per-channel effective layer
+    // counts. A bank exposes them through its own phases, so the counts come
+    // from the bank when it is attached and from the legacy model otherwise.
+    let layer_count_l = ctx
+        .sri_l
+        .as_deref()
+        .map(|b| b.layer_count())
+        .or_else(|| ctx.active_model_l.as_ref().map(|m| m.layer_count()))
+        .unwrap_or(0);
+    let layer_count_r = ctx
+        .sri_r
+        .as_deref()
+        .map(|b| b.layer_count())
+        .or_else(|| ctx.active_model_r.as_ref().map(|m| m.layer_count()))
+        .unwrap_or(0);
+
+    let old_eff_l = ctx
+        .adaptive
+        .wavenet_effective_layers_for_state(ctx.adaptive.prev_state(), layer_count_l);
+    let new_eff_l = ctx
+        .adaptive
+        .wavenet_effective_layers_for_state(ctx.adaptive.state(), layer_count_l);
+    let old_eff_r = ctx
+        .adaptive
+        .wavenet_effective_layers_for_state(ctx.adaptive.prev_state(), layer_count_r);
+    let new_eff_r = ctx
+        .adaptive
+        .wavenet_effective_layers_for_state(ctx.adaptive.state(), layer_count_r);
+
+    // The crossfade is only meaningful when a bank is present and the model
+    // actually supports the layer skip.
+    let sri_crossfading = ctx
+        .sri_l
+        .as_deref()
+        .is_some_and(|b| b.supports_layer_skip())
+        || (!process_mono
+            && ctx
+                .sri_r
+                .as_deref()
+                .is_some_and(|b| b.supports_layer_skip()));
+    let crossfading = sri_crossfading && ctx.adaptive.is_crossfading();
+
+    if crossfading {
+        let frame_advance = if ctx.resampler.is_bypass() {
+            model_in_l.len()
+        } else {
+            let nam_rate = ctx.resampler.nam_rate().max(1) as u64;
+            let host_rate = ctx.resampler.host_rate() as u64;
+            ((model_in_l.len() as u64 * host_rate) / nam_rate).max(1) as usize
+        };
+        let (t_start, t_end) = ctx.adaptive.crossfade_ramp_bounds(frame_advance);
+
+        // Left channel.
+        if let Some(bank) = ctx.sri_l.as_deref_mut() {
+            if !crossfade_sri_channel(
+                bank,
+                model_in_l,
+                m_out_l,
+                old_eff_l,
+                new_eff_l,
+                t_start,
+                t_end,
+                Some(ctx.rt_status),
+            ) {
+                return false;
+            }
+        } else {
+            let n = model_in_l.len().min(m_out_l.len());
+            if n > 0 {
+                let scr = &mut scratch_l[..n];
+                let (backup_starts, post_first_starts) = ctx.adaptive.crossfade_scratch();
+                crossfade_wavenet_channel(
+                    ctx.active_model_l,
+                    ctx.os_l,
+                    &model_in_l[..n],
+                    os_in_l,
+                    os_model_l,
+                    &mut m_out_l[..n],
+                    scr,
+                    old_eff_l,
+                    new_eff_l,
+                    t_start,
+                    t_end,
+                    ctx.rt_status,
+                    backup_starts,
+                    post_first_starts,
+                );
+            }
+        }
+
+        // Right channel.
+        if !process_mono {
+            if let Some(bank) = ctx.sri_r.as_deref_mut() {
+                if !crossfade_sri_channel(
+                    bank,
+                    model_in_r,
+                    m_out_r,
+                    old_eff_r,
+                    new_eff_r,
+                    t_start,
+                    t_end,
+                    Some(ctx.rt_status),
+                ) {
+                    return false;
+                }
+            } else {
+                let n = model_in_r.len().min(m_out_r.len());
+                if n > 0 {
+                    let scr = &mut scratch_r[..n];
+                    let (backup_starts, post_first_starts) = ctx.adaptive.crossfade_scratch();
+                    crossfade_wavenet_channel(
+                        ctx.active_model_r,
+                        ctx.os_r,
+                        &model_in_r[..n],
+                        os_in_r,
+                        os_model_r,
+                        &mut m_out_r[..n],
+                        scr,
+                        old_eff_r,
+                        new_eff_r,
+                        t_start,
+                        t_end,
+                        ctx.rt_status,
+                        backup_starts,
+                        post_first_starts,
+                    );
+                }
+            }
+        } else if m_out_r.len() >= m_out_l.len() {
+            passthru(m_out_l, m_out_r);
+        }
+        return true;
+    }
+
+    // Normal path: each channel goes through its bank, or through the legacy
+    // half-band path when it has none.
+    let sri_l = ctx.sri_l.as_deref_mut();
+    let sri_r = ctx.sri_r.as_deref_mut();
+
+    match (sri_l, sri_r) {
+        (Some(bank_l), Some(bank_r)) => {
+            if !process_sri_channel(bank_l, model_in_l, m_out_l, Some(ctx.rt_status)) {
+                return false;
+            }
+            if !process_mono
+                && !process_sri_channel(bank_r, model_in_r, m_out_r, Some(ctx.rt_status))
+            {
+                return false;
+            }
+            if process_mono && m_out_r.len() >= m_out_l.len() {
+                passthru(m_out_l, m_out_r);
+            }
+            true
+        }
+        (Some(bank_l), None) => {
+            if !process_sri_channel(bank_l, model_in_l, m_out_l, Some(ctx.rt_status)) {
+                return false;
+            }
+            if process_mono {
+                if m_out_r.len() >= m_out_l.len() {
+                    passthru(m_out_l, m_out_r);
+                }
+                true
+            } else {
+                // The right channel has no bank: fall back to the legacy path
+                // for it alone.
+                model_process_channel_with_os(
+                    ctx.os_r,
+                    ctx.active_model_r,
+                    model_in_r,
+                    os_in_r,
+                    os_model_r,
+                    m_out_r,
+                    Some(ctx.rt_status),
+                )
+            }
+        }
+        (None, Some(bank_r)) => {
+            if !process_mono
+                && !process_sri_channel(bank_r, model_in_r, m_out_r, Some(ctx.rt_status))
+            {
+                return false;
+            }
+            if process_mono {
+                // Mono: the right bank is unused, the left channel runs the
+                // legacy path and is copied to the right.
+                model_process_channel_with_os(
+                    ctx.os_l,
+                    ctx.active_model_l,
+                    model_in_l,
+                    os_in_l,
+                    os_model_l,
+                    m_out_l,
+                    Some(ctx.rt_status),
+                );
+                if m_out_r.len() >= m_out_l.len() {
+                    passthru(m_out_l, m_out_r);
+                }
+                true
+            } else {
+                model_process_channel_with_os(
+                    ctx.os_l,
+                    ctx.active_model_l,
+                    model_in_l,
+                    os_in_l,
+                    os_model_l,
+                    m_out_l,
+                    Some(ctx.rt_status),
+                )
+            }
+        }
+        (None, None) => true,
+    }
+}
+
 /// Model processing core — dispatches between passthrough, crossfade, and normal paths.
 ///
 /// `scratch_l` / `scratch_r` receive the second-pass output during non-oversampled
@@ -194,7 +441,7 @@ fn process_model_core(
 ) {
     if lstm_passthrough {
         // Path 1: Adaptive Passthrough.
-        // When dynamic compute control activates fallback mode (e.g. CPU overload protection
+        // When dynamic compute control activates fallback mode (e.g., CPU overload protection
         // for heavy LSTM models), inference is bypassed cleanly by streaming input directly
         // to output. This maintains continuity and prevents thread overruns or audio glitches.
         //
@@ -223,6 +470,22 @@ fn process_model_core(
                 );
             }
         }
+    } else if ctx.sri_l.is_some() || ctx.sri_r.is_some() {
+        // Path 2: Polyphase oversampling bank.
+        //
+        // A bank attached to a channel owns that channel's oversampling
+        // entirely: it runs its own upsample/deinterleave/reinterleave/downsample
+        // on pre-allocated planes, so the external `os_in_*` / `os_model_*`
+        // buffers are bypassed. The legacy path is untouched for channels
+        // without a bank.
+        //
+        // The bank owns the model, so this path returns without falling
+        // through to the legacy `model_process_stereo_with_os` call.
+        process_sri_channels(
+            model_in_l, model_in_r, m_out_l, m_out_r, os_in_l, os_in_r, os_model_l, os_model_r,
+            scratch_l, scratch_r, ctx,
+        );
+        return;
     } else if is_crossfading_wavenet {
         // Path 2: WaveNet Dynamic Adaptive Crossfading.
         // Dual-pass evaluation with per-sample SIMD ramp and preserved oversampling FIR state.
@@ -503,6 +766,8 @@ pub fn run_inference(
     let lstm_passthrough = configure_adaptive_model(
         ctx.active_model_l,
         ctx.active_model_r,
+        ctx.sri_l.as_deref_mut(),
+        ctx.sri_r.as_deref_mut(),
         ctx.adaptive,
         ctx.rt_status,
     );
@@ -799,6 +1064,8 @@ pub fn run_inference_streaming(
     let lstm_passthrough = configure_adaptive_model(
         ctx.active_model_l,
         ctx.active_model_r,
+        ctx.sri_l.as_deref_mut(),
+        ctx.sri_r.as_deref_mut(),
         ctx.adaptive,
         ctx.rt_status,
     );

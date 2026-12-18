@@ -52,6 +52,20 @@ pub struct WaveNetLayer<const COND: usize, const CH: usize, const K: usize> {
 }
 
 impl<const COND: usize, const CH: usize, const K: usize> WaveNetLayer<COND, CH, K> {
+    /// Returns the number of heap bytes owned by this layer.
+    ///
+    /// Covers the dilated convolution weights, the conditioning mixin and the
+    /// 1×1 projection (weights + biases), and the two per-layer scratch
+    /// buffers.
+    #[inline]
+    pub fn memory_bytes(&self) -> usize {
+        self.conv1d.memory_bytes()
+            + self.input_mixin.memory_bytes()
+            + self.one_by_one.memory_bytes()
+            + self.scratch_mixin.memory_bytes()
+            + self.scratch_conv.memory_bytes()
+    }
+
     /// Constructs a validated static `WaveNetLayer`.
     ///
     /// Pre-allocates the scratch buffers and validates all tensor dimensions.

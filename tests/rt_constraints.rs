@@ -105,3 +105,5 @@ mod parametric_combined_heap_audit;
 mod prewarm_heap_audit;
 #[path = "rt_constraints/resampler_heap_audit.rs"]
 mod resampler_heap_audit;
+#[path = "rt_constraints/sri_pipeline_heap_audit.rs"]
+mod sri_pipeline_heap_audit;

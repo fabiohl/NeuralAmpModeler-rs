@@ -261,6 +261,17 @@ impl<T: MirrorSafe> MirroredBuffer<T> {
         self.size_elements
     }
 
+    /// Returns the number of heap bytes backing this buffer.
+    ///
+    /// The mirrored mapping reserves **two** virtual views over a **single**
+    /// physical allocation, so the resident cost is one buffer's worth of
+    /// bytes (`size_elements × size_of::<T>()`), not twice that. The figure
+    /// excludes the alignment padding the allocator adds.
+    #[inline(always)]
+    pub fn memory_bytes(&self) -> usize {
+        self.size_elements.saturating_mul(std::mem::size_of::<T>())
+    }
+
     /// Returns a bounded mutable slice covering `offset..offset + len` if
     /// `len <= self.size()` and `offset + len <= 2 * self.size()`.
     ///

@@ -166,6 +166,16 @@ impl std::fmt::Display for SpecError {
 impl std::error::Error for SpecError {}
 
 impl ContainerModel {
+    /// Returns the number of heap bytes owned by this container.
+    ///
+    /// Covers every bundled submodel (all of them stay resident, not only the
+    /// active one) plus the crossfade scratch buffer.
+    #[inline]
+    pub fn memory_bytes(&self) -> usize {
+        let submodels: usize = self.submodels.iter().map(|(_, m)| m.memory_bytes()).sum();
+        submodels + self.scratch_buffer.len() * std::mem::size_of::<f32>()
+    }
+
     /// Creates a new `ContainerModel` with a structured error type.
     ///
     /// Typed-error counterpart of [`new`](Self::new): identical validation and

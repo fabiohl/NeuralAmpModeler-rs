@@ -602,6 +602,40 @@ Optional 2× or 4× oversampling ([`src/dsp/oversample.rs`](../src/dsp/oversampl
 - **RT Safety:** Filter buffers and delay lines are allocated during construction off-RT. Switching oversampling factors initiates an off-RT rebuild transferred via SPSC.
 - **LSTM Recurrent Characteristic:** In recurrent architectures (LSTM), oversampling increases the discrete clock rate ($\Delta t = 1/f_s$), modulating the physical decay time window of recurrent states. Running oversampling with LSTMs is an intentional acoustic choice rather than a transparent anti-aliasing filter (see [docs/audio_fidelity_map.md](audio_fidelity_map.md) §3.2).
 
+#### 4.3.1 Polyphase (SRI) Bank
+
+The legacy rate-shifting path above runs the *dilated* graph at `M × fs`, which
+introduces a tonal shift in every nonlinear model. The polyphase bank
+([`src/dsp/oversample/sri.rs`](../src/dsp/oversample/sri.rs)) replaces it with
+`M` **native** model instances running on the deinterleaved phase planes, which
+is bit-identical to the dilated graph but free of the shift:
+
+```text
+upsample → deinterleave M phases → M × native model.process → reinterleave → downsample
+```
+
+- **Lockstep Invariant:** All `M` phases share the effective layer count, the
+  adaptive crossfade ramp `(t_start, t_end)` and the recurrent history. A
+  diverging phase would inject a carrier at `fs/M`, so every state fan-out
+  (`reset`, `prewarm_step`, `set_effective_layers`, `inject_rt_status_rt`) is
+  applied to every phase in lockstep.
+- **Adaptive Crossfade:** `process_crossfade` upsamples **once** (preserving the
+  half-band FIR delay-line state), runs the double-pass backup/rewind blend on
+  every phase with the same ramp, and downsamples **once**. With
+  `old_eff == new_eff` it degrades to a plain `process`.
+- **Phase-Plane Transposition:** The `x4` kernels ([`src/dsp/oversample/kernels.rs`](../src/dsp/oversample/kernels.rs))
+  transpose 16 interleaved samples at a time with a full 4×4 SIMD transpose
+  (two 256-bit loads, four 128-bit unpack pairs, four lane-crossing 128-bit
+  moves) and write each phase plane with contiguous 128-bit stores. The
+  transposition is a pure permutation: the output is bit-identical to the
+  scalar reference for every length, including the scalar tails.
+- **Intelligent Bypass:** A `StaticModel::Linear` model is strictly linear and
+  therefore aliasing-free: it keeps a single instance, bypasses oversampling
+  and reports zero added latency even when `X2`/`X4` is requested.
+- **Off-Path Parity:** The `Off` factor and the legacy rate-shifting path do
+  not allocate, copy or dereference a bank, so the default configuration pays
+  no cost for the feature.
+
 ### 4.4 Adaptive Compute (CPU Overload Protection)
 
 To prevent audio dropouts (xruns) under severe CPU load, the Adaptive Compute FSM ([`src/dsp/adaptive.rs`](../src/dsp/adaptive.rs)) dynamically scales neural network complexity:

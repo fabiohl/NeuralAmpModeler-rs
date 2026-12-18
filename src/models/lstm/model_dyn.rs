@@ -51,6 +51,15 @@ use crate::loader::nam_json::validation::{
 };
 
 impl LstmModelDyn {
+    /// Returns the number of heap bytes owned by this model.
+    ///
+    /// Covers every stacked layer and the output head projection.
+    #[inline]
+    pub fn memory_bytes(&self) -> usize {
+        let layers: usize = self.layers.iter().map(|l| l.memory_bytes()).sum();
+        layers + self.head_weights_f32.memory_bytes() + self.head_bias.memory_bytes()
+    }
+
     /// Creates a new zero-initialized dynamic LSTM model with custom channel geometry.
     ///
     /// Allocates `num_layers` × `LstmLayerDyn` with the appropriate

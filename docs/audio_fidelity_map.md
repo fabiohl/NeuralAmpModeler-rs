@@ -184,6 +184,25 @@ out to every phase in lockstep (a diverging phase would inject a carrier at
 aliasing-free, so it keeps a single instance, bypasses oversampling and reports
 zero added latency even when `X2`/`X4` is requested.
 
+**Adaptive crossfade in lockstep.** When the adaptive-compute FSM changes the
+effective layer count, the bank crossfades all `M` phases together:
+`process_crossfade` upsamples **once** (preserving the half-band FIR delay-line
+state), deinterleaves into the phase planes, runs the double-pass
+backup/rewind blend on every phase with the **same** ramp
+`(t_start, t_end)`, and downsamples **once**. Because every phase sees the same
+ramp, the phases stay phase-aligned and the bank introduces no spurious carrier
+at `fs/M`. When `old_eff == new_eff` (or the model does not support the layer
+skip), the call degrades to a plain `process` with the effective-layer count
+applied in lockstep.
+
+**Phase-plane transposition.** The `x4` kernels transpose 16 interleaved
+samples at a time with a full 4×4 SIMD transpose (two 256-bit loads, four
+128-bit unpack pairs, four lane-crossing 128-bit moves) and write each phase
+plane with contiguous 128-bit stores. The `x2` kernels keep the same structure.
+The transposition is a pure permutation, so the output is **bit-identical** to
+the scalar reference for every length, including the scalar tails that are not
+a multiple of 16 (or 8) samples.
+
 Measured on the reference host with `BossWN-nano`:
 
 | Path (vs `SRI 4×` reference) | ESR      |
@@ -196,10 +215,35 @@ Measured on the reference host with `BossWN-nano`:
 High-gain `5.5 kHz` sine (`BossWN-standard`), non-harmonic spur ratio:
 `SRI 4× = −42.4 dB`, legacy naive `2×` = −38.5 dB, `Off` = −27.4 dB.
 
-The engine-side bank is complete and covered by bit-exact polyphase-equivalence
-tests. **Host adoption (process delay compensation and dynamic factor swap) is
-the remaining `DEF-07` step**; until it lands, the shipped pipeline still uses the
-legacy rate-shifting path and the UI must keep the experimental labels.
+**Host adoption is complete (`DEF-07` closed).** The CLAP host builds the bank
+off-RT during activation, converts the native oversampling latency to host
+samples through `convert_os_latency_to_host`, and publishes the result through
+`clap_plugin_latency`. The PipeWire host publishes the effective latency
+through `SPA_PARAM_ProcessLatency` and swaps the installed bank atomically over
+the SPSC channel without dropping on the audio thread. Both hosts keep
+`Off` free of any bank allocation, so the default path pays nothing.
+
+**Performance evidence.** The isolated `4×` measurement lives in its own
+Criterion suite (`benches/sri_bench.rs`, ids `RT_SRI_*`), deliberately outside
+the frozen `regression_gate` id set so the shipped contract baselines stay
+valid. On the reference host, measured on an isolated core:
+
+| Path | Before (scalar-store transpose) | After (4×4 SIMD transpose) |
+|:-----|-------------------------------:|---------------------------:|
+| `RT_SRI_4x_Kernels_Deinterleave` | 151.9 ns | 100.3 ns (−34.0%) |
+| `RT_SRI_4x_Kernels_Reinterleave` | 119.9 ns | 95.3 ns (−20.6%) |
+| `RT_SRI_4x_Bank_Process` (64-sample block) | 196.5 µs | 191.3 µs (−2.7%) |
+
+The `Off` path and the legacy rate-shifting path are untouched: the legacy
+`OversampleEngine` does not use the phase-plane kernels, so the frozen
+regression-gate contract baselines are unaffected.
+
+### 6.2 Technical and Musical Benefit (Off vs. 2× vs. 4× SRI)
+
+- **Why nonlinear distortion aliases:** Tube-style amp saturation creates new upper harmonics. At a 48 kHz native sample rate, any harmonic generated above the 24 kHz Nyquist limit cannot vanish—it folds back into the audible band at **inharmonic** frequencies (unrelated to the notes being played).
+- **How it sounds musically:** In high-gain tones, fuzz, upper-fret leads (above the 12th fret), and string bends, foldover aliasing manifests as metallic harshness, fatiguing "digital fizz," or a faint phantom pitch moving *downward* as a bend goes up.
+- **What oversampling + SRI changes:** Temporarily lifting inference to 96 kHz (`2×`) or 192 kHz (`4×`) gives upper harmonics headroom before the >100 dB half-band FIR filter removes everything above 24 kHz prior to downsampling. Unlike naive rate-shifted oversampling—which compresses dilated delays and shifts the amp's tone stack and gain by +1/+2 octaves—**SRI polyphase oversampling** preserves 100% of the model's native tonality and output level while cutting non-harmonic spurs (`-27.4 dB` at `Off` down to `-42.4 dB` at `4×` on the 5.5 kHz high-gain test).
+- **Practical selection:** `Off` is ideal for cleans, edge-of-breakup, and minimal-latency tracking (`0` extra samples); `2×` removes most audible fizz on crunchy/high-gain riffs at moderate CPU cost (`+12` native samples); `4×` delivers maximum smoothness on screaming leads and dense mixes (`+18` native samples), while strictly linear models bypass automatically with `0` added latency.
 
 ### Rejected Alternative: Antiderivative Anti-Aliasing (ADAA)
 

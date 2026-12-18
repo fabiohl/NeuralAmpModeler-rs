@@ -51,6 +51,14 @@ pub struct A2Conv1dCh<const CH: usize> {
 }
 
 impl<const CH: usize> A2Conv1dCh<CH> {
+    /// Returns the number of heap bytes owned by this CH-specialized conv.
+    ///
+    /// Covers the col-major-per-tap weight matrix and the padded bias vector.
+    #[inline]
+    pub fn memory_bytes(&self) -> usize {
+        self.weights.memory_bytes() + self.bias.memory_bytes()
+    }
+
     /// Builds an A2 conv1d from the NAM JSON weight stream (f32, raw order).
     ///
     /// `raw_weights` is in NAM JSON row-major order: `[out_ch][in_ch][kernel]`.

@@ -12,7 +12,7 @@ use crate::loader::ChannelMode;
 use crate::models::StaticModel;
 
 use super::bridge::DspBridgeWriter;
-use crate::dsp::oversample::OversampleEngine;
+use crate::dsp::oversample::{OversampleEngine, SriModelBank};
 
 /// Data context for the DSP pipeline hot-path execution.
 ///
@@ -69,18 +69,37 @@ pub struct DspPipelineContext<'a> {
     /// cost). Independent L/R adapters guarantee no convolucional state is
     /// shared between channels.
     pub conv_pair: Option<&'a mut CabSimPair>,
+    /// Optional polyphase oversampling bank for the left channel.
+    ///
+    /// `None` means the legacy half-band path owns the oversampling
+    /// (`OversampleFactor::Off`, a linear bypass, or a coupled model that
+    /// fell back to `Off`). When present, the bank performs its own
+    /// upsample/deinterleave/reinterleave/downsample internally and the
+    /// external `os_in_*` / `os_model_*` buffers are not used for this
+    /// channel.
+    pub sri_l: Option<&'a mut SriModelBank>,
+    /// Optional polyphase oversampling bank for the right channel.
+    ///
+    /// `None` mirrors [`sri_l`](DspPipelineContext::sri_l): the legacy path
+    /// owns the oversampling for this channel. Mono operation copies the
+    /// left channel, so the right bank stays unused.
+    pub sri_r: Option<&'a mut SriModelBank>,
 }
 
 impl<'a> DspPipelineContext<'a> {
     /// Creates the pipeline context from its fifteen mandatory components.
     ///
     /// The optional [`bridge_writer`](DspPipelineContext::bridge_writer),
-    /// [`conv`](DspPipelineContext::conv) and
-    /// [`conv_pair`](DspPipelineContext::conv_pair) pointers default to
-    /// `None` (no listener / cab-sim bypass); attach them with the chainable
+    /// [`conv`](DspPipelineContext::conv),
+    /// [`conv_pair`](DspPipelineContext::conv_pair),
+    /// [`sri_l`](DspPipelineContext::sri_l) and
+    /// [`sri_r`](DspPipelineContext::sri_r) pointers default to
+    /// `None` (no listener / cab-sim bypass / legacy oversampling); attach
+    /// them with the chainable
     /// [`with_bridge_writer`](Self::with_bridge_writer),
-    /// [`with_conv`](Self::with_conv) and
-    /// [`with_conv_pair`](Self::with_conv_pair) methods.
+    /// [`with_conv`](Self::with_conv),
+    /// [`with_conv_pair`](Self::with_conv_pair) and
+    /// [`with_sri_banks`](Self::with_sri_banks) methods.
     #[expect(
         clippy::too_many_arguments,
         reason = "DspPipelineContext mirrors the public struct literal; all non-optional components are mandatory"
@@ -122,6 +141,8 @@ impl<'a> DspPipelineContext<'a> {
             bridge_writer: None,
             conv: None,
             conv_pair: None,
+            sri_l: None,
+            sri_r: None,
         }
     }
 
@@ -146,6 +167,24 @@ impl<'a> DspPipelineContext<'a> {
     /// Attaches the active stereo-decoupled cab-sim pair (chainable).
     pub fn with_conv_pair(mut self, conv_pair: &'a mut CabSimPair) -> Self {
         self.conv_pair = Some(conv_pair);
+        self
+    }
+
+    /// Attaches the polyphase oversampling banks (chainable).
+    ///
+    /// Passing `None` for a channel keeps the legacy half-band oversampling
+    /// path for that channel — the zero-touch contract of
+    /// [`crate::dsp::oversample::OversampleFactor::Off`]. A bank attached to a
+    /// channel takes over that channel's oversampling entirely: the pipeline
+    /// stops driving the external `os_in_*` / `os_model_*` buffers for it and
+    /// the bank uses its own pre-allocated planes.
+    pub fn with_sri_banks(
+        mut self,
+        sri_l: Option<&'a mut SriModelBank>,
+        sri_r: Option<&'a mut SriModelBank>,
+    ) -> Self {
+        self.sri_l = sri_l;
+        self.sri_r = sri_r;
         self
     }
 }

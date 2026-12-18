@@ -47,6 +47,15 @@ pub struct A2HeadConv {
 }
 
 impl A2HeadConv {
+    /// Returns the number of heap bytes owned by this A2 head convolution.
+    ///
+    /// Covers the column-major-per-tap head weight matrix; the bias and scale
+    /// are scalars stored inline.
+    #[inline]
+    pub fn memory_bytes(&self) -> usize {
+        self.head_w.memory_bytes()
+    }
+
     /// A2 canonical head kernel size.
     pub const HEAD_KERNEL_SIZE: usize = 16;
 

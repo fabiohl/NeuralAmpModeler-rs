@@ -40,6 +40,15 @@ pub struct WaveNetModel<const CH: usize, const K: usize, const HEAD: usize> {
 }
 
 impl<const CH: usize, const K: usize, const HEAD: usize> WaveNetModel<CH, K, HEAD> {
+    /// Returns the number of heap bytes owned by this model.
+    ///
+    /// Sums the two chained layer arrays (weights, projections, ring-buffer
+    /// states and scratch buffers).
+    #[inline]
+    pub fn memory_bytes(&self) -> usize {
+        self.array1.memory_bytes() + self.array2.memory_bytes()
+    }
+
     /// Constructs a validated `WaveNetModel` from two layer arrays.
     ///
     /// Runs [`Self::validate_state`] once at construction so the real-time
@@ -116,6 +125,17 @@ impl<const CH: usize, const K: usize, const HEAD: usize> WaveNetModel<CH, K, HEA
     /// on the real-time path.
     pub fn validate_state(&self) -> bool {
         self.array1.is_sound() && self.array2.is_sound()
+    }
+
+    /// Returns the number of layer states (delay-line ring buffers) owned by
+    /// this model.
+    ///
+    /// This is the number of `buffer_start` cursors the adaptive crossfade
+    /// has to snapshot and restore, so it sizes the crossfade scratch
+    /// buffers.
+    #[inline(always)]
+    pub fn buffer_state_count(&self) -> usize {
+        self.array1.states.len() + self.array2.states.len()
     }
 
     /// Sets the effective number of layers on both arrays for soft-degrade.

@@ -565,6 +565,27 @@ pub fn _mm256_unpackhi_ps(a: __m256, b: __m256) -> __m256 {
     __m256(vzip2q_f32(a.0, b.0), vzip2q_f32(a.1, b.1))
 }
 
+/// `[a0, b0, a1, b1]`.
+#[inline]
+#[target_feature(enable = "neon")]
+pub fn _mm_unpacklo_ps(a: __m128, b: __m128) -> __m128 {
+    vzip1q_f32(a, b)
+}
+
+/// `[a2, b2, a3, b3]`.
+#[inline]
+#[target_feature(enable = "neon")]
+pub fn _mm_unpackhi_ps(a: __m128, b: __m128) -> __m128 {
+    vzip2q_f32(a, b)
+}
+
+/// `[a0, a1, b0, b1]`.
+#[inline]
+#[target_feature(enable = "neon")]
+pub fn _mm_movelh_ps(a: __m128, b: __m128) -> __m128 {
+    vcombine_f32(vget_low_f32(a), vget_low_f32(b))
+}
+
 /// `[b2, b3, a2, a3]`.
 #[inline]
 #[target_feature(enable = "neon")]

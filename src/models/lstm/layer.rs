@@ -22,6 +22,17 @@ pub struct LstmLayer<const I: usize, const H: usize, const IH: usize, const H4: 
 }
 
 impl<const I: usize, const H: usize, const IH: usize, const H4: usize> LstmLayer<I, H, IH, H4> {
+    /// Returns the number of heap bytes owned by this layer.
+    ///
+    /// The static LSTM layer stores its gate-major weights, biases and
+    /// recurrent state in fixed-size [`Aligned64`](crate::math::common::Aligned64)
+    /// buffers, which are inline in the struct — not heap allocations. The
+    /// figure is therefore `0`.
+    #[inline]
+    pub fn memory_bytes(&self) -> usize {
+        0
+    }
+
     /// Creates a new zero-initialized LSTM layer.
     pub fn new() -> Self {
         Self {

@@ -112,6 +112,18 @@ pub enum LinearMultichannel {
 }
 
 impl LinearMultichannel {
+    /// Returns the number of heap bytes owned by this multichannel engine.
+    ///
+    /// Dispatches to the selected variant's accounting.
+    #[inline]
+    pub fn memory_bytes(&self) -> usize {
+        match self {
+            Self::OneToMany(m) => m.memory_bytes(),
+            Self::ManyToOne(m) => m.memory_bytes(),
+            Self::ManyToManyShared(m) => m.memory_bytes(),
+        }
+    }
+
     /// Number of input channels declared by the selected engine.
     #[inline]
     pub fn in_channels(&self) -> usize {

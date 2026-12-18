@@ -216,6 +216,17 @@ impl X2Stage {
         self.down_total = 0;
     }
 
+    /// Returns the number of heap bytes owned by this stage's delay lines.
+    ///
+    /// The half-band coefficients live in a fixed-size inline array, so only
+    /// the three mirrored delay-line buffers contribute to the heap footprint.
+    #[inline]
+    pub fn memory_bytes(&self) -> usize {
+        self.up_ring.memory_bytes()
+            + self.down_ring_even.memory_bytes()
+            + self.down_ring_odd.memory_bytes()
+    }
+
     /// Upsamples `input` by 2× using the half-band FIR kernel.
     ///
     /// Produces interleaved even/odd output samples. Even samples use the

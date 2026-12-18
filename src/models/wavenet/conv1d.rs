@@ -43,6 +43,14 @@ pub struct Conv1d<const IN: usize, const OUT: usize, const K: usize> {
 }
 
 impl<const IN: usize, const OUT: usize, const K: usize> Conv1d<IN, OUT, K> {
+    /// Returns the number of heap bytes owned by this convolution.
+    ///
+    /// Covers the interleaved weight matrix and the bias vector.
+    #[inline]
+    pub fn memory_bytes(&self) -> usize {
+        self.weights.memory_bytes() + self.bias.memory_bytes()
+    }
+
     /// Validated constructor (release-stable, off-RT) for a static `Conv1d`.
     ///
     /// This is the release-stable owner of the interleaved-weights padding

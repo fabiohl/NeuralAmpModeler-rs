@@ -174,6 +174,13 @@ pub struct LoadedModelPair {
     pub metadata: Option<crate::loader::nam_json::NamMetadata>,
     /// Weights layout format.
     pub weights_layout: String,
+    /// The parsed root model data, retained so hosts can rebuild derived
+    /// artifacts (e.g. the SRI polyphase bank) without re-reading the file.
+    ///
+    /// The weights are the same buffer the channel models were built from, so
+    /// retaining it costs one extra reference to already-allocated memory.
+    /// Hosts that do not need it may drop it immediately.
+    pub model_data: Option<std::sync::Arc<crate::loader::nam_json::NamModelData>>,
 }
 
 impl LoadedModelPair {
@@ -262,6 +269,24 @@ impl LoadedModelPair {
         self.model_l.map(|left| (left, self.model_r))
     }
 
+    /// Borrows the retained parsed root model data, if any.
+    ///
+    /// Hosts use this to rebuild derived artifacts (e.g. the SRI polyphase
+    /// bank) without re-reading the model file from disk.
+    pub fn model_data(&self) -> Option<&std::sync::Arc<crate::loader::nam_json::NamModelData>> {
+        self.model_data.as_ref()
+    }
+
+    /// Takes ownership of the retained parsed root model data, if any.
+    ///
+    /// Used by hosts that need to keep the data alive across a model swap
+    /// (e.g. to rebuild an oversampling bank when the factor changes).
+    pub fn take_model_data(
+        &mut self,
+    ) -> Option<std::sync::Arc<crate::loader::nam_json::NamModelData>> {
+        self.model_data.take()
+    }
+
     /// Validates that the loaded channels fit a single-input host layout.
     ///
     /// Accepts `1 -> 1` and coupled `1 -> 2` models. Container submodels must
@@ -329,6 +354,10 @@ impl std::fmt::Debug for LoadedModelPair {
             .field("topology", &self.topology)
             .field("metadata", &self.metadata)
             .field("weights_layout", &self.weights_layout)
+            .field(
+                "model_data",
+                &self.model_data.as_ref().map(|_| "NamModelData"),
+            )
             .finish()
     }
 }
@@ -349,6 +378,7 @@ mod tests {
             topology: "Standard".to_string(),
             metadata: None,
             weights_layout: "Interleaved4WaveNet".to_string(),
+            model_data: None,
         };
 
         assert_eq!(

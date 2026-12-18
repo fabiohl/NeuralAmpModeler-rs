@@ -94,6 +94,8 @@ fn test_silent_relu_pipeline_matches_model_reference_without_dc_dither() {
         bridge_writer: None,
         conv: None,
         conv_pair: None,
+        sri_l: None,
+        sri_r: None,
     };
     let bufs = DspBuffers {
         resamp_mid_l: &mut resamp_mid_l,

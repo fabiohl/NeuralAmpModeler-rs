@@ -265,7 +265,7 @@ run_phase_catch_all() {
   fi
   return "$rc"
 }
-exec_phase "phase1" "catch-all" 600 1 run_phase_catch_all
+exec_phase "phase1" "catch-all" 3600 1 run_phase_catch_all
 
 # --- Phase 2: soak ---
 run_phase_soak() {

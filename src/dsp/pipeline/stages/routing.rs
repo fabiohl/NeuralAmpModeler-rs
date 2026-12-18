@@ -4,7 +4,7 @@
 //! Routing helpers — stereo/mono dispatch, oversampled model processing, and passthrough.
 
 use crate::common::spsc::{RT_STATUS_HOST_CONTRACT_VIOLATION, RtStatusFlags};
-use crate::dsp::oversample::OversampleEngine;
+use crate::dsp::oversample::{OversampleEngine, SriModelBank};
 use crate::models::{NamModel, StaticModel};
 
 #[inline(always)]
@@ -250,6 +250,19 @@ pub(crate) fn finish_downsample(
     }
 }
 
+/// Zeroes a channel buffer and latches the host-contract violation flag.
+///
+/// Used when a single-channel operation cannot honor the cardinality
+/// contract: the channel is silenced (never left with stale samples) and
+/// the violation is reported to the main thread.
+#[inline(always)]
+pub(crate) fn fail_closed_channel(native_out: &mut [f32], rt_status: Option<&RtStatusFlags>) {
+    native_out.fill(0.0);
+    if let Some(s) = rt_status {
+        s.set_flag(RT_STATUS_HOST_CONTRACT_VIOLATION);
+    }
+}
+
 /// Copies `model_in` through to `model_out` when no model is active.
 #[inline(always)]
 pub(crate) fn passthru(in_buf: &[f32], out_buf: &mut [f32]) {
@@ -259,4 +272,147 @@ pub(crate) fn passthru(in_buf: &[f32], out_buf: &mut [f32]) {
     unsafe {
         core::ptr::copy_nonoverlapping(in_buf.as_ptr(), out_buf.as_mut_ptr(), n);
     }
+}
+
+/// Runs a single `(1, 1)` channel through the legacy half-band oversampling path.
+///
+/// This is the per-channel decomposition of [`model_process_stereo_with_os`]
+/// used when only one of the two channels is owned by a polyphase bank. The
+/// channel keeps the exact native behaviour: the model is processed at
+/// `M × fs` and the half-band filters bring it back down.
+///
+/// Returns `true` when the channel was processed; `false` signals that the
+/// caller must fail the whole block closed.
+#[inline(always)]
+pub(crate) fn model_process_channel_with_os(
+    os: &mut OversampleEngine,
+    active_model: &mut Option<Box<StaticModel>>,
+    model_in: &[f32],
+    os_buf: &mut [f32],
+    os_model: &mut [f32],
+    native_out: &mut [f32],
+    rt_status: Option<&RtStatusFlags>,
+) -> bool {
+    let n = model_in.len().min(native_out.len());
+    if n == 0 {
+        return true;
+    }
+
+    if let Some(m) = active_model.as_deref_mut() {
+        let in_ch = m.in_channels();
+        let out_ch = m.num_output_channels();
+        if in_ch != 1 || out_ch != 1 {
+            // Coupled models are not handled by the single-channel path; the
+            // caller must route them through `model_process_stereo_with_os`.
+            fail_closed_channel(native_out, rt_status);
+            return false;
+        }
+        let factor = os.factor().multiplier();
+        let need_os = !os.is_bypass();
+        let req = n.saturating_mul(factor);
+        let os_ok = !need_os || (os_buf.len() >= req && os_model.len() >= req);
+        let max_ok = m.max_process_frames().is_none_or(|max_f| req <= max_f);
+        if !os_ok || !max_ok {
+            fail_closed_channel(native_out, rt_status);
+            return false;
+        }
+
+        if !need_os {
+            m.process(&model_in[..n], &mut native_out[..n]);
+        } else {
+            let n_os = os.upsample(&model_in[..n], os_buf, rt_status);
+            if n_os > os_buf.len() || n_os > os_model.len() {
+                fail_closed_channel(native_out, rt_status);
+                return false;
+            }
+            m.process(&os_buf[..n_os], &mut os_model[..n_os]);
+            let written = os.downsample(&os_model[..n_os], &mut native_out[..n], rt_status);
+            finish_downsample(written, n, &mut native_out[..n], rt_status);
+            if written < n {
+                return false;
+            }
+        }
+    } else {
+        // No model active: bypass the channel.
+        passthru(&model_in[..n], &mut native_out[..n]);
+    }
+    true
+}
+
+/// Runs one channel through a polyphase oversampling bank.
+///
+/// The bank owns its internal upsample/deinterleave/reinterleave/downsample
+/// planes, so the pipeline's external `os_in_*` / `os_model_*` buffers are not
+/// touched for this channel.
+///
+/// Returns `true` when the channel was processed; `false` signals that the
+/// caller must fail the whole block closed (a capacity or cardinality
+/// violation was detected before any state was mutated).
+#[inline(always)]
+pub(crate) fn process_sri_channel(
+    bank: &mut SriModelBank,
+    model_in: &[f32],
+    native_out: &mut [f32],
+    rt_status: Option<&RtStatusFlags>,
+) -> bool {
+    let n = model_in.len().min(native_out.len());
+    if n == 0 {
+        return true;
+    }
+    // The bank clamps its input to `max_block`; a larger block would break the
+    // host-sample cardinality contract, so refuse it before mutating state.
+    if n > bank.max_block() {
+        fail_closed_channel(native_out, rt_status);
+        return false;
+    }
+    let written = bank.process(&model_in[..n], &mut native_out[..n], rt_status);
+    if written < n {
+        fail_closed_channel(native_out, rt_status);
+        return false;
+    }
+    true
+}
+
+/// Crossfades one channel through a polyphase bank during an adaptive
+/// layer-skip transition.
+///
+/// All `M` phases share the same ramp bounds, so the blend happens in the
+/// oversampled domain without introducing a spurious carrier at `f_s / M`.
+#[inline(always)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the crossfade entry point needs the ramp bounds, the layer counts and the RT status"
+)]
+pub(crate) fn crossfade_sri_channel(
+    bank: &mut SriModelBank,
+    model_in: &[f32],
+    native_out: &mut [f32],
+    old_eff: usize,
+    new_eff: usize,
+    t_start: f32,
+    t_end: f32,
+    rt_status: Option<&RtStatusFlags>,
+) -> bool {
+    let n = model_in.len().min(native_out.len());
+    if n == 0 {
+        return true;
+    }
+    if n > bank.max_block() {
+        fail_closed_channel(native_out, rt_status);
+        return false;
+    }
+    let written = bank.process_crossfade(
+        &model_in[..n],
+        &mut native_out[..n],
+        old_eff,
+        new_eff,
+        t_start,
+        t_end,
+        rt_status,
+    );
+    if written < n {
+        fail_closed_channel(native_out, rt_status);
+        return false;
+    }
+    true
 }

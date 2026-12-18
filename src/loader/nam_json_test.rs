@@ -1943,6 +1943,7 @@ fn make_pair(meta: Option<NamMetadata>) -> LoadedModelPair {
         topology: "2x16".to_string(),
         metadata: meta,
         weights_layout: "Original".to_string(),
+        model_data: None,
     }
 }
 

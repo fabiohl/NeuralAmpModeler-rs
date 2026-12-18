@@ -71,3 +71,33 @@ fn inject_rt_status_rt_is_noop_for_non_a2_variants() {
 
     assert_eq!(Arc::strong_count(&flags), strong_before);
 }
+
+#[test]
+fn memory_bytes_reports_the_heap_footprint_of_every_variant() {
+    // A linear model owns its FIR weights and the history ring.
+    let linear = StaticModel::Linear(Box::new(
+        crate::models::linear::LinearModel::new(
+            vec![0.01; 32],
+            0.0,
+            crate::loader::nam_json::LinearImplementation::Direct,
+        )
+        .unwrap(),
+    ));
+    assert!(
+        linear.memory_bytes() > 0,
+        "a linear model must report a positive heap footprint"
+    );
+
+    // The A2 variants own their layer stacks.
+    let a2_lite = StaticModel::WavenetA2Lite(Box::new(WaveNetA2::<3>::new().unwrap()));
+    assert!(
+        a2_lite.memory_bytes() > 0,
+        "an A2 model must report a positive heap footprint"
+    );
+
+    // The static LSTM layers keep their weights inline, so the heap figure
+    // is `0` — the model struct itself lives in the `Box`, not on the heap
+    // beyond it.
+    let lstm = StaticModel::Lstm1x3(Box::default());
+    assert_eq!(lstm.memory_bytes(), 0);
+}

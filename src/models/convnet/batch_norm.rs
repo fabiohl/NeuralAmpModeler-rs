@@ -78,6 +78,14 @@ pub(crate) fn validate_raw_batchnorm_params(
 }
 
 impl BatchNorm1D {
+    /// Returns the number of heap bytes owned by this batch-norm layer.
+    ///
+    /// Covers the fused per-channel scale and offset vectors.
+    #[inline]
+    pub fn memory_bytes(&self) -> usize {
+        self.scale.memory_bytes() + self.offset.memory_bytes()
+    }
+
     /// Constructs a `BatchNorm1D` from the raw training parameters,
     /// fusing them into a single affine transform for inference.
     ///

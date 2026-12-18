@@ -62,6 +62,20 @@ pub struct PostStackHead {
 }
 
 impl PostStackHead {
+    /// Returns the number of heap bytes owned by this post-stack head.
+    ///
+    /// Covers every stage's convolution weights, its ring-buffer state and
+    /// the shared inter-stage scratch buffer.
+    #[inline]
+    pub fn memory_bytes(&self) -> usize {
+        let stages: usize = self
+            .stages
+            .iter()
+            .map(|s| s.conv.memory_bytes() + s.state.memory_bytes())
+            .sum();
+        stages + self.scratch.memory_bytes()
+    }
+
     /// Returns whether this head still satisfies the unchecked kernel
     /// contract for `expected_in` input channels.
     #[inline]

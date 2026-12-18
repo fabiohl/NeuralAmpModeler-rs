@@ -97,6 +97,15 @@ pub struct LstmModel2<const H: usize, const H1_IH: usize, const H2_IH: usize, co
 impl<const H: usize, const H1_IH: usize, const H2_IH: usize, const H_H4: usize>
     LstmModel2<H, H1_IH, H2_IH, H_H4>
 {
+    /// Returns the number of heap bytes owned by this model.
+    ///
+    /// The static LSTM layers store their weights and recurrent state in
+    /// fixed-size inline buffers, so the heap footprint is `0`.
+    #[inline]
+    pub fn memory_bytes(&self) -> usize {
+        self.layer1.memory_bytes() + self.layer2.memory_bytes()
+    }
+
     /// Creates a new 2-layer LSTM model.
     pub fn new() -> Self {
         Self {

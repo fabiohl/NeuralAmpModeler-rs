@@ -100,6 +100,8 @@ mod tests {
             bridge_writer: unsafe { Some(DspBridgeWriter::new(&raw mut *bridge)) },
             conv: None,
             conv_pair: None,
+            sri_l: None,
+            sri_r: None,
         };
 
         let mut os_buf: [f32; MAX_RESAMP_BUF * 6] = [0.0f32; MAX_RESAMP_BUF * 6];
@@ -274,6 +276,8 @@ mod tests {
             bridge_writer: unsafe { Some(DspBridgeWriter::new(&raw mut *bridge)) },
             conv: None,
             conv_pair: None,
+            sri_l: None,
+            sri_r: None,
         };
 
         let mut os_buf: [f32; MAX_RESAMP_BUF * 6] = [0.0f32; MAX_RESAMP_BUF * 6];
@@ -360,6 +364,8 @@ mod tests {
             bridge_writer: None,
             conv: None,
             conv_pair: None,
+            sri_l: None,
+            sri_r: None,
         };
 
         let mut os_buf: [f32; MAX_RESAMP_BUF * 6] = [0.0f32; MAX_RESAMP_BUF * 6];
@@ -553,6 +559,8 @@ mod tests {
                 bridge_writer: unsafe { Some(DspBridgeWriter::new(&raw mut *bridge)) },
                 conv: None,
                 conv_pair: None,
+                sri_l: None,
+                sri_r: None,
             };
 
             let bufs = DspBuffers {
@@ -655,6 +663,8 @@ mod tests {
             bridge_writer: unsafe { Some(DspBridgeWriter::new(&raw mut *bridge)) },
             conv: None,
             conv_pair: None,
+            sri_l: None,
+            sri_r: None,
         };
 
         let streaming_bufs = StreamingDspBuffers {

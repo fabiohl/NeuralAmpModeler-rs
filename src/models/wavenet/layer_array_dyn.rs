@@ -33,6 +33,18 @@ impl From<DenseLayerDyn> for HeadRechannelDyn {
 }
 
 impl HeadRechannelDyn {
+    /// Returns the number of heap bytes owned by this head projection.
+    ///
+    /// Covers either the dense projection or the temporal convolution weights
+    /// plus its ring-buffer state.
+    #[inline]
+    pub fn memory_bytes(&self) -> usize {
+        match self {
+            Self::Dense(dense) => dense.memory_bytes(),
+            Self::Conv1d { conv, state } => conv.memory_bytes() + state.memory_bytes(),
+        }
+    }
+
     /// Returns whether the selected head projection still satisfies the
     /// contract of its kernels for `ch` channels and `head` outputs.
     #[inline]
@@ -92,6 +104,25 @@ pub struct WaveNetLayerArrayDyn {
 }
 
 impl WaveNetLayerArrayDyn {
+    /// Returns the number of heap bytes owned by this layer array.
+    ///
+    /// Covers every layer (weights, projections and scratch), the per-layer
+    /// ring-buffer states, the input/head rechannel projections and the
+    /// array-level scratch buffers.
+    #[inline]
+    pub fn memory_bytes(&self) -> usize {
+        let layers: usize = self.layers.iter().map(|l| l.memory_bytes()).sum();
+        let states: usize = self.states.iter().map(|s| s.memory_bytes()).sum();
+        layers
+            + states
+            + self.rechannel.memory_bytes()
+            + self.head_rechannel.memory_bytes()
+            + self.array_outputs.memory_bytes()
+            + self.head_accum.memory_bytes()
+            + self.head_outputs.memory_bytes()
+            + self.block_buffer.memory_bytes()
+    }
+
     /// Constructs a validated dynamic `WaveNetLayerArrayDyn`.
     ///
     /// Allocates internal working buffers and validates all topology,

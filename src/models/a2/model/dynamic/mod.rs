@@ -257,6 +257,38 @@ pub struct WaveNetA2Dyn {
 }
 
 impl WaveNetA2Dyn {
+    /// Returns the number of heap bytes owned by this A2 model.
+    ///
+    /// Covers every layer (convolution, mixin, 1×1 residual, FiLM), the
+    /// per-layer mirrored history buffers, the head convolution and the head
+    /// accumulator ring, the optional condition-DSP sub-model, and every
+    /// scratch buffer.
+    #[inline]
+    pub fn memory_bytes(&self) -> usize {
+        let layers: usize = self.layers.iter().map(|l| l.memory_bytes()).sum();
+        let history: usize = self.layer_buffers.iter().map(|b| b.memory_bytes()).sum();
+        let condition = match &self.condition_dsp {
+            Some(sub) => sub.memory_bytes() + self.condition_dsp_output.memory_bytes(),
+            None => self.condition_dsp_output.memory_bytes(),
+        };
+        layers
+            + history
+            + self.rechannel_w_f32.memory_bytes()
+            + self.head_conv.as_ref().map_or(0, |h| h.memory_bytes())
+            + self.head_rechannel_w.memory_bytes()
+            + self.head_rechannel_b.memory_bytes()
+            + self.head_rechannel_scale.memory_bytes()
+            + self.head_accum.memory_bytes()
+            + self.layer_in.memory_bytes()
+            + self.z_scratch.memory_bytes()
+            + self.z_block_scratch.memory_bytes()
+            + self.mixin_scratch.memory_bytes()
+            + self.l1x1_scratch.memory_bytes()
+            + self.cond_scratch.memory_bytes()
+            + self.head1x1_scratch.memory_bytes()
+            + condition
+    }
+
     /// Creates a new uninitialized dynamic A2 model.
     ///
     /// Allocates ring buffers (MirroredBuffer per layer, pow2 head accumulator)

@@ -247,6 +247,17 @@ impl<T: Copy> AlignedVec<T> {
         self.len == 0
     }
 
+    /// Returns the number of heap bytes occupied by the buffer's allocation.
+    ///
+    /// Reports the **allocated capacity** (not the logical length), because the
+    /// capacity is what the allocator actually reserved and what an OOM
+    /// rollback must account for. The 64-byte alignment padding is not
+    /// included, so the figure is a lower bound on the real footprint.
+    #[inline]
+    pub fn memory_bytes(&self) -> usize {
+        self.cap.saturating_mul(std::mem::size_of::<T>())
+    }
+
     /// Resizes the buffer to a new length, filling new elements with `default`.
     /// If `new_len <= self.len`, this is a no-op (never shrinks).
     ///

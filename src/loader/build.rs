@@ -699,6 +699,7 @@ fn build_model_pair_from_data(
         topology,
         metadata,
         weights_layout: weights_layout_str,
+        model_data: Some(std::sync::Arc::new(model_data)),
     })
 }
 

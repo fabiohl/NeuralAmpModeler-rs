@@ -141,6 +141,8 @@ impl StreamPipeline {
             bridge_writer: None,
             conv: None,
             conv_pair: self.pair.as_deref_mut(),
+            sri_l: None,
+            sri_r: None,
         };
         let mut os_in_l = [0.0f32; MAX_RESAMP_BUF];
         let mut os_in_r = [0.0f32; MAX_RESAMP_BUF];

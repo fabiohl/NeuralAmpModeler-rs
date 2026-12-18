@@ -62,6 +62,21 @@ pub struct WaveNetA2Cascade {
 }
 
 impl WaveNetA2Cascade {
+    /// Returns the number of heap bytes owned by this A2 cascade.
+    ///
+    /// Covers every chained array engine, the optional condition-DSP
+    /// sub-model and its output buffer, and the intermediate head-output
+    /// buffer.
+    #[inline]
+    pub fn memory_bytes(&self) -> usize {
+        let arrays: usize = self.arrays.iter().map(|a| a.memory_bytes()).sum();
+        let condition = match &self.condition_dsp {
+            Some(sub) => sub.memory_bytes() + self.condition_dsp_output.memory_bytes(),
+            None => self.condition_dsp_output.memory_bytes(),
+        };
+        arrays + condition + self.intermediate_head_output.memory_bytes()
+    }
+
     /// Creates a new cascade from individually-built A2 dynamic engines.
     ///
     /// The arrays must be ordered sequentially (array 0 first).

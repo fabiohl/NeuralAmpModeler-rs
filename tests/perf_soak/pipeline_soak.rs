@@ -141,6 +141,8 @@ mod tests {
                 bridge_writer: unsafe { Some(DspBridgeWriter::new(&raw mut *bridge)) },
                 conv: None,
                 conv_pair: None,
+                sri_l: None,
+                sri_r: None,
             };
 
             let (os_in_l_slice, rest) = os_buf.split_at_mut(MAX_RESAMP_BUF);
@@ -223,6 +225,8 @@ mod tests {
                     bridge_writer: unsafe { Some(DspBridgeWriter::new(&raw mut *bridge)) },
                     conv: None,
                     conv_pair: None,
+                    sri_l: None,
+                    sri_r: None,
                 };
 
                 let (os_in_l_slice, rest) = os_buf.split_at_mut(MAX_RESAMP_BUF);

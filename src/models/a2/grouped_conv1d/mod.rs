@@ -90,6 +90,15 @@ pub struct A2GroupedConv1d {
 }
 
 impl A2GroupedConv1d {
+    /// Returns the number of heap bytes owned by this grouped convolution.
+    ///
+    /// Covers the grouped-interleaved weight matrix (including the optional
+    /// depthwise tap-major tail) and the bias vector.
+    #[inline]
+    pub fn memory_bytes(&self) -> usize {
+        self.weights.memory_bytes() + self.bias.memory_bytes()
+    }
+
     /// Builds a grouped conv1d from raw NAM JSON row-major weights.
     ///
     /// `raw_weights` is in `[out_ch][in_ch][kernel]` order.

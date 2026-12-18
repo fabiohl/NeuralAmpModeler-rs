@@ -160,6 +160,8 @@ impl CabsimPipeline {
             bridge_writer: Some(writer),
             conv: None,
             conv_pair: self.pair.as_deref_mut(),
+            sri_l: None,
+            sri_r: None,
         };
         let bufs = DspBuffers {
             resamp_mid_l: &mut *self.resamp_mid_l,

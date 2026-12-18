@@ -100,3 +100,147 @@ fn short_outputs_are_clamped_not_panicking() {
         );
     }
 }
+
+/// Scalar reference for the `x4` deinterleave.
+fn x4_scalar_layout(interleaved: &[f32], n: usize) -> [Vec<f32>; 4] {
+    let mut planes = [
+        vec![0.0f32; n],
+        vec![0.0f32; n],
+        vec![0.0f32; n],
+        vec![0.0f32; n],
+    ];
+    for k in 0..n {
+        for phase in 0..4 {
+            planes[phase][k] = interleaved[4 * k + phase];
+        }
+    }
+    planes
+}
+
+/// The vectorized `x4` body transposes 16 interleaved samples at a time, so
+/// the scalar tail starts at the first frame count that is not a multiple of 4.
+/// Every frame count in `0..=64` must reproduce the scalar layout bit for bit,
+/// which pins both the vectorized body and the tail handover point.
+#[test]
+fn x4_matches_scalar_layout_for_every_tail_alignment() {
+    for n in 0..=64usize {
+        let interleaved = ramp(4 * n, 0.03125);
+        let mut planes = [
+            vec![0.0f32; n],
+            vec![0.0f32; n],
+            vec![0.0f32; n],
+            vec![0.0f32; n],
+        ];
+        let [p0, p1, p2, p3] = &mut planes;
+        deinterleave_x4(&interleaved, p0, p1, p2, p3);
+        let expected = x4_scalar_layout(&interleaved, n);
+        for phase in 0..4 {
+            assert_eq!(
+                planes[phase], expected[phase],
+                "x4 phase {phase} mismatch at n={n}"
+            );
+        }
+    }
+}
+
+/// The `x4` reinterleave is the exact inverse of the deinterleave: the
+/// interleaved stream must be reproduced bit for bit, including for frame
+/// counts that exercise the scalar tail.
+#[test]
+fn x4_reinterleave_is_bit_exact_inverse() {
+    for n in 0..=64usize {
+        let interleaved = ramp(4 * n, 0.03125);
+        let expected = x4_scalar_layout(&interleaved, n);
+        let mut back = vec![0.0f32; 4 * n];
+        reinterleave_x4(
+            &expected[0],
+            &expected[1],
+            &expected[2],
+            &expected[3],
+            &mut back,
+        );
+        assert_eq!(back, interleaved, "x4 reinterleave mismatch at n={n}");
+    }
+}
+
+/// The vectorized body must be a pure permutation: the values it produces are
+/// the same samples the scalar path would produce, so the bit pattern of every
+/// sample must survive the roundtrip unchanged.
+#[test]
+fn x4_roundtrip_preserves_bit_patterns() {
+    // Values whose bit patterns are distinct but numerically close, so an
+    // accidental arithmetic step would change the bits without changing the
+    // printed value.
+    let special = [
+        0.0f32,
+        -0.0,
+        f32::MIN_POSITIVE,
+        -f32::MIN_POSITIVE,
+        1.0,
+        -1.0,
+        f32::from_bits(0x7f80_0001),
+        f32::from_bits(0xff80_0001),
+    ];
+    for n in 1..=16usize {
+        let interleaved: Vec<f32> = (0..4 * n)
+            .map(|i| special[i % special.len()] * (1.0 + i as f32))
+            .collect();
+        let mut planes = [
+            vec![0.0f32; n],
+            vec![0.0f32; n],
+            vec![0.0f32; n],
+            vec![0.0f32; n],
+        ];
+        let expected = x4_scalar_layout(&interleaved, n);
+        {
+            let [p0, p1, p2, p3] = &mut planes;
+            deinterleave_x4(&interleaved, p0, p1, p2, p3);
+        }
+        for phase in 0..4 {
+            let got_bits: Vec<u32> = planes[phase].iter().map(|v| v.to_bits()).collect();
+            let want_bits: Vec<u32> = expected[phase].iter().map(|v| v.to_bits()).collect();
+            assert_eq!(
+                got_bits, want_bits,
+                "x4 phase {phase} bit mismatch at n={n}"
+            );
+        }
+        let mut back = vec![0.0f32; 4 * n];
+        reinterleave_x4(&planes[0], &planes[1], &planes[2], &planes[3], &mut back);
+        let back_bits: Vec<u32> = back.iter().map(|v| v.to_bits()).collect();
+        let want_bits: Vec<u32> = interleaved.iter().map(|v| v.to_bits()).collect();
+        assert_eq!(back_bits, want_bits, "x4 roundtrip bits mismatch at n={n}");
+    }
+}
+
+/// A phase plane shorter than the others must not be overrun: the `x4`
+/// kernels clamp to the shortest plane, exactly like the `x2` pair.
+#[test]
+fn x4_clamps_to_the_shortest_plane() {
+    let interleaved = ramp(4 * 16, 0.0625);
+    let mut planes = [
+        vec![0.0f32; 16],
+        vec![0.0f32; 16],
+        vec![0.0f32; 16],
+        vec![0.0f32; 16],
+    ];
+    planes[2] = vec![0.0f32; 5];
+    let [p0, p1, p2, p3] = &mut planes;
+    deinterleave_x4(&interleaved, p0, p1, p2, p3);
+    let expected = x4_scalar_layout(&interleaved, 5);
+    assert_eq!(
+        p0[..5],
+        expected[0][..],
+        "p0 must hold only the first 5 frames"
+    );
+    assert_eq!(
+        p1[..5],
+        expected[1][..],
+        "p1 must hold only the first 5 frames"
+    );
+    assert_eq!(p2[..5], expected[2][..]);
+    assert_eq!(p3[..5], expected[3][..]);
+    // The untouched tail of the longer planes must be preserved.
+    assert!(planes[0][5..].iter().all(|v| *v == 0.0));
+    assert!(planes[1][5..].iter().all(|v| *v == 0.0));
+    assert!(planes[3][5..].iter().all(|v| *v == 0.0));
+}

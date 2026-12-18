@@ -36,6 +36,20 @@ pub struct LstmLayerDyn {
 }
 
 impl LstmLayerDyn {
+    /// Returns the number of heap bytes owned by this layer.
+    ///
+    /// Covers the gate-major weight buffer, the bias vector and the
+    /// recurrent state buffers (state, cell state, Kahan shadow and gates).
+    #[inline]
+    pub fn memory_bytes(&self) -> usize {
+        self.input_hidden_weights.memory_bytes()
+            + self.bias.memory_bytes()
+            + self.state.memory_bytes()
+            + self.cell_state.memory_bytes()
+            + self.cell_error.memory_bytes()
+            + self.gates.memory_bytes()
+    }
+
     /// Creates a new zero-initialized dynamic LSTM layer.
     pub fn new(input_size: usize, hidden_size: usize) -> Result<Self, NamErrorCode> {
         let max_input_size = MAX_LSTM_IO_CHANNELS.max(MAX_LSTM_HIDDEN_SIZE);

@@ -175,6 +175,25 @@ impl Clone for WaveNetModelDyn {
 }
 
 impl WaveNetModelDyn {
+    /// Returns the number of heap bytes owned by this model.
+    ///
+    /// Covers every chained layer array, the optional condition-DSP sub-model
+    /// and its output buffer, the optional post-stack head and its scratch
+    /// buffer.
+    #[inline]
+    pub fn memory_bytes(&self) -> usize {
+        let arrays: usize = self.arrays.iter().map(|a| a.memory_bytes()).sum();
+        let condition = match &self.condition_dsp {
+            Some(sub) => sub.memory_bytes() + self.condition_dsp_output.memory_bytes(),
+            None => 0,
+        };
+        let head = match &self.post_stack_head {
+            Some(head) => head.memory_bytes() + self.head_output_scratch.memory_bytes(),
+            None => self.head_output_scratch.memory_bytes(),
+        };
+        arrays + condition + head
+    }
+
     /// Constructs a validated `WaveNetModelDyn` from pre-built layer arrays and
     /// optional conditioning/head sub-objects.
     ///
@@ -390,6 +409,17 @@ impl WaveNetModelDyn {
     #[inline(always)]
     pub fn is_slimmable_capable(&self) -> bool {
         self.slimmable_capable
+    }
+
+    /// Returns the number of layer states (delay-line ring buffers) owned by
+    /// this model.
+    ///
+    /// This is the number of `buffer_start` cursors the adaptive crossfade
+    /// has to snapshot and restore, so it sizes the crossfade scratch
+    /// buffers.
+    #[inline(always)]
+    pub fn buffer_state_count(&self) -> usize {
+        self.arrays.iter().map(|a| a.states.len()).sum()
     }
 
     /// Sets the effective number of layers on all arrays for soft-degrade.

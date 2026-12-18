@@ -218,6 +218,25 @@ impl StaticModel {
         }
     }
 
+    /// Returns the number of WaveNet layer states (delay-line ring buffers)
+    /// owned by this model.
+    ///
+    /// Each state carries one `buffer_start` cursor that the adaptive
+    /// crossfade must snapshot and restore, so this count sizes the
+    /// crossfade scratch buffers. Returns `0` for models that do not
+    /// participate in the layer-skip crossfade.
+    #[inline(always)]
+    pub fn buffer_state_count(&self) -> usize {
+        match self {
+            Self::WavenetStandard(m) => m.buffer_state_count(),
+            Self::WavenetLite(m) => m.buffer_state_count(),
+            Self::WavenetFeather(m) => m.buffer_state_count(),
+            Self::WavenetNano(m) => m.buffer_state_count(),
+            Self::WavenetDyn(m) => m.buffer_state_count(),
+            _ => 0,
+        }
+    }
+
     /// Backs up WaveNet buffer starts. No-op for non-WaveNet models.
     #[inline(always)]
     pub fn backup_buffer_starts(&self, starts: &mut [usize], offset: &mut usize) {
@@ -660,6 +679,47 @@ impl StaticModel {
         let ptr = self.as_nam_model_ptr();
         // SAFETY: `ptr` is a valid raw pointer to an existing allocated model trait object.
         unsafe { std::mem::size_of_val_raw(ptr) }
+    }
+
+    /// Returns the number of **heap** bytes owned by this model.
+    ///
+    /// Unlike [`memory_footprint`](Self::memory_footprint) — which reports the
+    /// size of the concrete struct in memory — this method walks the model's
+    /// heap-backed buffers (weights, biases, ring buffers, scratch planes) and
+    /// sums their allocated capacity. It is the figure an OOM rollback budget
+    /// needs, because the struct itself lives in a single fixed-size `Box`
+    /// while the buffers are the part that scales with the model size.
+    ///
+    /// The count is a lower bound: allocator alignment padding and the
+    /// internal allocations of third-party planners (e.g. the RFFT planner)
+    /// are not included.
+    pub fn memory_bytes(&self) -> usize {
+        match self {
+            Self::WavenetStandard(m) => m.memory_bytes(),
+            Self::WavenetLite(m) => m.memory_bytes(),
+            Self::WavenetFeather(m) => m.memory_bytes(),
+            Self::WavenetNano(m) => m.memory_bytes(),
+            Self::WavenetA2Full(m) => m.memory_bytes(),
+            Self::WavenetA2Lite(m) => m.memory_bytes(),
+            Self::WavenetA2Dyn(m) => m.memory_bytes(),
+            Self::WavenetA2Cascade(m) => m.memory_bytes(),
+            Self::WavenetDyn(m) => m.memory_bytes(),
+            Self::Lstm1x3(m) => m.memory_bytes(),
+            Self::Lstm1x8(m) => m.memory_bytes(),
+            Self::Lstm1x12(m) => m.memory_bytes(),
+            Self::Lstm1x16(m) => m.memory_bytes(),
+            Self::Lstm1x24(m) => m.memory_bytes(),
+            Self::Lstm1x40(m) => m.memory_bytes(),
+            Self::Lstm2x8(m) => m.memory_bytes(),
+            Self::Lstm2x12(m) => m.memory_bytes(),
+            Self::Lstm2x16(m) => m.memory_bytes(),
+            Self::Lstm2x24(m) => m.memory_bytes(),
+            Self::LstmDyn(m) => m.memory_bytes(),
+            Self::Container(m) => m.memory_bytes(),
+            Self::Linear(m) => m.memory_bytes(),
+            Self::ConvNet(m) => m.memory_bytes(),
+            Self::Sequential(m) => m.memory_bytes(),
+        }
     }
 }
 

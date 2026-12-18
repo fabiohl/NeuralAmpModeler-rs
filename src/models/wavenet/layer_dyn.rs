@@ -30,6 +30,20 @@ pub struct WaveNetLayerDyn {
 }
 
 impl WaveNetLayerDyn {
+    /// Returns the number of heap bytes owned by this layer.
+    ///
+    /// Covers the dilated convolution weights, the conditioning mixin and the
+    /// 1×1 projection (weights + biases), and the two per-layer scratch
+    /// buffers.
+    #[inline]
+    pub fn memory_bytes(&self) -> usize {
+        self.conv1d.memory_bytes()
+            + self.input_mixin.memory_bytes()
+            + self.one_by_one.memory_bytes()
+            + self.scratch_mixin.memory_bytes()
+            + self.scratch_conv.memory_bytes()
+    }
+
     /// Creates a new dynamic WaveNet layer.
     ///
     /// Scratch buffers are pre-allocated with size `ch * WAVENET_MAX_NUM_FRAMES`,

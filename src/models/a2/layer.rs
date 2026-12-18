@@ -229,6 +229,15 @@ pub enum A2ConvCh {
 }
 
 impl A2ConvCh {
+    /// Returns the number of heap bytes owned by this CH-specialized conv.
+    #[inline]
+    pub fn memory_bytes(&self) -> usize {
+        match self {
+            Self::Ch3(conv) => conv.memory_bytes(),
+            Self::Ch8(conv) => conv.memory_bytes(),
+        }
+    }
+
     /// Constructs a CH-specialized convolution wrapper from a standard `A2Conv1d`
     /// when the geometry matches the CH=3 or CH=8 fast-path (`groups == 1`,
     /// `in_ch == out_ch ∈ {3, 8}`, `kernel ∈ {6, 15}`, `do_bias`, `interleave_width == 4`).
@@ -345,6 +354,38 @@ pub struct A2Layer {
 }
 
 impl A2Layer {
+    /// Returns the number of heap bytes owned by this A2 layer.
+    ///
+    /// Covers the dilated convolution (standard or grouped), the optional
+    /// CH-specialized fast path, the input mixin, the 1×1 residual
+    /// projection, the optional head 1×1 projection and every active FiLM
+    /// modulation sub-layer.
+    #[inline]
+    pub fn memory_bytes(&self) -> usize {
+        let films: usize = [
+            self.conv_pre_film.as_ref(),
+            self.conv_post_film.as_ref(),
+            self.input_mixin_pre_film.as_ref(),
+            self.input_mixin_post_film.as_ref(),
+            self.activation_pre_film.as_ref(),
+            self.activation_post_film.as_ref(),
+            self.layer1x1_post_film.as_ref(),
+            self.head1x1_post_film.as_ref(),
+        ]
+        .into_iter()
+        .flatten()
+        .map(|f| f.memory_bytes())
+        .sum();
+        self.conv.memory_bytes()
+            + self.conv_ch.as_ref().map_or(0, |c| c.memory_bytes())
+            + self.mixin_w.memory_bytes()
+            + self.l1x1_w.memory_bytes()
+            + self.l1x1_b.memory_bytes()
+            + self.head1x1_w.memory_bytes()
+            + self.head1x1_b.memory_bytes()
+            + films
+    }
+
     fn new_base(
         conv: A2Conv1d,
         conv_ch: Option<A2ConvCh>,

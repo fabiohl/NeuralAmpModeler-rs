@@ -36,6 +36,15 @@ pub struct ConvNetBlock {
 }
 
 impl ConvNetBlock {
+    /// Returns the number of heap bytes owned by this block.
+    ///
+    /// Covers the causal convolution weights, the batch-norm scale/offset and
+    /// the block's ring-buffer state.
+    #[inline]
+    pub fn memory_bytes(&self) -> usize {
+        self.conv.memory_bytes() + self.bn.memory_bytes() + self.state.memory_bytes()
+    }
+
     /// Creates a new `ConvNetBlock` with zero-initialized weights.
     ///
     /// Weights must be populated via `set_conv_weights` / `set_conv_bias`

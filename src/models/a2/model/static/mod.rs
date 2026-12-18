@@ -125,6 +125,24 @@ pub struct WaveNetA2<const CH: usize> {
 mod update_weights;
 
 impl<const CH: usize> WaveNetA2<CH> {
+    /// Returns the number of heap bytes owned by this A2 model.
+    ///
+    /// Covers every layer (convolution, mixin, 1×1 residual, FiLM), the
+    /// per-layer mirrored history buffers, the head convolution and the head
+    /// accumulator ring, plus the inter-layer and per-frame scratch buffers.
+    #[inline]
+    pub fn memory_bytes(&self) -> usize {
+        let layers: usize = self.layers.iter().map(|l| l.memory_bytes()).sum();
+        let history: usize = self.layer_buffers.iter().map(|b| b.memory_bytes()).sum();
+        layers
+            + history
+            + self.rechannel_w_f32.memory_bytes()
+            + self.head_conv.as_ref().map_or(0, |h| h.memory_bytes())
+            + self.head_accum.memory_bytes()
+            + self.layer_in.memory_bytes()
+            + self.z_scratch.memory_bytes()
+    }
+
     /// Creates a new uninitialized WaveNet A2 model.
     ///
     /// Allocates ring buffers (MirroredBuffer per layer, pow2 head accumulator)

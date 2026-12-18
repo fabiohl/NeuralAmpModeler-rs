@@ -182,6 +182,16 @@ pub struct SequentialModel {
 }
 
 impl SequentialModel {
+    /// Returns the number of heap bytes owned by this chain.
+    ///
+    /// Covers every stage model in the chain plus the inter-stage planes.
+    #[inline]
+    pub fn memory_bytes(&self) -> usize {
+        let stages: usize = self.models.iter().map(|m| m.memory_bytes()).sum();
+        let buffers: usize = self.stage_buffers.iter().map(|b| b.memory_bytes()).sum();
+        stages + buffers
+    }
+
     /// Validates and assembles the chain (C++ `SequentialModel` ctor,
     /// `sequential.cpp:123-129`; presence/shape of the child array is already
     /// fail-closed by the loader topology scan and re-checked here).

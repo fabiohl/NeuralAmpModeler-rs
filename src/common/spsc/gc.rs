@@ -189,6 +189,8 @@ define_gc_item! {
     CabSimSwap(crate::common::spsc::CabSimSwapPayload) = 9,
     SlimModelPair(crate::common::spsc::SlimModelPair) = 10,
     OsEnginePair(crate::dsp::oversample::OsEnginePair) = 11,
+    SriBankPair(crate::dsp::oversample::SriBankPair) = 12,
+    SriModelBank(crate::dsp::oversample::SriModelBank) = 13,
     #[cfg(test)]
     Test(std::sync::Arc<std::sync::atomic::AtomicU32>) = 255,
     #[cfg(test)]
@@ -250,6 +252,10 @@ impl GcItem {
         unsafe { Self::from_raw_parts(addr, type_id) }
     }
 }
+
+#[cfg(test)]
+#[path = "gc_test.rs"]
+mod gc_test;
 
 /// Test-only drop-counting guard verifying exact destruction counts and zero double frees.
 #[cfg(test)]

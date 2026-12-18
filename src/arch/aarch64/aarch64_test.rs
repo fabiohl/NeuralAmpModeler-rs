@@ -8,16 +8,16 @@ use super::{
     __m128, __m128i, __m256, __m256i, _MM_FROUND_NO_EXC, _MM_FROUND_TO_NEAREST_INT,
     _MM_FROUND_TO_NEG_INF, _MM_FROUND_TO_POS_INF, _MM_FROUND_TO_ZERO, _MM_HINT_T0, _MM_HINT_T1,
     _mm_add_ss, _mm_cvtph_ps, _mm_cvtps_ph, _mm_cvtsi32_si128, _mm_cvtsi128_si32, _mm_cvtss_f32,
-    _mm_hadd_ps, _mm_loadu_ps, _mm_loadu_si64, _mm_movehdup_ps, _mm_movehl_ps, _mm_prefetch,
-    _mm_set_ss, _mm_storeu_si128, _mm256_add_epi32, _mm256_add_ps, _mm256_blend_ps,
-    _mm256_blendv_ps, _mm256_castps256_ps128, _mm256_cmp_ps, _mm256_cvtph_ps, _mm256_cvtps_epi32,
-    _mm256_div_ps, _mm256_extractf128_ps, _mm256_fmadd_ps, _mm256_fmsub_ps, _mm256_fnmadd_ps,
-    _mm256_i32gather_ps, _mm256_insertf128_ps, _mm256_loadu_ps, _mm256_loadu_si256,
-    _mm256_maskload_ps, _mm256_maskstore_ps, _mm256_max_ps, _mm256_min_ps, _mm256_movemask_ps,
-    _mm256_mul_ps, _mm256_packus_epi32, _mm256_permute2f128_ps, _mm256_permute4x64_epi64,
-    _mm256_rcp_ps, _mm256_round_ps, _mm256_set_m128, _mm256_set_ps, _mm256_set1_epi32,
-    _mm256_set1_ps, _mm256_setr_ps, _mm256_shuffle_ps, _mm256_slli_epi32, _mm256_srli_epi32,
-    _mm256_sub_ps, _mm256_unpackhi_ps, _mm256_unpacklo_ps,
+    _mm_hadd_ps, _mm_loadu_ps, _mm_loadu_si64, _mm_movehdup_ps, _mm_movehl_ps, _mm_movelh_ps,
+    _mm_prefetch, _mm_set_ss, _mm_storeu_si128, _mm_unpackhi_ps, _mm_unpacklo_ps, _mm256_add_epi32,
+    _mm256_add_ps, _mm256_blend_ps, _mm256_blendv_ps, _mm256_castps256_ps128, _mm256_cmp_ps,
+    _mm256_cvtph_ps, _mm256_cvtps_epi32, _mm256_div_ps, _mm256_extractf128_ps, _mm256_fmadd_ps,
+    _mm256_fmsub_ps, _mm256_fnmadd_ps, _mm256_i32gather_ps, _mm256_insertf128_ps, _mm256_loadu_ps,
+    _mm256_loadu_si256, _mm256_maskload_ps, _mm256_maskstore_ps, _mm256_max_ps, _mm256_min_ps,
+    _mm256_movemask_ps, _mm256_mul_ps, _mm256_packus_epi32, _mm256_permute2f128_ps,
+    _mm256_permute4x64_epi64, _mm256_rcp_ps, _mm256_round_ps, _mm256_set_m128, _mm256_set_ps,
+    _mm256_set1_epi32, _mm256_set1_ps, _mm256_setr_ps, _mm256_shuffle_ps, _mm256_slli_epi32,
+    _mm256_srli_epi32, _mm256_sub_ps, _mm256_unpackhi_ps, _mm256_unpacklo_ps,
 };
 use proptest::prelude::{Just, Strategy, prop_assert, prop_assert_eq, prop_oneof, proptest};
 
@@ -260,6 +260,9 @@ fn lane_movement_128() {
         assert_eq!(a4(_mm_hadd_ps(a, b)), [1.0, 5.0, 21.0, 25.0]);
         assert_eq!(a4(_mm_add_ss(a, b)), [10.0, 1.0, 2.0, 3.0]);
         assert_eq!(_mm_cvtss_f32(b), 10.0);
+        assert_eq!(a4(_mm_unpacklo_ps(a, b)), [0.0, 10.0, 1.0, 11.0]);
+        assert_eq!(a4(_mm_unpackhi_ps(a, b)), [2.0, 12.0, 3.0, 13.0]);
+        assert_eq!(a4(_mm_movelh_ps(a, b)), [0.0, 1.0, 10.0, 11.0]);
         let a8v = v8([0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0]);
         let b8v = v8([10.0, 11.0, 12.0, 13.0, 14.0, 15.0, 16.0, 17.0]);
         assert_eq!(

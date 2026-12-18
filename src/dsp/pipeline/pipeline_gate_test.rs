@@ -74,6 +74,8 @@ fn test_hotpath_gate_closed_and_silence() {
         bridge_writer: unsafe { Some(DspBridgeWriter::new(&raw mut *bridge)) },
         conv: None,
         conv_pair: None,
+        sri_l: None,
+        sri_r: None,
     };
 
     let mut os_buf: [f32; MAX_RESAMP_BUF * 6] = [0.0f32; MAX_RESAMP_BUF * 6];
@@ -190,6 +192,8 @@ fn test_hotpath_gate_fading() {
         bridge_writer: unsafe { Some(DspBridgeWriter::new(&raw mut *bridge)) },
         conv: None,
         conv_pair: None,
+        sri_l: None,
+        sri_r: None,
     };
 
     let mut os_buf: [f32; MAX_RESAMP_BUF * 6] = [0.0f32; MAX_RESAMP_BUF * 6];
@@ -286,6 +290,8 @@ fn test_hotpath_clipping_detection() {
         bridge_writer: unsafe { Some(DspBridgeWriter::new(&raw mut *bridge)) },
         conv: None,
         conv_pair: None,
+        sri_l: None,
+        sri_r: None,
     };
 
     let mut os_buf: [f32; MAX_RESAMP_BUF * 6] = [0.0f32; MAX_RESAMP_BUF * 6];
@@ -376,6 +382,8 @@ fn test_hotpath_dropped_frames() {
         bridge_writer: unsafe { Some(DspBridgeWriter::new(&raw mut *bridge)) },
         conv: None,
         conv_pair: None,
+        sri_l: None,
+        sri_r: None,
     };
 
     let mut os_buf: [f32; MAX_RESAMP_BUF * 6] = [0.0f32; MAX_RESAMP_BUF * 6];
@@ -431,6 +439,8 @@ fn test_hotpath_dropped_frames() {
         bridge_writer: unsafe { Some(DspBridgeWriter::new(&raw mut *bridge)) },
         conv: None,
         conv_pair: None,
+        sri_l: None,
+        sri_r: None,
     };
 
     let mut os_buf2: [f32; MAX_RESAMP_BUF * 6] = [0.0f32; MAX_RESAMP_BUF * 6];

@@ -32,6 +32,17 @@ pub struct LinearManyToOne {
 }
 
 impl LinearManyToOne {
+    /// Returns the number of heap bytes owned by this multichannel engine.
+    ///
+    /// Covers the per-input-channel filter weights and the per-channel history
+    /// ring buffers.
+    #[inline]
+    pub fn memory_bytes(&self) -> usize {
+        let weights: usize = self.weights.iter().map(|w| w.memory_bytes()).sum();
+        let histories: usize = self.histories.iter().map(|h| h.memory_bytes()).sum();
+        weights + histories
+    }
+
     /// Returns whether this variant can safely reach its unchecked kernels.
     pub fn is_sound(&self) -> bool {
         let rf = self.receptive_field;

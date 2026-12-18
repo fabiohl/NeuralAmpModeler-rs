@@ -145,6 +145,8 @@ impl MonoFixture {
             bridge_writer: unsafe { Some(DspBridgeWriter::new(&raw mut *self.bridge)) },
             conv: None,
             conv_pair: self.conv_pair.as_mut(),
+            sri_l: None,
+            sri_r: None,
         };
 
         let bufs = DspBuffers {

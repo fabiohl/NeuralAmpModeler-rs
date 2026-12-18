@@ -168,6 +168,14 @@ harness = false
 name = "planar_route_bench"
 harness = false
 
+# Isolated polyphase (`SriModelBank`) `4x` suite. Deliberately NOT part of the
+# frozen `regression_gate` id set (`RT_BENCH_TABLE`): adding an id there would
+# change the gate's expected-id coverage and invalidate the shipped contract
+# baselines.
+[[bench]]
+name = "sri_bench"
+harness = false
+
 [features]
 default = []
 # Exposes off-RT test utilities, audio signal generators, and perceptual metrics.

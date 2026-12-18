@@ -239,6 +239,8 @@ fn test_zero_alloc_capture_pipeline() {
         bridge_writer: unsafe { Some(DspBridgeWriter::new(&raw mut *bridge)) },
         conv: None,
         conv_pair: None,
+        sri_l: None,
+        sri_r: None,
     };
 
     let mut os_buf: [f32; MAX_RESAMP_BUF * 6] = [0.0f32; MAX_RESAMP_BUF * 6];

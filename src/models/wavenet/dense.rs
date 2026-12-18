@@ -21,6 +21,15 @@ pub struct DenseLayer<const IN: usize, const OUT: usize> {
 }
 
 impl<const IN: usize, const OUT: usize> DenseLayer<IN, OUT> {
+    /// Returns the number of heap bytes owned by this dense projection.
+    ///
+    /// Covers the weight matrix and the bias vector; both are heap-allocated
+    /// [`AlignedVec`] buffers.
+    #[inline]
+    pub fn memory_bytes(&self) -> usize {
+        self.weights.memory_bytes() + self.bias.memory_bytes()
+    }
+
     /// Validated constructor (release-stable, off-RT) for a static `DenseLayer`.
     ///
     /// # Errors
