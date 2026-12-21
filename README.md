@@ -113,7 +113,7 @@ The crate enforces these architectural baselines at compile time:
 * Unsupported architectures (targets other than `x86_64` or `aarch64`) are rejected by design via `compile_error!` — there is no scalar fallback.
 * `x86_64` targets lacking any `x86-64-v3` feature fail the build with a clear, actionable message.
 * `aarch64` targets lacking NEON fail the build with a compile-time assertion.
-* When building documentation locally, use `cargo doc --lib` (the `simd_probe` binary is incompatible with the `cfg(doc)` build).
+* When building documentation locally, use `cargo doc --all-features` (matching the `utils/lints.sh` doc gate).
 
 ### Installation of Build Dependencies (Contributors)
 
@@ -191,7 +191,7 @@ Windows 11 support is classified as **Experimental Verifiable**:
 * **Explicit gaps (5):**
   1. No MSVC-compiled C++ `namcore_render` oracle binary: the 15 C++ parity cases in `cpp_parity.rs` are `#[ignore]` outside `tests-quick.sh` (so Windows `tests-quick.sh` passes cleanly with `gaps=none`), and native MSVC C++ oracle execution remains unvalidated.
   2. `rt-hardening` feature excluded on Windows (no `mlock`, `SCHED_FIFO`, or MMCSS).
-  3. No `tests-long.sh` certification or calibrated RT latency/jitter baseline on a Windows host (`HardwareClass::Unknown`).
+  3. Windows long QA is reduced and non-calibrated: `long.yml` runs `windows-2025` and `windows-11-arm` without `--strict`, `preflight-render`, or `preflight-package`, and calibrated RT phases (`rt-deadline`, `rt-jitter`, `perf`) remain operator-only (`HardwareClass::Unknown`).
   4. `aarch64-pc-windows-msvc` validated on a hosted CI VM (`windows-11-arm`), without local physical ARM64 hardware.
   5. No Windows audio host/plugin integration (WASAPI/ASIO), which is out of scope for the core engine.
 
@@ -406,7 +406,7 @@ Execution times measured per 64-sample block at 48 kHz (1.33 ms real-time deadli
 | **Full Pipeline Dual-Mono (L+R Model + Stereo Cab)** | **88.68 µs**   | 6.65%                   |
 | **Full Pipeline HQ (Model + 4× OS)**                 | **170.53 µs**  | 12.79%                  |
 
-> **vs. C++ NAMCore (`utils/compare_namcore_bench.py`, commit `05010fca7cdf`, Ryzen 7 5700U, `NAM_BENCH_CORE=8`):** `NeuralAmpModeler-rs` is faster on **21 of 23** matched targets (**2.24×** geometric-mean speedup — e.g., **2.47×** on WaveNet Standard, **3.44×** on A2 Full, **3.29×** on LSTM 1×16, and **3.71×** on Block-32 A2 Full), while C++ NAMCore is faster on `RT_A2_FiLM_Full_CH8` (142.28 µs vs. 186.66 µs, `0.76×`) and `RT_A2_Max_CH4` (90.36 µs vs. 140.15 µs, `0.64×`). See [`docs/benchmarks.md`](docs/benchmarks.md#33-rust-vs-c-namcore-comparison-05010fc) for the full 23-target breakdown.
+> **vs. C++ NAMCore (`utils/compare_namcore_bench.py`, commit `05010fca7cdf`, Ryzen 7 5700U, `NAM_BENCH_CORE=<cpu>`):** `NeuralAmpModeler-rs` is faster on **21 of 23** matched targets (**2.24×** geometric-mean speedup — e.g., **2.47×** on WaveNet Standard, **3.44×** on A2 Full, **3.29×** on LSTM 1×16, and **3.71×** on Block-32 A2 Full), while C++ NAMCore is faster on `RT_A2_FiLM_Full_CH8` (142.28 µs vs. 186.66 µs, `0.76×`) and `RT_A2_Max_CH4` (90.36 µs vs. 140.15 µs, `0.64×`). See [`docs/benchmarks.md`](docs/benchmarks.md#33-rust-vs-c-namcore-comparison-05010fc) for the full 23-target breakdown.
 
 > Detailed benchmarking methodologies, throughput curves, and regression envelopes are documented in [`docs/benchmarks.md`](docs/benchmarks.md).
 >
@@ -488,7 +488,7 @@ Comprehensive architectural specifications and engineering guides are available 
 | [`docs/functional-tests.md`](docs/functional-tests.md)                                                 | Functional test matrix, execution protocols, and certification checklists                     |
 | [`docs/research-references.md`](docs/research-references.md)                                           | Scientific literature, DSP bibliography, and neural audio modeling research                   |
 | [`docs/postmortem-libm-symbol-interposition.md`](docs/postmortem-libm-symbol-interposition.md)         | Symbol collision postmortem: compiler-rt `__expf` vs dynamic `libm.so`                        |
-| [`docs/rt-structural-scheduler-spike.md`](docs/rt-structural-scheduler-spike.md)                       | Research spike: lock-free scheduler topology and real-time execution bounds                   |
+| [`docs/rt-structural-scheduler.md`](docs/rt-structural-scheduler.md)                             | Lock-free scheduler topology and real-time execution bounds                                 |
 | [`docs/rt-macos-adr.md`](docs/rt-macos-adr.md)                                                         | Architecture Decision Record: Real-time host hardening on macOS (Apple Silicon)               |
 | [`docs/gain-staging.md`](docs/gain-staging.md)                                                         | Gain order, smoothing, calibration resolution and per-host range contracts                    |
 | [`docs/output-protection.md`](docs/output-protection.md)                                               | DC blocker and output limiter policies, latency/PDC and recording invariants                  |

@@ -27,7 +27,6 @@ use crate::math::common::traits::SimdMath;
 pub struct Avx2Math;
 
 mod activations;
-mod bf16;
 mod dsp;
 mod gemv;
 mod reduce;
@@ -38,7 +37,6 @@ impl SimdMath for Avx2Math {
 
     gemv::impl_avx2_gemv!();
     activations::impl_avx2_activations!();
-    bf16::impl_avx2_bf16!();
     reduce::impl_avx2_reduce!();
     dsp::impl_avx2_dsp!();
 }

@@ -77,7 +77,10 @@ struct DeadlineStats {
 fn load_model(filename: &str) -> Option<neural_amp_modeler_rs::models::StaticModel> {
     let path = model_path(filename);
     if !path.exists() {
-        println!("[STATUS] SKIP_CAPABILITY reason=\"model_not_found:{filename}\"");
+        neural_amp_modeler_rs::testing::report_skip(
+            "rt_deadline::load_model",
+            &format!("model_not_found:{filename}"),
+        );
         return None;
     }
     let json_data =
@@ -320,7 +323,10 @@ fn test_rt_deadline_convnet() {
 fn test_rt_deadline_adaptive_states() {
     let path = model_path("wavenet_a2_container.nam");
     if !path.exists() {
-        println!("[STATUS] SKIP_CAPABILITY reason=\"model_not_found:wavenet_a2_container.nam\"");
+        neural_amp_modeler_rs::testing::report_skip(
+            "test_rt_deadline_adaptive_states",
+            "model_not_found:wavenet_a2_container.nam",
+        );
         return;
     }
 

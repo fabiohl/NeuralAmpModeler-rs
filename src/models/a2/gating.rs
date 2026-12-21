@@ -17,6 +17,7 @@ use crate::math::common::SimdMath;
 /// Determines how the layer processes duplicated bottleneck channels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum GatingMode {
     /// No gating or blending — standard activation (fast-path A2).
     #[default]

@@ -11,7 +11,11 @@ pub mod dot_f32_avx2;
 /// Scalar reference 8x dot-product kernels.
 pub mod scalar;
 
-pub use dot_f32_avx2::*;
+pub use dot_f32_avx2::dot_product_8x_f32_avx2;
+pub(crate) use dot_f32_avx2::{
+    dot_product_8x_f32_accumulate_avx2, dot_product_8x_f32_dual_accumulate_avx2,
+    dot_product_8x_f32_dual_avx2,
+};
 
 #[cfg(test)]
 #[path = "dot_8x_test.rs"]

@@ -1,18 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
 
-//! Scalar reference utilities for BF16 conversion, activations, dither/gain, and reductions.
-
-/// Converts high-precision decimal numbers (f32) to the compact format (BF16).
-/// This saves a lot of memory and is used to store neural network "weights".
-// SAFETY: Preconditions (alignment, bounds, size) are guaranteed by caller of this SIMD/unsafe function.
-#[inline]
-pub unsafe fn f32_to_bf16_fallback(src: &[f32], dest: &mut [u16]) {
-    for (s, d) in src.iter().zip(dest.iter_mut()) {
-        // Gets the 16 most important bits of the number and discards the rest.
-        *d = (s.to_bits() >> 16) as u16;
-    }
-}
+//! Scalar reference utilities for activations, dither/gain, and reductions.
 
 /// Applies the Tanh "squashing" function across an entire list of numbers.
 ///

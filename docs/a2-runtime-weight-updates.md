@@ -30,9 +30,17 @@ existing history. This differs from resetting and replaying the model.
 
 This is a bounded full-weight copy/transposition, not a constant-time operation.
 Hosts must budget its cost at their intended update rate. Abrupt coefficient
-changes can cause audible discontinuities; this API does not interpolate weights
-or crossfade output. Input storage must remain available for the duration of the
-call; producing or replacing that storage is the caller's responsibility.
+changes can cause audible discontinuities when using `update_weights` directly.
+For an opt-in single-block linear crossfade on mono-output dynamic models
+without an embedded `condition_dsp`, pre-allocate an `A2WeightCrossfadeScratch`
+off-thread via `WaveNetA2Dyn::prepare_weight_crossfade_scratch(max_block)` and
+call `WaveNetA2Dyn::update_weights_crossfaded(&weights, input, output, &mut scratch)`.
+That path evaluates the previous coefficients from the current causal state
+`S0`, restores `S0`, installs the replacement coefficients, evaluates the new
+coefficients (leaving the causal state consistent with the new weights), and
+blends both outputs with a midpoint linear ramp (`t = (i + 0.5) / n`).
+Input storage must remain available for the duration of the call; producing or
+replacing that storage is the caller's responsibility.
 
 Measured release cost of the complete validation + repack path on the reference
 host (`runtime_update_cost_probe`, AMD Ryzen 7 5700U, x86-64-v3):
@@ -57,20 +65,26 @@ design.
 This API is a first primitive for hypernetwork-produced weights, not a parametric
 model loader. Supported layouts are:
 
-- Canonical 23-layer static CH=3/8 models.
+- Canonical 23-layer static CH=3/8 models (with or without active FiLM slots).
 
-- Dense dynamic arrays with mono or multichannel output with arbitrary loaded channel and bottleneck
-  widths, input/condition widths, kernels, dilations and gating/blending modes.
-  `runtime_weight_count()` returns the exact replacement-stream size cached
-  during loading. A failed dynamic reload invalidates the cached result until a
-  successful load. Nested condition-DSP weights are excluded from
-  that stream and its state is preserved.
+- Dynamic arrays with mono or multichannel output, arbitrary loaded channel and
+  bottleneck widths, input/condition widths, kernels, dilations, gating/blending
+  modes, grouped convolutions (including depthwise), grouped input mixins and
+  `layer1x1` projections, dense or grouped `head1x1` projections, and all eight
+  active FiLM slots. `runtime_weight_count()` returns the exact
+  replacement-stream size cached during loading. A failed dynamic reload
+  invalidates the cached result until a successful load. Nested condition-DSP
+  weights are excluded from that stream and its state is preserved.
 
 - Cascades of supported dynamic arrays, updated atomically through
   `WaveNetA2Cascade::update_weights(&weights, head_scale)`.
 
-FiLM, grouped projections/convolutions and head1x1 updates are not supported. Other topologies return `UnsupportedTopology`; unloaded
-models return `NotLoaded`. Checks use arithmetic that detects count overflow.
+Inactive or mismatched FiLM descriptors and inconsistent destination buffers
+return `UnsupportedTopology`; unloaded models return `NotLoaded`. Checks use
+arithmetic that detects count overflow. When a FiLM layer uses host-precomputed
+modulation, `update_weights` refreshes its projection weights/biases in place
+while preserving the override flag until the caller calls
+`use_conditioned_modulation()` or replaces the override.
 
 For a cascade, concatenate the per-array streams accepted by each array's
 `set_weights`. Supply the separate model-level scale as `head_scale`; if the

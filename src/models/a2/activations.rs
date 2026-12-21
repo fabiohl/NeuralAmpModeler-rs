@@ -23,6 +23,7 @@
 /// Other variants: reserved for general A2 engine (future).
 #[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(tag = "type")]
+#[non_exhaustive]
 pub enum ActivationType {
     /// Hyperbolic Tangent (standard).
     /// Reserves general A2 full engine support (future).

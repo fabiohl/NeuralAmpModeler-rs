@@ -9,7 +9,7 @@
 //!
 //! The integral pass is implemented over the split primitives:
 //! `prewarm_reset()` runs the zero phase (buffer clearing in place plus the
-//! condition sub-model's own integral pre-configuration) and the zero-feed
+//! condition sub-model's own `prewarm_reset()`), and the zero-feed
 //! is consumed through `prewarm_step` in caller-chosen chunks until
 //! `prewarm_pending == 0`. Any chunking reproduces the integral result
 //! bit-exactly (the feed is an exact sequence of per-frame `process()` calls).

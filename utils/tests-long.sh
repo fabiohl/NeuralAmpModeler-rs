@@ -3,7 +3,7 @@
 # Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
 # tests-long.sh — long-duration audit, stress, and verification suite. Classe B.
 # Uso: utils/tests-long.sh [--strict] [--only <fase>[,<fase>]]
-# Orçamento: 385         # +20: estado tipado da fase rt-jitter (nam_long_receipt jitter-state), sem grep
+# Orçamento: 395         # +10: zero-ZMM objdump check in isa-codegen
 set -x; PS4='+ ${BASH_SOURCE##*/}:${LINENO}: '
 set -o pipefail
 cd "$(dirname "$0")/.."
@@ -277,6 +277,21 @@ exec_phase "phase2" "soak" 600 1 run_phase_soak
 run_phase_isa_codegen() {
   run_cmd cargo run --quiet --locked --release --bin simd_probe || return 1
   run_cmd cargo test --locked --release --features testing --test isa_contract -- --nocapture || return 1
+  if [ "$(uname -m)" = "x86_64" ]; then
+    if command -v objdump >/dev/null 2>&1; then
+      local bin="$CARGO_TARGET_DIR/release/simd_probe" rlib="$CARGO_TARGET_DIR/release/libneural_amp_modeler_rs.rlib" art
+      [ -x "$bin" ] || { echo "ERROR: missing $bin for zero-ZMM check" >&2; return 1; }
+      [ -f "$rlib" ] || { echo "ERROR: missing $rlib for zero-ZMM check" >&2; return 1; }
+      for art in "$bin" "$rlib"; do
+        if objdump -d "$art" | grep -qE '%zmm[0-9]|\{%k[0-7]\}'; then
+          echo "ERROR: unexpected EVEX zmm/opmask instructions in default artifact $art" >&2; return 1
+        fi
+        echo "zero-ZMM check PASS: $art"
+      done
+    else
+      PHASE_GAP="objdump-missing"
+    fi
+  fi
   return 0
 }
 exec_phase "phase3" "isa-codegen" 300 1 run_phase_isa_codegen

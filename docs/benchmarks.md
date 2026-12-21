@@ -21,7 +21,7 @@ All benchmark commands must be executed within the `NeuralAmpModeler-rs/` subpro
 # Core inference benchmark suite
 cargo bench --features testing --bench inference_bench
 
-# Performance regression gate suite (26 canonical targets)
+# Performance regression gate suite (30 canonical targets)
 cargo bench --features testing --bench regression_gate
 
 # Specialized DSP, Math & Kernel benchmark suites
@@ -188,7 +188,7 @@ Two dedicated AWS EC2 Nitro VM contracts (`c8i.4xlarge` on `bb045b6`, `c8g.4xlar
 
 ---
 
-### 3.2 Planar multichannel route (Sprint 5 evidence)
+### 3.2 Planar multichannel route
 
 The canonical 26-target roster exercises the dual-mono `1→1` pipeline and does
 not cover the coupled geometries added by `PlanarRoute` (`T4.1`).
@@ -216,7 +216,7 @@ The worst observed row consumes **0.53%** of the real-time budget, and the
 
 ### 3.3 Rust vs. C++ NAMCore Comparison (`05010fc`)
 
-Measured via `utils/compare_namcore_bench.py` against the pinned C++ `NAMCore` `benchmodel_bufsize` binary (`Contract: 05010fca7cdf`, CPU: `AMD Ryzen 7 5700U with Radeon Graphics`, `NAM_BENCH_CORE=8`, `iters=10`):
+Measured via `utils/compare_namcore_bench.py` against the pinned C++ `NAMCore` `benchmodel_bufsize` binary (`Contract: 05010fca7cdf`, CPU: `AMD Ryzen 7 5700U with Radeon Graphics`, `NAM_BENCH_CORE=<cpu>`, `iters=10`):
 
 | Contract ID | Block | Rust Contract (µs) | NAMCore C++ (µs) | Rust Speedup | Notes |
 | :--- | ---: | ---: | ---: | ---: | :--- |

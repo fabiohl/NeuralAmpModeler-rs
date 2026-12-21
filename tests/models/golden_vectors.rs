@@ -583,8 +583,9 @@ fn test_golden_vectors_wavenet_lite() {
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/golden_wavenet_lite.bin");
 
     if !golden_path.exists() {
-        eprintln!(
-            "[STATUS] SKIP_CAPABILITY: golden_not_found:golden_wavenet_lite.bin — run './tests/fixtures/golden_gen_build.sh'"
+        neural_amp_modeler_rs::testing::report_skip(
+            "golden_vectors",
+            "golden_not_found:golden_wavenet_lite.bin",
         );
         return;
     }
@@ -745,8 +746,9 @@ fn test_golden_vectors_container_a2_full() {
     let full_nam_path = model_path("wavenet_a2_full.nam");
     let lite_nam_path = model_path("wavenet_a2_lite.nam");
     if !full_nam_path.exists() || !lite_nam_path.exists() {
-        eprintln!(
-            "[STATUS] SKIP_CAPABILITY: model_not_found:a2_full_or_lite — container golden test impossible"
+        neural_amp_modeler_rs::testing::report_skip(
+            "golden_vectors",
+            "model_not_found:a2_full_or_lite",
         );
         return;
     }
@@ -816,8 +818,9 @@ fn test_golden_vectors_container_a2_lite() {
     let full_nam_path = model_path("wavenet_a2_full.nam");
     let lite_nam_path = model_path("wavenet_a2_lite.nam");
     if !full_nam_path.exists() || !lite_nam_path.exists() {
-        eprintln!(
-            "[STATUS] SKIP_CAPABILITY: model_not_found:a2_full_or_lite — container golden test impossible"
+        neural_amp_modeler_rs::testing::report_skip(
+            "golden_vectors",
+            "model_not_found:a2_full_or_lite",
         );
         return;
     }
@@ -886,8 +889,9 @@ fn test_golden_vectors_container_a2_lite() {
 fn test_golden_vectors_wavenet_a2_container() {
     let container_path = model_path("wavenet_a2_container.nam");
     if !container_path.exists() {
-        eprintln!(
-            "[STATUS] SKIP_CAPABILITY: model_not_found:wavenet_a2_container.nam — container golden test impossible"
+        neural_amp_modeler_rs::testing::report_skip(
+            "golden_vectors",
+            "model_not_found:wavenet_a2_container.nam",
         );
         return;
     }
@@ -975,7 +979,10 @@ fn test_golden_vectors_a2_example_slimmable() {
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/golden_a2_example.bin");
 
     if !golden_path.exists() {
-        eprintln!("[STATUS] SKIP_CAPABILITY: golden_not_found:golden_a2_example.bin");
+        neural_amp_modeler_rs::testing::report_skip(
+            "golden_vectors",
+            "golden_not_found:golden_a2_example.bin",
+        );
         return;
     }
 
@@ -984,7 +991,10 @@ fn test_golden_vectors_a2_example_slimmable() {
 
     let nam_path = model_path("a2_example.nam");
     if !nam_path.exists() {
-        eprintln!("[STATUS] SKIP_CAPABILITY: model_not_found:a2_example.nam");
+        neural_amp_modeler_rs::testing::report_skip(
+            "golden_vectors",
+            "model_not_found:a2_example.nam",
+        );
         return;
     }
 
@@ -1371,7 +1381,10 @@ fn test_a2_max_film_slot_budget() {
     println!("  [rechannel]        offset={rc_offset:>4} w={rc_count:>4} sum={running_sum}");
 
     // 2) Per-layer: conv, mixin, l1x1, head1x1, then FiLM
-    #[expect(clippy::type_complexity)]
+    #[expect(
+        clippy::type_complexity,
+        reason = "local diagnostic table tuple keeps field breakdown inline without a throwaway struct"
+    )]
     let mut film_table: Vec<(usize, usize, &str, usize, bool, usize, usize, usize)> = Vec::new();
     let mut total_film_w = 0usize;
     let mut total_film_b = 0usize;
@@ -3453,7 +3466,10 @@ fn test_h0_triple_decomposition() {
     let golden_path =
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/golden_wavenet_a2_max.bin");
     if !golden_path.exists() {
-        eprintln!("[STATUS] SKIP_CAPABILITY: golden_not_found:golden_wavenet_a2_max.bin");
+        neural_amp_modeler_rs::testing::report_skip(
+            "golden_vectors",
+            "golden_not_found:golden_wavenet_a2_max.bin",
+        );
         return;
     }
 
@@ -3776,7 +3792,10 @@ fn test_tr2b2_condition_dsp_contract() {
     let golden_path =
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/golden_wavenet_a2_max.bin");
     if !golden_path.exists() {
-        println!("[STATUS] SKIP_CAPABILITY: golden_not_found:golden_wavenet_a2_max.bin");
+        neural_amp_modeler_rs::testing::report_skip(
+            "golden_vectors",
+            "golden_not_found:golden_wavenet_a2_max.bin",
+        );
         return;
     }
     let (golden_input, _) =

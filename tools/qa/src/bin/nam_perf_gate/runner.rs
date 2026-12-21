@@ -83,7 +83,10 @@ impl RunCtx {
                 format!("{}-{}", now, std::process::id())
             })
         });
-        let cooldown_secs = parse_cooldown(flags.get("cooldown"));
+        let cooldown_secs = parse_cooldown(flags.get("cooldown")).unwrap_or_else(|msg| {
+            eprintln!("ERROR: {msg}");
+            exit(2);
+        });
         let is_strict = flags.get_bool("strict");
         let explicit_flag = flags.get("bench-core");
         let env_core = env::var("NAM_BENCH_CORE").ok();
@@ -155,18 +158,22 @@ impl RunCtx {
     }
 }
 
-fn parse_cooldown(flag_val: Option<&str>) -> u64 {
+fn parse_cooldown_str(source: &str, raw: &str) -> Result<u64, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(0);
+    }
+    trimmed
+        .parse::<u64>()
+        .map_err(|_| format!("Invalid {source}='{raw}': expected non-negative integer"))
+}
+
+fn parse_cooldown(flag_val: Option<&str>) -> Result<u64, String> {
     match flag_val {
-        Some(v) => v.parse::<u64>().unwrap_or_else(|_| {
-            eprintln!("\n[WARN] Invalid --cooldown='{v}', defaulting to 0s");
-            0
-        }),
+        Some(v) => parse_cooldown_str("--cooldown", v),
         None => match env::var("NAM_THERMAL_COOLDOWN_S") {
-            Ok(v) => v.parse::<u64>().unwrap_or_else(|_| {
-                eprintln!("\n[WARN] Invalid NAM_THERMAL_COOLDOWN_S='{v}', defaulting to 0s");
-                0
-            }),
-            Err(_) => 0,
+            Ok(v) => parse_cooldown_str("NAM_THERMAL_COOLDOWN_S", &v),
+            Err(_) => Ok(0),
         },
     }
 }
@@ -185,21 +192,25 @@ fn current_utc_iso() -> String {
     neural_amp_modeler_rs::common::diagnostics::format::timestamp()
 }
 
+fn locked_cargo_bench(suite: &str, extra_args: &[&str]) -> Command {
+    let mut c = Command::new("cargo");
+    c.args([
+        "bench",
+        "--locked",
+        "--bench",
+        suite,
+        "--features",
+        "testing",
+    ])
+    .args(extra_args);
+    c
+}
+
 /// Pre-compiles the Criterion benchmark binary on all cores before thermal cooldown
 /// and returns its executable path so the pinned run can bypass Cargo invocation.
 fn prebuild_benchmark(suite_name: &str) -> io::Result<Option<PathBuf>> {
     eprintln!("  Pre-compiling benchmark '{suite_name}' prior to cooldown (all cores)...");
-    let output = Command::new("cargo")
-        .args([
-            "bench",
-            "--bench",
-            suite_name,
-            "--features",
-            "testing",
-            "--no-run",
-            "--message-format=json",
-        ])
-        .output()?;
+    let output = locked_cargo_bench(suite_name, &["--no-run", "--message-format=json"]).output()?;
     if !output.status.success() {
         return Err(io::Error::other(format!(
             "cargo bench pre-compilation failed with exit status {}",
@@ -355,6 +366,7 @@ fn build_bench_command(
             c.args([
                 "cargo",
                 "bench",
+                "--locked",
                 "--bench",
                 suite,
                 "--features",
@@ -370,9 +382,8 @@ fn build_bench_command(
         c.arg("--bench").args(extra_args);
         c
     } else {
-        let mut c = Command::new("cargo");
-        c.args(["bench", "--bench", suite, "--features", "testing", "--"])
-            .args(extra_args);
+        let mut c = locked_cargo_bench(suite, &["--"]);
+        c.args(extra_args);
         c
     }
 }
@@ -1043,5 +1054,14 @@ mod tests {
         .expect("parse flags");
         let ctx = RunCtx::from_flags(&flags);
         assert!(ctx.confirm_regressions);
+    }
+
+    #[test]
+    fn parse_cooldown_validates_strictly() {
+        assert_eq!(parse_cooldown(Some("")), Ok(0));
+        assert_eq!(parse_cooldown(Some("0")), Ok(0));
+        assert_eq!(parse_cooldown(Some("15")), Ok(15));
+        assert!(parse_cooldown(Some("-1")).is_err());
+        assert!(parse_cooldown(Some("abc")).is_err());
     }
 }

@@ -12,7 +12,9 @@ mod fused_residual_batch;
 mod kernel_macro;
 
 #[cfg(nam_avx512)]
-#[cfg_attr(docsrs, doc(cfg(feature = "avx512")))]
-pub use avx512::fused_add_gemm_batch_avx512;
-pub use fused_add_gemm_batch::fused_add_gemm_batch_avx2;
-pub use fused_residual_batch::*;
+pub(crate) use avx512::fused_add_gemm_batch_avx512;
+pub(crate) use fused_add_gemm_batch::fused_add_gemm_batch_avx2;
+pub(crate) use fused_residual_batch::*;
+pub use fused_residual_batch::{
+    fused_gemm_residual_batch_f32_12x12, fused_gemm_residual_batch_f32_const,
+};

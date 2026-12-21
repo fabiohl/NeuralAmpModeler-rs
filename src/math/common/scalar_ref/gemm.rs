@@ -142,38 +142,6 @@ pub unsafe fn fused_gemm_residual_batch_fallback(
     }
 }
 
-/// Matrix-Vector Multiplication (Overwrite) using BF16 input and weights.
-// SAFETY: Preconditions (alignment, bounds, size) are guaranteed by caller of this SIMD/unsafe function.
-#[inline]
-pub unsafe fn gemv_overwrite_bf16_fallback(
-    in_frame: &[u16],
-    weights: &[u16],
-    bias: &[f32],
-    out_frame: &mut [f32],
-    do_bias: bool,
-) {
-    let out_len = out_frame.len();
-    let in_len = in_frame.len();
-    for (out_c, &b) in bias.iter().enumerate().take(out_len) {
-        let mut sum = if do_bias { b } else { 0.0 };
-        for in_c in 0..in_len {
-            // SAFETY: Preconditions (alignment, bounds, size) are guaranteed by caller of this SIMD/unsafe function.
-            unsafe {
-                // Unpack BF16 input -> f32.
-                let s = f32::from_bits((*in_frame.get_unchecked(in_c) as u32) << 16);
-                // Unpack BF16 weight -> f32 and multiply.
-                sum += s * f32::from_bits(
-                    (*weights.get_unchecked(in_c * out_len + out_c) as u32) << 16,
-                );
-            }
-        }
-        // SAFETY: Preconditions (alignment, bounds, size) are guaranteed by caller of this SIMD/unsafe function.
-        unsafe {
-            *out_frame.get_unchecked_mut(out_c) = sum;
-        }
-    }
-}
-
 /// Batch GEMV overwrite with bias using native f32 weights and inputs.
 ///
 /// Performs `num_frames` independent matrix-vector multiplications.

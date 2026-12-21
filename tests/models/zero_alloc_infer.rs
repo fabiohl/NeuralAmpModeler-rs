@@ -33,7 +33,10 @@ use crate::common::*;
 fn test_zero_alloc_process_wavenet() {
     let path = model_path("BossWN-standard.nam");
     if !path.exists() {
-        eprintln!("[STATUS] SKIP_OPTIONAL: model_not_found:BossWN-standard.nam — zero-alloc test");
+        neural_amp_modeler_rs::testing::report_skip(
+            "zero_alloc_infer",
+            "model_not_found:BossWN-standard.nam",
+        );
         return;
     }
 
@@ -63,7 +66,10 @@ fn test_zero_alloc_process_wavenet() {
 fn test_zero_alloc_process_lstm() {
     let path = model_path("BossLSTM-1x16.nam");
     if !path.exists() {
-        eprintln!("[STATUS] SKIP_OPTIONAL: model_not_found:BossLSTM-1x16.nam — zero-alloc test");
+        neural_amp_modeler_rs::testing::report_skip(
+            "zero_alloc_infer",
+            "model_not_found:BossLSTM-1x16.nam",
+        );
         return;
     }
 
@@ -98,7 +104,10 @@ fn test_zero_alloc_process_wavenet_dynamic() {
     // We use Feather, which is allocated with a specific topology (or test with non-static topology)
     let path = model_path("BossWN-feather.nam");
     if !path.exists() {
-        eprintln!("[STATUS] SKIP_OPTIONAL: model_not_found:BossWN-feather.nam — zero-alloc test");
+        neural_amp_modeler_rs::testing::report_skip(
+            "zero_alloc_infer",
+            "model_not_found:BossWN-feather.nam",
+        );
         return;
     }
 
@@ -141,13 +150,14 @@ fn test_zero_alloc_clear_state() {
         "BossWN-feather.nam",
         "BossLSTM-1x16.nam",
         "wavenet_a2_full.nam",
-        "wavenet_a2_dynamic.nam",
+        "wavenet_a2_max.nam",
+        "a2_dynamic_blended_ch3.nam",
     ] {
         let path = model_path(name);
-        if !path.exists() {
-            eprintln!("[STATUS] SKIP_OPTIONAL: model_not_found:{name}");
-            continue;
-        }
+        assert!(
+            path.exists(),
+            "RequiredLocal fixture missing for test_zero_alloc_clear_state: {name} ({path:?})"
+        );
         let json_data = fs::read_to_string(&path).expect("Failed to read JSON");
         let model_data = parse_nam_json(&json_data).expect("Failed in parser");
         let mut model = build_model(&model_data).expect("Failed to build model");
@@ -179,7 +189,10 @@ fn test_zero_alloc_capture_pipeline() {
 
     let path = model_path("BossWN-standard.nam");
     if !path.exists() {
-        eprintln!("[STATUS] SKIP_OPTIONAL: model_not_found:BossWN-standard.nam");
+        neural_amp_modeler_rs::testing::report_skip(
+            "zero_alloc_infer",
+            "model_not_found:BossWN-standard.nam",
+        );
         return;
     }
 
@@ -290,7 +303,10 @@ fn test_zero_alloc_set_slimmable_size() {
     let full_nam_path = model_path("wavenet_a2_full.nam");
     let lite_nam_path = model_path("wavenet_a2_lite.nam");
     if !full_nam_path.exists() || !lite_nam_path.exists() {
-        eprintln!("[STATUS] SKIP_OPTIONAL: model_not_found:a2_full_or_lite");
+        neural_amp_modeler_rs::testing::report_skip(
+            "zero_alloc_infer",
+            "model_not_found:a2_full_or_lite",
+        );
         return;
     }
 
@@ -337,8 +353,9 @@ fn test_zero_alloc_container_transition() {
     let full_nam_path = model_path("wavenet_a2_full.nam");
     let lite_nam_path = model_path("wavenet_a2_lite.nam");
     if !full_nam_path.exists() || !lite_nam_path.exists() {
-        eprintln!(
-            "[STATUS] SKIP_OPTIONAL: model_not_found:a2_full_or_lite — container transition test impossible"
+        neural_amp_modeler_rs::testing::report_skip(
+            "zero_alloc_infer",
+            "model_not_found:a2_full_or_lite",
         );
         return;
     }
@@ -456,7 +473,10 @@ fn test_zero_alloc_nondist_models() {
     let nondist_path = match neural_amp_modeler_rs::testing::fixtures::nondist_models_dir() {
         Some(p) => p,
         None => {
-            println!("[STATUS] SKIP_OPTIONAL: models_nondist_absent");
+            neural_amp_modeler_rs::testing::report_skip(
+                "zero_alloc_infer",
+                "models_nondist_absent",
+            );
             return;
         }
     };
@@ -477,7 +497,7 @@ fn test_zero_alloc_nondist_models() {
     }
 
     if models.is_empty() {
-        println!("[STATUS] SKIP_OPTIONAL: models_nondist_empty");
+        neural_amp_modeler_rs::testing::report_skip("zero_alloc_infer", "models_nondist_empty");
         return;
     }
 
@@ -542,8 +562,9 @@ fn test_zero_alloc_nondist_models() {
 fn test_zero_alloc_process_wavenet_lstm_condition_dsp() {
     let path = model_path("wavenet_condition_lstm_valid.nam");
     if !path.exists() {
-        eprintln!(
-            "[STATUS] SKIP_OPTIONAL: model_not_found:wavenet_condition_lstm_valid.nam — zero-alloc test"
+        neural_amp_modeler_rs::testing::report_skip(
+            "zero_alloc_infer",
+            "model_not_found:wavenet_condition_lstm_valid.nam",
         );
         return;
     }

@@ -85,7 +85,7 @@ fn oracle_domain_accepts_two_array_a1_and_a2() {
 #[test]
 fn oracle_domain_rejects_unknown_architecture() {
     let mut model = load_fixture("BossWN-standard.nam");
-    model.architecture = "SlimmableContainer".to_string();
+    model.architecture = "UnknownFutureArchitecture".to_string();
     assert!(matches!(
         super::oracle_domain(&model),
         Err(OracleError::UnsupportedArchitecture { .. })
@@ -93,13 +93,37 @@ fn oracle_domain_rejects_unknown_architecture() {
 }
 
 #[test]
-fn oracle_domain_rejects_container_fixture() {
+fn oracle_domain_and_forward_support_container_fixture() {
     let container = load_fixture("a2_example.nam");
     assert_eq!(container.architecture, "SlimmableContainer");
-    assert!(matches!(
-        super::oracle_domain(&container),
-        Err(OracleError::UnsupportedArchitecture { .. })
-    ));
+    assert!(
+        super::oracle_domain(&container).is_ok(),
+        "SlimmableContainer a2_example.nam must be supported natively in f64 oracle"
+    );
+
+    let input: Vec<f64> = (0..128).map(|i| 0.25 * (i as f64 * 0.05).sin()).collect();
+    let cfg = PrecisionConfig::default();
+
+    // Default (None) picks the highest max_value submodel (slot 1, max_value=1.0).
+    let default_out = super::try_oracle_forward(&container, &input, &cfg)
+        .expect("default SlimmableContainer f64 oracle must succeed");
+    let slot1_out = super::oracle_slimmable_container_forward(&container, &input, &cfg, Some(1.0))
+        .expect("slot 1 f64 oracle must succeed");
+    assert_eq!(default_out, slot1_out);
+    assert_eq!(default_out.len(), input.len());
+    assert!(default_out.iter().all(|s| s.is_finite()));
+
+    // Slot 0 (slim_value = 0.25 < 0.5) selects the first submodel and matches it directly.
+    let slot0_out = super::oracle_slimmable_container_forward(&container, &input, &cfg, Some(0.25))
+        .expect("slot 0 f64 oracle must succeed");
+    let sub0_json = container.config.submodels.as_ref().unwrap()[0]
+        .get("model")
+        .unwrap();
+    let sub0_data: NamModelData =
+        serde::Deserialize::deserialize(sub0_json).expect("deserialize submodel 0");
+    let sub0_direct =
+        super::try_oracle_forward(&sub0_data, &input, &cfg).expect("direct submodel 0 oracle");
+    assert_eq!(slot0_out, sub0_direct);
 }
 
 #[test]

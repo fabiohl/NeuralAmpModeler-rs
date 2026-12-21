@@ -11,8 +11,11 @@
 //! 3. Prewarm vs process broadcast consistency for `dsp_ch == 1` and `1 < dsp_ch < cond`.
 //! 4. Mathematical bit-exact parity against the f64 Reference Oracle broadcast contract.
 
-// Exact reference parity tests use explicit loop indexing and identity arithmetic.
-#![allow(clippy::needless_range_loop, clippy::identity_op)]
+#![expect(
+    clippy::needless_range_loop,
+    clippy::identity_op,
+    reason = "exact reference parity tests use explicit loop indexing and identity arithmetic"
+)]
 
 #[test]
 fn test_a2_dyn_broadcast_dsp_ch1_includes_channel_zero() {

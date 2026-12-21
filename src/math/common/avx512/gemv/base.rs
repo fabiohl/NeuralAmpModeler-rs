@@ -4,7 +4,7 @@
 //! AVX-512 dispatch macro for GEMV/GEMM/dot-product kernels (`impl_avx512_gemv!()`).
 //!
 //! Covers scalar `dot_product`, interleaved 4× and 1× variants,
-//! dual-frame dispatch, `gemm_vec`, bf16 fallback stubs, and transpose.
+//! dual-frame dispatch, `gemm_vec`, and transpose.
 //! Delegates to avx512-intrinsics kernels in [`crate::math::gemm`].
 //! Invoked by [`dispatch_simd!`].
 
@@ -15,30 +15,6 @@ macro_rules! impl_avx512_gemv {
         // Kernel uses min(a.len(), b.len()) as bound with unaligned 512-bit loads.
         unsafe fn dot_product(a: &[f32], b: &[f32]) -> f32 {
             crate::math::gemm::dot_basic::dot_product_avx512(a, b)
-        }
-        #[inline(always)]
-        // SAFETY: a and b are valid u16 slices; no AVX-512 requirement (fallback path).
-        unsafe fn dot_product_bf16(a: &[u16], b: &[u16]) -> f32 {
-            dot_product_bf16_fallback(a, b)
-        }
-        #[inline(always)]
-        // SAFETY: weights is a valid &[[u16; 4]] slice, state is a valid f32 slice;
-        // CPU supports AVX-512F+VL (verified by dispatch). Kernel uses unaligned loads.
-        unsafe fn dot_product_4x_interleaved(weights: &[[u16; 4]], state: &[f32]) -> [f32; 4] {
-            crate::math::gemm::dot_4x::dot_product_4x_interleaved_avx512(weights, state)
-        }
-        #[inline(always)]
-        // SAFETY: weights, state_f0, and state_f1 are valid slices;
-        // state_f0.len() == state_f1.len() == weights.len();
-        // CPU supports AVX-512F+VL (verified by dispatch).
-        unsafe fn dot_product_4x_interleaved_dual_frame(
-            weights: &[[u16; 4]],
-            state_f0: &[f32],
-            state_f1: &[f32],
-        ) -> ([f32; 4], [f32; 4]) {
-            crate::math::gemm::dot_4x::dot_product_4x_interleaved_dual_frame_avx512(
-                weights, state_f0, state_f1,
-            )
         }
         #[inline(always)]
         // SAFETY: weights and state are valid slices; weights.len() >= state.len();
@@ -167,18 +143,6 @@ macro_rules! impl_avx512_gemv {
             )
         }
         #[inline(always)]
-        // SAFETY: four weight slices and in_frame are valid u16 slices of equal length;
-        // fallback path, no AVX-512 requirement.
-        unsafe fn dot_product_bf16_4x(
-            w0: &[u16],
-            w1: &[u16],
-            w2: &[u16],
-            w3: &[u16],
-            in_frame: &[u16],
-        ) -> [f32; 4] {
-            dot_product_bf16_4x_fallback(w0, w1, w2, w3, in_frame)
-        }
-        #[inline(always)]
         // SAFETY: in_frame, weights, bias, out_frame are valid slices with
         // weights.len() >= in_frame.len() * out_frame.len(), bias.len() >= out_frame.len();
         // CPU supports AVX-512F+VL+F16C (verified by dispatch).
@@ -272,18 +236,6 @@ macro_rules! impl_avx512_gemv {
             }
         }
         #[inline(always)]
-        // SAFETY: in_frame (u16 quantized), weights (u16), bias (f32), out_frame (f32) are
-        // valid slices with matching dimensions; CPU supports AVX-512F (fallback path).
-        unsafe fn gemv_overwrite_bf16(
-            in_frame: &[u16],
-            weights: &[u16],
-            bias: &[f32],
-            out_frame: &mut [f32],
-            do_bias: bool,
-        ) {
-            gemv_overwrite_bf16_fallback(in_frame, weights, bias, out_frame, do_bias)
-        }
-        #[inline(always)]
         // SAFETY: in_frame, weights (4*gate concatenated), bias, out_gates are valid slices
         // with weights.len() == 4 * in_frame.len() * hidden_size,
         // out_gates.len() == 4 * hidden_size, bias.len() == 4 * hidden_size;
@@ -299,20 +251,6 @@ macro_rules! impl_avx512_gemv {
             unreachable!(
                 "gemv_overwrite_4gate is unused; 4-gate dispatch uses direct kernel functions"
             );
-        }
-        #[inline(always)]
-        // SAFETY: in_frame (u16 BF16), weights (u16 BF16), bias (f32), out_gates (f32) are
-        // valid slices with weights.len() == 4 * in_frame.len() * hidden_size,
-        // out_gates.len() == 4 * hidden_size; CPU supports AVX-512.
-        unsafe fn gemv_overwrite_bf16_4gate(
-            _in_frame: &[u16],
-            _weights: &[u16],
-            _bias: &[f32],
-            _out_gates: &mut [f32],
-            _hidden_size: usize,
-            _do_bias: bool,
-        ) {
-            unreachable!("AVX-512 IS_BF16=false; BF16 paths are dead code pruned in release");
         }
         #[inline(always)]
         // SAFETY: in_frames, weights, bias, out_frames are valid slices with lengths

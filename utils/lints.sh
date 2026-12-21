@@ -3,7 +3,7 @@
 # Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
 # lints.sh — Análise estática, formatação e conformidade textual. Classe A.
 # Uso: utils/lints.sh
-# Orçamento: 130
+# Orçamento: 145         # +15: guards for skip-bypass, host neutrality, isolation, and optional macOS clippy
 set -x; PS4='+ ${BASH_SOURCE##*/}:${LINENO}: '
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -64,10 +64,14 @@ else
   run_step clippy-aarch64 cross_clippy aarch64-unknown-linux-gnu
 fi
 installed_targets="$(rustup target list --installed)"
-for spec in clippy-win-x64:x86_64-pc-windows-msvc clippy-win-arm64:aarch64-pc-windows-msvc; do
+for spec in clippy-win-x64:x86_64-pc-windows-msvc clippy-win-arm64:aarch64-pc-windows-msvc clippy-macos-arm64:aarch64-apple-darwin; do
   p="${spec%%:*}"; t="${spec#*:}"; PHASE_NAME="$p"
   if printf '%s\n' "$installed_targets" | grep -qx "$t"; then
-    run_step "$p" cross_clippy "$t"
+    if [ "$t" = "aarch64-apple-darwin" ]; then
+      run_step "$p" cargo clippy --locked --lib --features rt-hardening --target "$t" -- -D warnings
+    else
+      run_step "$p" cross_clippy "$t"
+    fi
   else
     gap "$p:target-not-installed"
   fi
@@ -115,6 +119,18 @@ phase_policies() {
     s ~ /^(\/\/([^\/!]|$)|\/\*)/ { prev = 1; next }
     s != "" { prev = 0 }
     END { exit bad }' || rc=1
+  if git grep -nE '\[STATUS\] SKIP_' -- tests/ src/ ':!src/testing/' >/dev/null 2>&1; then
+    echo "ERROR: literal [STATUS] SKIP_ outside src/testing/ (use report_skip)" >&2; rc=1
+  fi
+  if git grep -nE 'PipeWire|NAM-Audio-Pipe|NAM-Plug|\bclap\b' -- src/ docs/ README.md | grep -viE 'legacy[-_]nam[-_]plugin|LegacyNamPlugin' >/dev/null 2>&1; then
+    echo "ERROR: host-specific reference found in engine src/docs/README" >&2; rc=1
+  fi
+  if git grep -nE '\.agents/|xerj' -- src/ docs/ README.md utils/ ':!utils/lints.sh' >/dev/null 2>&1; then
+    echo "ERROR: private governance reference found in public paths" >&2; rc=1
+  fi
+  if git grep -nE '\bSprint [0-9]+\b' -- src/ tests/ benches/ docs/ README.md ':!CHANGELOG.md' >/dev/null 2>&1; then
+    echo "ERROR: internal sprint reference found outside CHANGELOG.md" >&2; rc=1
+  fi
   return "$rc"
 }
 run_step policies phase_policies

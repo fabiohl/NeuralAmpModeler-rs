@@ -17,7 +17,7 @@
 
 /// 64-byte aligned memory primitives: `Aligned64` newtype and `AlignedVec`.
 pub mod aligned;
-/// AVX2 kernel implementations: activations, DSP, GEMV, reductions, BF16.
+/// AVX2 kernel implementations: activations, DSP, GEMV, reductions.
 pub(crate) mod avx2_impl;
 /// Half-precision (f16/bf16) conversion and helper types.
 pub mod half;
@@ -25,7 +25,7 @@ pub mod half;
 #[doc(hidden)]
 pub mod huge_alloc;
 pub use huge_alloc::HugePageVec;
-/// AVX-512 kernel implementations: activations, DSP/VNNI-BF16, reductions, BF16.
+/// AVX-512 kernel implementations: activations, DSP, reductions.
 ///
 /// **Notice:** AVX-512 is discouraged in production. See `docs/audio_fidelity_map.md` and `docs/architecture.md`.
 #[cfg(nam_avx512)]

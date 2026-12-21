@@ -19,8 +19,6 @@ mod isa_parity;
 mod sequential_cpp_parity;
 
 // ── Low-Level & Quantization Parity Submodules ──────────────────────────────
-#[path = "parity/lstm_gate_bf16_parity.rs"]
-mod lstm_gate_bf16_parity;
 #[path = "parity/lstm_scalar_bf16_parity.rs"]
 mod lstm_scalar_bf16_parity;
 #[path = "parity/parity_primitives.rs"]

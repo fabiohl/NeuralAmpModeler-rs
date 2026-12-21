@@ -163,13 +163,19 @@ fn measure_lstm_snr(golden_path: &str, model_filename: &str, label: &str) -> (f6
     let golden_full = fixtures_dir.join(golden_path);
 
     if !golden_full.exists() {
-        eprintln!("[STATUS] SKIP_OPTIONAL: golden_not_found:{}", golden_path);
+        neural_amp_modeler_rs::testing::report_skip(
+            label,
+            &format!("golden_not_found:{golden_path}"),
+        );
         return (f64::NAN, f64::NAN);
     }
 
     let nam_path = model_path(model_filename);
     if !nam_path.exists() {
-        eprintln!("[STATUS] SKIP_OPTIONAL: model_not_found:{}", model_filename);
+        neural_amp_modeler_rs::testing::report_skip(
+            label,
+            &format!("model_not_found:{model_filename}"),
+        );
         return (f64::NAN, f64::NAN);
     }
 
@@ -413,7 +419,10 @@ fn measure_lstm_snr_stress_v2(model_filename: &str, label: &str) -> (f64, f64) {
 
     let nam_path = model_path(model_filename);
     if !nam_path.exists() {
-        eprintln!("[STATUS] SKIP_OPTIONAL: model_not_found:{}", model_filename);
+        neural_amp_modeler_rs::testing::report_skip(
+            label,
+            &format!("model_not_found:{model_filename}"),
+        );
         return (f64::NAN, f64::NAN);
     }
 

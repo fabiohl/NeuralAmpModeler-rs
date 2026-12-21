@@ -627,17 +627,7 @@ pub(crate) fn cmd_dashboard(args: &[String]) {
     };
 
     let criterion_dir = criterion_available.then_some(criterion_candidate);
-
-    // The build script exports the canonical micro-bench batch size here; feed
-    // it to ingest so latency normalization never depends on a hard-coded copy.
-    let target_bench_constants = format!("{target_root}/bench_constants.env");
-    let bench_constants_env = if Path::new(&target_bench_constants).is_file() {
-        Some(target_bench_constants.as_str())
-    } else if Path::new("target/bench_constants.env").is_file() {
-        Some("target/bench_constants.env")
-    } else {
-        None
-    };
+    let _ = &target_root;
 
     let ingest_contract = Path::new(contract_path).is_file().then_some(contract_path);
     if let Err(e) = run_ingest(
@@ -649,7 +639,7 @@ pub(crate) fn cmd_dashboard(args: &[String]) {
         },
         None,
         criterion_dir,
-        bench_constants_env,
+        None,
         ingest_contract,
         Some(&report_path_str),
     ) {

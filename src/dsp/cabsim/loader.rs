@@ -56,6 +56,14 @@ impl CabSimLoadedIr {
     }
 
     /// Loads a mono or stereo WAV IR from in-memory bytes (off-RT only).
+    ///
+    /// For [`IrLevelPolicy::LegacyNamPlugin`], `policy` is evaluated at
+    /// `effective_rate` because [`ir_resample::resample_ir_aligned`] combines
+    /// the interpolating resampler (unit-impulse sum `effective_rate / original_rate`)
+    /// with the `original_rate / effective_rate` continuous-time integral scale,
+    /// yielding a unit DC sum (`1.0`). Applying `LegacyNamPlugin` at
+    /// `effective_rate` therefore produces the exact net convolution gain
+    /// `10^(-18/20) * 48000 / effective_rate`.
     #[cold]
     pub fn load_from_memory(
         data: &[u8],
@@ -89,6 +97,11 @@ impl CabSimLoadedIr {
             }
         }
 
+        // `resample_ir_aligned` preserves unit-impulse DC sum (1.0): the
+        // interpolating resampler's `effective_rate / original_rate` impulse sum
+        // cancels the `original_rate / effective_rate` scale. Evaluating at
+        // `effective_rate` keeps net LegacyNamPlugin gain at
+        // `10^(-18/20) * 48000 / effective_rate`.
         let gain = match right.as_mut() {
             Some(r) => apply_ir_level_policy_stereo(&mut left, r, policy, effective_rate),
             None => apply_ir_level_policy(&mut left, policy, effective_rate),

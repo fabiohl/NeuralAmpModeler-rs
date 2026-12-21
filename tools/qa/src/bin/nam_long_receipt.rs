@@ -273,6 +273,7 @@ fn cmd_append(args: &[String]) {
         git_sha,
         git_dirty,
         reason,
+        fail_reason: None,
     };
 
     if let Err(e) = append_line(&out, &receipt.render_jsonl_line()) {

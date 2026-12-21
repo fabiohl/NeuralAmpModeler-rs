@@ -653,3 +653,192 @@ fn set_slimmable_size_immediate_applies_to_every_phase() {
     bank.set_slimmable_size_immediate(0.5)
         .expect("no-op on plain WaveNet");
 }
+
+fn build_synth_1to2(seed: u32, block: usize) -> StaticModel {
+    use crate::models::a2::{ActivationType, GatingMode, WaveNetA2Dyn};
+
+    // Minimal 1→2 A2 model with head_kernel_size = 1 so polyphase equivalence
+    // with `dilation * M` can be verified directly against an M-dilated graph.
+    let mut m = WaveNetA2Dyn::new(
+        1,
+        3,
+        3,
+        2,
+        3,
+        3,
+        1,
+        &[2, 2],
+        &[1, 2],
+        vec![ActivationType::Tanh; 2],
+        vec![GatingMode::None; 2],
+        vec![None; 2],
+    )
+    .expect("create 1to2 WaveNetA2Dyn");
+    let mut state = seed;
+    let w_count = 3 + (2 * (3 * 3 * 2 + 3 + 3 + 9 + 3)) + (2 * 3 + 2);
+    let weights: Vec<f32> = (0..w_count)
+        .map(|_| {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            ((state >> 16) as f32 / 65_535.0 - 0.5) * 0.2
+        })
+        .collect();
+    m.set_weights(&weights).expect("set_weights 1to2");
+    m.set_max_buffer_size(block).expect("set_max_buffer_size");
+    StaticModel::WavenetA2Dyn(Box::new(m))
+}
+
+#[test]
+fn coupled_1to2_sri_matches_polyphase_reference_and_is_heap_free() {
+    use crate::dsp::oversample::OversampleEngine;
+    use crate::testing::pipeline_test_util::infra::{TrackingGuard, get_alloc_count};
+
+    let block = 64usize;
+    let input = excitation(block);
+
+    // Off bypass must match native 1→2 model bit-for-bit.
+    let mut native = build_synth_1to2(42, block);
+    let mut off_bank = SriModelBank::from_models(
+        OversampleFactor::Off,
+        block,
+        vec![build_synth_1to2(42, block)],
+    )
+    .expect("off 1to2 bank");
+    assert!(off_bank.is_coupled_1x2());
+    assert!(off_bank.is_sri_supported());
+    assert!(!off_bank.is_mono_model());
+    assert_eq!(off_bank.out_channels(), 2);
+
+    let mut nat_l = vec![0.0f32; block];
+    let mut nat_r = vec![0.0f32; block];
+    let mut off_l = vec![0.0f32; block];
+    let mut off_r = vec![0.0f32; block];
+    let in_ptrs = [input.as_ptr()];
+    let out_ptrs = [nat_l.as_mut_ptr(), nat_r.as_mut_ptr()];
+    // SAFETY: disjoint 64-sample slices matching `(1, 2)` geometry.
+    unsafe {
+        native.process_raw(in_ptrs.as_ptr(), out_ptrs.as_ptr(), block);
+    }
+    assert_eq!(
+        off_bank.process_1to2(&input, &mut off_l, &mut off_r, None),
+        block
+    );
+    assert_eq!(
+        off_l.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+        nat_l.iter().map(|v| v.to_bits()).collect::<Vec<_>>()
+    );
+    assert_eq!(
+        off_r.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+        nat_r.iter().map(|v| v.to_bits()).collect::<Vec<_>>()
+    );
+
+    // X2 and X4: verify bit-identical output against independent reference
+    // oversampler + M polyphase 1→2 instances + dual half-band decimators.
+    for factor in [OversampleFactor::X2, OversampleFactor::X4] {
+        let m = factor.multiplier();
+        let models: Vec<_> = (0..m).map(|_| build_synth_1to2(77, block)).collect();
+        let mut bank = SriModelBank::from_models(factor, block, models).expect("1to2 bank");
+        assert!(bank.is_coupled_1x2());
+        assert!(bank.is_sri_supported());
+        assert_eq!(bank.out_channels(), 2);
+        assert_eq!(bank.phase_count(), m);
+
+        let mut ref_os_l = OversampleEngine::new(factor, block).expect("os_l");
+        let mut ref_os_r = OversampleEngine::new(factor, block).expect("os_r");
+        let mut ref_phases: Vec<_> = (0..m).map(|_| build_synth_1to2(77, block)).collect();
+        let mut ref_os_in = vec![0.0f32; block * m];
+        let mut ref_os_out_l = vec![0.0f32; block * m];
+        let mut ref_os_out_r = vec![0.0f32; block * m];
+        let mut ref_l = vec![0.0f32; block];
+        let mut ref_r = vec![0.0f32; block];
+
+        let n_os = ref_os_l.upsample(&input, &mut ref_os_in, None);
+        for p in 0..m {
+            let pin: Vec<f32> = (0..block).map(|k| ref_os_in[k * m + p]).collect();
+            let mut pl = vec![0.0f32; block];
+            let mut pr = vec![0.0f32; block];
+            let ip = [pin.as_ptr()];
+            let op = [pl.as_mut_ptr(), pr.as_mut_ptr()];
+            // SAFETY: disjoint `block`-sample slices for `(1, 2)` model.
+            unsafe {
+                ref_phases[p].process_raw(ip.as_ptr(), op.as_ptr(), block);
+            }
+            for k in 0..block {
+                ref_os_out_l[k * m + p] = pl[k];
+                ref_os_out_r[k * m + p] = pr[k];
+            }
+        }
+        assert_eq!(
+            ref_os_l.downsample(&ref_os_out_l[..n_os], &mut ref_l, None),
+            block
+        );
+        assert_eq!(
+            ref_os_r.downsample(&ref_os_out_r[..n_os], &mut ref_r, None),
+            block
+        );
+
+        let mut got_l = vec![0.0f32; block];
+        let mut got_r = vec![0.0f32; block];
+        let allocs = {
+            let _guard = TrackingGuard::new();
+            assert_eq!(
+                bank.process_1to2(&input, &mut got_l, &mut got_r, None),
+                block
+            );
+            get_alloc_count()
+        };
+        assert_eq!(allocs, 0, "process_1to2 must not allocate on RT path");
+        assert_eq!(
+            got_l.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+            ref_l.iter().map(|v| v.to_bits()).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            got_r.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+            ref_r.iter().map(|v| v.to_bits()).collect::<Vec<_>>()
+        );
+        assert_ne!(got_l, got_r, "stereo 1→2 outputs must remain distinct");
+    }
+
+    // Fail-closed when calling process_1to2 on a mono (1, 1) bank.
+    let mono_data = load_data("BossWN-nano.nam");
+    let mut mono_bank =
+        SriModelBank::from_config(&mono_data, OversampleFactor::X2, block).expect("mono");
+    let mut bad_l = vec![1.0f32; block];
+    let mut bad_r = vec![1.0f32; block];
+    let rt = crate::common::spsc::RtStatusFlags::new();
+    assert_eq!(
+        mono_bank.process_1to2(&input, &mut bad_l, &mut bad_r, Some(&rt)),
+        0
+    );
+    assert!(bad_l.iter().all(|&v| v == 0.0));
+    assert!(bad_r.iter().all(|&v| v == 0.0));
+    assert!(rt.check_flag_acquire(crate::common::spsc::RT_STATUS_HOST_CONTRACT_VIOLATION));
+
+    // Fail-closed when calling mono process / process_crossfade on a 1→2 bank,
+    // and flag host-contract violation when oversampled process_1to2 truncates.
+    let models_1to2: Vec<_> = (0..2).map(|_| build_synth_1to2(77, block)).collect();
+    let mut bank_1to2 =
+        SriModelBank::from_models(OversampleFactor::X2, block, models_1to2).expect("1to2");
+    let rt_proc = crate::common::spsc::RtStatusFlags::new();
+    let mut mono_out = vec![1.0f32; block];
+    assert_eq!(bank_1to2.process(&input, &mut mono_out, Some(&rt_proc)), 0);
+    assert!(mono_out.iter().all(|&v| v == 0.0));
+    assert!(rt_proc.check_flag_acquire(crate::common::spsc::RT_STATUS_HOST_CONTRACT_VIOLATION));
+
+    let rt_xf = crate::common::spsc::RtStatusFlags::new();
+    let mut xf_out = vec![1.0f32; block];
+    assert_eq!(
+        bank_1to2.process_crossfade(&input, &mut xf_out, 1, 2, 0.0, 1.0, Some(&rt_xf)),
+        0
+    );
+    assert!(xf_out.iter().all(|&v| v == 0.0));
+    assert!(rt_xf.check_flag_acquire(crate::common::spsc::RT_STATUS_HOST_CONTRACT_VIOLATION));
+
+    let rt_trunc = crate::common::spsc::RtStatusFlags::new();
+    let mut short_l = vec![0.0f32; block - 1];
+    let mut short_r = vec![0.0f32; block - 1];
+    assert_eq!(
+        bank_1to2.process_1to2(&input, &mut short_l, &mut short_r, Some(&rt_trunc)),
+        block - 1
+    );
+    assert!(rt_trunc.check_flag_acquire(crate::common::spsc::RT_STATUS_HOST_CONTRACT_VIOLATION));
+}

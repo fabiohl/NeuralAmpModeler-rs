@@ -17,6 +17,7 @@
 //! AVX2/AVX-512 SIMD butterfly kernels, dispatched at runtime through
 //! the crate-internal `dispatch_simd!` macro.
 
+#[cfg(not(nam_avx512))]
 use crate::math::common::dispatch_simd;
 use std::f64::consts::TAU;
 use std::ops::{Add, Mul, Neg, Sub};
@@ -300,6 +301,9 @@ impl<T: FftFloat> FftPlanner<T> {
     ///   `self.n`, established at construction.
     #[inline]
     unsafe fn run_butterflies_unchecked(&self, re: &mut [T], im: &mut [T], inverse: bool) {
+        #[cfg(nam_avx512)]
+        let use_avx512 = crate::math::common::effective_instruction_set()
+            == crate::math::common::InstructionSet::Avx512;
         let n = self.n;
         let mut len = 2;
         let mut stage_idx = 0usize;
@@ -326,6 +330,30 @@ impl<T: FftFloat> FftPlanner<T> {
                 let re_ptr = re.as_mut_ptr() as *mut f32;
                 let im_ptr = im.as_mut_ptr() as *mut f32;
 
+                #[cfg(nam_avx512)]
+                {
+                    use crate::math::common::traits::SimdMath;
+                    if use_avx512 {
+                        for k in (0..n).step_by(len) {
+                            // SAFETY: `re`/`im` span `n` elements, `k + len <= n` for each group start `k`, and the twiddle tables hold `half` entries at `tw_offset` (see the `# Safety` contract above).
+                            unsafe {
+                                crate::math::common::Avx512Math::fft_butterfly_stage(
+                                    re_ptr, im_ptr, half, tw_re_ptr, tw_im_ptr, k, inverse,
+                                );
+                            }
+                        }
+                    } else {
+                        for k in (0..n).step_by(len) {
+                            // SAFETY: same bounds as the AVX-512 branch above.
+                            unsafe {
+                                crate::math::common::Avx2Math::fft_butterfly_stage(
+                                    re_ptr, im_ptr, half, tw_re_ptr, tw_im_ptr, k, inverse,
+                                );
+                            }
+                        }
+                    }
+                }
+                #[cfg(not(nam_avx512))]
                 for k in (0..n).step_by(len) {
                     // SAFETY: `re`/`im` span `n` elements, `k + len <= n` for each group start `k`, and the twiddle tables hold `half` entries at `tw_offset` (see the `# Safety` contract above).
                     unsafe {

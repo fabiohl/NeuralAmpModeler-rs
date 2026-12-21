@@ -66,6 +66,8 @@ pub(crate) fn a2_prewarm_common(
     head_accum: &mut [f32],
     head_write_pos: &mut usize,
 ) {
+    // Zero the full logical MirroredBuffer range so mirrored history slots
+    // cannot retain stale samples across arbitrary dilations after a dirty run.
     for buf in layer_buffers.iter_mut() {
         buf.fill(0.0);
     }
@@ -80,7 +82,7 @@ pub(crate) fn a2_prewarm_common(
 pub mod static_mod;
 pub use static_mod::WaveNetA2;
 mod weight_updates;
-pub use weight_updates::A2WeightUpdateError;
+pub use weight_updates::{A2WeightCrossfadeScratch, A2WeightUpdateError};
 
 /// Multi-array cascaded WaveNet A2 model (`WaveNetA2Cascade`).
 pub mod cascade;

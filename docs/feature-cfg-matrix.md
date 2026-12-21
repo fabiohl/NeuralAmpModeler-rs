@@ -28,7 +28,7 @@ document and the source disagree, the source wins — file an issue.
 | `pinned`                               | Cargo feature                           | any                      | no      | Nothing in `src/`. Only lifts `required-features` on the `rt_pinned` / `soak_pinned` test targets (used by `utils/tests-long.sh`).                                                     |
 | `avx512`                               | Cargo feature                           | **x86_64 only** (see §2) | no      | Opt-in, experimental AVX-512 kernels and dispatch for research and cross-ISA validation. Never a default; not a production recommendation.                                             |
 | `rt-hardening`                         | Cargo feature                           | Linux, macOS             | no      | `rt_hardening` module: THP/`mlockall`/`SCHED_FIFO`/affinity/`/dev/cpu_dma_latency` (Linux); QoS/time-constraint/`mlock_region`/Audio Workgroups (macOS). Compile-time no-op elsewhere. |
-| `on-demand`                            | Cargo feature                           | any                      | no      | Internal diagnostic probes (`wavenet_ch12_diagnostic_test`, `tsc_test`, `lstm_gate_bf16_parity`). Never enabled by CI or release scripts.                                              |
+| `on-demand`                            | Cargo feature                           | any                      | no      | Internal diagnostic probes (`wavenet_ch12_diagnostic_test`, `tsc_test`). Never enabled by CI or release scripts.                                                                      |
 | `nam_avx512`                           | custom `cfg` (build.rs)                 | x86_64 only              | no      | The **actual compilation gate** for every AVX-512 kernel. Emitted only when `CARGO_FEATURE_AVX512` is set **and** `CARGO_CFG_TARGET_ARCH == "x86_64"`. Never emitted otherwise.        |
 | `docsrs`                               | custom `cfg` (docs.rs / `RUSTDOCFLAGS`) | docs builds              | n/a     | Enables `#![feature(doc_cfg)]` and the `doc(cfg(...))` badges on gated items. No runtime effect.                                                                                       |
 | `target_arch = "x86_64"` / `"aarch64"` | built-in                                | —                        | —       | Compile-time baseline selection (AVX2+FMA vs NEON), intrinsic implementations, `SystemSnapshot` feature detection.                                                                     |
@@ -159,8 +159,7 @@ and `ModelLoader::channel_mode`.
   — expected, not a defect.
 - On aarch64 targets the AVX-512 items do not exist (§2), so their absence from
   aarch64 docs is correct; the badge vocabulary never over-claims there.
-- `cargo clippy` and CI do **not** run rustdoc; doc coverage is limited to the local
-  `lints.sh` x86_64 run plus this matrix's verification below.
+- `cargo clippy` does **not** run rustdoc; CI doc coverage is limited to the `x86_64-linux` host `utils/lints.sh` run (`cargo doc --all-features`) plus this matrix's local verification below.
 
 ## 5. Verification status (commit `1691491`)
 
@@ -171,8 +170,9 @@ The AVX-512 symbols are absent from the three aarch64 doc trees (verified by gre
 the only AVX-512 mention visible there is the `avx512` feature row in the crate-level
 feature table, which accurately documents that the feature is experimental and x86_64-only.
 
-CI (GitHub Actions, `.github/workflows/ci.yml`) does **not** build docs for any target;
-`x86_64-linux` runs `./utils/lints.sh`, whose phase 5 is stable host `cargo doc`.
+CI (GitHub Actions, `.github/workflows/ci.yml`) runs per-target doc builds only on
+`x86_64-linux` via `./utils/lints.sh`, whose phase 5 is stable host `cargo doc --all-features`;
+the other four targets are not doc-built in CI.
 docs.rs publication evidence is unavailable until the next crates.io release.
 
 ### Open GAPs (not evidence of conformance)
@@ -183,9 +183,10 @@ docs.rs publication evidence is unavailable until the next crates.io release.
   stable rustdoc does not report.
 - **GAP-docs-3:** CI doc coverage is host-only; per-target rustdoc warnings on the
   four non-Linux targets are verified locally only, not enforced in CI.
-- **GAP-cfg-1:** AVX-512 absence on aarch64 is guaranteed by construction
-  (`nam_avx512` never emitted) and by local doc builds; no cross-run binary inspection
-  (`nm`/`objdump`) is performed by any gate on default artifacts.
+- **GAP-cfg-1 (closed):** Default `x86_64` release artifacts are audited in the
+  `isa-codegen` phase of `utils/tests-long.sh` via `objdump -d` to confirm zero
+  `zmm`/opmask EVEX instructions when `avx512` is not enabled. On `aarch64`,
+  `nam_avx512` is never emitted by construction.
 
 ## 6. Rules for new gated public items
 

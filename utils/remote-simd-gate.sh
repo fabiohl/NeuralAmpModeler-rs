@@ -38,7 +38,7 @@ elif [[ "${CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER:-}" =~ sde ]]; then
   echo "Hardware: Intel SDE Emulation" > "$log_probe"; emit "PHASE: preflight PASS log=$log_probe"
 else
   rc_probe=0
-  cargo run --quiet --bin simd_probe -- --check-avx512 > "$log_probe" 2>&1 || rc_probe=$?
+  cargo run --quiet --locked --bin simd_probe -- --check-avx512 > "$log_probe" 2>&1 || rc_probe=$?
   case "$rc_probe" in
     0) emit "PHASE: preflight PASS log=$log_probe" ;;
     3) GAPS+=("avx512-not-detected"); emit "PHASE: preflight GAP avx512-not-detected"; finish; exit 0 ;;
@@ -89,8 +89,8 @@ fi
 if [ "$USE_SDE" -eq 0 ] && [ "$SKIP_BENCH" -eq 0 ]; then
   PHASE_NAME=bench; phase bench
   log_bench="$LOG_DIR/remote-simd-bench.log"; rc_bench=0
-  cargo bench --features avx512 --bench inference_bench -- ISA_Compare > "$log_bench" 2>&1 || rc_bench=$?
-  cargo run --quiet -p nam-qa --bin nam_remote_simd_receipt -- --criterion-dir "target/criterion" --out "$RECEIPT_OUT" --check >> "$log_bench" 2>&1 || rc_bench=$?
+  cargo bench --locked --features avx512 --bench inference_bench -- ISA_Compare > "$log_bench" 2>&1 || rc_bench=$?
+  cargo run --quiet --locked -p nam-qa --bin nam_remote_simd_receipt -- --criterion-dir "target/criterion" --out "$RECEIPT_OUT" --check >> "$log_bench" 2>&1 || rc_bench=$?
   if [ "$rc_bench" -eq 0 ]; then emit "PHASE: bench PASS log=$log_bench"
   else FAILS+=("bench"); emit "PHASE: bench FAIL rc=$rc_bench log=$log_bench"; finish || true; exit 1
   fi

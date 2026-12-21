@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
 // Specialized GEMM micro-kernels utilize unsafe SIMD intrinsics and parameter lists.
-#![allow(clippy::missing_safety_doc, clippy::too_many_arguments)]
+#![allow(clippy::too_many_arguments)]
 
 //! Scalar / generic reference implementation for fused residual batch GEMM kernels.
 
@@ -21,7 +21,7 @@
 /// `num_frames * in_len` / `num_frames * out_len`, both of which are `<=` their
 /// slice lengths by the truncated division, so trailing elements (when the
 /// lengths are not exact multiples of `num_frames`) are ignored safely.
-pub unsafe fn fused_gemm_residual_batch_scalar(
+pub(crate) unsafe fn fused_gemm_residual_batch_scalar(
     in_frames: &[f32],
     weights: &[f32],
     bias: &[f32],
@@ -64,7 +64,7 @@ pub unsafe fn fused_gemm_residual_batch_scalar(
 ///
 /// # Safety
 /// Preconditions are identical to [`fused_gemm_residual_batch_scalar`].
-pub unsafe fn fused_gemm_residual_batch_f32_scalar(
+pub(crate) unsafe fn fused_gemm_residual_batch_f32_scalar(
     in_frames: &[f32],
     weights: &[f32],
     bias: &[f32],

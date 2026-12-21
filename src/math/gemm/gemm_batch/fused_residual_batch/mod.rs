@@ -6,13 +6,15 @@
 mod avx2;
 #[cfg(nam_avx512)]
 mod avx512;
+#[cfg(test)]
 mod scalar;
 
-pub use avx2::*;
+pub(crate) use avx2::*;
+pub use avx2::{fused_gemm_residual_batch_f32_12x12, fused_gemm_residual_batch_f32_const};
 #[cfg(nam_avx512)]
-#[cfg_attr(docsrs, doc(cfg(feature = "avx512")))]
-pub use avx512::*;
-pub use scalar::*;
+pub(crate) use avx512::*;
+#[cfg(test)]
+pub(crate) use scalar::*;
 
 #[cfg(test)]
 #[path = "fused_residual_batch_test.rs"]

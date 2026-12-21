@@ -21,28 +21,6 @@ macro_rules! impl_avx2_gemv {
 
         #[inline(always)]
         // SAFETY: slices are valid; CPU supports AVX2+FMA (x86-64-v3, verified by dispatch).
-        unsafe fn dot_product_4x_interleaved(weights: &[[u16; 4]], state: &[f32]) -> [f32; 4] {
-            // SAFETY: arguments satisfy the function's documented invariants.
-            unsafe { super::super::gemm::dot_4x::dot_product_4x_interleaved_avx2(weights, state) }
-        }
-
-        #[inline(always)]
-        // SAFETY: slices are valid; CPU supports AVX2+FMA (x86-64-v3, verified by dispatch).
-        unsafe fn dot_product_4x_interleaved_dual_frame(
-            weights: &[[u16; 4]],
-            state_f0: &[f32],
-            state_f1: &[f32],
-        ) -> ([f32; 4], [f32; 4]) {
-            // SAFETY: arguments satisfy the function's documented invariants.
-            unsafe {
-                super::super::gemm::dot_4x::dot_product_4x_interleaved_dual_frame_avx2(
-                    weights, state_f0, state_f1,
-                )
-            }
-        }
-
-        #[inline(always)]
-        // SAFETY: slices are valid; CPU supports AVX2+FMA (x86-64-v3, verified by dispatch).
         unsafe fn dot_product_4x_f32(weights: &[[f32; 4]], state: &[f32]) -> [f32; 4] {
             // SAFETY: arguments satisfy the function's documented invariants.
             unsafe { super::super::gemm::dot_4x::dot_product_4x_f32_avx2(weights, state) }
@@ -303,20 +281,6 @@ macro_rules! impl_avx2_gemv {
             }
         }
 
-        /// Version that overwrites the output buffer accepting input data represented in BF16 (16-bit)
-        /// and BF16 weights, performing accumulation in f32 to preserve fidelity.
-        #[inline(always)]
-        // SAFETY: slices are valid; CPU supports AVX2+FMA (x86-64-v3, verified by dispatch).
-        unsafe fn gemv_overwrite_bf16(
-            _in_frame: &[u16],
-            _weights: &[u16],
-            _bias: &[f32],
-            _out_frame: &mut [f32],
-            _do_bias: bool,
-        ) {
-            unreachable!("AVX2 IS_BF16=false; BF16 paths are never reached at runtime")
-        }
-
         // LSTM Gates (4-gate): Simultaneously computes the 4 memory controls of the LSTM network.
         // Gate computation (Input, Forget, Cell Candidate, and Output) shares the same input
         // states. Computing them in parallel drastically reduces cache jumps.
@@ -333,21 +297,6 @@ macro_rules! impl_avx2_gemv {
             unreachable!(
                 "gemv_overwrite_4gate is unused; 4-gate dispatch uses direct kernel functions"
             );
-        }
-
-        /// Equivalent to `gemv_overwrite_4gate` but processing input data represented
-        /// in the BF16 reduced precision format.
-        #[inline(always)]
-        // SAFETY: slices are valid; CPU supports AVX2+FMA (x86-64-v3, verified by dispatch).
-        unsafe fn gemv_overwrite_bf16_4gate(
-            _in_frame: &[u16],
-            _weights: &[u16],
-            _bias: &[f32],
-            _out_gates: &mut [f32],
-            _hidden_size: usize,
-            _do_bias: bool,
-        ) {
-            unreachable!("AVX2 IS_BF16=false; BF16 paths are never reached at runtime")
         }
 
         #[inline(always)]

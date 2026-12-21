@@ -60,10 +60,10 @@ fn chain_two_linears(first: &[f32], second: &[f32]) -> Result<Box<SequentialMode
 }
 
 /// Builds a fresh zero-weight [`LstmModel1`] stage (1->1) as a static model.
-// LstmModel1::new() is constructor-based (recurrent state zeroed by
-// construction), not a field-complete Default; box_default fires on the
-// explicit construction pattern anyway.
-#[expect(clippy::box_default)]
+#[expect(
+    clippy::box_default,
+    reason = "LstmModel1::new() is constructor-based, not field-complete Default"
+)]
 fn lstm_stage() -> StaticModel {
     StaticModel::Lstm1x3(Box::new(LstmModel1::<3, 4, 12>::new()))
 }

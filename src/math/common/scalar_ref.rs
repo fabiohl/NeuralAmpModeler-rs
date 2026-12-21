@@ -2,11 +2,7 @@
 // Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
 
 // Scalar reference implementations mirror SIMD function signatures.
-#![allow(
-    unsafe_op_in_unsafe_fn,
-    clippy::missing_safety_doc,
-    clippy::too_many_arguments
-)]
+#![allow(unsafe_op_in_unsafe_fn, clippy::too_many_arguments)]
 
 //! Scalar Reference Implementations for DSP math kernels.
 //!
@@ -37,13 +33,10 @@ pub mod convolution;
 pub mod dot;
 /// GEMM and GEMV fallback implementations.
 pub mod gemm;
-/// LSTM gate fallback implementations.
-pub mod lstm;
 /// Miscellaneous utility and helper fallback implementations.
 pub mod utility;
 
 pub use convolution::*;
 pub use dot::*;
 pub use gemm::*;
-pub use lstm::*;
 pub use utility::*;

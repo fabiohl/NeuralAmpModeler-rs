@@ -2989,8 +2989,9 @@ fn test_sequential_fixture_loads_and_processes() {
     models_dir.push("tests/fixtures/models");
     let path = models_dir.join("sequential_linear_chain.nam");
     if !path.exists() {
-        eprintln!(
-            "[STATUS] SKIP_CAPABILITY reason=\"fixture_not_found:sequential_linear_chain.nam\""
+        crate::testing::report_skip(
+            "test_sequential_fixture_loads_and_processes",
+            "fixture_not_found:sequential_linear_chain.nam",
         );
         eprintln!(
             "Generate fixtures by running: python3 tests/fixtures/generate_namcore_v060_fixtures.py"
@@ -3195,7 +3196,10 @@ fn test_sequential_fixture_dec01_parametrized() {
     for (fixture, expect_load) in cases {
         let path = models_dir.join(fixture);
         if !path.exists() {
-            eprintln!("[STATUS] SKIP_CAPABILITY reason=\"fixture_not_found:{fixture}\"");
+            crate::testing::report_skip(
+                "nam_json_test::sequential_cases",
+                &format!("fixture_not_found:{fixture}"),
+            );
             eprintln!(
                 "Generate fixtures by running: python3 tests/fixtures/generate_namcore_v060_fixtures.py"
             );

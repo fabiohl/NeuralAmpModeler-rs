@@ -914,8 +914,10 @@ fn wavenet_thresholds(channels: u32) -> (f64, f64, Option<f64>) {
 /// `mse_limit` is `None` when MSE gate is not applicable (ESR is the primary gate,
 /// explicit `MseGate::NotApplicable` semantics).
 /// `mrstft_max` is asserted as a hard gate at 44.1/48 kHz.
-// Threshold tuple bundles (mse_limit, esr_limit, mrstft_max, lufs_max).
-#[allow(clippy::type_complexity, clippy::allow_attributes)]
+#[expect(
+    clippy::type_complexity,
+    reason = "threshold tuple bundles (mse_limit, esr_limit, mrstft_max, lufs_max)"
+)]
 pub fn get_calibrated_threshold(
     model_name: &str,
 ) -> Option<(Option<f64>, f64, Option<f64>, Option<f64>)> {

@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
 
 // SIMD kernel implementation using specialized parameter lists.
-#![allow(clippy::missing_safety_doc, clippy::too_many_arguments)]
+#![allow(clippy::too_many_arguments)]
 
 //! SIMD (AVX2/FMA, NEON) kernels for grouped dilated causal Conv1D.
 //!
@@ -370,7 +370,7 @@ unsafe fn process_single_frame_depthwise_neon(
 ///   baseline NEON on aarch64; `#[target_feature]` does not check CPU support.
 #[cfg_attr(target_arch = "x86_64", target_feature(enable = "avx2,fma"))]
 #[cfg_attr(target_arch = "aarch64", target_feature(enable = "neon"))]
-pub unsafe fn grouped_conv1d_single_frame_simd(
+pub(crate) unsafe fn grouped_conv1d_single_frame_simd(
     conv: &A2GroupedConv1d,
     layer_buffer: &[f32],
     out_frame: &mut [f32],

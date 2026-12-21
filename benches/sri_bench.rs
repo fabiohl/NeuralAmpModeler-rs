@@ -23,8 +23,7 @@
 //!   (`upsample → deinterleave → 4 × phase process → reinterleave →
 //!   downsample`) at the standard 64-sample native block.
 //! * `RT_SRI_4x_Kernels_Deinterleave` / `RT_SRI_4x_Kernels_Reinterleave` — the
-//!   `x4` phase-plane transposition kernels in isolation, which is where the
-//!   SIMD work of the Sprint 5 optimization lands.
+//!   `x4` phase-plane transposition kernels in isolation.
 //!
 //! ## Running
 //!
@@ -33,7 +32,7 @@
 //! cargo bench --bench sri_bench
 //!
 //! # Isolated core reserved for the operator (see NAM_BENCH_CORE)
-//! NAM_BENCH_CORE=8 cargo bench --bench sri_bench
+//! NAM_BENCH_CORE=<cpu> cargo bench --bench sri_bench
 //! ```
 //!
 //! The measurement must be taken on an idle, isolated CPU core: the polyphase

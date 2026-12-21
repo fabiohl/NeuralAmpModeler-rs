@@ -725,10 +725,14 @@ pub static F64_ORACLE_FIXTURE_TABLE: &[(&str, &str)] = &[
 /// Returns whether the f64-oracle fixture for `family` is a **substitute** for
 /// the model actually measured by the fidelity contract.
 ///
-/// Container families have no independent f64 reference in the oracle; their
-/// `esr_f64` value comes from an A2 fixture. That value describes the
-/// substitute fixture, not the container, and must never be presented as a
-/// container f64 measurement.
+/// The `f64` oracle now evaluates `SlimmableContainer` natively via
+/// `oracle_slimmable_container_forward` / `try_oracle_forward` (delegating to
+/// the active submodel's `f64` evaluator). However, the current contract JSON
+/// still joins `Container *`, `Container File *` and `SlimmableContainer`
+/// labels against the underlying A2 fixture baselines (`wavenet_a2_*.nam`)
+/// until an operator-owned `--save` records dedicated container baselines.
+/// That proxy value describes the substitute fixture and must never be
+/// presented as an independent container contract measurement.
 pub fn f64_oracle_fixture_is_substitute(family: &str) -> bool {
     family.starts_with("Container ")
         || family.starts_with("Container File ")

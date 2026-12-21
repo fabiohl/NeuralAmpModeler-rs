@@ -301,44 +301,6 @@ fn test_tanh_and_accumulate_with_seed() {
 }
 
 #[test]
-fn test_store_bf16_avx2() {
-    let vals = [
-        1.0f32, 2.0f32, 3.0f32, 4.0f32, 5.0f32, 6.0f32, 7.0f32, 8.0f32,
-    ];
-    let mut dest = [0u16; 8];
-    // SAFETY: Preconditions (alignment, bounds, size) are guaranteed by caller of this SIMD/unsafe function.
-    unsafe {
-        let v = crate::arch::simd::_mm256_loadu_ps(vals.as_ptr());
-        Avx2Math::store_bf16(dest.as_mut_ptr(), v);
-    }
-    for i in 0..8 {
-        assert_eq!(dest[i], (vals[i].to_bits() >> 16) as u16);
-    }
-}
-
-/// Ensures that saving compact data (bfloat16) using the full AVX-512
-/// width (512 bits) is done without data loss or corruption.
-#[cfg(nam_avx512)]
-#[test]
-fn test_store_bf16_avx512() {
-    // F+VL required: Avx512Math::store_bf16 lowers via 512-bit shift/pack
-    // (F+VL per dispatch docs); solo-F would risk SIGILL on partial subsets.
-    if !is_x86_feature_detected!("avx512f") || !is_x86_feature_detected!("avx512vl") {
-        return;
-    }
-    let vals: Vec<f32> = (0..16).map(|i| i as f32 + 1.0).collect();
-    let mut dest = [0u16; 16];
-    // SAFETY: Preconditions (alignment, bounds, size) are guaranteed by caller of this SIMD/unsafe function.
-    unsafe {
-        let v = core::arch::x86_64::_mm512_loadu_ps(vals.as_ptr());
-        Avx512Math::store_bf16(dest.as_mut_ptr(), v);
-    }
-    for i in 0..16 {
-        assert_eq!(dest[i], (vals[i].to_bits() >> 16) as u16);
-    }
-}
-
-#[test]
 fn test_compute_energy_parity() {
     let data: Vec<f32> = (0..100).map(|i| i as f32 * 0.01).collect();
     // SAFETY: Preconditions (alignment, bounds, size) are guaranteed by caller of this SIMD/unsafe function.
@@ -676,17 +638,6 @@ fn f32_to_bf16_ref(src: &[f32]) -> Vec<u16> {
     src.iter().map(|s| (s.to_bits() >> 16) as u16).collect()
 }
 
-/// Generates pseudo-random BF16 data from deterministic seeds.
-#[cfg(nam_avx512)]
-fn gen_bf16_data(len: usize, seed: f32) -> Vec<u16> {
-    (0..len)
-        .map(|i| {
-            let v = (i as f32 * 1.7 + seed).sin() * 0.8 + (i as f32 * 0.3).cos();
-            (v.to_bits() >> 16) as u16
-        })
-        .collect()
-}
-
 /// Verifies that the F32→BF16 conversion via AVX-512 produces the same bits
 /// as the scalar reference, including in the remainder (< 16 elements).
 #[cfg(nam_avx512)]
@@ -717,44 +668,6 @@ fn test_f32_to_bf16_avx512_regression() {
             len,
             &dest[..],
             &expected[..]
-        );
-    }
-}
-
-/// Validates that dot_product_bf16_avx512 matches the scalar fallback (already correct).
-#[cfg(nam_avx512)]
-#[test]
-fn test_dot_product_bf16_avx512_regression() {
-    if !is_x86_feature_detected!("avx512bf16") {
-        eprintln!(
-            "[STATUS] SKIP_CAPABILITY reason=\"avx512bf16_not_detected\" \
-             test=\"common_test::test_dot_product_bf16_avx512_regression\""
-        );
-        return;
-    }
-
-    let sizes = [
-        0, 1, 2, 3, 7, 8, 15, 16, 17, 31, 32, 33, 63, 64, 127, 128, 255, 256, 511, 512,
-    ];
-    for &len in &sizes {
-        let a = gen_bf16_data(len, 0.5);
-        let b = gen_bf16_data(len, -1.3);
-        // SAFETY: Preconditions (alignment, bounds, size) are guaranteed by caller of this SIMD/unsafe function.
-        let expected = unsafe { crate::math::common::dot_product_bf16_fallback(&a, &b) };
-        // SAFETY: Preconditions (alignment, bounds, size) are guaranteed by caller of this SIMD/unsafe function.
-        let result = unsafe { crate::math::gemm::dot_basic::dot_product_bf16_avx512(&a, &b) };
-
-        // Measured: len=255 ref=109.59302 err=2.29e-5 (~1.75 ULP at magnitude 109.6).
-        let error = (result - expected).abs();
-        let tol = 1e-4_f32.max(expected.abs() * 1e-5);
-        assert!(
-            error < tol,
-            "BF16 dot product diverged at len={}: simd={}, ref={}, err={}, tol={}",
-            len,
-            result,
-            expected,
-            error,
-            tol
         );
     }
 }

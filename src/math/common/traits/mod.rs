@@ -7,12 +7,9 @@
 pub mod gemm;
 /// Vector reduction, energy, and norm trait bounds.
 pub mod reduce;
-/// Core SIMD register and arithmetic trait bounds.
-pub mod simd;
 
 pub use gemm::*;
 pub use reduce::*;
-pub use simd::*;
 
 use super::InstructionSet;
 
@@ -23,7 +20,7 @@ use super::InstructionSet;
 /// All implementations of this trait use x86-64 SIMD intrinsics that require
 /// specific CPU features (AVX2+FMA minimum, enforced project-wide via `x86-64-v3`
 /// in `.cargo/config.toml`). Dynamic dispatch only selects higher extensions
-/// (AVX-512, AVX-512VNNI+BF16) at runtime via `SimdMathConfig::current()`.
+/// (AVX-512) at runtime via `SimdMathConfig::current()`.
 ///
 /// Each method documents its own preconditions below. In general:
 /// - **All** pointer/slice arguments must be valid (non-null, within allocation,
@@ -37,7 +34,6 @@ use super::InstructionSet;
 ///   any other access during the call.
 /// - Input values must be finite IEEE 754 `f32`; behavior with NaN/Inf is
 ///   implementation-defined.
-/// - BF16-typed slices (`&[u16]`) must contain valid BF16 bit patterns.
 ///
 /// # Operation Groups
 ///
@@ -45,7 +41,6 @@ use super::InstructionSet;
 /// - **(A) Dot Products**: Scalar/4x/dual-frame dot products (e.g., `dot_product`).
 /// - **(B) GEMV/GEMM Fused**: Fused matrix-vector/matrix-matrix kernels (e.g., `fused_add_gemv`).
 /// - **(C) Activations**: Tanh/sigmoid activation functions and gated fusions (e.g., `tanh_slice`).
-/// - **(D) Conversions**: f32 ↔ bf16 conversion utilities (e.g., `f32_to_bf16`).
 /// - **(E) LSTM Gates**: Specific kernels for LSTM cell gates (e.g., `fused_lstm_gates_dyn`).
 /// - **(F) Complex MAC**: Complex multiply-accumulate spectral kernels.
 /// - **(G) FFT Butterfly**: SIMD Radix-2 DIT FFT butterfly stages.
@@ -53,9 +48,6 @@ use super::InstructionSet;
 pub trait SimdMath {
     /// SIMD register type used (e.g.: __m256 or __m512).
     type V: Copy;
-
-    /// Indicates whether this implementation uses weights and signals in BF16 format.
-    const IS_BF16: bool = false;
 
     /// ISA that this implementation targets (compile-time constant for monomorphization).
     const ISA: InstructionSet;
@@ -69,38 +61,6 @@ pub trait SimdMath {
     /// # Safety
     /// `a` and `b` must be valid slices.
     unsafe fn dot_product(a: &[f32], b: &[f32]) -> f32;
-
-    /// Computes the dot product between two BF16 vectors.
-    ///
-    /// Effective length is `min(a.len(), b.len())`. No alignment required.
-    ///
-    /// # Safety
-    /// `a` and `b` must be valid slices with valid BF16 bit patterns.
-    unsafe fn dot_product_bf16(a: &[u16], b: &[u16]) -> f32;
-
-    /// Computes 4 simultaneous BF16 dot products (interleaved) with f32 input.
-    ///
-    /// No alignment required. The output is `[a·w0, a·w1, a·w2, a·w3]`
-    /// where each `w_k` is the k-th column of the interleaved weight matrix.
-    ///
-    /// # Safety
-    /// `weights.len() >= state.len()`. Both slices must be valid
-    /// and accessible for reading.
-    unsafe fn dot_product_4x_interleaved(weights: &[[u16; 4]], state: &[f32]) -> [f32; 4];
-
-    /// Computes 4 simultaneous BF16 dot products (interleaved) for 2 parallel frames.
-    /// Returns `(results_f0, results_f1)`.
-    ///
-    /// No alignment required.
-    ///
-    /// # Safety
-    /// `weights.len() >= max(state_f0.len(), state_f1.len())`.
-    /// All slices must be valid and accessible for reading.
-    unsafe fn dot_product_4x_interleaved_dual_frame(
-        weights: &[[u16; 4]],
-        state_f0: &[f32],
-        state_f1: &[f32],
-    ) -> ([f32; 4], [f32; 4]);
 
     /// Computes 4 simultaneous dot products with native f32 weights.
     ///
@@ -263,21 +223,6 @@ pub trait SimdMath {
         init_f1: &[f32; 16],
     ) -> ([f32; 16], [f32; 16]);
 
-    /// Computes 4 simultaneous BF16 dot products with separate weight vectors.
-    ///
-    /// No alignment required.
-    ///
-    /// # Safety
-    /// Each of `w0`, `w1`, `w2`, `w3` must have length `>= in_frame.len()`.
-    /// All slices must be valid and contain valid BF16 bit patterns.
-    unsafe fn dot_product_bf16_4x(
-        w0: &[u16],
-        w1: &[u16],
-        w2: &[u16],
-        w3: &[u16],
-        in_frame: &[u16],
-    ) -> [f32; 4];
-
     /// Horizontal sum of `N` consecutive f32 values starting at `ptr`.
     ///
     /// No alignment required.
@@ -396,23 +341,6 @@ pub trait SimdMath {
         do_bias: bool,
     );
 
-    /// GEMV kernel with overwrite (BF16 input and weights).
-    ///
-    /// No alignment required.
-    ///
-    /// # Safety
-    /// Let `in_len = in_frame.len()`, `out_len = out_frame.len()`.
-    /// `weights.len() >= in_len * out_len`.
-    /// `bias.len() >= out_len` (when `do_bias` is `true`).
-    /// All slices must be valid and contain valid BF16 bit patterns.
-    unsafe fn gemv_overwrite_bf16(
-        in_frame: &[u16],
-        weights: &[u16],
-        bias: &[f32],
-        out_frame: &mut [f32],
-        do_bias: bool,
-    );
-
     /// GEMV overwrite in batch using native f32 weights (always adds bias).
     ///
     /// Used for mixed-precision head projection where the final stage requires
@@ -465,22 +393,6 @@ pub trait SimdMath {
     /// All slices must be valid and non-aliasing.
     unsafe fn gemv_overwrite_4gate(
         in_frame: &[f32],
-        weights: &[u16],
-        bias: &[f32],
-        out_gates: &mut [f32],
-        hidden_size: usize,
-        do_bias: bool,
-    );
-
-    /// GEMV with overwrite for 4 simultaneous LSTM gates (BF16 input and weights).
-    ///
-    /// No alignment required.
-    ///
-    /// # Safety
-    /// Same preconditions as `gemv_overwrite_4gate`, plus all `u16` slices
-    /// must contain valid BF16 bit patterns.
-    unsafe fn gemv_overwrite_bf16_4gate(
-        in_frame: &[u16],
         weights: &[u16],
         bias: &[f32],
         out_gates: &mut [f32],
@@ -818,26 +730,6 @@ pub trait SimdMath {
     /// # Safety
     /// `buf` must be a valid mutable slice.
     unsafe fn activation_tanh_block(buf: &mut [f32]);
-
-    // --- (D) Conversions ---
-
-    /// Conversion from F32 to BF16: `dest[i] = bf16(src[i])`.
-    ///
-    /// No alignment required.
-    ///
-    /// # Safety
-    /// `src.len() == dest.len()`. Both slices must be valid
-    /// and must not alias.
-    unsafe fn f32_to_bf16(src: &[f32], dest: &mut [u16]);
-
-    /// Stores the contents of a SIMD register as BF16 (truncated).
-    ///
-    /// Writes to memory via unaligned 128-bit store. No alignment required.
-    ///
-    /// # Safety
-    /// `ptr` must be valid for at least enough `u16` elements to hold
-    /// the register contents (8 elements for AVX2 `__m256`, 16 for AVX-512 `__m512`).
-    unsafe fn store_bf16(ptr: *mut u16, v: Self::V);
 
     // --- (E) LSTM Gates ---
 

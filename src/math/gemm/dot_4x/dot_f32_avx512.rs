@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
 // Specialized GEMM micro-kernels utilize unsafe SIMD intrinsics and parameter lists.
-#![allow(clippy::missing_safety_doc)]
+#![cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "retained AVX-512 4x f32 kernel superseded by avx512vl variant in dispatch"
+    )
+)]
 
 //! Dot Product 4x f32 — AVX‑512 kernel (f32 native weights).
 //!
@@ -54,7 +60,7 @@ unsafe fn make_state_m512(s0: f32, s1: f32, s2: f32, s3: f32) -> __m512 {
 /// Caller must ensure `weights.len() >= state.len()` and that memory regions
 /// are valid for unaligned load. Both slices must be accessible for reading.
 #[target_feature(enable = "avx512f,avx512vl")]
-pub unsafe fn dot_product_4x_f32_avx512(weights: &[[f32; 4]], state: &[f32]) -> [f32; 4] {
+pub(crate) unsafe fn dot_product_4x_f32_avx512(weights: &[[f32; 4]], state: &[f32]) -> [f32; 4] {
     let len = state.len().min(weights.len());
     debug_assert!(weights.len() >= len);
     let mut acc512 = _mm512_setzero_ps();
@@ -125,7 +131,7 @@ pub unsafe fn dot_product_4x_f32_avx512(weights: &[[f32; 4]], state: &[f32]) -> 
 /// Caller must ensure `weights.len() >= state_f0.len()` and
 /// `weights.len() >= state_f1.len()`.
 #[target_feature(enable = "avx512f,avx512vl")]
-pub unsafe fn dot_product_4x_f32_dual_avx512(
+pub(crate) unsafe fn dot_product_4x_f32_dual_avx512(
     weights: &[[f32; 4]],
     state_f0: &[f32],
     state_f1: &[f32],
@@ -221,7 +227,7 @@ pub unsafe fn dot_product_4x_f32_dual_avx512(
 /// Caller must ensure `weights.len() >= state.len()` and that memory regions
 /// are valid for unaligned load. Both slices must be accessible for reading.
 #[target_feature(enable = "avx512f,avx512vl")]
-pub unsafe fn dot_product_4x_f32_accumulate_avx512(
+pub(crate) unsafe fn dot_product_4x_f32_accumulate_avx512(
     weights: &[[f32; 4]],
     state: &[f32],
     init: &[f32; 4],
@@ -297,7 +303,7 @@ pub unsafe fn dot_product_4x_f32_accumulate_avx512(
 /// Caller must ensure `weights.len() >= state_f0.len()` and
 /// `weights.len() >= state_f1.len()`.
 #[target_feature(enable = "avx512f,avx512vl")]
-pub unsafe fn dot_product_4x_f32_dual_accumulate_avx512(
+pub(crate) unsafe fn dot_product_4x_f32_dual_accumulate_avx512(
     weights: &[[f32; 4]],
     state_f0: &[f32],
     state_f1: &[f32],

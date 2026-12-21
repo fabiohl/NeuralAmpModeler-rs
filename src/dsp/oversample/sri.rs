@@ -54,18 +54,28 @@ pub struct SriModelBank {
     effective_factor: OversampleFactor,
     /// `true` when the active model is linear and oversampling was bypassed.
     linear_bypass: bool,
-    /// Half-band resampler for the `effective_factor`.
+    /// Half-band resampler for the `effective_factor` (mono input + L output).
     os: OversampleEngine,
+    /// Optional second half-band decimator for coupled `1→2` right output.
+    ///
+    /// Always `None` for `(1, 1)` models and `OversampleFactor::Off`.
+    os_r: Option<OversampleEngine>,
+    /// Output channel count owned by this bank (`1` for mono, `2` for coupled `1→2`).
+    out_channels: usize,
     /// `M` native model instances, one per polyphase class.
     phases: Vec<StaticModel>,
     /// Interleaved oversampled input (`max_block × M`).
     os_in: AlignedVec<f32>,
     /// Deinterleaved input planes (`max_block × M`, contiguous `M × N`).
     phase_in: AlignedVec<f32>,
-    /// Deinterleaved output planes (`max_block × M`).
+    /// Deinterleaved output planes for left/mono (`max_block × M`).
     phase_out: AlignedVec<f32>,
-    /// Interleaved oversampled output (`max_block × M`).
+    /// Interleaved oversampled output for left/mono (`max_block × M`).
     os_out: AlignedVec<f32>,
+    /// Deinterleaved output planes for coupled `1→2` right channel (empty for mono).
+    phase_out_r: AlignedVec<f32>,
+    /// Interleaved oversampled output for coupled `1→2` right channel (empty for mono).
+    os_out_r: AlignedVec<f32>,
     /// Scratch plane for the second pass of the adaptive crossfade.
     ///
     /// Holds the first-pass output while the second pass runs, so the blend
@@ -182,7 +192,18 @@ impl SriModelBank {
     ) -> Result<Self, NamErrorCode> {
         let m = effective_factor.multiplier();
         let os = OversampleEngine::new(effective_factor, max_block)?;
+        let is_1to2 = !phases.is_empty()
+            && phases
+                .iter()
+                .all(|p| p.in_channels() == 1 && p.num_output_channels() == 2);
+        let out_channels = if is_1to2 { 2 } else { 1 };
+        let os_r = if is_1to2 && effective_factor != OversampleFactor::Off {
+            Some(OversampleEngine::new(effective_factor, max_block)?)
+        } else {
+            None
+        };
         let scratch = max_block.checked_mul(m).ok_or(NamErrorCode::OutOfMemory)?;
+        let scratch_r = if is_1to2 { scratch } else { 0 };
         // Every phase owns its own contiguous range of `buffer_start` cursors,
         // so the crossfade snapshots need room for the sum over all phases.
         // The `2x` factor covers the second (`post_first`) snapshot, which is
@@ -201,11 +222,15 @@ impl SriModelBank {
             effective_factor,
             linear_bypass,
             os,
+            os_r,
+            out_channels,
             phases,
             os_in: AlignedVec::new(scratch, 0.0)?,
             phase_in: AlignedVec::new(scratch, 0.0)?,
             phase_out: AlignedVec::new(scratch, 0.0)?,
             os_out: AlignedVec::new(scratch, 0.0)?,
+            phase_out_r: AlignedVec::new(scratch_r, 0.0)?,
+            os_out_r: AlignedVec::new(scratch_r, 0.0)?,
             xfade_scratch: AlignedVec::new(scratch, 0.0)?,
             backup_starts: vec![0usize; state_slots],
             post_first_starts: vec![0usize; state_slots],
@@ -271,10 +296,13 @@ impl SriModelBank {
         phases
             + snapshots
             + self.os.memory_bytes()
+            + self.os_r.as_ref().map_or(0, OversampleEngine::memory_bytes)
             + self.os_in.memory_bytes()
             + self.phase_in.memory_bytes()
             + self.phase_out.memory_bytes()
             + self.os_out.memory_bytes()
+            + self.phase_out_r.memory_bytes()
+            + self.os_out_r.memory_bytes()
             + self.xfade_scratch.memory_bytes()
     }
 
@@ -318,16 +346,37 @@ impl SriModelBank {
 
     /// Returns `true` when every phase is a mono `(1, 1)` model.
     ///
-    /// The bank is a mono-only construct: it processes one channel at a time.
-    /// A coupled model (`(1, 2)`, `(2, 1)`, `(2, 2)`) must keep the legacy
-    /// oversampling path — the host is expected to leave `sri_l`/`sri_r`
-    /// unset for such models (the explicit fallback).
+    /// Use [`Self::is_coupled_1x2`] to detect coupled `(1, 2)` models and
+    /// [`Self::is_sri_supported`] to check whether the bank supports the loaded
+    /// topology. Coupled `(2, 1)` and `(2, 2)` models remain fail-closed.
     pub fn is_mono_model(&self) -> bool {
         !self.phases.is_empty()
             && self
                 .phases
                 .iter()
                 .all(|m| m.in_channels() == 1 && m.num_output_channels() == 1)
+    }
+
+    /// Returns `true` when every phase is a coupled mono-to-stereo `(1, 2)` model.
+    pub fn is_coupled_1x2(&self) -> bool {
+        self.out_channels == 2
+            && !self.phases.is_empty()
+            && self
+                .phases
+                .iter()
+                .all(|m| m.in_channels() == 1 && m.num_output_channels() == 2)
+    }
+
+    /// Returns `true` when the bank supports the loaded topology:
+    /// mono `(1, 1)` or coupled mono-to-stereo `(1, 2)`.
+    pub fn is_sri_supported(&self) -> bool {
+        self.is_mono_model() || self.is_coupled_1x2()
+    }
+
+    /// Output channel count handled by this bank (`1` for `(1, 1)`, `2` for `(1, 2)`).
+    #[inline]
+    pub fn out_channels(&self) -> usize {
+        self.out_channels
     }
 
     /// Group delay in native samples. Always `0` for `Off`/linear bypass.
@@ -346,6 +395,9 @@ impl SriModelBank {
     /// phases identically. Off-RT/`reset` boundary only.
     pub fn reset(&mut self, sample_rate: u32, max_buffer: usize) -> Result<(), ModelError> {
         self.os.reset();
+        if let Some(os_r) = &mut self.os_r {
+            os_r.reset();
+        }
         for model in &mut self.phases {
             model.reset(sample_rate, max_buffer)?;
         }
@@ -355,6 +407,9 @@ impl SriModelBank {
     /// Clears temporal state without running the stabilization pass.
     pub fn clear_state(&mut self) {
         self.os.reset();
+        if let Some(os_r) = &mut self.os_r {
+            os_r.reset();
+        }
         for model in &mut self.phases {
             model.clear_state();
         }
@@ -420,6 +475,11 @@ impl SriModelBank {
         rt_status: Option<&RtStatusFlags>,
     ) -> usize {
         let n = input.len().min(output.len()).min(self.max_block);
+        if self.out_channels != 1 {
+            output[..n].fill(0.0);
+            flag_contract(rt_status);
+            return 0;
+        }
         if self.effective_factor == OversampleFactor::Off {
             self.phases[0].process(&input[..n], &mut output[..n]);
             if n != input.len() {
@@ -455,6 +515,103 @@ impl SriModelBank {
             .downsample(&self.os_out[..n_os], &mut output[..n], rt_status);
         if written < n {
             output[written..n].fill(0.0);
+            flag_contract(rt_status);
+        }
+        n
+    }
+
+    /// Processes one native-rate mono block through a coupled `(1, 2)` SRI bank,
+    /// producing left and right stereo outputs with independent half-band
+    /// decimators and the same `deinterleave_x2`/`x4` + `reinterleave_x2`/`x4`
+    /// polyphase equivalence used for mono banks.
+    ///
+    /// Returns the number of native frames written to both output slices.
+    /// Fails closed (zero-fill + contract flag + `0`) if called on a non-`1→2`
+    /// bank or if a phase capacity contract is violated.
+    #[inline]
+    pub fn process_1to2(
+        &mut self,
+        input: &[f32],
+        output_l: &mut [f32],
+        output_r: &mut [f32],
+        rt_status: Option<&RtStatusFlags>,
+    ) -> usize {
+        let n = input.len().min(output_l.len()).min(output_r.len());
+        if n == 0 {
+            return 0;
+        }
+        if self.out_channels != 2
+            || n > self.max_block
+            || self
+                .phases
+                .iter()
+                .any(|m| m.max_process_frames().is_some_and(|mf| n > mf))
+        {
+            output_l[..n].fill(0.0);
+            output_r[..n].fill(0.0);
+            flag_contract(rt_status);
+            return 0;
+        }
+        if self.effective_factor == OversampleFactor::Off {
+            let in_ptrs = [input.as_ptr()];
+            let out_ptrs = [output_l.as_mut_ptr(), output_r.as_mut_ptr()];
+            // SAFETY: `self.out_channels == 2` guarantees every phase is `(1, 2)`,
+            // `input`, `output_l`, and `output_r` are distinct slices of at least `n`
+            // samples, and `n <= max_process_frames` was checked above.
+            unsafe {
+                self.phases[0].process_raw(in_ptrs.as_ptr(), out_ptrs.as_ptr(), n);
+            }
+            if n != input.len() {
+                flag_contract(rt_status);
+            }
+            return n;
+        }
+
+        let n_os = {
+            let Self {
+                os,
+                phases,
+                os_in,
+                phase_in,
+                phase_out,
+                phase_out_r,
+                os_out,
+                os_out_r,
+                ..
+            } = self;
+            run_oversampled_1to2(
+                os,
+                phases,
+                os_in,
+                phase_in,
+                phase_out,
+                phase_out_r,
+                os_out,
+                os_out_r,
+                &input[..n],
+                rt_status,
+            )
+        };
+
+        let Some(os_r) = self.os_r.as_mut() else {
+            output_l[..n].fill(0.0);
+            output_r[..n].fill(0.0);
+            flag_contract(rt_status);
+            return 0;
+        };
+        let written_l = self
+            .os
+            .downsample(&self.os_out[..n_os], &mut output_l[..n], rt_status);
+        let written_r = os_r.downsample(&self.os_out_r[..n_os], &mut output_r[..n], rt_status);
+        if written_l < n {
+            output_l[written_l..n].fill(0.0);
+            flag_contract(rt_status);
+        }
+        if written_r < n {
+            output_r[written_r..n].fill(0.0);
+            flag_contract(rt_status);
+        }
+        if n != input.len() {
             flag_contract(rt_status);
         }
         n
@@ -496,6 +653,11 @@ impl SriModelBank {
         rt_status: Option<&RtStatusFlags>,
     ) -> usize {
         let n = input.len().min(output.len()).min(self.max_block);
+        if self.out_channels != 1 {
+            output[..n].fill(0.0);
+            flag_contract(rt_status);
+            return 0;
+        }
         if n == 0 {
             return 0;
         }
@@ -822,6 +984,145 @@ impl SriModelBank {
             )
         }
     }
+
+    /// Renders the oversampled (pre-downsample) stereo output of a coupled
+    /// `(1, 2)` bank into `os_out_l` and `os_out_r`.
+    #[cfg(any(test, feature = "testing"))]
+    #[cfg_attr(docsrs, doc(cfg(feature = "testing")))]
+    pub fn process_oversampled_1to2(
+        &mut self,
+        input: &[f32],
+        os_out_l: &mut [f32],
+        os_out_r: &mut [f32],
+        rt_status: Option<&RtStatusFlags>,
+    ) -> usize {
+        if self.out_channels != 2 {
+            return 0;
+        }
+        let m = self.effective_factor.multiplier();
+        let n = input
+            .len()
+            .min(self.max_block)
+            .min(os_out_l.len() / m.max(1))
+            .min(os_out_r.len() / m.max(1));
+        if self.effective_factor == OversampleFactor::Off {
+            let in_ptrs = [input.as_ptr()];
+            let out_ptrs = [os_out_l.as_mut_ptr(), os_out_r.as_mut_ptr()];
+            // SAFETY: `self.out_channels == 2`, disjoint slices of length >= n.
+            unsafe {
+                self.phases[0].process_raw(in_ptrs.as_ptr(), out_ptrs.as_ptr(), n);
+            }
+            return n;
+        }
+        let Self {
+            os,
+            phases,
+            os_in,
+            phase_in,
+            phase_out,
+            phase_out_r,
+            ..
+        } = self;
+        run_oversampled_1to2(
+            os,
+            phases,
+            os_in,
+            phase_in,
+            phase_out,
+            phase_out_r,
+            os_out_l,
+            os_out_r,
+            &input[..n],
+            rt_status,
+        )
+    }
+}
+
+/// Fans the upsample/deinterleave/process/reinterleave steps over the `M`
+/// phase planes for a coupled `(1, 2)` model.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "splits the bank fields to satisfy the borrow checker without allocating"
+)]
+#[inline(always)]
+fn run_oversampled_1to2(
+    os: &mut OversampleEngine,
+    phases: &mut [StaticModel],
+    os_in: &mut [f32],
+    phase_in: &mut [f32],
+    phase_out_l: &mut [f32],
+    phase_out_r: &mut [f32],
+    os_out_l: &mut [f32],
+    os_out_r: &mut [f32],
+    input: &[f32],
+    rt_status: Option<&RtStatusFlags>,
+) -> usize {
+    let m = os.factor().multiplier();
+    let n_os = os.upsample(input, os_in, rt_status);
+    debug_assert_eq!(n_os, input.len() * m);
+    let n = n_os / m;
+    match m {
+        2 => {
+            let (p0_in, p1_in) = phase_in[..n_os].split_at_mut(n);
+            deinterleave_x2(&os_in[..n_os], p0_in, p1_in);
+            let (p0_l, p1_l) = phase_out_l[..n_os].split_at_mut(n);
+            let (p0_r, p1_r) = phase_out_r[..n_os].split_at_mut(n);
+            for ((phase, (pin, pl)), pr) in phases
+                .iter_mut()
+                .zip([p0_in, p1_in].into_iter().zip([p0_l, p1_l]))
+                .zip([p0_r, p1_r])
+            {
+                let in_ptrs = [pin.as_ptr()];
+                let out_ptrs = [pl.as_mut_ptr(), pr.as_mut_ptr()];
+                // SAFETY: caller verified `(1, 2)` topology and disjoint `n`-sample planes.
+                unsafe {
+                    phase.process_raw(in_ptrs.as_ptr(), out_ptrs.as_ptr(), n);
+                }
+            }
+            let (p0_l, p1_l) = phase_out_l[..n_os].split_at(n);
+            let (p0_r, p1_r) = phase_out_r[..n_os].split_at(n);
+            reinterleave_x2(p0_l, p1_l, &mut os_out_l[..n_os]);
+            reinterleave_x2(p0_r, p1_r, &mut os_out_r[..n_os]);
+        }
+        4 => {
+            let (p0_in, rest_in) = phase_in[..n_os].split_at_mut(n);
+            let (p1_in, rest_in) = rest_in.split_at_mut(n);
+            let (p2_in, p3_in) = rest_in.split_at_mut(n);
+            deinterleave_x4(&os_in[..n_os], p0_in, p1_in, p2_in, p3_in);
+            let (p0_l, rest_l) = phase_out_l[..n_os].split_at_mut(n);
+            let (p1_l, rest_l) = rest_l.split_at_mut(n);
+            let (p2_l, p3_l) = rest_l.split_at_mut(n);
+            let (p0_r, rest_r) = phase_out_r[..n_os].split_at_mut(n);
+            let (p1_r, rest_r) = rest_r.split_at_mut(n);
+            let (p2_r, p3_r) = rest_r.split_at_mut(n);
+            for ((phase, (pin, pl)), pr) in phases
+                .iter_mut()
+                .zip(
+                    [p0_in, p1_in, p2_in, p3_in]
+                        .into_iter()
+                        .zip([p0_l, p1_l, p2_l, p3_l]),
+                )
+                .zip([p0_r, p1_r, p2_r, p3_r])
+            {
+                let in_ptrs = [pin.as_ptr()];
+                let out_ptrs = [pl.as_mut_ptr(), pr.as_mut_ptr()];
+                // SAFETY: caller verified `(1, 2)` topology and disjoint `n`-sample planes.
+                unsafe {
+                    phase.process_raw(in_ptrs.as_ptr(), out_ptrs.as_ptr(), n);
+                }
+            }
+            let (p0_l, rest_l) = phase_out_l[..n_os].split_at(n);
+            let (p1_l, rest_l) = rest_l.split_at(n);
+            let (p2_l, p3_l) = rest_l.split_at(n);
+            let (p0_r, rest_r) = phase_out_r[..n_os].split_at(n);
+            let (p1_r, rest_r) = rest_r.split_at(n);
+            let (p2_r, p3_r) = rest_r.split_at(n);
+            reinterleave_x4(p0_l, p1_l, p2_l, p3_l, &mut os_out_l[..n_os]);
+            reinterleave_x4(p0_r, p1_r, p2_r, p3_r, &mut os_out_r[..n_os]);
+        }
+        _ => unreachable!("OversampleFactor only yields M ∈ {{1, 2, 4}}"),
+    }
+    n_os
 }
 
 /// Fans the upsample/deinterleave/process/reinterleave steps over the `M`

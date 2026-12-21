@@ -27,8 +27,11 @@ pub const MICRO_BATCH_BENCH_LABELS: &[&str] = &[
     "RT_DSP_CabSim_IR_Medium",
 ];
 
-/// Default `DSP_MICRO_BATCH` factor when `target/bench_constants.env` is missing.
-pub const DEFAULT_DSP_MICRO_BATCH: u64 = 64;
+/// Canonical micro-bench batch size shared between Criterion benches and QA ingest.
+pub const DSP_MICRO_BATCH: usize = 64;
+
+/// Default `DSP_MICRO_BATCH` factor as `u64` for receipt/ingest normalization.
+pub const DEFAULT_DSP_MICRO_BATCH: u64 = DSP_MICRO_BATCH as u64;
 
 /// One extracted latency measurement for the verify report stream.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

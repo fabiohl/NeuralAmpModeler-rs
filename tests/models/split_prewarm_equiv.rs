@@ -134,7 +134,10 @@ fn assert_equiv(name: &str, chunks: &[usize]) {
 
 fn assert_equiv_drain(name: &str, chunks: &[usize], drain_feed: bool) {
     if !fixture_exists(name) {
-        eprintln!("[STATUS] SKIP_CAPABILITY: model_not_found:{name}");
+        neural_amp_modeler_rs::testing::report_skip(
+            "split_prewarm_equiv",
+            &format!("model_not_found:{name}"),
+        );
         return;
     }
     let input = probe_input(4096, 0x243F_6A88_85A3_08D3);
@@ -245,7 +248,10 @@ fn split_equiv_a2_dynamic_odd_chunks() {
 fn split_equiv_a2_container_fresh_vs_reset_window() {
     let name = "a2_example.nam";
     if !fixture_exists(name) {
-        eprintln!("[STATUS] SKIP_CAPABILITY: model_not_found:{name}");
+        neural_amp_modeler_rs::testing::report_skip(
+            "split_prewarm_equiv",
+            &format!("model_not_found:{name}"),
+        );
         return;
     }
     const BLOCK: usize = 256;
@@ -300,7 +306,10 @@ fn split_equiv_a2_container_fresh_vs_reset_window() {
 fn split_equiv_a2_max_after_dirty_state() {
     let name = "wavenet_a2_max.nam";
     if !fixture_exists(name) {
-        eprintln!("[STATUS] SKIP_CAPABILITY: model_not_found:{name}");
+        neural_amp_modeler_rs::testing::report_skip(
+            "split_prewarm_equiv",
+            &format!("model_not_found:{name}"),
+        );
         return;
     }
     let dirt = probe_input(4096, 0x9E37_79B9_7F4A_7C15);

@@ -712,3 +712,35 @@ fn mono_loaded_ir_matches_legacy_length_and_policy() {
     assert_eq!(ir.samples_l, samples);
     assert_eq!(ir.applied_gain_db, 0.0);
 }
+
+#[test]
+fn legacy_nam_plugin_unit_impulse_dc_gain_matches_effective_rate() {
+    let cases: &[(u32, u32)] = &[
+        (44_100, 48_000),
+        (96_000, 48_000),
+        (48_000, 96_000),
+        (48_000, 48_000),
+    ];
+
+    for &(src_rate, dst_rate) in cases {
+        let mut samples = vec![0.0f32; 256];
+        samples[0] = 1.0;
+        let (_guard, path) = temp_wav_path(&format!("legacy_gain_{src_rate}_{dst_rate}.wav"));
+        write_f32_wav_raw(&path, &samples, src_rate).expect("write impulse wav");
+
+        let ir = CabSimLoadedIr::load_from_path(&path, dst_rate, IrLevelPolicy::LegacyNamPlugin)
+            .expect("load legacy policy impulse IR");
+        assert_eq!(ir.original_rate, src_rate);
+        assert_eq!(ir.sample_rate, dst_rate);
+
+        let dc_sum: f64 = ir.samples_l.iter().map(|&s| f64::from(s)).sum();
+        let expected = 10_f64.powf(-18.0 / 20.0) * (48_000.0 / f64::from(dst_rate));
+        let err = (dc_sum - expected).abs();
+        // Measured: 44100->48000 err=3.380e-7, 96000->48000 err=3.874e-8,
+        //           48000->96000 err=3.108e-9, 48000->48000 err=6.327e-9.
+        assert!(
+            err < 2e-3,
+            "LegacyNamPlugin DC gain mismatch for {src_rate}->{dst_rate}: got {dc_sum:.8}, expected {expected:.8}, err={err:.3e}"
+        );
+    }
+}

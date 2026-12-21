@@ -66,18 +66,6 @@ fn load_f64_binary(path: &Path) -> Vec<f64> {
     data
 }
 
-fn find_namcore_render_bin() -> Option<PathBuf> {
-    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    [
-        manifest_dir.join("build/namcore_render/tools/render"),
-        manifest_dir.join("build/namcore_render/Release/render"),
-        manifest_dir.join("build/namcore_render/Debug/render"),
-        manifest_dir.join("build/namcore_render/render"),
-    ]
-    .into_iter()
-    .find(|p| p.is_file())
-}
-
 fn process_in_blocks(model: &mut dyn NamModel, input: &[f32], output: &mut [f32]) {
     let mut pos = 0;
     while pos < input.len() {
@@ -155,8 +143,9 @@ fn test_post_stack_head_rust_oracle_matches_python_anchor() {
 
 #[test]
 fn test_post_stack_head_live_cpp_parity() {
-    let Some(render_bin) = find_namcore_render_bin() else {
-        eprintln!("[STATUS] SKIP_OPTIONAL_FIXTURE: namcore_render not found");
+    let Some(render_bin) = neural_amp_modeler_rs::testing::require_or_skip_cpp_oracle(
+        "test_post_stack_head_live_cpp_parity",
+    ) else {
         return;
     };
 

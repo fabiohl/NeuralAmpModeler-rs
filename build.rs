@@ -35,9 +35,6 @@ fn main() {
 
     println!("cargo:rerun-if-env-changed=CARGO_PRIMARY_PACKAGE");
     println!("cargo:rerun-if-changed=.cargo/hide-libm-shadow.map");
-    // Keep `target/bench_constants.env` in sync with the canonical constant —
-    // `utils/quality-dashboard.sh` sources this file instead of hard-coding it.
-    println!("cargo:rerun-if-changed=benches/constants.rs");
 
     let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     let target_env = std::env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
@@ -57,8 +54,6 @@ fn main() {
             "cargo:rustc-link-arg=-Wl,--version-script={manifest_dir}/.cargo/hide-libm-shadow.map"
         );
     }
-
-    export_bench_constants_env();
 }
 
 /// Emits `nam_avx512` only when the `avx512` feature is enabled for an x86_64
@@ -170,13 +165,6 @@ fn write_contract(fields: &[(&str, &str)]) {
 
 /// Returns true when this package is the build root (the repository itself),
 /// rather than a dependency compiled on behalf of a consumer.
-///
-/// `CARGO_PRIMARY_PACKAGE` is the canonical signal, but Cargo 1.99.1 does not
-/// expose it to the build-script process (verified: the variable is present for
-/// `rustc` invocations but absent at runtime), so fall back to layout: an
-/// in-repo build places `OUT_DIR` under `<manifest>/target`, while a dependency
-/// places it under the consumer's target directory. `starts_with` is
-/// component-wise and does not resolve symlinks.
 fn is_primary_build() -> bool {
     if std::env::var_os("CARGO_PRIMARY_PACKAGE").is_some() {
         return true;
@@ -188,65 +176,4 @@ fn is_primary_build() -> bool {
         return false;
     };
     std::path::Path::new(&out_dir).starts_with(std::path::Path::new(&manifest_dir).join("target"))
-}
-
-/// Extracts `DSP_MICRO_BATCH` from the canonical `benches/constants.rs` and
-/// writes it to `target/bench_constants.env` for `utils/quality-dashboard.sh`
-/// (`parse_benchmarks` sources it to divide micro-bench medians by the batch
-/// factor). Fails the build loudly if the constant cannot be resolved — a
-/// silently stale env file would let the dashboard compare wrong units.
-///
-/// Runs only when this package is the build root. As a dependency, a build
-/// script must not write outside `OUT_DIR` (the registry checkout is usually
-/// read-only) nor fail a consumer build because `benches/constants.rs` is not
-/// part of the published package.
-fn export_bench_constants_env() {
-    if !is_primary_build() {
-        return;
-    }
-
-    let manifest_dir = std::env::var("CARGO_MANIFEST_DIR").unwrap_or_default();
-    let constants_path = format!("{manifest_dir}/benches/constants.rs");
-    let source = std::fs::read_to_string(&constants_path)
-        .unwrap_or_else(|e| panic!("build.rs: cannot read {constants_path}: {e}"));
-
-    let needle = "pub const DSP_MICRO_BATCH: usize";
-    let decl = source
-        .lines()
-        .find(|line| line.contains(needle))
-        .unwrap_or_else(|| panic!("build.rs: `{needle}` not found in benches/constants.rs"));
-    let value = decl
-        .split('=')
-        .next_back()
-        .and_then(|rhs| {
-            rhs.trim()
-                .trim_end_matches(';')
-                .trim()
-                .parse::<usize>()
-                .ok()
-        })
-        .unwrap_or_else(|| panic!("build.rs: cannot parse `usize` value from `{decl}`"));
-
-    // Dashboard-only artifact: `utils/quality-dashboard.sh` sources this file to
-    // divide micro-bench medians by the batch factor. Only the primary package
-    // reaches this point, and the unpacked `cargo package --verify` copy has no
-    // `target/` directory — so export stays best-effort: missing parents are
-    // created, and any residual I/O failure degrades to a warning instead of
-    // failing the build. A wrong constant would still compare wrong units, so
-    // unparsable `benches/constants.rs` keeps panicking above.
-    let env_path = format!("{manifest_dir}/target/bench_constants.env");
-    if let Some(parent) = std::path::Path::new(&env_path).parent()
-        && let Err(e) = std::fs::create_dir_all(parent)
-    {
-        println!(
-            "cargo:warning=build.rs: cannot create {}: {e}; skipping bench_constants.env export (dashboard-only artifact)",
-            parent.display()
-        );
-        return;
-    }
-    if let Err(e) = std::fs::write(&env_path, format!("DSP_MICRO_BATCH={value}\n")) {
-        println!(
-            "cargo:warning=build.rs: cannot write {env_path}: {e}; skipping bench_constants.env export (dashboard-only artifact)"
-        );
-    }
 }

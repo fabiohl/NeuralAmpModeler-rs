@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
 // Specialized GEMM micro-kernels utilize unsafe SIMD intrinsics and parameter lists.
-#![allow(clippy::missing_safety_doc, clippy::too_many_arguments)]
+#![allow(clippy::too_many_arguments)]
 
 //! AVX2 fused 4-gate LSTM GEMV kernel (gate-major `[Gate][IH][Hidden]` layout).
 
@@ -36,6 +36,9 @@ use crate::math::gemm::gemv_4gate::kernel_macro::gemv_4gate_simd_outer_avx2;
     clippy::too_many_arguments,
     reason = "Performance-critical AVX2 LSTM 4-gate kernel requiring many matrix strides/dimensions for maximum SIMD throughput"
 )]
+/// # Safety
+///
+/// Requires AVX2+FMA CPU support and valid pointer/length bounds for all buffers.
 pub unsafe fn gemv_4gate_avx2(
     in_frame: &[f32],
     w0: &[f32],

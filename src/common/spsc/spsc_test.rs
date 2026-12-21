@@ -691,6 +691,10 @@ fn test_setup_spsc_capacity_overflow() {
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "MirroredBuffer virtual memory mapping is unsupported under Miri"
+)]
 fn param_payload_discard_off_rt_retires_models_and_ignores_scalars() {
     use crate::common::diagnostics::SystemSnapshot;
     use crate::loader::ModelLoader;

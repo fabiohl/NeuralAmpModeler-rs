@@ -64,7 +64,7 @@ jobs:
   # x86_64 functional evidence is independent of the lints job.
   x86_64-linux-quick:
     runs-on: ubuntu-26.04
-    timeout-minutes: 25
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -226,7 +226,10 @@ jobs:
       # macOS keeps the native clippy gate because the full lint matrix exceeds its job budget.
       - name: Clippy (macOS ARM64)
         if: runner.os == 'macOS'
-        run: cargo clippy --locked --workspace --all-targets --features testing -- -D warnings
+        run: cargo clippy --locked --workspace --all-targets --features testing,rt-hardening -- -D warnings
+      - name: Doc (macOS ARM64)
+        if: runner.os == 'macOS'
+        run: cargo doc --locked --lib --no-deps --all-features
       - name: Quick QA suite
         run: ${QA_BASH:-bash} ./utils/tests-quick.sh
       - name: Build release parity tool
@@ -331,6 +334,9 @@ jobs:
       - name: Clippy (MSVC)
         if: env.WIN_HOST_READY == '1'
         run: cargo clippy --locked --workspace --all-targets --features testing -- -D warnings
+      - name: Doc (MSVC)
+        if: env.WIN_HOST_READY == '1'
+        run: cargo doc --locked --lib --no-deps --all-features
       - name: Quick QA suite
         if: env.WIN_HOST_READY == '1'
         run: ./utils/tests-quick.sh

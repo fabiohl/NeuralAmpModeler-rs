@@ -1310,22 +1310,6 @@ fn test_a2_dynamic_synthetic_model_with_head_kernel_size_16_builds() {
 // 7. condition_dsp in A2 fast-path candidate
 // =============================================================================
 
-fn find_namcore_render_bin() -> Option<PathBuf> {
-    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let candidates = [
-        manifest_dir.join("build/namcore_render/tools/render"),
-        manifest_dir.join("build/namcore_render/Release/render"),
-        manifest_dir.join("build/namcore_render/Debug/render"),
-        manifest_dir.join("build/namcore_render/render"),
-    ];
-    for path in &candidates {
-        if path.exists() && path.is_file() {
-            return Some(path.clone());
-        }
-    }
-    None
-}
-
 /// A2 fast-shape candidate with condition_dsp at 44.1 kHz vs WaveNet at 48 kHz
 /// must be rejected with `NamErrorCode::NamJsonSampleRateMismatch` (E1315).
 #[test]
@@ -1388,14 +1372,10 @@ fn test_a2_fast_shape_condition_dsp_routes_to_dynamic_and_builds() {
 /// against the upstream C++ `NeuralAmpModelerCore` render binary.
 #[test]
 fn test_a2_fast_shape_condition_dsp_cpp_render_parity() {
-    let render_bin = match find_namcore_render_bin() {
-        Some(bin) => bin,
-        None => {
-            eprintln!(
-                "[STATUS] SKIP_OPTIONAL_FIXTURE: namcore_render binary not found, skipping C++ parity"
-            );
-            return;
-        }
+    let Some(render_bin) = neural_amp_modeler_rs::testing::require_or_skip_cpp_oracle(
+        "test_a2_fast_shape_condition_dsp_cpp_render_parity",
+    ) else {
+        return;
     };
 
     let json_str = fs::read_to_string(model_path("wavenet_a2_lite.nam"))

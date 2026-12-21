@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
 // Specialized GEMM micro-kernels utilize unsafe SIMD intrinsics and parameter lists.
-#![allow(clippy::missing_safety_doc, clippy::too_many_arguments)]
+#![allow(clippy::too_many_arguments)]
 
 //! Batch GEMM kernels — AVX-512.
 //!
@@ -25,7 +25,7 @@ use core::arch::x86_64::*;
 ///
 /// All slices must be valid and accessible for reading/writing.
 #[target_feature(enable = "avx512f,avx512vl")]
-pub unsafe fn fused_add_gemm_batch_avx512(
+pub(crate) unsafe fn fused_add_gemm_batch_avx512(
     in_frames: &[f32],
     weights: &[f32],
     bias: &[f32],

@@ -452,7 +452,10 @@ fn run_jitter_characterization(
 
     let affinity_cores = JitterStats::affinity_cores();
     if stress_threads > affinity_cores {
-        println!("[STATUS] SKIP_CAPABILITY reason=\"Single core affinity\"");
+        neural_amp_modeler_rs::testing::report_skip(
+            &format!("rt_jitter::{label}"),
+            "Single core affinity",
+        );
         println!(
             "[{label}] Requested {stress_threads} stress worker(s) but only \
               {affinity_cores} core(s) available via affinity mask — skipping"

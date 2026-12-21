@@ -255,7 +255,10 @@ pub(crate) fn append_phase_receipts(
     Ok(())
 }
 
-#[expect(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "matches flat JSONL receipt schema columns"
+)]
 pub(crate) fn append_phase_receipt(
     out: &str,
     phase_id: &str,

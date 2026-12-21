@@ -215,13 +215,12 @@ Measured on the reference host with `BossWN-nano`:
 High-gain `5.5 kHz` sine (`BossWN-standard`), non-harmonic spur ratio:
 `SRI 4× = −42.4 dB`, legacy naive `2×` = −38.5 dB, `Off` = −27.4 dB.
 
-**Host adoption is complete (`DEF-07` closed).** The CLAP host builds the bank
-off-RT during activation, converts the native oversampling latency to host
-samples through `convert_os_latency_to_host`, and publishes the result through
-`clap_plugin_latency`. The PipeWire host publishes the effective latency
-through `SPA_PARAM_ProcessLatency` and swaps the installed bank atomically over
-the SPSC channel without dropping on the audio thread. Both hosts keep
-`Off` free of any bank allocation, so the default path pays nothing.
+**Host integration.** Host applications build the bank off-RT during
+activation, convert the native oversampling latency to host samples through
+`convert_os_latency_to_host`, and report the effective latency through their
+host protocol. Installed banks are swapped atomically over an SPSC channel
+without dropping on the audio thread. Keeping `Off` free of any bank allocation
+ensures the default path pays zero overhead.
 
 **Performance evidence.** The isolated `4×` measurement lives in its own
 Criterion suite (`benches/sri_bench.rs`, ids `RT_SRI_*`), deliberately outside

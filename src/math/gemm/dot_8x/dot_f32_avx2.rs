@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
 // Specialized GEMM micro-kernels utilize unsafe SIMD intrinsics and parameter lists.
-#![allow(clippy::missing_safety_doc)]
 
 //! Dot Product 8x f32 — AVX2/FMA kernel (f32 native weights).
 //!
@@ -37,6 +36,9 @@ use crate::math::gemm::dot_4x::kernel_macro::dot4x_simd4;
 /// are valid for unaligned load.
 #[cfg_attr(target_arch = "x86_64", target_feature(enable = "avx2,fma"))]
 #[cfg_attr(target_arch = "aarch64", target_feature(enable = "neon"))]
+/// # Safety
+///
+/// Requires AVX2+FMA CPU support and `state.len() >= weights.len()`.
 pub unsafe fn dot_product_8x_f32_avx2(weights: &[[f32; 8]], state: &[f32]) -> [f32; 8] {
     let len = state.len();
     let mut acc0 = _mm256_setzero_ps();
@@ -103,7 +105,7 @@ pub unsafe fn dot_product_8x_f32_avx2(weights: &[[f32; 8]], state: &[f32]) -> [f
 /// `weights.len() >= state_f1.len()`.
 #[cfg_attr(target_arch = "x86_64", target_feature(enable = "avx2,fma"))]
 #[cfg_attr(target_arch = "aarch64", target_feature(enable = "neon"))]
-pub unsafe fn dot_product_8x_f32_dual_avx2(
+pub(crate) unsafe fn dot_product_8x_f32_dual_avx2(
     weights: &[[f32; 8]],
     state_f0: &[f32],
     state_f1: &[f32],
@@ -194,7 +196,7 @@ pub unsafe fn dot_product_8x_f32_dual_avx2(
 /// regions are valid for unaligned load.
 #[cfg_attr(target_arch = "x86_64", target_feature(enable = "avx2,fma"))]
 #[cfg_attr(target_arch = "aarch64", target_feature(enable = "neon"))]
-pub unsafe fn dot_product_8x_f32_accumulate_avx2(
+pub(crate) unsafe fn dot_product_8x_f32_accumulate_avx2(
     weights: &[[f32; 8]],
     state: &[f32],
     init: &[f32; 8],
@@ -268,7 +270,7 @@ pub unsafe fn dot_product_8x_f32_accumulate_avx2(
 /// `weights.len() >= state_f1.len()`.
 #[cfg_attr(target_arch = "x86_64", target_feature(enable = "avx2,fma"))]
 #[cfg_attr(target_arch = "aarch64", target_feature(enable = "neon"))]
-pub unsafe fn dot_product_8x_f32_dual_accumulate_avx2(
+pub(crate) unsafe fn dot_product_8x_f32_dual_accumulate_avx2(
     weights: &[[f32; 8]],
     state_f0: &[f32],
     state_f1: &[f32],

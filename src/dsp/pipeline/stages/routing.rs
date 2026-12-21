@@ -373,6 +373,43 @@ pub(crate) fn process_sri_channel(
     true
 }
 
+/// Runs a coupled mono-to-stereo `(1, 2)` polyphase oversampling bank.
+///
+/// The single bank in `sri_l` produces both left and right outputs using its
+/// two internal half-band decimators. Returns `false` when the block fails
+/// closed.
+#[inline(always)]
+pub(crate) fn process_sri_1to2(
+    bank: &mut SriModelBank,
+    model_in_l: &[f32],
+    native_out_l: &mut [f32],
+    native_out_r: &mut [f32],
+    rt_status: Option<&RtStatusFlags>,
+) -> bool {
+    let n = model_in_l
+        .len()
+        .min(native_out_l.len())
+        .min(native_out_r.len());
+    if n == 0 {
+        return true;
+    }
+    if n > bank.max_block() {
+        fail_closed_routing(n, native_out_l, native_out_r, rt_status);
+        return false;
+    }
+    let written = bank.process_1to2(
+        &model_in_l[..n],
+        &mut native_out_l[..n],
+        &mut native_out_r[..n],
+        rt_status,
+    );
+    if written < n {
+        fail_closed_routing(n, native_out_l, native_out_r, rt_status);
+        return false;
+    }
+    true
+}
+
 /// Crossfades one channel through a polyphase bank during an adaptive
 /// layer-skip transition.
 ///

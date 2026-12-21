@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
 
-//! Zero-touch integration of the SRI polyphase bank into the DSP pipeline
-//! (Sprint 2 — `NeuralAmpModeler-rs`).
+//! Zero-touch integration of the SRI polyphase bank into the DSP pipeline.
 //!
 //! The tests exercise the pipeline-level contract of the `sri_l` / `sri_r`
 //! slots of [`DspPipelineContext`]:

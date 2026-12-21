@@ -38,7 +38,7 @@ mod typed_errors_test;
 pub mod vector_protocol;
 pub mod wav;
 
-pub use skip::report_skip;
+pub use skip::{report_skip, require_or_skip_cpp_oracle};
 pub use vector_protocol::{
     ChannelMode, DspMode, InitialState, ParityVector, ParityVectorHeader, VectorComparisonReport,
     VectorIncompatibilityReason, VectorProtocolError, check_compatibility, compare_vectors,

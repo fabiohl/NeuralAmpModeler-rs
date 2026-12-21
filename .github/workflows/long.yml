@@ -22,6 +22,9 @@ name: Long QA Suite
 # oracle-dependent cases become typed `skip-capability` gaps instead of hard failures.
 on:
   workflow_dispatch:
+  schedule:
+    # Weekly Miri UB/aliasing audit on the default branch (Mondays 06:00 UTC).
+    - cron: '0 6 * * 1'
 
 permissions:
   contents: read
@@ -39,6 +42,7 @@ env:
 jobs:
   long-qa:
     name: long-qa (${{ matrix.name }})
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ${{ matrix.os }}
     timeout-minutes: ${{ matrix.timeout }}
     strategy:
@@ -178,4 +182,34 @@ jobs:
           name: long-logs-receipts-${{ matrix.name }}
           path: target/logs/**
           if-no-files-found: error
+          retention-days: 14
+
+  # Weekly (and manual) Miri concurrency/aliasing audit (UB, SPSC, mirror_buf, smoother, delay_line).
+  miri-audit:
+    name: miri-audit (nightly)
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install nightly toolchain with Miri
+        run: rustup toolchain install nightly --no-self-update --profile minimal --component miri,rust-src && rustc +nightly --version
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/dev') }}
+      - name: Run Miri audit
+        run: ./utils/miri-audit.sh
+      - name: Publish step summary
+        if: always()
+        uses: ./.github/actions/qa-summary
+        with:
+          title: Miri Audit (nightly)
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: miri-audit-logs
+          path: target/logs/**
           retention-days: 14

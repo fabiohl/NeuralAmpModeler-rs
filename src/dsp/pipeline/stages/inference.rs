@@ -8,7 +8,7 @@ use super::super::context::DspPipelineContext;
 use super::adaptive_ctrl::configure_adaptive_model;
 use super::routing::{
     crossfade_sri_channel, finish_downsample, model_process_channel_with_os,
-    model_process_stereo_with_os, passthru, process_sri_channel,
+    model_process_stereo_with_os, passthru, process_sri_1to2, process_sri_channel,
 };
 use crate::common::spsc::{RT_STATUS_HOST_CONTRACT_VIOLATION, RtStatusFlags};
 use crate::dsp::oversample::OversampleEngine;
@@ -199,6 +199,17 @@ fn process_sri_channels(
     ctx: &mut DspPipelineContext<'_>,
 ) -> bool {
     let process_mono = *ctx.process_mono;
+
+    // Coupled mono-to-stereo `(1, 2)` models own both output channels inside
+    // `sri_l` with two independent half-band decimators.
+    if ctx
+        .sri_l
+        .as_deref()
+        .is_some_and(crate::dsp::oversample::SriModelBank::is_coupled_1x2)
+        && let Some(bank_l) = ctx.sri_l.as_deref_mut()
+    {
+        return process_sri_1to2(bank_l, model_in_l, m_out_l, m_out_r, Some(ctx.rt_status));
+    }
 
     // The adaptive layer-skip crossfade needs the per-channel effective layer
     // counts. A bank exposes them through its own phases, so the counts come

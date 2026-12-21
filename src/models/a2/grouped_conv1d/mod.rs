@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
 
 // Grouped convolution module using internal helper signatures.
-#![allow(clippy::missing_safety_doc, clippy::too_many_arguments)]
+#![allow(clippy::too_many_arguments)]
 
 //! Grouped dilated causal Conv1D (`groups > 1`) for the A2 architecture.
 //!
@@ -214,40 +214,17 @@ impl A2GroupedConv1d {
             AlignedVec::from_vec(raw_bias.to_vec())?
         };
 
-        for g in 0..groups {
-            for b in 0..num_blocks_per_group {
-                for k in 0..kernel {
-                    for ic in 0..in_per_group {
-                        for lane in 0..4 {
-                            let out_idx = b * 4 + lane;
-                            if out_idx < out_per_group {
-                                let src = g * (out_per_group * in_per_group * kernel)
-                                    + out_idx * (in_per_group * kernel)
-                                    + ic * kernel
-                                    + k;
-                                let dst = g * (num_blocks_per_group * kernel * in_per_group * 4)
-                                    + b * (kernel * in_per_group * 4)
-                                    + k * (in_per_group * 4)
-                                    + ic * 4
-                                    + lane;
-                                weights[dst] = raw_weights[src];
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Depthwise compact repack appended after the interleaved block:
-        // collapse the one-valid-lane 4-wide blocks to `[kernel][channel]`.
-        if is_depthwise {
-            let soa_base = total_padded;
-            for g in 0..groups {
-                for k in 0..kernel {
-                    weights[soa_base + k * in_ch + g] = weights[g * (kernel * 4) + k * 4];
-                }
-            }
-        }
+        pack_grouped_weights(
+            &mut weights,
+            raw_weights,
+            groups,
+            in_per_group,
+            out_per_group,
+            num_blocks_per_group,
+            kernel,
+            is_depthwise,
+            total_padded,
+        );
 
         let conv = Self {
             weights,
@@ -267,6 +244,50 @@ impl A2GroupedConv1d {
             return Err(NamErrorCode::InvalidModelTopology);
         }
         Ok(conv)
+    }
+
+    /// Validates that this grouped convolution can receive an in-place runtime
+    /// update matching `(in_ch, out_ch, kernel, dilation, groups)`.
+    #[inline]
+    pub(crate) fn is_update_valid(
+        &self,
+        in_ch: usize,
+        out_ch: usize,
+        kernel: usize,
+        dilation: usize,
+        groups: usize,
+    ) -> bool {
+        self.do_bias
+            && self.in_ch == in_ch
+            && self.out_ch == out_ch
+            && self.kernel == kernel
+            && self.dilation == dilation
+            && self.groups == groups
+            && self.is_sound()
+    }
+
+    /// Repacks raw NAM JSON `[out_ch][in_ch][kernel]` weights and bias into
+    /// this convolution's prepared buffers without allocating.
+    ///
+    /// Caller must have validated [`Self::is_update_valid`] and slice lengths
+    /// (`raw_weights.len() == (out_ch / groups) * in_ch * kernel`,
+    /// `raw_bias.len() == out_ch`) beforehand.
+    #[inline]
+    pub(crate) fn update_weights(&mut self, raw_weights: &[f32], raw_bias: &[f32]) {
+        let is_depthwise = self.groups == self.in_ch && self.groups == self.out_ch;
+        let total_padded = self.total_blocks * 4 * self.in_per_group * self.kernel;
+        pack_grouped_weights(
+            &mut self.weights,
+            raw_weights,
+            self.groups,
+            self.in_per_group,
+            self.out_per_group,
+            self.num_blocks_per_group,
+            self.kernel,
+            is_depthwise,
+            total_padded,
+        );
+        self.bias.copy_from_slice(raw_bias);
     }
 
     /// Returns whether this grouped convolution still satisfies every invariant
@@ -422,6 +443,10 @@ impl A2GroupedConv1d {
     /// `layer_buffer` must contain valid elements for the dilated tap indices.
     /// `out_frame` must have length at least `self.out_ch`.
     #[inline(always)]
+    /// # Safety
+    ///
+    /// Caller must ensure `layer_buffer`, `out_frame`, and optional `mixin` satisfy
+    /// the layer's channel and frame-index bounds and active SIMD CPU features.
     pub unsafe fn process_single_frame(
         &self,
         layer_buffer: &[f32],
@@ -488,7 +513,7 @@ impl A2GroupedConv1d {
     /// `block` must have size at least `num_frames * out_ch`.
     #[cfg(test)]
     #[inline(always)]
-    pub unsafe fn process_block(
+    pub(crate) unsafe fn process_block(
         &self,
         layer_buffer: &[f32],
         block: &mut [f32],
@@ -609,6 +634,57 @@ pub(crate) fn make_layer_buffer(buf_frames: usize, in_ch: usize, seed: u32) -> V
         *val = ((state as f32) / (u32::MAX as f32)) * 2.0 - 1.0;
     }
     buf
+}
+
+/// Repacks raw NAM JSON `[out_ch][in_ch][kernel]` weights into
+/// grouped-interleaved-4-wide storage plus the optional depthwise SoA tail.
+#[inline]
+fn pack_grouped_weights(
+    weights: &mut [f32],
+    raw_weights: &[f32],
+    groups: usize,
+    in_per_group: usize,
+    out_per_group: usize,
+    num_blocks_per_group: usize,
+    kernel: usize,
+    is_depthwise: bool,
+    total_padded: usize,
+) {
+    weights[..total_padded].fill(0.0);
+    for g in 0..groups {
+        for b in 0..num_blocks_per_group {
+            for k in 0..kernel {
+                for ic in 0..in_per_group {
+                    for lane in 0..4 {
+                        let out_idx = b * 4 + lane;
+                        if out_idx < out_per_group {
+                            let src = g * (out_per_group * in_per_group * kernel)
+                                + out_idx * (in_per_group * kernel)
+                                + ic * kernel
+                                + k;
+                            let dst = g * (num_blocks_per_group * kernel * in_per_group * 4)
+                                + b * (kernel * in_per_group * 4)
+                                + k * (in_per_group * 4)
+                                + ic * 4
+                                + lane;
+                            weights[dst] = raw_weights[src];
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Depthwise compact repack appended after the interleaved block:
+    // collapse the one-valid-lane 4-wide blocks to `[kernel][channel]`.
+    if is_depthwise {
+        let soa_base = total_padded;
+        for g in 0..groups {
+            for k in 0..kernel {
+                weights[soa_base + k * groups + g] = weights[g * (kernel * 4) + k * 4];
+            }
+        }
+    }
 }
 
 #[cfg(test)]

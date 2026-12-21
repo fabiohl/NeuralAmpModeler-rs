@@ -32,10 +32,14 @@ fn mr_stft_golden_path() -> PathBuf {
 /// [u32 num_values LE] [f32 x N values LE]
 /// ```
 #[test]
+#[ignore = "on-demand: requires external t3k-mushra PRNG golden"]
 fn test_mulberry32_parity_with_ts() {
     let path = ts_golden_path();
     if !path.exists() {
-        eprintln!("[STATUS] SKIP_CAPABILITY reason=\"golden_not_found:mushra_prng_golden.bin\"");
+        neural_amp_modeler_rs::testing::report_skip(
+            "test_mulberry32_parity_with_ts",
+            "optional_external_golden_absent:mushra_prng_golden.bin",
+        );
         eprintln!("Generate it by running the t3k-mushra demo and capturing PRNG output.");
         return;
     }
@@ -105,7 +109,10 @@ fn test_mulberry32_parity_with_ts() {
 fn test_mr_stft_parity_with_python() {
     let path = mr_stft_golden_path();
     if !path.exists() {
-        eprintln!("[STATUS] SKIP_CAPABILITY reason=\"golden_not_found:mrstft_golden.bin\"");
+        neural_amp_modeler_rs::testing::report_skip(
+            "test_mr_stft_parity_with_python",
+            "golden_not_found:mrstft_golden.bin",
+        );
         eprintln!("Generate it by running: python tests/fixtures/scripts/gen_mrstft_golden.py");
         return;
     }
@@ -200,7 +207,10 @@ fn test_namcore_v060_synthetic_fixtures_deterministic() {
     for (filename, expected_arch) in required_fixtures {
         let path = models_dir.join(filename);
         if !path.exists() {
-            eprintln!("[STATUS] SKIP_CAPABILITY reason=\"fixture_not_found:{filename}\"");
+            neural_amp_modeler_rs::testing::report_skip(
+                "parity_primitives::required_fixtures",
+                &format!("fixture_not_found:{filename}"),
+            );
             eprintln!(
                 "Generate fixtures by running: python3 tests/fixtures/generate_namcore_v060_fixtures.py"
             );

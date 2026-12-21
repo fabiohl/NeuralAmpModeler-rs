@@ -2,11 +2,7 @@
 // Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
 
 // SIMD 8-channel convolution module using internal helper signatures.
-#![allow(
-    unsafe_op_in_unsafe_fn,
-    clippy::missing_safety_doc,
-    clippy::too_many_arguments
-)]
+#![allow(unsafe_op_in_unsafe_fn, clippy::too_many_arguments)]
 
 //! CH=8 T=8 frame-tiled tap-major convolution with broadcast-FMA.
 //!

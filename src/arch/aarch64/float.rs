@@ -444,26 +444,20 @@ pub fn _mm256_blendv_ps(a: __m256, b: __m256, mask: __m256) -> __m256 {
     halves!(blendv4, a, b, mask)
 }
 
-/// Selection mask for four lanes from the low four bits of `imm`.
-#[inline]
-#[target_feature(enable = "neon")]
-fn lane_mask4(imm: i32) -> uint32x4_t {
-    let bit = |i: i32| if (imm >> i) & 1 != 0 { u32::MAX } else { 0 };
-    let lanes = [bit(0), bit(1), bit(2), bit(3)];
-    // SAFETY: `lanes` is a live local array of 4 `u32`, valid for the 16-byte read.
-    unsafe { vld1q_u32(lanes.as_ptr()) }
-}
-
 /// Lane `i` from `b` where bit `i` of `imm8` is set, else from `a`.
 #[inline]
 #[target_feature(enable = "neon")]
 pub fn _mm256_blend_ps(a: __m256, b: __m256, imm8: i32) -> __m256 {
-    {
-        __m256(
-            vbslq_f32(lane_mask4(imm8), b.0, a.0),
-            vbslq_f32(lane_mask4(imm8 >> 4), b.1, a.1),
-        )
-    }
+    let mask = |imm: i32| -> uint32x4_t {
+        let bit = |i: i32| if (imm >> i) & 1 != 0 { u32::MAX } else { 0 };
+        let lanes = [bit(0), bit(1), bit(2), bit(3)];
+        // SAFETY: `lanes` is a live local array of 4 `u32`, valid for the 16-byte read.
+        unsafe { vld1q_u32(lanes.as_ptr()) }
+    };
+    __m256(
+        vbslq_f32(mask(imm8), b.0, a.0),
+        vbslq_f32(mask(imm8 >> 4), b.1, a.1),
+    )
 }
 
 // ── Lane movement ────────────────────────────────────────────────────────────

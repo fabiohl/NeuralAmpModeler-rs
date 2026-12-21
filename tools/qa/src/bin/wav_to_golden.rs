@@ -37,25 +37,11 @@ fn main() {
 
     buf.extend_from_slice(&(n_samples as u32).to_le_bytes());
 
-    #[cfg(target_endian = "little")]
-    {
-        let ref_bytes: &[u8] =
-            unsafe { std::slice::from_raw_parts(ref_trimmed.as_ptr() as *const u8, n_samples * 4) };
-        buf.extend_from_slice(ref_bytes);
-
-        let test_bytes: &[u8] = unsafe {
-            std::slice::from_raw_parts(test_trimmed.as_ptr() as *const u8, n_samples * 4)
-        };
-        buf.extend_from_slice(test_bytes);
+    for &s in ref_trimmed {
+        buf.extend_from_slice(&s.to_le_bytes());
     }
-    #[cfg(not(target_endian = "little"))]
-    {
-        for &s in ref_trimmed {
-            buf.extend_from_slice(&s.to_le_bytes());
-        }
-        for &s in test_trimmed {
-            buf.extend_from_slice(&s.to_le_bytes());
-        }
+    for &s in test_trimmed {
+        buf.extend_from_slice(&s.to_le_bytes());
     }
 
     std::fs::write(&args.output, &buf).expect("Failed to write golden.bin");

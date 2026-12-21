@@ -61,7 +61,10 @@ fn find_namcore_render_bin() -> Option<PathBuf> {
     candidates.into_iter().find(|p| p.exists() && p.is_file())
 }
 
-#[expect(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "test fixture builder exposes all minimal A2 JSON knobs"
+)]
 fn build_minimal_a2_json(
     in_ch: Option<usize>,
     ch: usize,
@@ -266,7 +269,9 @@ fn run_parity_suite_for_case(
     };
 
     // 3. Independent C++ NeuralAmpModelerCore parity (when namcore_render binary is available)
-    if let Some(render_bin) = find_namcore_render_bin() {
+    if let Some(render_bin) = neural_amp_modeler_rs::testing::require_or_skip_cpp_oracle(&format!(
+        "wavenet_parsing_parity::{tag}"
+    )) {
         let cpp_out = run_cpp_render(&render_bin, tag, nam_val, &input, sr)
             .unwrap_or_else(|err| panic!("[{tag}] C++ namcore_render rejected valid model: {err}"));
         assert_eq!(cpp_out.len(), n);
@@ -276,10 +281,6 @@ fn run_parity_suite_for_case(
         assert!(
             esr_cpp < max_esr_cpp && snr_cpp > min_snr_cpp,
             "[{tag}] C++ parity failed: SNR={snr_cpp:.2} dB (min {min_snr_cpp}), ESR={esr_cpp:.3e} (max {max_esr_cpp})"
-        );
-    } else {
-        eprintln!(
-            "[STATUS] SKIP_OPTIONAL_FIXTURE: namcore_render binary not found ({tag}); f64: {f64_summary}"
         );
     }
 }

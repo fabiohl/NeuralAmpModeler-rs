@@ -379,12 +379,16 @@ fn run_render_comparison(
     let model_status = FIXTURE_CATALOG.check(model_filename);
     if !model_status.is_available() {
         if model_status == FixtureStatus::MissingOptional {
-            eprintln!(
-                "[STATUS] SKIP_OPTIONAL reason=\"optional_fixture_missing:{model_filename}\""
+            neural_amp_modeler_rs::testing::report_skip(
+                label,
+                &format!("community_model_absent:{model_filename}"),
             );
             return ParityOutcome::SkippedModelNotFound;
         }
-        eprintln!("[STATUS] SKIP_CAPABILITY reason=\"required_fixture_absent:{model_filename}\"");
+        neural_amp_modeler_rs::testing::report_skip(
+            label,
+            &format!("required_fixture_absent:{model_filename}"),
+        );
         return ParityOutcome::SkippedModelNotFound;
     }
 
@@ -841,8 +845,9 @@ fn run_v2_multi_sr_impl(
     let model_status = FIXTURE_CATALOG.check(model_filename);
     if !model_status.is_available() {
         if model_status == FixtureStatus::MissingOptional {
-            eprintln!(
-                "[STATUS] SKIP_OPTIONAL reason=\"optional_fixture_missing:{model_filename}\""
+            neural_amp_modeler_rs::testing::report_skip(
+                label_base,
+                &format!("community_model_absent:{model_filename}"),
             );
             return;
         }
@@ -1542,8 +1547,9 @@ fn live_cross_validation_v2_wavenet_condition_lstm() {
     let model_status = FIXTURE_CATALOG.check(model_filename);
     if !model_status.is_available() {
         if model_status == FixtureStatus::MissingOptional {
-            eprintln!(
-                "[STATUS] SKIP_OPTIONAL reason=\"optional_fixture_missing:{model_filename}\""
+            neural_amp_modeler_rs::testing::report_skip(
+                label_base,
+                &format!("community_model_absent:{model_filename}"),
             );
             return;
         }
@@ -1586,7 +1592,10 @@ fn live_cross_validation_v2_wavenet_condition_lstm() {
                 panic!("[{label_base} @ {sr} Hz] FAIL: C++ oracle required but unavailable")
             }
             ParityOutcome::SkippedModelNotFound => {
-                eprintln!("[STATUS] SKIP_CAPABILITY reason=\"model_not_found:{model_filename}\"");
+                neural_amp_modeler_rs::testing::report_skip(
+                    label_base,
+                    &format!("model_not_found:{model_filename}"),
+                );
             }
             ParityOutcome::SkippedGarbageOutput => {
                 panic!("[{label_base} @ {sr}] FAIL: SkippedGarbageOutput is never acceptable");
@@ -2031,7 +2040,10 @@ fn live_cross_validation_nondist_models() {
     let nondist_path = match neural_amp_modeler_rs::testing::fixtures::nondist_models_dir() {
         Some(p) => p,
         None => {
-            println!("[STATUS] SKIP_OPTIONAL reason=\"models_nondist_absent\"");
+            neural_amp_modeler_rs::testing::report_skip(
+                "live_cross_validation_nondist_models",
+                "models_nondist_absent",
+            );
             println!("Non-distributable models directory not found.");
             return;
         }
@@ -2043,7 +2055,10 @@ fn live_cross_validation_nondist_models() {
         .collect();
 
     if models.is_empty() {
-        println!("[STATUS] SKIP_OPTIONAL reason=\"models_nondist_empty\"");
+        neural_amp_modeler_rs::testing::report_skip(
+            "live_cross_validation_nondist_models",
+            "models_nondist_empty",
+        );
         println!("No models found in {:?}", nondist_path);
         return;
     }
@@ -3174,15 +3189,24 @@ fn test_wavenet_condition_lstm_valid_vs_mismatch_cpp_probe() {
     use neural_amp_modeler_rs::models::NamModel;
     let mut rust_model = build_model(&valid_data)
         .expect("Rust loader must accept the channel-compatible LSTM condition_dsp model");
-    let mut probe_in = vec![0.0f32; 256];
-    let mut probe_out = vec![0.0f32; 256];
-    for (i, s) in probe_in.iter_mut().enumerate() {
-        *s = (i as f32 * 0.07).sin() * 0.5;
-    }
-    rust_model.reset(48_000, 256).expect("reset");
-    rust_model.process(&probe_in, &mut probe_out);
-    assert!(probe_out.iter().all(|s| s.is_finite()));
-    assert!(probe_out.iter().any(|&s| s != 0.0));
+    let mut rust_out = vec![0.0f32; exc.len()];
+    rust_model.reset(48_000, exc.len()).expect("reset");
+    rust_model.process(&exc, &mut rust_out);
+    assert!(rust_out.iter().all(|s| s.is_finite()));
+    assert!(rust_out.iter().any(|&s| s != 0.0));
+
+    let esr = common::metrics::compute_esr(&cpp_out, &rust_out);
+    let snr_db = neural_amp_modeler_rs::testing::perceptual::compute_snr_db(&cpp_out, &rust_out);
+    eprintln!("[cpp_parity] wavenet_condition_lstm_valid: ESR={esr:.4e}, SNR={snr_db:.2} dB");
+    // Measured: ESR=4.1760e-12, SNR=113.79 dB (512 samples @ 48 kHz, Linux x86-64-v3 vs NAMCore).
+    assert!(
+        esr < 1e-10,
+        "wavenet_condition_lstm_valid C++ vs Rust ESR too high: {esr:.4e} (SNR={snr_db:.2} dB)"
+    );
+    assert!(
+        snr_db > 100.0,
+        "wavenet_condition_lstm_valid C++ vs Rust SNR too low: {snr_db:.2} dB (ESR={esr:.4e})"
+    );
 
     fs::remove_file(&in_path).ok();
     fs::remove_file(&out_mismatch).ok();

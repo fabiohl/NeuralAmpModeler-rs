@@ -20,7 +20,10 @@ mod prewarm_audit_tests {
     fn load_fixture(name: &str) -> Option<Box<StaticModel>> {
         let path = crate::common::model_path(name);
         if !path.exists() {
-            println!("[STATUS] SKIP_CAPABILITY reason=\"model_not_found:{name}\"");
+            neural_amp_modeler_rs::testing::report_skip(
+                "prewarm_heap_audit::load_fixture",
+                &format!("model_not_found:{name}"),
+            );
             return None;
         }
         let sys = SystemSnapshot::capture();

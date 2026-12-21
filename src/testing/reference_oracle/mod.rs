@@ -93,11 +93,14 @@ pub enum OracleError {
 ///   recognized by the internal `is_a2_model` detector. A post-stack
 ///   `config.head` (canonical NAMCore `kernel_sizes` or the Rust-only singular
 ///   `kernel_size`) is evaluated by an independent f64 implementation.
+/// - `SlimmableContainer`: delegates to the active submodel (defaulting to the
+///   highest `max_value` slot, matching `ContainerModel::new`) and validates
+///   that submodel recursively up to depth 4.
 /// - `condition_dsp` sub-models: `WaveNet`, `LSTM` and `ConvNet` only.
 ///
 /// ## Explicitly unsupported
 ///
-/// - `SlimmableContainer` and any unknown architecture (no f64 reference).
+/// - Unknown architectures (no f64 reference).
 /// - Slimmable WaveNet layers (the oracle does not perform channel slicing).
 /// - Per-array head convolutions (`head_kernel_size`/`head_dilation` other
 ///   than 1) on the A1 path.
@@ -129,10 +132,110 @@ fn validate_domain(model_data: &NamModelData) -> Result<(), OracleError> {
                 })
             }
         }
+        "SlimmableContainer" => {
+            let inner = resolve_container_submodel(model_data, None, 0)?;
+            validate_domain(&inner)
+        }
         other => Err(OracleError::UnsupportedArchitecture {
             architecture: other.to_string(),
         }),
     }
+}
+
+/// Maximum nesting depth for `SlimmableContainer` resolution in the f64 oracle.
+const MAX_CONTAINER_ORACLE_DEPTH: usize = 4;
+
+/// Resolves the active submodel of a `SlimmableContainer` in `f64` oracle form.
+///
+/// Submodels are sorted by ascending `max_value`. When `slim_value` is `None`,
+/// the last (highest `max_value`) submodel is selected, matching
+/// `ContainerModel::new`. When `slim_value` is `Some(v)`, the first submodel
+/// with `v < max_value` is selected (clamping to the last entry for `v >= last`).
+fn resolve_container_submodel(
+    model_data: &NamModelData,
+    slim_value: Option<f64>,
+    depth: usize,
+) -> Result<NamModelData, OracleError> {
+    if depth > MAX_CONTAINER_ORACLE_DEPTH {
+        return Err(OracleError::UnsupportedTopology {
+            architecture: "SlimmableContainer",
+            reason: "nested SlimmableContainer exceeds maximum oracle depth (4)",
+        });
+    }
+    let submodels_json =
+        model_data
+            .config
+            .submodels
+            .as_ref()
+            .ok_or(OracleError::UnsupportedTopology {
+                architecture: "SlimmableContainer",
+                reason: "missing config.submodels array",
+            })?;
+    if submodels_json.is_empty() {
+        return Err(OracleError::UnsupportedTopology {
+            architecture: "SlimmableContainer",
+            reason: "config.submodels must be non-empty",
+        });
+    }
+    let mut parsed: Vec<(f64, &serde_json::Value)> = Vec::with_capacity(submodels_json.len());
+    for entry in submodels_json {
+        let max_value = entry
+            .get("max_value")
+            .and_then(|v| v.as_f64())
+            .filter(|v| v.is_finite() && *v >= 0.0)
+            .ok_or(OracleError::UnsupportedTopology {
+                architecture: "SlimmableContainer",
+                reason: "submodel missing valid non-negative finite max_value",
+            })?;
+        let model_json = entry.get("model").ok_or(OracleError::UnsupportedTopology {
+            architecture: "SlimmableContainer",
+            reason: "submodel missing 'model' object",
+        })?;
+        parsed.push((max_value, model_json));
+    }
+    parsed.sort_by(|a, b| a.0.total_cmp(&b.0));
+    if parsed.last().is_none_or(|(mv, _)| *mv < 1.0) {
+        return Err(OracleError::UnsupportedTopology {
+            architecture: "SlimmableContainer",
+            reason: "last submodel max_value must be >= 1.0",
+        });
+    }
+    let selected_idx = match slim_value {
+        None => parsed.len() - 1,
+        Some(v) => parsed
+            .iter()
+            .position(|(mv, _)| v < *mv)
+            .unwrap_or(parsed.len() - 1),
+    };
+    let inner: NamModelData =
+        serde::Deserialize::deserialize(parsed[selected_idx].1).map_err(|_| {
+            OracleError::UnsupportedTopology {
+                architecture: "SlimmableContainer",
+                reason: "selected submodel is not a valid NamModelData JSON object",
+            }
+        })?;
+    if inner.architecture == "SlimmableContainer" {
+        resolve_container_submodel(&inner, slim_value, depth + 1)
+    } else {
+        Ok(inner)
+    }
+}
+
+/// Evaluates a `SlimmableContainer` in `f64` by delegating to the selected
+/// submodel's native `f64` oracle evaluator.
+pub fn oracle_slimmable_container_forward(
+    model_data: &NamModelData,
+    input: &[f64],
+    config: &PrecisionConfig,
+    slim_value: Option<f64>,
+) -> Result<Vec<f64>, OracleError> {
+    if model_data.architecture != "SlimmableContainer" {
+        return Err(OracleError::UnsupportedArchitecture {
+            architecture: model_data.architecture.clone(),
+        });
+    }
+    let inner = resolve_container_submodel(model_data, slim_value, 0)?;
+    try_oracle_forward(&inner, input, config)
 }
 
 /// Deserializes an embedded `condition_dsp` model, reporting malformed JSON as
@@ -632,6 +735,7 @@ pub fn try_oracle_forward(
         "LSTM" => oracle_lstm_channels(model_data, input, config),
         "ConvNet" => Ok(oracle_convnet_forward(model_data, input, config)),
         "Linear" => Ok(oracle_linear_forward(model_data, input, config)),
+        "SlimmableContainer" => oracle_slimmable_container_forward(model_data, input, config, None),
         other => Err(OracleError::UnsupportedArchitecture {
             architecture: other.to_string(),
         }),

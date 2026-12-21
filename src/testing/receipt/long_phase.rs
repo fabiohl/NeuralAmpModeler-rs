@@ -233,6 +233,9 @@ pub struct LongPhaseReceipt {
     /// Optional typed root cause; mandatory for `FAILED` under strict validation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<LongReason>,
+    /// Optional free-form failure reason (e.g. runner diagnostic detail).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fail_reason: Option<String>,
 }
 
 impl Default for LongPhaseReceipt {
@@ -257,6 +260,7 @@ impl Default for LongPhaseReceipt {
             git_sha: None,
             git_dirty: None,
             reason: None,
+            fail_reason: None,
         }
     }
 }

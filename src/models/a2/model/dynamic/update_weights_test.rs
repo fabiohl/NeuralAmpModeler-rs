@@ -265,42 +265,196 @@ fn failed_reload_invalidates_the_runtime_weight_layout_until_successful_load() {
 }
 
 #[test]
-fn runtime_updates_reject_film_topologies_without_mutating_state() {
+fn runtime_updates_support_film_and_reject_mismatched_film() {
     use crate::models::a2::{FiLMConfig, FiLMLayer};
 
-    let mut model = make_model(5, 7, GatingMode::None, 2, 1);
-    let initial = weights(count(&model), 17);
-    model.set_weights(&initial).unwrap();
-    let next = weights(initial.len(), 42);
-    let before = stored_weights(&model);
-    let film = FiLMLayer::load(
+    let raw = serde_json::json!({
+        "conv_pre_film": { "active": true, "shift": true, "groups": 1 },
+        "activation_pre_film": { "active": true, "shift": false, "groups": 2 },
+        "layer1x1_post_film": { "active": true, "shift": true, "groups": 2 }
+    });
+    let mut actual = make_model(4, 4, GatingMode::Gated, 3, 2);
+    let mut reference = make_model(4, 4, GatingMode::Gated, 3, 2);
+    for m in [&mut actual, &mut reference] {
+        m.input_channels = 4;
+        m.condition_size = 4;
+        m.cond_scratch = crate::math::common::AlignedVec::new(4, 0.0).unwrap();
+        m.layer_raw = Some(raw.clone());
+    }
+    // rechannel_w = 4*4 = 16 (count() already uses self.input_channels * self.channels).
+    // conv_pre_film: ch=4, shift=true, g=1 -> w=32, b=8
+    // activation_pre_film: conv_out=8, shift=false, g=2 -> w=16, b=8
+    // layer1x1_post_film: ch=4, shift=true, g=2 -> w=16, b=8
+    let film_per_layer = (32 + 8) + (16 + 8) + (16 + 8);
+    let total = count(&actual) + actual.num_layers * film_per_layer;
+    let initial = weights(total, 17);
+    let next = weights(total, 42);
+    actual.set_weights(&initial).unwrap();
+    reference.set_weights(&initial).unwrap();
+    assert_eq!(actual.runtime_weight_count(), Ok(total));
+    let input: Vec<_> = (0..64 * 4).map(|i| (i as f32 * 0.17).sin()).collect();
+    let mut out_a = [0.0; 64];
+    let mut out_b = [0.0; 64];
+    actual.process(&input, &mut out_a);
+    reference.process(&input, &mut out_b);
+    assert_eq!(out_a.map(f32::to_bits), out_b.map(f32::to_bits));
+
+    actual.update_weights(&next).unwrap();
+    reference.set_weights(&next).unwrap();
+    actual.process(&input, &mut out_a);
+    reference.process(&input, &mut out_b);
+    assert_eq!(out_a.map(f32::to_bits), out_b.map(f32::to_bits));
+
+    // A mismatched FiLM slot (wrong cond_size) must still be rejected atomically.
+    let bad_film = FiLMLayer::load(
         FiLMConfig {
             active: true,
             shift: true,
             groups: 1,
         },
         1,
-        model.layers[0].conv.out_ch(),
-        vec![0.1; model.layers[0].conv.out_ch() * 2],
-        vec![0.2; model.layers[0].conv.out_ch() * 2],
+        actual.layers[0].conv.out_ch(),
+        vec![0.1; actual.layers[0].conv.out_ch() * 2],
+        vec![0.2; actual.layers[0].conv.out_ch() * 2],
     )
     .unwrap();
-    model.layers[0].activation_pre_film = Some(film);
-    model.prepare_runtime_weight_layout();
+    actual.layers[0].activation_post_film = Some(bad_film);
+    actual.prepare_runtime_weight_layout();
     assert_eq!(
-        model.runtime_weight_count(),
+        actual.runtime_weight_count(),
         Err(A2WeightUpdateError::UnsupportedTopology)
     );
     assert_eq!(
-        model.update_weights(&next),
+        actual.update_weights(&next),
         Err(A2WeightUpdateError::UnsupportedTopology)
     );
-    assert_eq!(stored_weights(&model), before);
-    assert!(model.layers[0].activation_pre_film.is_some());
 }
 
 #[test]
-#[ignore = "long: probe do custo de validação/repacking do update de pesos A2"]
+fn runtime_updates_support_grouped_conv_mixin_l1x1_and_head1x1() {
+    for (groups_in, mg, lg, h1_active, h1_in, h1_out) in [
+        (2u32, 2u32, 2u32, true, 2usize, 4usize), // grouped + grouped head1x1
+        (4, 1, 1, true, 4, 6),                    // depthwise conv + dense head1x1
+    ] {
+        let mut actual = make_model(4, 4, GatingMode::None, 3, 2);
+        let mut reference = make_model(4, 4, GatingMode::None, 3, 2);
+        for m in [&mut actual, &mut reference] {
+            m.input_channels = 4;
+            m.condition_size = 4;
+            m.cond_scratch = crate::math::common::AlignedVec::new(4, 0.0).unwrap();
+            m.groups_input = groups_in;
+            m.mixin_groups = mg;
+            m.l1x1_groups = lg;
+            m.head1x1_active = h1_active;
+            m.head1x1_h1_in = h1_in;
+            let head_cap = (m.receptive_field_size + 64 + 1).next_power_of_two();
+            m.head_accum_size = h1_out;
+            m.head_accum = crate::math::common::AlignedVec::new(head_cap * h1_out, 0.0).unwrap();
+            m.head_ring_mask = head_cap - 1;
+            m.head1x1_scratch = crate::math::common::AlignedVec::new(h1_out, 0.0).unwrap();
+        }
+        let per_layer_non_conv =
+            4 + 4 * (4 / mg as usize) + 4 * (4 / lg as usize) + 4 + h1_out * h1_in + h1_out;
+        let conv_w_sum: usize = actual
+            .kernel_sizes
+            .iter()
+            .map(|&k| (4 * 4 / groups_in as usize) * k)
+            .sum();
+        let total = 4 * 4 + conv_w_sum + actual.num_layers * per_layer_non_conv + 2 * h1_out + 2;
+        let initial = weights(total, 11);
+        let next = weights(total, 73);
+        actual.set_weights(&initial).unwrap();
+        reference.set_weights(&initial).unwrap();
+        assert_eq!(actual.runtime_weight_count(), Ok(total));
+        let input: Vec<_> = (0..64 * 4).map(|i| (i as f32 * 0.19).cos() * 0.5).collect();
+        let mut out_a = [0.0; 64];
+        let mut out_b = [0.0; 64];
+        actual.process(&input, &mut out_a);
+        reference.process(&input, &mut out_b);
+        assert_eq!(out_a.map(f32::to_bits), out_b.map(f32::to_bits));
+
+        actual.update_weights(&next).unwrap();
+        reference.set_weights(&next).unwrap();
+        actual.process(&input, &mut out_a);
+        reference.process(&input, &mut out_b);
+        assert_eq!(out_a.map(f32::to_bits), out_b.map(f32::to_bits));
+    }
+}
+
+#[test]
+fn runtime_update_crossfade_blends_single_block_and_matches_new_state() {
+    let mut actual = make_model(5, 7, GatingMode::None, 2, 1);
+    let mut ref_old = make_model(5, 7, GatingMode::None, 2, 1);
+    let mut ref_new = make_model(5, 7, GatingMode::None, 2, 1);
+    let initial = weights(count(&actual), 17);
+    let next = weights(initial.len(), 99);
+    for m in [&mut actual, &mut ref_old, &mut ref_new] {
+        m.set_weights(&initial).unwrap();
+        m.set_max_buffer_size(64).unwrap();
+    }
+    let prefix: Vec<_> = (0..64).map(|i| (i as f32 * 0.11).sin()).collect();
+    let block: Vec<_> = (0..64).map(|i| (i as f32 * 0.23).cos()).collect();
+    let mut tmp = [0.0; 64];
+    actual.process(&prefix, &mut tmp);
+    ref_old.process(&prefix, &mut tmp);
+    ref_new.process(&prefix, &mut tmp);
+
+    let mut scratch = actual.prepare_weight_crossfade_scratch(64).unwrap();
+    let mut out_old = [0.0; 64];
+    let mut out_new = [0.0; 64];
+    let mut out_xf = [0.0; 64];
+    ref_old.process(&block, &mut out_old);
+    ref_new.set_weights(&next).unwrap();
+    ref_new.process(&block, &mut out_new);
+    actual
+        .update_weights_crossfaded(&next, &block, &mut out_xf, &mut scratch)
+        .unwrap();
+
+    for i in 0..64 {
+        let t = (i as f32 + 0.5) / 64.0;
+        let expected = out_old[i] + (out_new[i] - out_old[i]) * t;
+        assert!(
+            (out_xf[i] - expected).abs() < 1e-6,
+            "sample {i}: got {}, expected {expected}",
+            out_xf[i]
+        );
+    }
+
+    // Subsequent block must match ref_new bit-for-bit (state S1 is consistent).
+    let mut post_actual = [0.0; 64];
+    let mut post_ref = [0.0; 64];
+    actual.process(&prefix, &mut post_actual);
+    ref_new.process(&prefix, &mut post_ref);
+    assert_eq!(post_actual.map(f32::to_bits), post_ref.map(f32::to_bits));
+
+    // Reject oversized block without mutating weights.
+    assert_eq!(
+        actual.update_weights_crossfaded(&initial, &prefix, &mut [0.0; 63], &mut scratch),
+        Err(A2WeightUpdateError::ScratchMismatch)
+    );
+}
+
+#[test]
+fn runtime_update_crossfade_rejects_multi_input_topology() {
+    let mut model = make_model(5, 7, GatingMode::None, 2, 1);
+    let initial = weights(count(&model), 17);
+    model.set_weights(&initial).unwrap();
+    model.set_max_buffer_size(64).unwrap();
+    let mut scratch = model.prepare_weight_crossfade_scratch(64).unwrap();
+
+    model.input_channels = 2;
+    assert!(model.prepare_weight_crossfade_scratch(64).is_err());
+
+    let input = [0.25f32; 16];
+    let mut output = [0.0f32; 16];
+    assert_eq!(
+        model.update_weights_crossfaded(&initial, &input, &mut output, &mut scratch),
+        Err(A2WeightUpdateError::UnsupportedTopology)
+    );
+}
+
+#[test]
+#[ignore = "long: measures A2 weight update validation and repacking cost"]
 fn runtime_update_cost_probe() {
     use std::time::Instant;
 

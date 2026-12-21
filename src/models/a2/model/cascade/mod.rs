@@ -330,7 +330,6 @@ impl WaveNetA2Cascade {
     /// so a split reset after a dirty run must clear them explicitly here to
     /// match the integral `reset` path bit-for-bit.
     pub fn prewarm_reset(&mut self) {
-        self.clear_state();
         // Order matters (A2-Max class): the subarray zero-feeds must run
         // BEFORE the cascade-level scratch is touched, because the subarray
         // `prewarm_reset()` calls `set_max_buffer_size(max)` on models whose
@@ -355,13 +354,23 @@ impl WaveNetA2Cascade {
             // only the *zeroing* half of the integral reset here (`arr` was
             // already sized by the `set_max_buffer_size` above, which takes
             // the in-place zeroing path when the size is unchanged) and arms
-            // the subarray feed via `prewarm_reset()`.
+            // the subarray feed via `prewarm_reset()` — without calling
+            // `self.clear_state()` first, which would double-zero every
+            // subarray buffer and nested condition model.
             if arr.set_max_buffer_size(self.max_buffer_size).is_err() {
                 return;
             }
             arr.set_prewarm_on_reset(false);
             arr.prewarm_reset();
             arr.set_prewarm_on_reset(true);
+        }
+
+        // Clear only cascade-level scratch buffers and reset the cascade's own
+        // condition_dsp once (subarrays already cleared themselves above).
+        self.condition_dsp_output.fill(0.0);
+        self.intermediate_head_output.fill(0.0);
+        if let Some(ref mut cond_dsp) = self.condition_dsp {
+            cond_dsp.prewarm_reset();
         }
 
         self.prewarm_pending = self.receptive_field_size.max(2048);

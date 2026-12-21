@@ -47,30 +47,6 @@ pub unsafe fn dot_product_fallback(a: &[f32], b: &[u16]) -> f32 {
     sum // Returns the final result of the sum.
 }
 
-/// Version of the Dot Product for the "BF16" (Brain Floating Point) format.
-/// This is a decimal number format widely used in AI because
-/// it takes half the space but preserves the "scale" of large numbers.
-// SAFETY: Preconditions (alignment, bounds, size) are guaranteed by caller of this SIMD/unsafe function.
-#[inline]
-pub unsafe fn dot_product_bf16_fallback(a: &[u16], b: &[u16]) -> f32 {
-    let len = core::cmp::min(a.len(), b.len());
-    let mut sum = 0.0f32;
-
-    for i in 0..len {
-        // SAFETY: Preconditions (alignment, bounds, size) are guaranteed by caller of this SIMD/unsafe function.
-        unsafe {
-            // Here we do some bit "magic": we shift the number 16 places to the left.
-            // This transforms the compact BF16 format back into standard f32 decimal.
-            let fa = f32::from_bits((*a.get_unchecked(i) as u32) << 16);
-            let fb = f32::from_bits((*b.get_unchecked(i) as u32) << 16);
-
-            // Multiply and accumulate into the sum.
-            sum += fa * fb;
-        }
-    }
-    sum
-}
-
 /// Native f32 dot_product for mixed-precision head projection.
 ///
 /// Used for the final head weights (WaveNet head_rechannel, LSTM head_weights)
@@ -140,28 +116,6 @@ pub fn dot_product_f32_native_kahan4(a: &[f32], b: &[f32]) -> f32 {
     }
     let s = acc.value();
     s[0] + s[1] + s[2] + s[3]
-}
-
-/// Computes 4 dot products at once for BF16.
-/// This is a shortcut to call the single-line function 4 times.
-// SAFETY: Preconditions (alignment, bounds, size) are guaranteed by caller of this SIMD/unsafe function.
-#[inline]
-pub unsafe fn dot_product_bf16_4x_fallback(
-    w0: &[u16],
-    w1: &[u16],
-    w2: &[u16],
-    w3: &[u16],
-    in_frame: &[u16],
-) -> [f32; 4] {
-    // SAFETY: Preconditions (alignment, bounds, size) are guaranteed by caller of this SIMD/unsafe function.
-    unsafe {
-        [
-            dot_product_bf16_fallback(in_frame, w0),
-            dot_product_bf16_fallback(in_frame, w1),
-            dot_product_bf16_fallback(in_frame, w2),
-            dot_product_bf16_fallback(in_frame, w3),
-        ]
-    }
 }
 
 #[cfg(test)]

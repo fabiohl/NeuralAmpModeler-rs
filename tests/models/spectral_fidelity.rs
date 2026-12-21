@@ -461,7 +461,7 @@ fn asr_aggregate_across_pitches() {
 // explicitly `--skip generate_spectral_fidelity_baseline`.
 #[test]
 #[cfg(feature = "on-demand")]
-#[ignore = "on-demand: regenera baseline de fidelidade espectral"]
+#[ignore = "on-demand: regenerates spectral fidelity baseline"]
 fn generate_spectral_fidelity_baseline() {
     let sr = 48000;
     let mut models = BTreeMap::new();

@@ -22,11 +22,13 @@ use neural_amp_modeler_rs::testing::perceptual::compute_snr_db;
 use neural_amp_modeler_rs::testing::wav::{read_wav_f32, write_wav_f32};
 
 use std::fs;
-use std::path::PathBuf;
 use std::process::Command;
 
 /// Generates synthetic WaveNet `.nam` JSON data with deterministic weights.
-#[expect(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "test fixture builder exposes all WaveNet head geometry knobs"
+)]
 fn make_synthetic_wavenet_nam(
     ch: usize,
     k: usize,
@@ -113,23 +115,6 @@ fn process_in_blocks(
         model.process(&input[pos..end], &mut output[pos..end]);
         pos = end;
     }
-}
-
-/// Locates the compiled NeuralAmpModelerCore `render` executable if available.
-fn find_namcore_render_bin() -> Option<PathBuf> {
-    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let candidates = [
-        manifest_dir.join("build/namcore_render/tools/render"),
-        manifest_dir.join("build/namcore_render/Release/render"),
-        manifest_dir.join("build/namcore_render/Debug/render"),
-        manifest_dir.join("build/namcore_render/render"),
-    ];
-    for path in &candidates {
-        if path.exists() && path.is_file() {
-            return Some(path.clone());
-        }
-    }
-    None
 }
 
 // =============================================================================
@@ -353,14 +338,10 @@ fn test_wavenet_head_config_prewarm_transient_suppression() {
 
 #[test]
 fn test_wavenet_head_config_cpp_render_parity() {
-    let render_bin = match find_namcore_render_bin() {
-        Some(bin) => bin,
-        None => {
-            eprintln!(
-                "[STATUS] SKIP_OPTIONAL_FIXTURE: namcore_render binary not found, skipping C++ parity"
-            );
-            return;
-        }
+    let Some(render_bin) = neural_amp_modeler_rs::testing::require_or_skip_cpp_oracle(
+        "test_wavenet_head_config_cpp_render_parity",
+    ) else {
+        return;
     };
 
     let test_cases = [("k1_d1", 1, 1), ("k3_d1", 3, 1), ("k3_d3", 3, 3)];

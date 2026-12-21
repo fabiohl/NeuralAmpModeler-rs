@@ -155,7 +155,7 @@ fn rejected_updates<const CH: usize>() {
     actual.layers[0].conv_pre_film = Some(
         crate::models::a2::FiLMLayer::load(
             crate::models::a2::FiLMConfig {
-                active: true,
+                active: false,
                 shift: true,
                 groups: 1,
             },
@@ -180,6 +180,39 @@ fn rejected_updates<const CH: usize>() {
         actual.update_weights(&initial),
         Err(A2WeightUpdateError::UnsupportedTopology)
     );
+}
+
+#[test]
+fn static_runtime_updates_support_active_film() {
+    let raw = serde_json::json!({
+        "conv_pre_film": { "active": true, "shift": true, "groups": 1 }
+    });
+    let mut actual = WaveNetA2::<3>::new().unwrap();
+    let mut reference = WaveNetA2::<3>::new().unwrap();
+    actual.layer_raw = Some(raw.clone());
+    reference.layer_raw = Some(raw);
+    let film_per_layer = 2 * 3 + 2 * 3;
+    let total = a2_weight_count::<3>() + A2_NUM_LAYERS * film_per_layer;
+    let mut seed = 91u32;
+    let make_stream = |s: &mut u32| -> Vec<f32> {
+        (0..total)
+            .map(|_| {
+                *s = s.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                ((*s >> 16) as f32 / 65_535.0 - 0.5) * 0.05
+            })
+            .collect()
+    };
+    let initial = make_stream(&mut seed);
+    let next = make_stream(&mut seed);
+    actual.set_weights(&initial).unwrap();
+    reference.set_weights(&initial).unwrap();
+    actual.set_max_buffer_size(64).unwrap();
+    reference.set_max_buffer_size(64).unwrap();
+    assert_eq!(actual.runtime_weight_layout, Ok(total));
+    compare_stream(&mut actual, &mut reference);
+    actual.update_weights(&next).unwrap();
+    reference.set_weights(&next).unwrap();
+    compare_stream(&mut actual, &mut reference);
 }
 
 #[test]

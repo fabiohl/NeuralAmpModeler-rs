@@ -20,14 +20,13 @@
 //  - `test_hf_mode_switch_functional` — verifies the `ActivationPrecision` mode
 //    switch does not crash and produces valid (non-NaN) output.
 //
-//  ## Caveat
+//  ## Note on LSTM
 //
-//  The `ActivationPrecision` switch currently affects `tanh_slice` / `sigmoid_slice`
-//  dispatch (used by WaveNet standalone activations) but does **not** yet reach
-//  LSTM fused gate kernels (`fused_lstm_gates_*`) which bypass the slice dispatch.
-//  The oracle-based ESR measurement correctly isolates Padé contribution for all
-//  model families regardless of the runtime switch.  Full LSTM HF path wiring is
-//  deferred to a follow-up.
+//  `ActivationPrecision` (`Fast` vs `Standard`) is wired for both WaveNet
+//  activations and LSTM fused gate kernels; dedicated LSTM `Fast` vs `Standard`
+//  precision checks live in `tests/models/lstm_activation_precision.rs`.
+//  The oracle-based ESR measurements here isolate Padé contribution across
+//  model families independently of the runtime switch.
 
 use crate::common::PrecisionGuard;
 use crate::common::alloc_audit::{TrackingGuard, get_alloc_count};

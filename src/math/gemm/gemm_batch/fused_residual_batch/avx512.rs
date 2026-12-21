@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
 // Specialized GEMM micro-kernels utilize unsafe SIMD intrinsics and parameter lists.
-#![allow(clippy::missing_safety_doc, clippy::too_many_arguments)]
+#![allow(clippy::too_many_arguments)]
 
 //! Fused Residual GEMM Batch kernels — AVX-512.
 //!
@@ -26,7 +26,7 @@ use core::arch::x86_64::*;
 ///
 /// All slices must be valid and accessible for reading/writing.
 #[target_feature(enable = "avx512f,avx512vl")]
-pub unsafe fn fused_gemm_residual_batch_avx512(
+pub(crate) unsafe fn fused_gemm_residual_batch_avx512(
     in_frames: &[f32],
     weights: &[f32],
     bias: &[f32],
@@ -212,7 +212,7 @@ pub unsafe fn fused_gemm_residual_batch_avx512(
 /// # Safety
 /// Preconditions are identical to [`fused_gemm_residual_batch_avx512`].
 #[target_feature(enable = "avx512f,avx512vl")]
-pub unsafe fn fused_gemm_residual_batch_f32_avx512(
+pub(crate) unsafe fn fused_gemm_residual_batch_f32_avx512(
     in_frames: &[f32],
     weights: &[f32],
     bias: &[f32],

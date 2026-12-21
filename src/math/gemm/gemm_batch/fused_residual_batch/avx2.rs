@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
 // Specialized GEMM micro-kernels utilize unsafe SIMD intrinsics and parameter lists.
-#![allow(clippy::missing_safety_doc, clippy::too_many_arguments)]
+#![allow(clippy::too_many_arguments)]
 
 //! Fused Residual GEMM Batch kernels — AVX2.
 //!
@@ -30,7 +30,7 @@ use crate::math::gemm::gemm_batch::kernel_macro::gemm_batch_outc_loop_avx2;
 /// All slices must be valid and accessible for reading/writing.
 #[cfg_attr(target_arch = "x86_64", target_feature(enable = "avx2,fma"))]
 #[cfg_attr(target_arch = "aarch64", target_feature(enable = "neon"))]
-pub unsafe fn fused_gemm_residual_batch_avx2(
+pub(crate) unsafe fn fused_gemm_residual_batch_avx2(
     in_frames: &[f32],
     weights: &[f32],
     bias: &[f32],
@@ -257,10 +257,10 @@ pub unsafe fn fused_gemm_residual_batch_avx2(
 /// Fused residual GEMM kernel via AVX2 with native f32 weights.
 ///
 /// # Safety
-/// Preconditions are identical to [`fused_gemm_residual_batch_avx2`].
+/// Preconditions are identical to `fused_gemm_residual_batch_avx2`.
 #[cfg_attr(target_arch = "x86_64", target_feature(enable = "avx2,fma"))]
 #[cfg_attr(target_arch = "aarch64", target_feature(enable = "neon"))]
-pub unsafe fn fused_gemm_residual_batch_f32_avx2(
+pub(crate) unsafe fn fused_gemm_residual_batch_f32_avx2(
     in_frames: &[f32],
     weights: &[f32],
     bias: &[f32],
@@ -491,9 +491,12 @@ pub unsafe fn fused_gemm_residual_batch_f32_avx2(
 /// Const-generic fused residual GEMM kernel (AVX2, native f32 weights).
 ///
 /// # Safety
-/// Preconditions are identical to [`fused_gemm_residual_batch_f32_avx2`].
+/// Preconditions are identical to `fused_gemm_residual_batch_f32_avx2`.
 #[cfg_attr(target_arch = "x86_64", target_feature(enable = "avx2,fma"))]
 #[cfg_attr(target_arch = "aarch64", target_feature(enable = "neon"))]
+/// # Safety
+///
+/// Requires AVX2+FMA CPU support and buffer dimensions matching `IN` and `OUT`.
 pub unsafe fn fused_gemm_residual_batch_f32_const<const IN: usize, const OUT: usize>(
     in_frames: &[f32],
     weights: &[f32],
@@ -851,9 +854,12 @@ unsafe fn fused_gemm_residual_pair_const<const IN: usize, const OUT: usize>(
 /// Dedicated 12x12 SIMD (YMM + XMM) batch residual GEMM kernel.
 ///
 /// # Safety
-/// Preconditions are identical to [`fused_gemm_residual_batch_avx2`].
+/// Preconditions are identical to `fused_gemm_residual_batch_avx2`.
 #[cfg_attr(target_arch = "x86_64", target_feature(enable = "avx2,fma"))]
 #[cfg_attr(target_arch = "aarch64", target_feature(enable = "neon"))]
+/// # Safety
+///
+/// Requires AVX2+FMA CPU support and buffer dimensions matching 12x12 batch layout.
 pub unsafe fn fused_gemm_residual_batch_f32_12x12(
     in_frames: &[f32],
     weights: &[f32],

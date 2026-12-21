@@ -47,6 +47,10 @@ fn multi_phase_bank(factor: OversampleFactor, max_block: usize) -> SriModelBank 
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "MirroredBuffer virtual memory mapping is unsupported under Miri"
+)]
 fn test_gc_item_sri_type_ids_are_unique_and_stable() {
     // The type IDs are part of the packed wire format (bits 56-63); they must
     // not collide with any other variant.
@@ -65,6 +69,10 @@ fn test_gc_item_sri_type_ids_are_unique_and_stable() {
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "MirroredBuffer virtual memory mapping is unsupported under Miri"
+)]
 fn test_gc_item_sri_model_bank_pack_unpack_round_trip() {
     let bank = GcItem::SriModelBank(Box::new(linear_bank(64)));
 
@@ -89,6 +97,10 @@ fn test_gc_item_sri_model_bank_pack_unpack_round_trip() {
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "MirroredBuffer virtual memory mapping is unsupported under Miri"
+)]
 fn test_gc_item_sri_bank_pair_pack_unpack_round_trip() {
     let pair = GcItem::SriBankPair(Box::new(SriBankPair {
         generation: 42,
@@ -115,6 +127,10 @@ fn test_gc_item_sri_bank_pair_pack_unpack_round_trip() {
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "MirroredBuffer virtual memory mapping is unsupported under Miri"
+)]
 fn test_gc_item_sri_variants_drop_exactly_once_after_drain() {
     // The GC cascade must not leak the retired SRI payloads: every item that
     // entered the channel has to be dropped exactly once by the off-RT drain.
@@ -152,6 +168,10 @@ fn test_gc_item_sri_variants_drop_exactly_once_after_drain() {
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "MirroredBuffer virtual memory mapping is unsupported under Miri"
+)]
 fn test_gc_item_sri_variants_survive_overflow_buffer_round_trip() {
     // The overflow buffer is the last-resort tier; it must be able to park
     // and recover the heap-heavy SRI payloads without corrupting the type ID.
@@ -190,6 +210,10 @@ fn test_gc_item_sri_variants_survive_overflow_buffer_round_trip() {
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "MirroredBuffer virtual memory mapping is unsupported under Miri"
+)]
 fn test_gc_item_sri_variants_unknown_type_id_is_rejected_not_unsafe_dispatch() {
     // A corrupted type ID must never reach `Box::from_raw` with a mismatched
     // layout: the dispatch returns `None` and the caller leaks deliberately.
@@ -209,6 +233,10 @@ fn test_gc_item_sri_variants_unknown_type_id_is_rejected_not_unsafe_dispatch() {
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "MirroredBuffer virtual memory mapping is unsupported under Miri"
+)]
 fn test_gc_item_sri_multi_phase_bank_is_gc_safe() {
     // A 4x bank owns `M` model instances plus the scratch planes; retiring it
     // through the GC must free the whole structure.

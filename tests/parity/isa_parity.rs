@@ -81,9 +81,7 @@ static ISA_LOCK: Mutex<()> = Mutex::new(());
 
 /// Signals that the host CPU does not support a given ISA path.
 ///
-/// Emits the typed `[STATUS] SKIP_CAPABILITY` marker (machine-parseable
-/// by `detect_gap_markers` in `src/testing/receipt.rs`) instead of free-form
-/// `SKIP ...` prints.
+/// Records a typed skip via `report_skip` instead of free-form prints.
 macro_rules! skip_if_unsupported {
     ($isa:expr, $test_name:expr) => {
         let unsupported_reason: Option<&'static str> = match $isa {
@@ -101,9 +99,9 @@ macro_rules! skip_if_unsupported {
             _ => None,
         };
         if let Some(reason) = unsupported_reason {
-            eprintln!(
-                "[STATUS] SKIP_CAPABILITY reason=\"{}:{}\"",
-                reason, $test_name
+            neural_amp_modeler_rs::testing::report_skip(
+                $test_name,
+                &format!("{}:{}", reason, $test_name),
             );
             return;
         }
@@ -295,9 +293,9 @@ fn evaluate_isa_parity(
 fn run_mandatory_avx512_case(case_id: &str) {
     let spec = find_mandatory_case(case_id).expect("mandatory SIMD parity case must be registered");
     if !has_full_avx512() {
-        eprintln!(
-            "[STATUS] SKIP_CAPABILITY reason=\"avx512_cpu_unsupported:{}\"",
-            spec.label
+        neural_amp_modeler_rs::testing::report_skip(
+            spec.case_id,
+            &format!("avx512_cpu_unsupported:{}", spec.label),
         );
         maybe_emit_mandatory_record(
             spec,
@@ -327,7 +325,7 @@ fn run_mandatory_avx512_case(case_id: &str) {
                 IsaRunError::Execution(_) => SimdParityStatus::Error,
             };
             let reason = err.reason().to_owned();
-            eprintln!("[STATUS] SKIP_CAPABILITY reason=\"{reason}\"");
+            neural_amp_modeler_rs::testing::report_skip(spec.case_id, &reason);
             maybe_emit_mandatory_record(spec, status, None, Some(reason.clone()));
             panic!(
                 "[{}] mandatory AVX-512 parity case aborted during AVX2 reference run: {reason}",
@@ -350,7 +348,7 @@ fn run_mandatory_avx512_case(case_id: &str) {
                 IsaRunError::Execution(_) => SimdParityStatus::Error,
             };
             let reason = err.reason().to_owned();
-            eprintln!("[STATUS] SKIP_CAPABILITY reason=\"{reason}\"");
+            neural_amp_modeler_rs::testing::report_skip(spec.case_id, &reason);
             maybe_emit_mandatory_record(spec, status, None, Some(reason.clone()));
             panic!(
                 "[{}] mandatory AVX-512 parity case aborted during AVX-512 run: {reason}",
@@ -409,7 +407,7 @@ fn assert_isa_self_consistency_with_precision(
         match run_under_isa_with_precision(model_filename, golden_name, sr, isa, precision) {
             Ok(pair) => pair,
             Err(err) => {
-                eprintln!("[STATUS] SKIP_CAPABILITY reason=\"{}\"", err.reason());
+                neural_amp_modeler_rs::testing::report_skip(label, err.reason());
                 return;
             }
         };
@@ -417,7 +415,7 @@ fn assert_isa_self_consistency_with_precision(
         match run_under_isa_with_precision(model_filename, golden_name, sr, isa, precision) {
             Ok(pair) => pair,
             Err(err) => {
-                eprintln!("[STATUS] SKIP_CAPABILITY reason=\"{}\"", err.reason());
+                neural_amp_modeler_rs::testing::report_skip(label, err.reason());
                 return;
             }
         };

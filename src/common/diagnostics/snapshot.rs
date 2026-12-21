@@ -215,7 +215,10 @@ pub struct TelemetrySnapshot {
 
 impl TelemetrySnapshot {
     /// Creates a telemetry snapshot with every field populated.
-    #[expect(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "1:1 constructor for all flat telemetry snapshot fields"
+    )]
     pub fn new(
         p50_us: u64,
         p99_us: u64,

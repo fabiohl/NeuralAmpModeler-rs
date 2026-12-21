@@ -19,12 +19,10 @@
 //! # Submodules
 //! - `gemv`: GEMV/GEMM kernels, dot products, and 4-gate LSTM.
 //! - `activations`: Activation functions (tanh/sigmoid), accumulation, and LSTM fusions.
-//! - `bf16`: FP32↔BF16 conversions and `store_bf16` wrappers.
 //! - `reduce`: Horizontal sum, energy, and max-diff.
 //! - `dsp`: Convolution, gain, ramp, and WaveNet head-sum.
 
 mod activations;
-mod bf16;
 mod dsp;
 mod gemv;
 mod reduce;
@@ -54,7 +52,6 @@ impl SimdMath for Avx512Math {
 
     gemv::impl_avx512_gemv!();
     activations::impl_avx512_activations!();
-    bf16::impl_avx512_bf16!();
     reduce::impl_avx512_reduce!();
     dsp::impl_avx512_dsp!();
 }

@@ -53,6 +53,7 @@ pub fn skip_log_path(log_dir: &Path, run_id: Option<&str>) -> PathBuf {
 fn is_optional_reason(reason: &str) -> bool {
     matches!(reason, "models_nondist_absent" | "models_nondist_empty")
         || reason.starts_with("community_model_absent:")
+        || reason.starts_with("optional_external_golden_absent:")
 }
 
 /// Appends a skip record to the per-run skip log and emits standard diagnostic output.
@@ -112,4 +113,36 @@ pub fn report_skip(test: &str, reason: &str) {
             panic!("Failed to open skip log {}: {e}", log_path.display());
         }
     }
+}
+
+/// Resolves the `namcore_render` C++ oracle binary, or records a skip.
+///
+/// Checks `NAM_CORE_RENDER_BIN` first, then the standard build paths under
+/// `CARGO_MANIFEST_DIR/build/namcore_render/`. When the binary is absent,
+/// calls [`report_skip`], which panics if `NAM_REQUIRE_CPP_ORACLE=1`.
+#[must_use]
+pub fn require_or_skip_cpp_oracle(test_name: &str) -> Option<PathBuf> {
+    if let Ok(explicit) = std::env::var("NAM_CORE_RENDER_BIN") {
+        let trimmed = explicit.trim();
+        if !trimmed.is_empty() {
+            let p = PathBuf::from(trimmed);
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+    }
+    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let candidates = [
+        manifest_dir.join("build/namcore_render/tools/render"),
+        manifest_dir.join("build/namcore_render/Release/render"),
+        manifest_dir.join("build/namcore_render/Debug/render"),
+        manifest_dir.join("build/namcore_render/render"),
+    ];
+    for c in candidates {
+        if c.is_file() {
+            return Some(c);
+        }
+    }
+    report_skip(test_name, "namcore_render_not_found");
+    None
 }
