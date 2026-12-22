@@ -346,7 +346,10 @@ pub(crate) fn cmd_dashboard(args: &[String]) {
             // reconciles for this run_id, record the phase as `PASS` with the real
             // case count so the human verdict cannot report `gaps=none` while the
             // JSONL still carries a `SKIP_CAPABILITY` phase.
-            let receipt_path = log_dir.join("remote-simd-receipt.jsonl");
+            let receipt_path =
+                neural_amp_modeler_rs::testing::qa::cross_isa_reconcile::parity_receipt_path(
+                    &log_dir, &run_id,
+                );
             let recon = neural_amp_modeler_rs::testing::qa::cross_isa_reconcile::reconcile_cross_isa_receipt(
                 &receipt_path,
                 &run_id,

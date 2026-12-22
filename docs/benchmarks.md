@@ -861,7 +861,7 @@ To evaluate prospective SIMD extensions or verify cross-ISA parity on remote mac
    ./utils/remote-simd-gate.sh --sde
    ```
 
-3. **Audit Receipt:** Native runs without `--skip-bench` generate `target/logs/remote-simd-receipt.jsonl`, recording machine provenance and statistical results. SDE runs do not generate a benchmark receipt; the script does not currently enforce the receipt verdict.
+3. **Audit Receipt:** Native runs without `--skip-bench` generate `target/logs/remote-simd-receipt.json`, recording machine provenance and statistical results. SDE and `--skip-bench` runs do not generate a benchmark receipt; native runs invoke `nam_remote_simd_receipt --check`, so a non-PASS ROI verdict fails the `bench` phase.
 
 ---
 

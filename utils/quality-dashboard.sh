@@ -29,9 +29,9 @@ run_step quality "$qa_bin" dashboard "${args[@]}"
 # instead of reporting `gaps=none` while the JSONL carries `SKIP_CAPABILITY`.
 phase cross-isa-reconcile
 report="target/logs/quality_report.jsonl"
-receipt="target/logs/remote-simd-receipt.jsonl"
 run_id="${NAM_RUN_ID:-}"
 [ -n "$run_id" ] || run_id=$(sed -n 's/.*"run_id":"\([^"]*\)".*/\1/p' "$report" 2>/dev/null | head -n 1)
+receipt="target/logs/remote-simd-parity-${run_id}.jsonl"
 reconcile_out=$("$qa_bin" reconcile --run-id "$run_id" --receipt "$receipt" --report "$report" 2>&1) || true
 printf '%s\n' "$reconcile_out"
 case "$reconcile_out" in

@@ -5,11 +5,12 @@
 //!
 //! The dashboard records `isa_parity_cross_isa` as `SKIP_CAPABILITY` (reason
 //! [`crate::testing::qa::phases::CROSS_ISA_GAP_REASON`]) because the AVX2 vs
-//! AVX-512 matrix only runs on the remote SIMD gate. `utils/tests-long.sh`
-//! executes that gate *before* the dashboard in the same run, so the gate's
-//! per-case receipt may already be on disk (same `run_id`). This module
-//! reconciles the two so the human verdict cannot report `gaps=none` while the
-//! JSONL still carries the `SKIP_CAPABILITY` phase:
+//! AVX-512 matrix only runs on the remote SIMD gate. The gate runs *before*
+//! the dashboard in the same run, so its per-case receipt
+//! (`remote-simd-parity-<run_id>.jsonl`) may already be on disk (same
+//! `run_id`). This module reconciles the two so the human verdict cannot
+//! report `gaps=none` while the JSONL still carries the `SKIP_CAPABILITY`
+//! phase:
 //!
 //! - receipt present, all records matching `run_id`, and
 //!   [`crate::testing::qa::simd_parity::reconcile_simd_parity_file`]
@@ -18,7 +19,7 @@
 //! - receipt missing, carrying another `run_id`, or failing the reconciler →
 //!   the typed gap is kept (never a silent pass).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
@@ -39,7 +40,13 @@ pub struct CrossIsaReconciliation {
     pub reason: Option<String>,
 }
 
-/// Reconciles `remote-simd-receipt.jsonl` against `run_id`.
+/// Returns the canonical per-run parity receipt path under `log_dir`.
+#[must_use]
+pub fn parity_receipt_path(log_dir: &Path, run_id: &str) -> PathBuf {
+    log_dir.join(format!("remote-simd-parity-{run_id}.jsonl"))
+}
+
+/// Reconciles `remote-simd-parity-<run_id>.jsonl` against `run_id`.
 ///
 /// Returns `reconciled = true` only when the receipt exists, every record
 /// matches `run_id`, and the fail-closed reconciler reports no violations.
