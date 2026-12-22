@@ -123,85 +123,67 @@ fn test_gc_stress_no_leak() {
 
 /// Simulates a corrupted slot (packed value with unknown type_id + valid pointer)
 /// and verifies that drain leaks the pointer and sets the GC_CORRUPTED flag.
+/// A rejected overflow push must not leak a heap allocation: ownership of the
+/// item stays with the caller, which recovers it off-RT and drops it exactly
+/// once. This is the `TestDropGuard` analogue of the old "corrupted slot"
+/// tests, which relied on the removed 56-bit pointer packing.
 #[test]
-fn test_gc_corrupted_slot_unknown_type() {
+fn test_gc_overflow_rejected_push_returns_live_item() {
     use std::sync::Arc;
-    use std::sync::atomic::AtomicU32;
+    use std::sync::atomic::AtomicUsize;
 
     let rt_status = RtStatusFlags::new();
-    let overflow = GcOverflowBuffer::new(4);
-    let counter = Arc::new(AtomicU32::new(0));
+    let overflow = GcOverflowBuffer::new(2);
+    let drops = Arc::new(AtomicUsize::new(0));
 
-    // Create a valid packed value to extract a real pointer address from
-    let valid_item = GcItem::Test(Box::new(counter.clone()));
-    let valid_packed = valid_item
-        .into_packed()
-        .expect("56-bit packing must succeed on x86-64 (GcOverflowBuffer::new probe passed)");
-    let ptr_bits = valid_packed & 0x00FF_FFFF_FFFF_FFFF;
+    for _ in 0..2 {
+        overflow
+            .try_push(GcItem::TestDrop(Box::new(TestDropGuard::new(Arc::clone(
+                &drops,
+            )))))
+            .expect("slot within capacity must succeed");
+    }
+    assert!(overflow.is_full());
 
-    // Push 3 valid items (slots 0, 1, 2 — write_idx reaches 2)
-    overflow.push(GcItem::Test(Box::new(counter.clone())));
-    overflow.push(GcItem::Test(Box::new(counter.clone())));
-    overflow.push(GcItem::Test(Box::new(counter.clone())));
+    let rejected = overflow
+        .try_push(GcItem::TestDrop(Box::new(TestDropGuard::new(Arc::clone(
+            &drops,
+        )))))
+        .expect_err("saturated overflow must reject the extra item");
+    assert_eq!(drops.load(Ordering::Relaxed), 0);
 
-    // Manually inject a corrupted slot at position 3 (beyond write_idx):
-    // unknown type_id (99) with a valid pointer address.
-    overflow.slots[3].store((99u64 << 56) | ptr_bits, Ordering::Release);
+    // The caller owns the rejected item and releases it off-RT.
+    drop(rejected);
+    assert_eq!(drops.load(Ordering::Relaxed), 1);
+    assert_eq!(overflow.discarded_total(), 1);
 
-    assert!(!rt_status.check_flag(RT_STATUS_GC_CORRUPTED));
-
+    // The two parked items survive intact and are drained exactly once.
     let drained = overflow.drain(&rt_status);
-
-    // 3 valid items; slot 3 should be leaked with corruption flag set
-    assert_eq!(drained.len(), 3);
-    drop(drained);
-
-    // The corrupted flag should be set
-    assert!(rt_status.check_flag(RT_STATUS_GC_CORRUPTED));
-
-    // Verify all slots are now empty
-    let drained_again = overflow.drain(&rt_status);
-    assert_eq!(drained_again.len(), 0);
-    drop(drained_again);
-}
-
-/// Simulates a slot with type_id=0 and non-null pointer (inconsistent).
-#[test]
-fn test_gc_corrupted_slot_null_type_non_null_ptr() {
-    use std::sync::Arc;
-    use std::sync::atomic::AtomicU32;
-
-    let rt_status = RtStatusFlags::new();
-    let overflow = GcOverflowBuffer::new(4);
-    let counter = Arc::new(AtomicU32::new(0));
-
-    // Create a valid packed value to extract a real pointer address from
-    let valid_item = GcItem::Test(Box::new(counter.clone()));
-    let packed = valid_item
-        .into_packed()
-        .expect("56-bit packing must succeed on x86-64 (GcOverflowBuffer::new probe passed)");
-    let ptr_bits = packed & 0x00FF_FFFF_FFFF_FFFF;
-
-    // Push 2 valid items (slots 0, 1)
-    overflow.push(GcItem::Test(Box::new(counter.clone())));
-    overflow.push(GcItem::Test(Box::new(counter.clone())));
-
-    // Manually inject inconsistent slot at position 2: type_id=0 with valid pointer
-    overflow.slots[2].store(ptr_bits, Ordering::Release);
-
-    assert!(!rt_status.check_flag(RT_STATUS_GC_CORRUPTED));
-
-    let drained = overflow.drain(&rt_status);
-
-    // Only 2 valid items; slot 2 is leaked with corruption flag
     assert_eq!(drained.len(), 2);
     drop(drained);
+    assert_eq!(drops.load(Ordering::Relaxed), 3);
+    assert!(!overflow.is_full());
+}
 
-    assert!(rt_status.check_flag(RT_STATUS_GC_CORRUPTED));
+/// `push` must never drop a rejected item on the audio thread: the item is
+/// intentionally leaked (`mem::forget`) so no `drop_glue` runs on RT.
+#[test]
+fn test_gc_overflow_push_saturation_signals_without_rt_drop() {
+    let rt_status = RtStatusFlags::new();
+    let overflow = GcOverflowBuffer::new(1);
 
-    let drained_again = overflow.drain(&rt_status);
-    assert_eq!(drained_again.len(), 0);
-    drop(drained_again);
+    assert!(!overflow.push(GcItem::Test(Box::new(std::sync::Arc::new(
+        std::sync::atomic::AtomicU32::new(0)
+    )))));
+    assert!(
+        overflow.push(GcItem::Test(Box::new(std::sync::Arc::new(
+            std::sync::atomic::AtomicU32::new(0)
+        )))),
+        "push must report saturation when every slot is occupied"
+    );
+    assert_eq!(overflow.discarded_total(), 1);
+    assert_eq!(overflow.overwritten_total(), 0);
+    assert_eq!(overflow.drain(&rt_status).len(), 1);
 }
 
 #[test]
@@ -216,7 +198,7 @@ fn test_t7_1_saturation_accounting_and_no_double_free() {
     let drops = Arc::new(AtomicUsize::new(0));
 
     // Total capacity across SPSC (4) + parking lot (16) + overflow (8) = 28.
-    // Push 35 items with consumer suspended -> 7 overwrites in overflow.
+    // Push 35 items with consumer suspended -> 7 discards on the saturated overflow.
     let allocations = 35usize;
     for _ in 0..allocations {
         gc_cascade(
@@ -384,46 +366,52 @@ fn test_t7_2_control_backpressure_rejects_n_plus_1_swap_and_recovers() {
 }
 
 /// Concurrent push/drain stress test with real threads.
-/// Exercises the race window between push overwrites and drain reads.
+///
+/// Exercises the push/drain race window: one thread pushes through the shared
+/// `&self` surface while another drains through the same shared reference. The
+/// per-slot `AcqRel` state machine (`EMPTY -> WRITING -> READY -> DRAINING ->
+/// EMPTY`) arbitrates payload access, so `std::thread::scope` with plain `&`
+/// borrows is sound — no `&mut` alias, no raw pointer, and no UB under Miri
+/// `-Zmiri-strict-provenance`.
 #[test]
 fn test_gc_concurrent_push_drain() {
     use std::sync::Arc;
     use std::sync::atomic::AtomicBool;
 
+    // Miri runs each iteration much slower than native; a smaller budget keeps
+    // the race window covered while completing in interactive time.
+    let (pushes_before_stop, drains) = if cfg!(miri) {
+        (200, 50)
+    } else {
+        (usize::MAX, 2000)
+    };
+
     let rt_status = RtStatusFlags::new();
-    let overflow = Arc::new(GcOverflowBuffer::new(32));
+    let done = AtomicBool::new(false);
+    let buffer = GcOverflowBuffer::new(32);
 
-    let overflow_prod = Arc::clone(&overflow);
-    let done = Arc::new(AtomicBool::new(false));
-    let done_prod = Arc::clone(&done);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let counter = Arc::new(std::sync::atomic::AtomicU32::new(0));
+            let mut pushes = 0usize;
+            while !done.load(Ordering::Relaxed) && pushes < pushes_before_stop {
+                buffer.push(GcItem::Test(Box::new(counter.clone())));
+                pushes += 1;
+            }
+        });
 
-    // Producer thread: rapid pushes into the overflow buffer
-    let producer = std::thread::spawn(move || {
-        let counter = Arc::new(std::sync::atomic::AtomicU32::new(0));
-        while !done_prod.load(Ordering::Relaxed) {
-            let item = GcItem::Test(Box::new(counter.clone()));
-            overflow_prod.push(item);
-        }
+        scope.spawn(|| {
+            for _ in 0..drains {
+                let drained = buffer.drain(&rt_status);
+                drop(drained);
+                std::thread::yield_now();
+            }
+            done.store(true, Ordering::Relaxed);
+        });
     });
-
-    // Consumer thread: drain repeatedly
-    let overflow_cons = Arc::clone(&overflow);
-    let done_cons = Arc::clone(&done);
-    let consumer = std::thread::spawn(move || {
-        let local_rt_status = RtStatusFlags::new();
-        for _ in 0..2000 {
-            let drained = overflow_cons.drain(&local_rt_status);
-            drop(drained);
-            std::thread::yield_now();
-        }
-        done_cons.store(true, Ordering::Relaxed);
-    });
-
-    producer.join().unwrap();
-    consumer.join().unwrap();
 
     // Final drain — all items should be valid GcItem or empty
-    let final_drained = overflow.drain(&rt_status);
+    let final_drained = buffer.drain(&rt_status);
     for item in final_drained {
         match item {
             GcItem::Test(_) => {} // expected
@@ -607,9 +595,9 @@ fn test_gc_tier3_overflow_sets_status_flag() {
     assert!(!rt_status.check_flag(RT_STATUS_GC_OVERFLOW));
 
     // 22 items: 1 lands in the SPSC, 16 park, 4 fill the overflow buffer, and
-    // the 22nd overwrites an overflow slot → GC_OVERFLOW is set (the displaced
-    // item is deliberately leaked — the overflow buffer's controlled-leak
-    // contract, never a drop on the RT side).
+    // the 22nd is discarded because the overflow is saturated → GC_OVERFLOW is
+    // set (the rejected item is deliberately leaked with `mem::forget` — the
+    // overflow buffer's controlled-leak contract, never a drop on the RT side).
     for _ in 0..22 {
         gc_cascade(
             Some(GcItem::Test(Box::new(counter.clone()))),
@@ -623,14 +611,14 @@ fn test_gc_tier3_overflow_sets_status_flag() {
     // None of the items were dropped on the producer (RT) side.
     assert_eq!(Arc::strong_count(&counter), 23);
 
-    // Tier 3 entry AND actual overwrite are both signaled.
+    // Tier 3 entry AND the saturated discard are both signaled.
     assert!(
         rt_status.check_flag(RT_STATUS_GC_TIER3),
         "RT_STATUS_GC_TIER3 must be set when the cascade reaches the overflow buffer"
     );
     assert!(
         rt_status.check_flag(RT_STATUS_GC_OVERFLOW),
-        "RT_STATUS_GC_OVERFLOW must be set when an overflow slot is overwritten"
+        "RT_STATUS_GC_OVERFLOW must be set when an overflow item is discarded"
     );
 
     // Main-thread consumption path: check_and_clear_flag reports the event and
@@ -643,8 +631,8 @@ fn test_gc_tier3_overflow_sets_status_flag() {
     );
 
     // Release all recoverable items off-RT: 1 (SPSC) + 4 (overflow survivors)
-    // + 16 (parking lot) = 21. The 22nd (overwritten) item is a controlled
-    // leak by design, so one Arc clone remains alive.
+    // + 16 (parking lot) = 21. The 22nd (discarded) item is a controlled leak
+    // by design, so one Arc clone remains alive.
     let drained = drain_gc_channels(&mut gc_cons, &overflow, &mut parking_lot, &rt_status);
     assert_eq!(drained, 21);
     assert_eq!(Arc::strong_count(&counter), 2);

@@ -112,7 +112,9 @@ struct SwapHarness {
     gc_producer: Producer<GcItem>,
     _gc_consumer: Consumer<GcItem>,
     parking_lot: [Option<GcItem>; 16],
-    overflow: GcOverflowBuffer,
+    /// Boxed so the single-RT-producer `&mut` borrow stays disjoint from the
+    /// other fields under the borrow checker (the real callback holds it the same way).
+    overflow: Box<GcOverflowBuffer>,
     rt_status: RtStatusFlags,
     dirty: AtomicBool,
 }
@@ -133,7 +135,7 @@ impl SwapHarness {
             gc_producer,
             _gc_consumer: gc_consumer,
             parking_lot: DEFAULT_PARKING_LOT,
-            overflow: GcOverflowBuffer::new(32),
+            overflow: Box::new(GcOverflowBuffer::new(32)),
             rt_status: RtStatusFlags::new(),
             dirty: AtomicBool::new(false),
         }
@@ -142,15 +144,26 @@ impl SwapHarness {
     #[inline(always)]
     fn drain_once(&mut self, swaps_allowed: usize) {
         let mut budget = SwapBudget::new(swaps_allowed);
+        // Field-disjoint split borrow: `RtSwapDrain` is borrow-based, so the
+        // `GcSink` (which now needs `&self.overflow`) must not overlap `drain`.
+        let Self {
+            drain,
+            handler,
+            gc_producer,
+            parking_lot,
+            overflow,
+            rt_status,
+            dirty,
+            ..
+        } = self;
         let mut gc_sink = GcSink {
-            producer: &mut self.gc_producer,
-            parking_lot: &mut self.parking_lot,
-            overflow: &self.overflow,
-            rt_status: &self.rt_status,
-            parking_lot_dirty: Some(&self.dirty),
+            producer: gc_producer,
+            parking_lot,
+            overflow,
+            rt_status,
+            parking_lot_dirty: Some(dirty),
         };
-        self.drain
-            .drain(&mut self.handler, &mut budget, &mut gc_sink);
+        drain.drain(handler, &mut budget, &mut gc_sink);
     }
 }
 
@@ -232,7 +245,8 @@ struct GcCascadeFixture {
     producer: Producer<GcItem>,
     consumer: Consumer<GcItem>,
     parking_lot: [Option<GcItem>; 16],
-    overflow: GcOverflowBuffer,
+    /// Boxed so the single-RT-producer `&mut` borrow is disjoint from the other fields.
+    overflow: Box<GcOverflowBuffer>,
     rt_status: RtStatusFlags,
     item: Option<GcItem>,
 }
@@ -250,7 +264,7 @@ fn gc_cascade_fixture(ring_cap: usize, ring_fill: usize, parking_fill: usize) ->
         producer,
         consumer,
         parking_lot,
-        overflow: GcOverflowBuffer::new(GC_OVERFLOW_CAP),
+        overflow: Box::new(GcOverflowBuffer::new(GC_OVERFLOW_CAP)),
         rt_status: RtStatusFlags::new(),
         item: Some(gc_item()),
     }
@@ -350,7 +364,8 @@ const GC_DRAIN_OVERFLOW_FILL: usize = 4;
 struct GcDrainFixture {
     consumer: Consumer<GcItem>,
     parking_lot: [Option<GcItem>; 16],
-    overflow: GcOverflowBuffer,
+    /// Boxed for a uniform ownership story with the other fixtures.
+    overflow: Box<GcOverflowBuffer>,
     rt_status: RtStatusFlags,
 }
 
@@ -364,7 +379,7 @@ fn gc_drain_fixture() -> GcDrainFixture {
     for slot in parking_lot.iter_mut().take(GC_DRAIN_PARKING_FILL) {
         *slot = Some(gc_item());
     }
-    let overflow = GcOverflowBuffer::new(GC_DRAIN_OVERFLOW_CAP);
+    let overflow = Box::new(GcOverflowBuffer::new(GC_DRAIN_OVERFLOW_CAP));
     for _ in 0..GC_DRAIN_OVERFLOW_FILL {
         // `push` returns `true` only when the item was rejected and leaked.
         assert!(

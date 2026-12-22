@@ -120,6 +120,10 @@ fn build_minimal_model_with_head() -> WaveNetModelDyn {
         block_size: ch,
         block_buffer: AlignedVec::new(ch * WAVENET_MAX_NUM_FRAMES, 0.0f32)
             .expect("allocation should succeed for test-sized buffers"),
+        scratch_mixin: AlignedVec::new(ch * WAVENET_MAX_NUM_FRAMES, 0.0f32)
+            .expect("allocation should succeed for test-sized buffers"),
+        scratch_conv: AlignedVec::new(ch * WAVENET_MAX_NUM_FRAMES, 0.0f32)
+            .expect("allocation should succeed for test-sized buffers"),
     };
 
     // PostStackHead: kernel=1, in_ch=1, out_ch=1, weight=3.0, ReLU
@@ -384,6 +388,10 @@ fn test_post_stack_head_multi_array_determinism() {
             block_size: CH,
             block_buffer: AlignedVec::new(CH * WAVENET_MAX_NUM_FRAMES, 0.0f32)
                 .expect("allocation should succeed for test-sized buffers"),
+            scratch_mixin: AlignedVec::new(CH * WAVENET_MAX_NUM_FRAMES, 0.0f32)
+                .expect("allocation should succeed for test-sized buffers"),
+            scratch_conv: AlignedVec::new(CH * WAVENET_MAX_NUM_FRAMES, 0.0f32)
+                .expect("allocation should succeed for test-sized buffers"),
         };
 
         let layer_a2 = WaveNetLayerDyn::new(
@@ -414,6 +422,10 @@ fn test_post_stack_head_multi_array_determinism() {
             receptive_field_size: RF,
             block_size: HEAD,
             block_buffer: AlignedVec::new(HEAD * WAVENET_MAX_NUM_FRAMES, 0.0f32)
+                .expect("allocation should succeed for test-sized buffers"),
+            scratch_mixin: AlignedVec::new(HEAD * WAVENET_MAX_NUM_FRAMES, 0.0f32)
+                .expect("allocation should succeed for test-sized buffers"),
+            scratch_conv: AlignedVec::new(HEAD * WAVENET_MAX_NUM_FRAMES, 0.0f32)
                 .expect("allocation should succeed for test-sized buffers"),
         };
 

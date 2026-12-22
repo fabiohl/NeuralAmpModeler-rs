@@ -316,8 +316,20 @@ fn test_bridge_write_block_source_length_bounds_safeguard() {
     );
 }
 
+/// Moves a raw front-buffer pointer out of the `read_block` closure without
+/// erasing its provenance through an `as usize` round trip. Safe to send/read
+/// only while the reader still owns the slot for the published generation,
+/// which the barrier protocol in [`run_spsc_interleaved_tear_free`] guarantees.
+struct SendPtr(*const f32);
+
+// SAFETY: The pointer targets the bridge front-buffer for the current
+// generation. The producer cannot overwrite that slot until the reader consumes
+// the next generation (`b_attempt_g2`/`b_round_done` barriers order this), so
+// the pointer has no live writer for the lifetime it is used.
+unsafe impl Send for SendPtr {}
+
 fn run_spsc_interleaved_tear_free(rounds: usize) -> usize {
-    use core::sync::atomic::AtomicU32;
+    use crate::common::atomics::AtomicU32;
     use std::sync::Barrier;
 
     const BLOCK_LEN: usize = 64;
@@ -423,10 +435,11 @@ fn run_spsc_interleaved_tear_free(rounds: usize) -> usize {
                                 tears += 1;
                             }
                         }
-                        (l.as_ptr() as usize, l.len(), r.as_ptr() as usize, r.len())
+                        (SendPtr(l.as_ptr()), l.len(), SendPtr(r.as_ptr()), r.len())
                     });
-                    let (src_l_addr, n_l, src_r_addr, n_r) = captured
+                    let (src_l, n_l, src_r, n_r) = captured
                         .unwrap_or_else(|| panic!("expected generation {g} to be readable"));
+                    let (src_l_addr, src_r_addr) = (src_l.0, src_r.0);
                     assert_eq!(last_gen, g, "reader generation mismatch at round {round}");
                     assert_eq!(n_l, BLOCK_LEN);
                     assert_eq!(n_r, BLOCK_LEN);
@@ -441,16 +454,8 @@ fn run_spsc_interleaved_tear_free(rounds: usize) -> usize {
                     // Because `consumed_gen == g` and `generation == g + 1`, the writer's skip-on-overflow
                     // guard prevented any overwrite of `g`'s buffer until `g + 1` is consumed below.
                     unsafe {
-                        core::ptr::copy_nonoverlapping(
-                            src_l_addr as *const f32,
-                            copy_l.as_mut_ptr(),
-                            BLOCK_LEN,
-                        );
-                        core::ptr::copy_nonoverlapping(
-                            src_r_addr as *const f32,
-                            copy_r.as_mut_ptr(),
-                            BLOCK_LEN,
-                        );
+                        core::ptr::copy_nonoverlapping(src_l_addr, copy_l.as_mut_ptr(), BLOCK_LEN);
+                        core::ptr::copy_nonoverlapping(src_r_addr, copy_r.as_mut_ptr(), BLOCK_LEN);
                     }
                     let expected_g = g as f32;
                     for i in 0..BLOCK_LEN {

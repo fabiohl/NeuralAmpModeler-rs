@@ -215,6 +215,16 @@ pub struct WaveNetA2Dyn {
     pub(crate) l1x1_scratch: AlignedVec<f32>,
     /// Scratch buffer for input_mixin_pre_film condition modulation (condition_size elements).
     pub(crate) cond_scratch: AlignedVec<f32>,
+    /// Stage-major block scratch `[nf][condition_size]` for the block FiLM driver.
+    pub(crate) cond_blk_scratch: AlignedVec<f32>,
+    /// Stage-major block scratch `[nf][2 * bottleneck]` for the mixin output before FiLM.
+    pub(crate) mixin_blk_scratch: AlignedVec<f32>,
+    /// Stage-major block scratch `[nf][bottleneck]` for the activation output.
+    pub(crate) act_blk_scratch: AlignedVec<f32>,
+    /// Stage-major block scratch `[nf][head_accum_size]` for the head1x1 projection.
+    pub(crate) head1x1_blk_scratch: AlignedVec<f32>,
+    /// Stage-major block scratch `[nf][channels]` for the layer1x1 projection.
+    pub(crate) l1x1_blk_scratch: AlignedVec<f32>,
     /// Pre-allocated 4-frame-packed condition tiles `[max_buffer_size / 4][condition_size][4]`
     /// populated once per chunk on AArch64 and reused across layers.
     #[cfg(target_arch = "aarch64")]
@@ -285,6 +295,11 @@ impl WaveNetA2Dyn {
             + self.mixin_scratch.memory_bytes()
             + self.l1x1_scratch.memory_bytes()
             + self.cond_scratch.memory_bytes()
+            + self.cond_blk_scratch.memory_bytes()
+            + self.mixin_blk_scratch.memory_bytes()
+            + self.act_blk_scratch.memory_bytes()
+            + self.head1x1_blk_scratch.memory_bytes()
+            + self.l1x1_blk_scratch.memory_bytes()
             + self.head1x1_scratch.memory_bytes()
             + condition
     }
@@ -620,6 +635,11 @@ impl WaveNetA2Dyn {
             mixin_scratch: AlignedVec::new(bottleneck * 2, 0.0f32)?,
             l1x1_scratch: AlignedVec::new(channels, 0.0f32)?,
             cond_scratch: AlignedVec::new(1, 0.0f32)?,
+            cond_blk_scratch: AlignedVec::new(0, 0.0f32)?,
+            mixin_blk_scratch: AlignedVec::new(0, 0.0f32)?,
+            act_blk_scratch: AlignedVec::new(0, 0.0f32)?,
+            head1x1_blk_scratch: AlignedVec::new(0, 0.0f32)?,
+            l1x1_blk_scratch: AlignedVec::new(0, 0.0f32)?,
             #[cfg(target_arch = "aarch64")]
             cond_packed_scratch: AlignedVec::new(0, 0.0f32)?,
             #[cfg(target_arch = "aarch64")]
@@ -876,6 +896,21 @@ impl WaveNetA2Dyn {
     /// Stores the raw layer JSON for FiLM config parsing during weight loading.
     pub fn set_layer_raw(&mut self, raw: Option<Value>) {
         self.layer_raw = raw;
+    }
+
+    /// Allocates the stage-major block scratch used by the FiLM block driver.
+    ///
+    /// Called off-RT by the loader once `condition_size` and the layer widths are final.
+    /// Each buffer covers `WAVENET_MAX_NUM_FRAMES` rows; the driver re-checks the sizes
+    /// before use and falls back to the per-frame path when they do not fit.
+    pub(crate) fn allocate_block_scratch(&mut self) -> Result<(), ModelError> {
+        let rows = WAVENET_MAX_NUM_FRAMES;
+        self.cond_blk_scratch = AlignedVec::new(rows * self.condition_size.max(1), 0.0f32)?;
+        self.mixin_blk_scratch = AlignedVec::new(rows * self.bottleneck * 2, 0.0f32)?;
+        self.act_blk_scratch = AlignedVec::new(rows * self.bottleneck, 0.0f32)?;
+        self.head1x1_blk_scratch = AlignedVec::new(rows * self.head_accum_size, 0.0f32)?;
+        self.l1x1_blk_scratch = AlignedVec::new(rows * self.channels, 0.0f32)?;
+        Ok(())
     }
 
     /// Sets the optional condition DSP sub-model and allocates its output buffer.

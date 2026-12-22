@@ -7,7 +7,7 @@ use super::common::{WAVENET_MAX_NUM_FRAMES, WavenetProcessContext};
 use super::conv1d::Conv1d;
 use super::dense::DenseLayer;
 use crate::common::diagnostics::NamErrorCode;
-use crate::math::common::{AlignedVec, SimdMath};
+use crate::math::common::SimdMath;
 use crate::models::a2::activations::ActivationType;
 
 #[cfg(test)]
@@ -43,36 +43,31 @@ pub struct WaveNetLayer<const COND: usize, const CH: usize, const K: usize> {
     pub(crate) one_by_one: DenseLayer<CH, CH>,
     /// Activation function for this layer (default: Tanh).
     pub(crate) activation: ActivationType,
-    /// Pre-allocated scratch buffer for conditioning mixin output
-    /// (size: `CH * WAVENET_MAX_NUM_FRAMES`).
-    pub(crate) scratch_mixin: AlignedVec<f32>,
-    /// Pre-allocated scratch buffer for Conv1D + mixin intermediate results
-    /// (size: `CH * WAVENET_MAX_NUM_FRAMES`).
-    pub(crate) scratch_conv: AlignedVec<f32>,
 }
 
 impl<const COND: usize, const CH: usize, const K: usize> WaveNetLayer<COND, CH, K> {
     /// Returns the number of heap bytes owned by this layer.
     ///
-    /// Covers the dilated convolution weights, the conditioning mixin and the
-    /// 1×1 projection (weights + biases), and the two per-layer scratch
-    /// buffers.
+    /// Covers the dilated convolution weights and the conditioning mixin and
+    /// 1×1 projection (weights + biases). The mixin/conv scratch pair is owned
+    /// by the enclosing [`WaveNetLayerArray`](super::layer_array::WaveNetLayerArray)
+    /// and shared by every layer of the array.
     #[inline]
     pub fn memory_bytes(&self) -> usize {
         self.conv1d.memory_bytes()
             + self.input_mixin.memory_bytes()
             + self.one_by_one.memory_bytes()
-            + self.scratch_mixin.memory_bytes()
-            + self.scratch_conv.memory_bytes()
     }
 
     /// Constructs a validated static `WaveNetLayer`.
     ///
-    /// Pre-allocates the scratch buffers and validates all tensor dimensions.
+    /// Validates all tensor dimensions. The scratch buffers consumed by
+    /// [`Self::process_block_with_precision`] are owned by the enclosing layer
+    /// array, so this constructor allocates nothing for them.
     ///
     /// # Errors
     /// Returns [`NamErrorCode::InvalidModelTopology`] if dimensions or buffer
-    /// invariants fail, or [`NamErrorCode::OutOfMemory`] on allocation failure.
+    /// invariants fail.
     pub fn new(
         conv1d: Conv1d<CH, CH, K>,
         input_mixin: DenseLayer<COND, CH>,
@@ -80,16 +75,11 @@ impl<const COND: usize, const CH: usize, const K: usize> WaveNetLayer<COND, CH, 
         activation: ActivationType,
     ) -> Result<Self, NamErrorCode> {
         activation.validate_finite()?;
-        let scratch_size = CH
-            .checked_mul(WAVENET_MAX_NUM_FRAMES)
-            .ok_or(NamErrorCode::InvalidModelTopology)?;
         let layer = Self {
             conv1d,
             input_mixin,
             one_by_one,
             activation,
-            scratch_mixin: AlignedVec::new(scratch_size, 0.0f32)?,
-            scratch_conv: AlignedVec::new(scratch_size, 0.0f32)?,
         };
         if !layer.is_sound() {
             return Err(NamErrorCode::InvalidModelTopology);
@@ -120,18 +110,14 @@ impl<const COND: usize, const CH: usize, const K: usize> WaveNetLayer<COND, CH, 
     pub fn activation(&self) -> &ActivationType {
         &self.activation
     }
-    /// Returns whether this layer still satisfies the geometry and buffer
-    /// contract of [`Self::process_block_internal`].
+    /// Returns whether this layer still satisfies the geometry contract of
+    /// [`Self::process_block_with_precision`].
+    ///
+    /// The scratch-capacity half of the contract is owned by the layer array
+    /// (see [`WaveNetLayerArray::is_sound`](super::layer_array::WaveNetLayerArray::is_sound)).
     #[inline]
     pub(crate) fn is_sound(&self) -> bool {
-        let Some(scratch_min) = CH.checked_mul(WAVENET_MAX_NUM_FRAMES) else {
-            return false;
-        };
-        self.conv1d.is_sound()
-            && self.input_mixin.is_sound()
-            && self.one_by_one.is_sound()
-            && self.scratch_mixin.len() >= scratch_min
-            && self.scratch_conv.len() >= scratch_min
+        self.conv1d.is_sound() && self.input_mixin.is_sound() && self.one_by_one.is_sound()
     }
 
     /// Processes a full WaveNet layer, iterating `FastMath` in AVX2.
@@ -145,6 +131,14 @@ impl<const COND: usize, const CH: usize, const K: usize> WaveNetLayer<COND, CH, 
     /// written (e.g., SIMD 8+4 store path and 12x12 GEMM), the physical stride remains a bottleneck
     /// preventing the engine from reaching ≤ 38 µs. The ultimate fix is a homogeneous pad-to-16
     /// layout (CH=16 static).
+    ///
+    /// # Cache / Scratch Ownership
+    /// The conditioning mixin and Conv1D intermediate results are staged in the
+    /// `scratch_mixin` / `scratch_conv` slices provided by the enclosing layer
+    /// array through [`WavenetProcessContext`]. A single shared pair per array
+    /// (`CH * WAVENET_MAX_NUM_FRAMES` each) keeps the working set inside L1D;
+    /// the slices are overwritten in full on every layer, so layers never need
+    /// private copies.
     ///
     /// # Safety
     /// Math dispatch via pointer to inlined intrinsic functions.
@@ -164,11 +158,12 @@ impl<const COND: usize, const CH: usize, const K: usize> WaveNetLayer<COND, CH, 
     /// `process_dual_frame_with_mixin` (Temporal Tiling) exists for
     /// portability on architectures with wider register files (AVX-512, NEON
     /// — ≥ 16 YMM/ZMM registers) and for dual-vs-single parity tests.
-    /// NUNCA usar process_dual_frame_with_mixin como laço principal em
-    /// x86-64-v3 (AVX2) — regressão de ~19% por pressão de registradores
-    /// (acumuladores YMM dobrados + overhead de blend/shuffle no frontend).
-    /// Veja docs/benchmarks.md §"Experiment Report: Temporal Tiling (Dual-Frame) on Conv1D".
-    /// Invariante R6 garantido via teste executável `tests/models/wavenet_dual_frame_guard.rs`.
+    /// Never use `process_dual_frame_with_mixin` as the main loop on
+    /// x86-64-v3 (AVX2): it regresses ~19% from register pressure (doubled
+    /// YMM accumulators plus blend/shuffle frontend overhead). See
+    /// docs/benchmarks.md §"Experiment Report: Temporal Tiling (Dual-Frame) on Conv1D".
+    /// Invariant R6 is enforced by the executable test
+    /// `tests/models/wavenet_dual_frame_guard.rs`.
     #[inline]
     pub unsafe fn process_block_internal<M: SimdMath>(&mut self, ctx: WavenetProcessContext<'_>) {
         let is_hf = crate::math::activations::activation_precision()
@@ -199,6 +194,8 @@ impl<const COND: usize, const CH: usize, const K: usize> WaveNetLayer<COND, CH, 
             num_frames,
             seed,
             is_first_layer,
+            scratch_mixin,
+            scratch_conv,
             ..
         } = ctx;
 
@@ -211,23 +208,25 @@ impl<const COND: usize, const CH: usize, const K: usize> WaveNetLayer<COND, CH, 
         // under those same validated preconditions with `M` dispatched by runtime CPUID checks.
         unsafe {
             // F-10: fail-closed clamp — never panic on an oversized `num_frames`,
-            // truncate it to the pre-allocated scratch capacity instead. The
-            // scratch buffers are constructed as `CH * WAVENET_MAX_NUM_FRAMES`,
-            // so `min(WAVENET_MAX_NUM_FRAMES)` is equivalent to
-            // `min(scratch.len() / CH)` while staying division-free on the
-            // audio hot-path.
-            let num_frames = num_frames.min(WAVENET_MAX_NUM_FRAMES);
+            // truncate it to the shared scratch capacity instead. The array
+            // scratch pair covers `CH * WAVENET_MAX_NUM_FRAMES` elements, so
+            // `min(WAVENET_MAX_NUM_FRAMES)` stays division-free on the audio
+            // hot-path; a short (hostile) pair truncates to its own capacity.
+            let scratch_capacity = scratch_mixin.len().min(scratch_conv.len());
+            let num_frames = num_frames
+                .min(WAVENET_MAX_NUM_FRAMES)
+                .min(scratch_capacity / CH);
             debug_assert!(
-                num_frames * CH <= self.scratch_mixin.len(),
-                "process_block_internal: num_frames*CH ({}) exceeds scratch_mixin capacity ({})",
+                num_frames * CH <= scratch_mixin.len(),
+                "process_block_with_precision: num_frames*CH ({}) exceeds scratch_mixin capacity ({})",
                 num_frames * CH,
-                self.scratch_mixin.len(),
+                scratch_mixin.len(),
             );
             debug_assert!(
-                num_frames * CH <= self.scratch_conv.len(),
-                "process_block_internal: num_frames*CH ({}) exceeds scratch_conv capacity ({})",
+                num_frames * CH <= scratch_conv.len(),
+                "process_block_with_precision: num_frames*CH ({}) exceeds scratch_conv capacity ({})",
                 num_frames * CH,
-                self.scratch_conv.len(),
+                scratch_conv.len(),
             );
 
             #[cfg(test)]
@@ -237,7 +236,7 @@ impl<const COND: usize, const CH: usize, const K: usize> WaveNetLayer<COND, CH, 
                 None
             };
 
-            let mixin_out = self.scratch_mixin.get_unchecked_mut(..num_frames * CH);
+            let mixin_out = scratch_mixin.get_unchecked_mut(..num_frames * CH);
             self.input_mixin
                 .process_block::<M>(condition, mixin_out, num_frames);
 
@@ -251,7 +250,7 @@ impl<const COND: usize, const CH: usize, const K: usize> WaveNetLayer<COND, CH, 
                 None
             };
 
-            let conv_slice = self.scratch_conv.get_unchecked_mut(..num_frames * CH);
+            let conv_slice = scratch_conv.get_unchecked_mut(..num_frames * CH);
 
             // Single-Frame main loop — mandatory on x86-64-v3 (AVX2). Guard:
             // never swap in `process_dual_frame_with_mixin` here; see the

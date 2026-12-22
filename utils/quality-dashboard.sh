@@ -3,7 +3,7 @@
 # Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
 # quality-dashboard.sh — Quality dashboard and contract verification. Classe A.
 # Uso: utils/quality-dashboard.sh [--check [<contrato>] [--fidelity-only] | --save]
-# Orçamento: 30
+# Orçamento: 42          # +12: cross-ISA receipt reconciliation before the verdict
 set -x; PS4='+ ${BASH_SOURCE##*/}:${LINENO}: '
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -21,6 +21,22 @@ done
 [ "$fidelity_only" -eq 1 ] && SCOPE=fidelity-only
 lib_init
 trap 'trap_fail $?' ERR
-run_step quality "$(ensure_qa_bin nam_quality testing)" dashboard "${args[@]}"
+qa_bin=$(ensure_qa_bin nam_quality testing)
+run_step quality "$qa_bin" dashboard "${args[@]}"
+# Align the recorded `isa_parity_cross_isa` phase with the remote SIMD gate
+# receipt before the verdict is emitted: a receipt reconciled for this run_id
+# turns the phase into PASS, otherwise the typed cross-ISA gap is propagated
+# instead of reporting `gaps=none` while the JSONL carries `SKIP_CAPABILITY`.
+phase cross-isa-reconcile
+report="target/logs/quality_report.jsonl"
+receipt="target/logs/remote-simd-receipt.jsonl"
+run_id="${NAM_RUN_ID:-}"
+[ -n "$run_id" ] || run_id=$(sed -n 's/.*"run_id":"\([^"]*\)".*/\1/p' "$report" 2>/dev/null | head -n 1)
+reconcile_out=$("$qa_bin" reconcile --run-id "$run_id" --receipt "$receipt" --report "$report" 2>&1) || true
+printf '%s\n' "$reconcile_out"
+case "$reconcile_out" in
+  *CROSS_ISA_RECONCILED=*) ;;
+  *) gap "cross-isa-receipt-absent-or-mismatched" ;;
+esac
 rc=0; finish || rc=$?
 exit "$rc"

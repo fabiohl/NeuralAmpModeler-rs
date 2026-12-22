@@ -257,7 +257,7 @@ fn test_copy_state_from_rebases_identical_ring_state() {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(256))]
+    #![proptest_config(ProptestConfig::with_cases(if cfg!(miri) { 8 } else { 256 }))]
     #[test]
     fn prop_process_block_bit_identical(
         capacity in 0usize..96,

@@ -1371,6 +1371,7 @@ fn test_a2_fast_shape_condition_dsp_routes_to_dynamic_and_builds() {
 /// A2 fast-shape candidate with condition_dsp produces sample-accurate audio parity
 /// against the upstream C++ `NeuralAmpModelerCore` render binary.
 #[test]
+#[ignore = "requires namcore_render C++ oracle (run in long catch-all)"]
 fn test_a2_fast_shape_condition_dsp_cpp_render_parity() {
     let Some(render_bin) = neural_amp_modeler_rs::testing::require_or_skip_cpp_oracle(
         "test_a2_fast_shape_condition_dsp_cpp_render_parity",

@@ -10,6 +10,7 @@ mod tests {
         assert_eq!(select_interleave_width(12), 16);
         assert_eq!(select_interleave_width(16), 16);
         assert_eq!(select_interleave_width(8), 8);
+        assert_eq!(select_interleave_width(6), 8);
         assert_eq!(select_interleave_width(4), 4);
         assert_eq!(select_interleave_width(7), 4);
     }
@@ -22,8 +23,9 @@ mod tests {
         const W12: usize = select_interleave_width(12);
         const W16: usize = select_interleave_width(16);
         const W8: usize = select_interleave_width(8);
+        const W6: usize = select_interleave_width(6);
         const W7: usize = select_interleave_width(7);
-        assert_eq!((W12, W16, W8, W7), (16, 16, 8, 4));
+        assert_eq!((W12, W16, W8, W6, W7), (16, 16, 8, 8, 4));
     }
 
     #[test]

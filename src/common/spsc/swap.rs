@@ -175,6 +175,11 @@ pub struct GcSink<'a> {
     /// 16-slot RT parking lot shared across all GC producers of the callback.
     pub parking_lot: &'a mut [Option<GcItem>; 16],
     /// Last-resort overwrite buffer for GC items.
+    ///
+    /// Shared `&`: the overflow buffer's typed-slot `AcqRel` state machine
+    /// (`EMPTY -> WRITING -> READY -> DRAINING -> EMPTY`) makes concurrent RT
+    /// push and off-RT drain sound, so the sink does not take an exclusive
+    /// borrow and can coexist with a drainer holding the same buffer.
     pub overflow: &'a GcOverflowBuffer,
     /// Status flags receiving `RT_STATUS_GC_TIER3` / `RT_STATUS_GC_OVERFLOW`.
     pub rt_status: &'a RtStatusFlags,

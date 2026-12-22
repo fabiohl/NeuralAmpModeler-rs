@@ -63,19 +63,25 @@ fi
 
 PHASE_NAME=avx512-unit; phase avx512-unit
 log_unit="$LOG_DIR/remote-simd-unit.log"; rc_unit=0
+# One `testing,avx512` graph: build every unit-test target once, then select the
+# profile per consumer. isa_contract inspects generated code, so it keeps the
+# canonical `release` ThinLTO profile; the `--lib` and `models` runs only
+# exercise runtime behaviour and use `release-nolto` to avoid a second ThinLTO graph.
+avx512_tests=(--locked --features testing,avx512 --no-fail-fast)
 {
-  cargo test --locked --release --features avx512 --test isa_contract -- --nocapture &&
-  cargo test --locked --release --lib --features testing,avx512 --no-fail-fast -- --test-threads=1 &&
-  cargo test --locked --release --lib --features testing,avx512 --no-fail-fast -- avx512 --include-ignored --test-threads=1 &&
-  cargo test --locked --release --features testing,avx512 --test models -- prop_dot_product_avx512_vs_scalar --include-ignored --nocapture
+  cargo test "${avx512_tests[@]}" --test isa_contract --test models --lib --no-run &&
+  cargo test "${avx512_tests[@]}" --test isa_contract -- --nocapture &&
+  cargo test "${avx512_tests[@]}" --profile release-nolto --test models -- prop_dot_product_avx512_vs_scalar -- --include-ignored --nocapture &&
+  cargo test "${avx512_tests[@]}" --profile release-nolto --lib -- --test-threads=1 &&
+  cargo test "${avx512_tests[@]}" --profile release-nolto --lib -- avx512 --include-ignored --test-threads=1
 } > "$log_unit" 2>&1 || rc_unit=$?
 if [ "$rc_unit" -eq 0 ] && assert_ran_tests "$log_unit" 1; then
   emit "PHASE: avx512-unit PASS log=$log_unit"
 else
   if [ "$rc_unit" -ge 128 ] && command -v gdb >/dev/null 2>&1; then
     diag_json="$LOG_DIR/remote-simd-diag.json"
-    CARGO_PROFILE_RELEASE_STRIP=none CARGO_PROFILE_RELEASE_DEBUG=line-tables-only \
-      cargo test --locked --release --lib --features testing,avx512 --no-run --message-format=json > "$diag_json" 2>>"$log_unit" || true
+    CARGO_PROFILE_RELEASE_NOLTO_STRIP=none CARGO_PROFILE_RELEASE_NOLTO_DEBUG=line-tables-only \
+      cargo test "${avx512_tests[@]}" --profile release-nolto --lib --no-run --message-format=json > "$diag_json" 2>>"$log_unit" || true
     diag_bin=$(sed -n 's/.*"executable":"\([^"]*neural_amp_modeler_rs[^"]*\)".*/\1/p' "$diag_json" || true)
     diag_bin="${diag_bin%%$'\n'*}"
     if [ -n "$diag_bin" ] && [ -x "$diag_bin" ]; then

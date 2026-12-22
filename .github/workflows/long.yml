@@ -151,8 +151,8 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: Release build gate
         run: |
-          cargo build --locked --release --workspace --features testing
-          cargo test --locked --release --features testing --no-run
+          cargo build --locked --release --workspace --features testing,rt-hardening
+          cargo test --locked --release --features testing,rt-hardening --no-run
       - name: Setup third-party (C++ oracle)
         run: lib_quiet=1 ./utils/setup-third-party.sh
       - name: Long QA Suite

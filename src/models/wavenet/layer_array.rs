@@ -41,6 +41,14 @@ pub struct WaveNetLayerArray<
     pub(crate) block_size: usize,
     /// Temporary accumulator for blocks (pre-allocated).
     pub(crate) block_buffer: AlignedVec<f32>,
+    /// Shared conditioning-mixin scratch (`CH * WAVENET_MAX_NUM_FRAMES`).
+    ///
+    /// Overwritten in full by every layer, so one pair per array replaces the
+    /// former per-layer copies (~120 KiB → ~12 KiB on the Standard topology)
+    /// and keeps the working set resident in L1D.
+    pub(crate) scratch_mixin: AlignedVec<f32>,
+    /// Shared Conv1D + mixin intermediate scratch (`CH * WAVENET_MAX_NUM_FRAMES`).
+    pub(crate) scratch_conv: AlignedVec<f32>,
 
     /// Active number of layers for soft-degrade. Set to `layers.len()` by default.
     pub(crate) effective_layers: usize,
@@ -51,9 +59,9 @@ impl<const IN: usize, const COND: usize, const CH: usize, const K: usize, const 
 {
     /// Returns the number of heap bytes owned by this layer array.
     ///
-    /// Covers every layer (weights, projections and scratch), the per-layer
-    /// ring-buffer states, the input/head rechannel projections and the
-    /// array-level scratch buffers.
+    /// Covers every layer (weights and projections), the per-layer ring-buffer
+    /// states, the input/head rechannel projections and the array-level scratch
+    /// buffers (including the shared mixin/conv scratch pair).
     #[inline]
     pub fn memory_bytes(&self) -> usize {
         let layers: usize = self.layers.iter().map(|l| l.memory_bytes()).sum();
@@ -66,6 +74,8 @@ impl<const IN: usize, const COND: usize, const CH: usize, const K: usize, const 
             + self.head_accum.memory_bytes()
             + self.head_outputs.memory_bytes()
             + self.block_buffer.memory_bytes()
+            + self.scratch_mixin.memory_bytes()
+            + self.scratch_conv.memory_bytes()
     }
 
     /// Constructs a validated static `WaveNetLayerArray`.
@@ -101,6 +111,8 @@ impl<const IN: usize, const COND: usize, const CH: usize, const K: usize, const 
             receptive_field_size,
             block_size: CH,
             block_buffer: AlignedVec::new(frame_elems, 0.0f32)?,
+            scratch_mixin: AlignedVec::new(frame_elems, 0.0f32)?,
+            scratch_conv: AlignedVec::new(frame_elems, 0.0f32)?,
             effective_layers: num_layers,
         };
         if !array.is_sound() {
@@ -204,6 +216,8 @@ impl<const IN: usize, const COND: usize, const CH: usize, const K: usize, const 
             || self.head_accum.len() < frame_elems
             || self.head_outputs.len() < head_elems
             || self.block_buffer.len() < block_elems
+            || self.scratch_mixin.len() < frame_elems
+            || self.scratch_conv.len() < frame_elems
         {
             return false;
         }
@@ -325,6 +339,8 @@ impl<const IN: usize, const COND: usize, const CH: usize, const K: usize, const 
                             block: &mut self.block_buffer[0..num_frames * self.block_size],
                             is_first_layer: i == 0,
                             seed: if i == 0 { prev_head_outputs } else { None },
+                            scratch_mixin: &mut self.scratch_mixin,
+                            scratch_conv: &mut self.scratch_conv,
                         },
                         is_hf,
                     );
@@ -345,6 +361,8 @@ impl<const IN: usize, const COND: usize, const CH: usize, const K: usize, const 
                             block: &mut self.block_buffer[0..num_frames * self.block_size],
                             is_first_layer: i == 0,
                             seed: if i == 0 { prev_head_outputs } else { None },
+                            scratch_mixin: &mut self.scratch_mixin,
+                            scratch_conv: &mut self.scratch_conv,
                         },
                         is_hf,
                     );

@@ -199,7 +199,9 @@ pub fn prefetch_strategy_2stage(
 ///   CPU state; other threads' floating-point environments are untouched.
 /// - The operation is **idempotent**: it ORs `0x8040` into the current control
 ///   word, so repeated calls cannot accumulate state and a single call fully
-///   re-asserts the policy.
+///   re-asserts the policy. When the bits are already set the write is skipped
+///   (read-only fast path), so a per-callback call on an already-configured RT
+///   thread costs a single `stmxcsr` read.
 /// - Numerical effect on the caller's thread: denormal inputs/outputs of
 ///   subsequent scalar/SSE floating point code on this thread are flushed to
 ///   zero in constant time instead of being handled as microcoded denormals.
@@ -216,9 +218,17 @@ pub unsafe fn set_daz_ftz() {
     // (SSE2 is guaranteed by the x86-64-v3 target). The asm! block uses a properly
     // aligned local variable; bits 0x8040 (DAZ | FTZ) are valid MXCSR control flags.
     unsafe {
-        let mut mxcsr: u32 = 0;
-        core::arch::asm!("stmxcsr [{0}]", in(reg) &mut mxcsr);
-        mxcsr |= 0x8040;
+        let mut current: u32 = 0;
+        core::arch::asm!("stmxcsr [{0}]", in(reg) &mut current);
+        // Fast path: the policy is already active, so skip the `ldmxcsr` write.
+        // Re-writing MXCSR is a fully ordered state change; on a hot per-callback
+        // call site the redundant store is pure overhead once the RT thread has
+        // enabled DAZ/FTZ. Idempotence is preserved — a single call still fully
+        // re-asserts the policy when the bits are missing.
+        if current & 0x8040 == 0x8040 {
+            return;
+        }
+        let mxcsr = current | 0x8040;
         core::arch::asm!("ldmxcsr [{0}]", in(reg) &mxcsr);
     }
 }
@@ -241,9 +251,18 @@ pub unsafe fn set_daz_ftz() {
     // is a valid control bit.
     unsafe {
         let mut fpcr: u64;
-        core::arch::asm!("mrs {0}, fpcr", out(reg) fpcr, options(nomem, nostack, preserves_flags));
+        core::arch::asm!("mrs {0}, fpcr", out(reg) fpcr, options(nostack, preserves_flags));
+        // Fast path: FZ already set, so skip the `msr fpcr` write.
+        if fpcr & (1 << 24) != 0 {
+            return;
+        }
         fpcr |= 1 << 24;
-        core::arch::asm!("msr fpcr, {0}", in(reg) fpcr, options(nomem, nostack, preserves_flags));
+        // The `msr fpcr` is intentionally *not* marked `nomem`: writing FPCR
+        // reconfigures the floating-point environment, so LLVM must treat it as
+        // an opaque barrier that orders surrounding FP instructions. Marking it
+        // `nomem` would let the optimizer hoist/reorder FP operations across the
+        // flush-enable, silently defeating the FTZ guarantee for those ops.
+        core::arch::asm!("msr fpcr, {0}", in(reg) fpcr, options(nostack, preserves_flags));
     }
 }
 

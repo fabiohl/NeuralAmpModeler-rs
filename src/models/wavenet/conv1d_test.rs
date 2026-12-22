@@ -565,7 +565,7 @@ fn test_conv1d_try_from_parts_rejects_unpadded_weights_all_widths() {
 
     run::<2, 12, 3>(); // OUT = 12 → interleave width 16 (padded from 12 to 16)
     run::<2, 8, 3>(); //  OUT = 8  → interleave width 8  (exact multiple)
-    run::<2, 6, 3>(); //  OUT = 6  → interleave width 4  (padded from 6 to 8)
+    run::<2, 6, 3>(); //  OUT = 6  → interleave width 8  (padded from 6 to 8)
 }
 
 /// A4 / R-2 regression — release-stable clamp of the causal tap read.
@@ -713,6 +713,98 @@ fn test_conv1d_dual_warmup_underflow_debug_tripwire() {
             1,
             &mixin_f0,
             &mixin_f1,
+        );
+    }
+}
+
+/// F-PERF-02 / CH=6 — the `BossWN-lite` Array 2 path (`CH=6`) now runs one
+/// 8-wide interleaved block per frame instead of two 4-wide SSE passes. This
+/// pins the two invariants that make the padded block safe:
+///
+/// 1. the padded weight lanes 6-7 are zero for every `[k][in_c]` group, and
+/// 2. the kernel never writes those lanes past `OUT` (the output frame keeps
+///    exactly `OUT` values).
+///
+/// The numeric result is cross-checked against an f64 scalar accumulation of
+/// the same weights and the causal taps used by the kernel.
+#[test]
+fn test_conv1d_ch6_interleave8_padding_is_zero_and_numerically_exact() {
+    use crate::loader::dispatcher::wavenet::layout::{
+        select_interleave_width, transpose_conv1d_interleaved_8wide,
+    };
+    use crate::math::common::Avx2Math;
+
+    const IN: usize = 6;
+    const OUT: usize = 6;
+    const K: usize = 3;
+    let dilation = 2usize;
+
+    assert_eq!(
+        select_interleave_width(OUT),
+        8,
+        "CH=6 must select the 8-wide interleaved kernel"
+    );
+
+    // Heterogeneous row-major weights so every (out_c, k, in_c) lane matters.
+    let raw: Vec<f32> = (0..OUT * IN * K)
+        .map(|i| ((i as f32) * 0.25 - 1.5).sin())
+        .collect();
+    let padded_total = OUT.div_ceil(8) * 8 * IN * K;
+    let mut weights =
+        AlignedVec::new(padded_total, 0.0f32).expect("allocation should succeed in tests");
+    transpose_conv1d_interleaved_8wide(&raw, &mut weights, IN, OUT, K);
+
+    // 1. Padding lanes (6, 7) of the single 8-wide block must be +0.0.
+    for k in 0..K {
+        for in_c in 0..IN {
+            let base = k * IN * 8 + in_c * 8;
+            assert_eq!(weights[base + 6], 0.0, "pad lane 6 must be zero (k={k})");
+            assert_eq!(weights[base + 7], 0.0, "pad lane 7 must be zero (k={k})");
+        }
+    }
+
+    let bias = AlignedVec::from_vec(vec![0.125; OUT]).expect("allocation should succeed in tests");
+    let conv = Conv1d::<IN, OUT, K>::try_from_parts(weights, bias, true, dilation)
+        .expect("padded CH=6 weights must be accepted");
+
+    let frames = 8usize;
+    let layer_buffer: Vec<f32> = (0..frames * IN)
+        .map(|i| ((i as f32) * 0.37 - 0.5).cos())
+        .collect();
+    let mixin = vec![0.01f32; OUT];
+    let mut out_frame = [f32::NAN; OUT];
+    let frame_idx = dilation * (K - 1) + 1;
+
+    // SAFETY: `layer_buffer` covers every causal tap of `frame_idx`, `out_frame`
+    // and `mixin` are `OUT` wide, and `Avx2Math` matches the x86-64-v3 contract.
+    unsafe {
+        conv.process_single_frame_with_mixin::<Avx2Math>(
+            &layer_buffer,
+            &mut out_frame,
+            frame_idx,
+            &mixin,
+        );
+    }
+
+    // f64 oracle over the row-major weights and the same taps.
+    let mut expected = [0.0f64; OUT];
+    for (out_c, slot) in expected.iter_mut().enumerate() {
+        let mut acc = 0.125f64;
+        for k in 0..K {
+            let tap_frame = frame_idx - dilation * (K - 1 - k);
+            for in_c in 0..IN {
+                let w = raw[(out_c * IN + in_c) * K + k] as f64;
+                acc += w * layer_buffer[tap_frame * IN + in_c] as f64;
+            }
+        }
+        // The kernel initialises its accumulator with `bias + mixin` before the FMA chain.
+        *slot = acc + 0.01f64;
+    }
+
+    for (c, (&got, &want)) in out_frame.iter().zip(expected.iter()).enumerate() {
+        assert!(
+            (got as f64 - want).abs() < 1e-5,
+            "CH=6 lane {c}: 8-wide kernel {got} vs f64 oracle {want}"
         );
     }
 }

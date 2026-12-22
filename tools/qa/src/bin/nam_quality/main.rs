@@ -41,6 +41,7 @@ mod cli;
 mod dashboard;
 mod ingest;
 mod receipt;
+mod reconcile;
 mod save;
 mod third_party;
 mod verify;
@@ -51,6 +52,7 @@ use std::process::exit;
 use dashboard::cmd_dashboard;
 use ingest::cmd_ingest;
 use receipt::cmd_receipt;
+use reconcile::cmd_reconcile;
 use save::cmd_save;
 use verify::{cmd_classify, cmd_render, cmd_verify};
 
@@ -72,6 +74,7 @@ fn main() {
         "render" => cmd_render(&args[1..]),
         "classify" => cmd_classify(&args[1..]),
         "receipt" => cmd_receipt(&args[1..]),
+        "reconcile" => cmd_reconcile(&args[1..]),
         "save" => cmd_save(&args[1..]),
         other => {
             eprintln!("unknown subcommand: {other}");
@@ -104,6 +107,7 @@ fn print_help() {
     println!("                          [--exit-code <n>] [--observed-records <n>]");
     println!("                          [--expected-records <n>] [--reason <text>]");
     println!("                          [--run-id <id>]");
+    println!("  nam_quality reconcile --run-id <id> --receipt <path> [--report <path>]");
     println!("  nam_quality save --contract <path> --receipt <path>");
     println!("  nam_quality --help");
     println!();

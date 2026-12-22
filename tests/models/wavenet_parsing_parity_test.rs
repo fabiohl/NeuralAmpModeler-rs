@@ -216,6 +216,7 @@ fn run_parity_suite_for_case(
     min_snr_cpp: f64,
     max_esr_cpp: f64,
     max_esr_f64: f64,
+    render_bin: Option<&PathBuf>,
 ) {
     let sr = 48000u32;
     let n = 1024usize;
@@ -268,11 +269,9 @@ fn run_parity_suite_for_case(
         Err(e) => panic!("[{tag}] f64 oracle failed unexpectedly: {e}"),
     };
 
-    // 3. Independent C++ NeuralAmpModelerCore parity (when namcore_render binary is available)
-    if let Some(render_bin) = neural_amp_modeler_rs::testing::require_or_skip_cpp_oracle(&format!(
-        "wavenet_parsing_parity::{tag}"
-    )) {
-        let cpp_out = run_cpp_render(&render_bin, tag, nam_val, &input, sr)
+    // 3. Independent C++ NeuralAmpModelerCore parity (only invoked from ignored C++ oracle test)
+    if let Some(render_bin) = render_bin {
+        let cpp_out = run_cpp_render(render_bin, tag, nam_val, &input, sr)
             .unwrap_or_else(|err| panic!("[{tag}] C++ namcore_render rejected valid model: {err}"));
         assert_eq!(cpp_out.len(), n);
         let esr_cpp = compute_esr(&cpp_out, &rust_out);
@@ -281,6 +280,199 @@ fn run_parity_suite_for_case(
         assert!(
             esr_cpp < max_esr_cpp && snr_cpp > min_snr_cpp,
             "[{tag}] C++ parity failed: SNR={snr_cpp:.2} dB (min {min_snr_cpp}), ESR={esr_cpp:.3e} (max {max_esr_cpp})"
+        );
+    }
+}
+
+fn s06_cpp_parity_cases() -> Vec<(&'static str, Value, f64, f64, f64)> {
+    vec![
+        (
+            "legacy_gated_true",
+            build_minimal_a2_json(
+                None,
+                2,
+                1,
+                2,
+                true,
+                json!("LeakyReLU"),
+                json!({"gated": true}),
+                0,
+                None,
+                48000.0,
+            ),
+            80.0,
+            1e-4,
+            1e-4,
+        ),
+        (
+            "legacy_gated_false",
+            build_minimal_a2_json(
+                None,
+                2,
+                1,
+                2,
+                false,
+                json!("ReLU"),
+                json!({"gated": false}),
+                0,
+                None,
+                48000.0,
+            ),
+            100.0,
+            1e-8,
+            1e-8,
+        ),
+        (
+            "gating_mode_none_overrides_gated_true",
+            build_minimal_a2_json(
+                None,
+                2,
+                1,
+                2,
+                false,
+                json!("ReLU"),
+                json!({"gated": true, "gating_mode": "none"}),
+                0,
+                None,
+                48000.0,
+            ),
+            100.0,
+            1e-8,
+            1e-8,
+        ),
+        (
+            "gating_mode_gated_overrides_gated_false",
+            build_minimal_a2_json(
+                None,
+                2,
+                1,
+                2,
+                true,
+                json!("ReLU"),
+                json!({"gated": false, "gating_mode": "gated", "secondary_activation": "Sigmoid"}),
+                0,
+                None,
+                48000.0,
+            ),
+            100.0,
+            1e-8,
+            1e-8,
+        ),
+        (
+            "prelu_primary_vec_sec_simple",
+            build_minimal_a2_json(
+                None,
+                2,
+                1,
+                2,
+                true,
+                json!({"type": "PReLU", "negative_slopes": [0.15, 0.35]}),
+                json!({"gating_mode": "gated", "secondary_activation": "PReLU"}),
+                0,
+                None,
+                48000.0,
+            ),
+            100.0,
+            1e-8,
+            1e-8,
+        ),
+        (
+            "prelu_sec_scalar",
+            build_minimal_a2_json(
+                None,
+                2,
+                1,
+                2,
+                true,
+                json!("ReLU"),
+                json!({"gating_mode": "gated", "secondary_activation": {"type": "PReLU", "negative_slope": 0.25}}),
+                0,
+                None,
+                48000.0,
+            ),
+            100.0,
+            1e-8,
+            1e-8,
+        ),
+        (
+            "prelu_sec_vector_blended",
+            build_minimal_a2_json(
+                None,
+                2,
+                1,
+                2,
+                true,
+                json!("ReLU"),
+                json!({"gating_mode": "blended", "secondary_activation": {"type": "PReLU", "negative_slopes": [0.12, 0.38]}}),
+                0,
+                None,
+                48000.0,
+            ),
+            100.0,
+            1e-8,
+            1e-8,
+        ),
+        (
+            "film_empty_object",
+            build_minimal_a2_json(
+                None,
+                2,
+                1,
+                2,
+                false,
+                json!("ReLU"),
+                json!({"conv_pre_film": {}, "conv_post_film": false}),
+                1,
+                None,
+                48000.0,
+            ),
+            100.0,
+            1e-8,
+            1e-8,
+        ),
+        (
+            "condition_dsp_1to1_mono",
+            build_minimal_a2_json(
+                Some(1),
+                2,
+                1,
+                2,
+                false,
+                json!("ReLU"),
+                json!({}),
+                0,
+                Some(json!({
+                    "version": "0.6.0",
+                    "architecture": "Linear",
+                    "config": {"receptive_field": 1, "bias": false, "in_channels": 1, "out_channels": 1},
+                    "weights": [0.75],
+                    "sample_rate": 48000.0
+                })),
+                48000.0,
+            ),
+            100.0,
+            1e-8,
+            1e-8,
+        ),
+    ]
+}
+
+#[test]
+#[ignore = "requires namcore_render C++ oracle (run in long catch-all)"]
+fn test_s06_wavenet_parsing_cpp_render_parity() {
+    for (tag, nam_val, min_snr_cpp, max_esr_cpp, max_esr_f64) in s06_cpp_parity_cases() {
+        let Some(render_bin) = neural_amp_modeler_rs::testing::require_or_skip_cpp_oracle(
+            &format!("wavenet_parsing_parity::{tag}"),
+        ) else {
+            continue;
+        };
+        run_parity_suite_for_case(
+            tag,
+            &nam_val,
+            min_snr_cpp,
+            max_esr_cpp,
+            max_esr_f64,
+            Some(&render_bin),
         );
     }
 }
@@ -302,7 +494,14 @@ fn test_s06_wavenet_gating_legacy_and_precedence_cpp_and_f64_parity() {
     );
     // Measured (vs namcore_render C++ & f64 oracle):
     //   C++: SNR=143.51 dB, ESR=4.454e-15; f64: SNR=143.89 dB, ESR=4.080e-15
-    run_parity_suite_for_case("legacy_gated_true", &legacy_gated_true, 80.0, 1e-4, 1e-4);
+    run_parity_suite_for_case(
+        "legacy_gated_true",
+        &legacy_gated_true,
+        80.0,
+        1e-4,
+        1e-4,
+        None,
+    );
 
     // Intentional P2 A1 guardrail: Tanh WaveNet declaring legacy gated=true must fail closed.
     let a1_tanh_gated = build_minimal_a2_json(
@@ -336,7 +535,14 @@ fn test_s06_wavenet_gating_legacy_and_precedence_cpp_and_f64_parity() {
         48000.0,
     );
     // Measured: C++ SNR=143.15 dB, ESR=4.847e-15; f64 SNR=144.43 dB, ESR=3.605e-15
-    run_parity_suite_for_case("legacy_gated_false", &legacy_gated_false, 100.0, 1e-8, 1e-8);
+    run_parity_suite_for_case(
+        "legacy_gated_false",
+        &legacy_gated_false,
+        100.0,
+        1e-8,
+        1e-8,
+        None,
+    );
 
     // Precedence: `gating_mode: "none"` overrides `gated: true` (must consume 1x bottleneck weights)
     let mode_none_overrides_gated = build_minimal_a2_json(
@@ -358,6 +564,7 @@ fn test_s06_wavenet_gating_legacy_and_precedence_cpp_and_f64_parity() {
         100.0,
         1e-8,
         1e-8,
+        None,
     );
 
     // Precedence: `gating_mode: "gated"` overrides `gated: false` (uses secondary_activation)
@@ -380,6 +587,7 @@ fn test_s06_wavenet_gating_legacy_and_precedence_cpp_and_f64_parity() {
         100.0,
         1e-8,
         1e-8,
+        None,
     );
 }
 
@@ -405,6 +613,7 @@ fn test_s06_wavenet_prelu_primary_and_secondary_forms_cpp_and_f64_parity() {
         100.0,
         1e-8,
         1e-8,
+        None,
     );
 
     // 2. Secondary PReLU scalar object `{"type": "PReLU", "negative_slope": 0.25}`
@@ -421,7 +630,7 @@ fn test_s06_wavenet_prelu_primary_and_secondary_forms_cpp_and_f64_parity() {
         48000.0,
     );
     // Measured: C++ SNR=142.83 dB, ESR=5.214e-15; f64 SNR=144.33 dB, ESR=3.691e-15
-    run_parity_suite_for_case("prelu_sec_scalar", &prelu_scalar, 100.0, 1e-8, 1e-8);
+    run_parity_suite_for_case("prelu_sec_scalar", &prelu_scalar, 100.0, 1e-8, 1e-8, None);
 
     // 3. Secondary PReLU per-channel vector `{"type": "PReLU", "negative_slopes": [0.12, 0.38]}`
     let prelu_vector = build_minimal_a2_json(
@@ -437,7 +646,14 @@ fn test_s06_wavenet_prelu_primary_and_secondary_forms_cpp_and_f64_parity() {
         48000.0,
     );
     // Measured: C++ SNR=142.63 dB, ESR=5.451e-15; f64 SNR=144.27 dB, ESR=3.741e-15
-    run_parity_suite_for_case("prelu_sec_vector_blended", &prelu_vector, 100.0, 1e-8, 1e-8);
+    run_parity_suite_for_case(
+        "prelu_sec_vector_blended",
+        &prelu_vector,
+        100.0,
+        1e-8,
+        1e-8,
+        None,
+    );
 }
 
 #[test]
@@ -456,7 +672,14 @@ fn test_s06_wavenet_film_empty_object_and_false_cpp_and_f64_parity() {
         48000.0,
     );
     // Measured: C++ SNR=142.52 dB, ESR=5.593e-15; f64 SNR=143.58 dB, ESR=4.389e-15
-    run_parity_suite_for_case("film_empty_object", &film_empty_obj, 100.0, 1e-8, 1e-8);
+    run_parity_suite_for_case(
+        "film_empty_object",
+        &film_empty_obj,
+        100.0,
+        1e-8,
+        1e-8,
+        None,
+    );
 }
 
 #[test]
@@ -481,7 +704,14 @@ fn test_s06_wavenet_condition_dsp_and_multichannel_parent_matrix() {
         48000.0,
     );
     // Measured: C++ SNR=142.61 dB, ESR=5.477e-15 (oracle skipped: Linear condition_dsp)
-    run_parity_suite_for_case("condition_dsp_1to1_mono", &cond_1to1, 100.0, 1e-8, 1e-8);
+    run_parity_suite_for_case(
+        "condition_dsp_1to1_mono",
+        &cond_1to1,
+        100.0,
+        1e-8,
+        1e-8,
+        None,
+    );
 
     // 2. Preserved P5 broadcast: condition_dsp 1->1 with condition_size=3 on mono parent
     // (C++ rejects dsp_ch != condition_size; Rust keeps documented P5 channel-0 broadcast).

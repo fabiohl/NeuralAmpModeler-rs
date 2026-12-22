@@ -115,21 +115,50 @@ pub fn report_skip(test: &str, reason: &str) {
     }
 }
 
+/// Resolves an explicit `NAM_CORE_RENDER_BIN` override string.
+///
+/// Returns `Some(Ok(path))` when set to an existing file, `Some(Err(msg))`
+/// when set to a non-empty value that does not point at a file, and `None`
+/// when unset or blank.
+fn resolve_explicit_cpp_oracle(
+    test_name: &str,
+    explicit: Option<&str>,
+) -> Option<Result<PathBuf, String>> {
+    let trimmed = explicit?.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let p = PathBuf::from(trimmed);
+    if p.is_file() {
+        Some(Ok(p))
+    } else {
+        Some(Err(format!(
+            "[{test_name}] NAM_CORE_RENDER_BIN override is not a file: {}",
+            p.display()
+        )))
+    }
+}
+
 /// Resolves the `namcore_render` C++ oracle binary, or records a skip.
 ///
-/// Checks `NAM_CORE_RENDER_BIN` first, then the standard build paths under
-/// `CARGO_MANIFEST_DIR/build/namcore_render/`. When the binary is absent,
-/// calls [`report_skip`], which panics if `NAM_REQUIRE_CPP_ORACLE=1`.
+/// Checks `NAM_CORE_RENDER_BIN` first; when set to a non-empty path it is
+/// authoritative and a missing file panics in every mode (no silent fallback).
+/// When unset or blank, probes the standard build paths under
+/// `CARGO_MANIFEST_DIR/build/namcore_render/`. When absent, calls
+/// [`report_skip`], which panics if `NAM_REQUIRE_CPP_ORACLE=1`.
 #[must_use]
 pub fn require_or_skip_cpp_oracle(test_name: &str) -> Option<PathBuf> {
-    if let Ok(explicit) = std::env::var("NAM_CORE_RENDER_BIN") {
-        let trimmed = explicit.trim();
-        if !trimmed.is_empty() {
-            let p = PathBuf::from(trimmed);
-            if p.is_file() {
-                return Some(p);
-            }
+    let explicit = std::env::var("NAM_CORE_RENDER_BIN").ok();
+    match resolve_explicit_cpp_oracle(test_name, explicit.as_deref()) {
+        Some(Ok(p)) => return Some(p),
+        Some(Err(msg)) => {
+            eprintln!(
+                "[STATUS] RENDER_OVERRIDE_INVALID reason=\"NAM_CORE_RENDER_BIN={} is not a file\"",
+                explicit.as_deref().unwrap_or_default().trim()
+            );
+            panic!("{msg}");
         }
+        None => {}
     }
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let candidates = [
@@ -145,4 +174,29 @@ pub fn require_or_skip_cpp_oracle(test_name: &str) -> Option<PathBuf> {
     }
     report_skip(test_name, "namcore_render_not_found");
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::resolve_explicit_cpp_oracle;
+
+    #[test]
+    fn explicit_cpp_oracle_override_is_authoritative() {
+        assert!(resolve_explicit_cpp_oracle("t", None).is_none());
+        assert!(resolve_explicit_cpp_oracle("t", Some("   ")).is_none());
+
+        let missing = "/nonexistent/namcore_render_override_sentinel";
+        let err = resolve_explicit_cpp_oracle("t", Some(missing))
+            .expect("missing override must return Some(Err)")
+            .expect_err("missing override must fail closed");
+        assert!(err.contains("NAM_CORE_RENDER_BIN override is not a file"));
+        assert!(err.contains(missing));
+
+        let existing = std::env::current_exe().expect("current_exe exists");
+        let existing_str = existing.to_str().expect("utf-8 test exe path");
+        let ok = resolve_explicit_cpp_oracle("t", Some(existing_str))
+            .expect("existing file must return Some(Ok)")
+            .expect("existing file must succeed");
+        assert_eq!(ok, existing);
+    }
 }

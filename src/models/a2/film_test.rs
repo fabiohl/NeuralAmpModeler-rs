@@ -672,6 +672,14 @@ fn test_film_live_multi_shape_and_block_parity() {
         (8, 16, 16, 1, true),
         (8, 16, 16, 2, true),
         (8, 16, 16, 2, false),
+        (1, 1, 1, 1, true),
+        (1, 2, 2, 1, false),
+        (2, 3, 3, 2, true),
+        (4, 4, 4, 4, false),
+        (4, 8, 8, 4, true),
+        (8, 16, 16, 4, true),
+        (8, 16, 16, 8, false),
+        (8, 8, 8, 8, true),
     ];
 
     for (cond_size, channels, ch_slice, groups, shift) in cases {

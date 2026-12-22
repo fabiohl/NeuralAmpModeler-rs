@@ -341,14 +341,36 @@ pub(crate) fn cmd_dashboard(args: &[String]) {
             } else {
                 neural_amp_modeler_rs::testing::qa::phases::CROSS_ISA_GAP_REASON
             };
-            let cross_rec = PhaseReceiptRecord {
-                phase_id: "isa_parity_cross_isa",
-                status: "SKIP_CAPABILITY",
-                exit_code: 0,
-                observed_records: 0,
-                expected_records: 0,
-                reason,
-                run_id: &run_id,
+            // The remote SIMD gate may already have produced its per-case receipt
+            // in this same run (tests-long.sh runs it before the dashboard). When it
+            // reconciles for this run_id, record the phase as `PASS` with the real
+            // case count so the human verdict cannot report `gaps=none` while the
+            // JSONL still carries a `SKIP_CAPABILITY` phase.
+            let receipt_path = log_dir.join("remote-simd-receipt.jsonl");
+            let recon = neural_amp_modeler_rs::testing::qa::cross_isa_reconcile::reconcile_cross_isa_receipt(
+                &receipt_path,
+                &run_id,
+            );
+            let cross_rec = if recon.reconciled {
+                PhaseReceiptRecord {
+                    phase_id: "isa_parity_cross_isa",
+                    status: "PASS",
+                    exit_code: 0,
+                    observed_records: recon.observed_cases as u32,
+                    expected_records: recon.observed_cases as u32,
+                    reason: "",
+                    run_id: &run_id,
+                }
+            } else {
+                PhaseReceiptRecord {
+                    phase_id: "isa_parity_cross_isa",
+                    status: "SKIP_CAPABILITY",
+                    exit_code: 0,
+                    observed_records: 0,
+                    expected_records: 0,
+                    reason,
+                    run_id: &run_id,
+                }
             };
             let _ = append_line(
                 &receipt_path_str,

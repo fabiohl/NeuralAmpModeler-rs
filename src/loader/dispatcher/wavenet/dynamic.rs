@@ -152,6 +152,10 @@ fn build_wavenet_array_dyn(
 
     let block_size = ch;
     let block_buffer = AlignedVec::new(block_size * WAVENET_MAX_NUM_FRAMES, 0.0)?;
+    // One shared mixin/conv scratch pair per array (F-PERF-02): layers overwrite
+    // it in full, so per-layer copies only inflated the footprint past L1D.
+    let scratch_mixin = AlignedVec::new(ch * WAVENET_MAX_NUM_FRAMES, 0.0)?;
+    let scratch_conv = AlignedVec::new(ch * WAVENET_MAX_NUM_FRAMES, 0.0)?;
     let num_layers = layers.len();
     let array_k = kernel_sizes.first().copied().unwrap_or(1);
 
@@ -171,6 +175,8 @@ fn build_wavenet_array_dyn(
         receptive_field_size,
         block_size,
         block_buffer,
+        scratch_mixin,
+        scratch_conv,
         effective_layers: num_layers,
     })
 }

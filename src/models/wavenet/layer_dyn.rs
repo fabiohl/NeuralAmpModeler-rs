@@ -3,11 +3,11 @@
 
 //! Dynamic WaveNet A1 convolutional layer (`WaveNetLayerDyn`) with runtime channel and kernel dimensions.
 
-use super::common::{WAVENET_MAX_NUM_FRAMES, WavenetProcessContext};
+use super::common::WavenetProcessContext;
 use super::conv1d_dyn::Conv1dDyn;
 use super::dense_dyn::DenseLayerDyn;
 use crate::common::diagnostics::NamErrorCode;
-use crate::math::common::{AlignedVec, SimdMath};
+use crate::math::common::SimdMath;
 use crate::models::a2::activations::ActivationType;
 
 /// Complete Convolutional Cell (WaveNet Layer) with runtime dimensions.
@@ -21,34 +21,28 @@ pub struct WaveNetLayerDyn {
     pub(crate) one_by_one: DenseLayerDyn,
     /// Activation function for this layer (default: Tanh).
     pub(crate) activation: ActivationType,
-    /// Pre-allocated scratch buffer for conditioning mixin output
-    /// (size: `ch * WAVENET_MAX_NUM_FRAMES`).
-    pub(crate) scratch_mixin: AlignedVec<f32>,
-    /// Pre-allocated scratch buffer for Conv1D + mixin intermediate results
-    /// (size: `ch * WAVENET_MAX_NUM_FRAMES`).
-    pub(crate) scratch_conv: AlignedVec<f32>,
 }
 
 impl WaveNetLayerDyn {
     /// Returns the number of heap bytes owned by this layer.
     ///
-    /// Covers the dilated convolution weights, the conditioning mixin and the
-    /// 1×1 projection (weights + biases), and the two per-layer scratch
-    /// buffers.
+    /// Covers the dilated convolution weights and the conditioning mixin and
+    /// 1×1 projection (weights + biases). The mixin/conv scratch pair is owned
+    /// by the enclosing [`WaveNetLayerArrayDyn`](super::layer_array_dyn::WaveNetLayerArrayDyn)
+    /// and shared by every layer of the array.
     #[inline]
     pub fn memory_bytes(&self) -> usize {
         self.conv1d.memory_bytes()
             + self.input_mixin.memory_bytes()
             + self.one_by_one.memory_bytes()
-            + self.scratch_mixin.memory_bytes()
-            + self.scratch_conv.memory_bytes()
     }
 
     /// Creates a new dynamic WaveNet layer.
     ///
-    /// Scratch buffers are pre-allocated with size `ch * WAVENET_MAX_NUM_FRAMES`,
-    /// ensuring zero allocation on the hot-path and supporting CH > 16
-    /// (vs the const-generic stack buffer `[f32; 1024]` which is limited to CH ≤ 16).
+    /// The mixin/conv scratch pair consumed by
+    /// [`Self::process_block_with_precision`] is owned by the enclosing layer
+    /// array, so this constructor allocates nothing for it; runtime dimensions
+    /// support CH > 16.
     ///
     /// # Errors
     /// Returns [`NamErrorCode::InvalidModelTopology`] if dimensions/buffers fail
@@ -60,16 +54,11 @@ impl WaveNetLayerDyn {
         one_by_one: DenseLayerDyn,
     ) -> Result<Self, NamErrorCode> {
         let cond = input_mixin.in_ch;
-        let scratch_size = ch
-            .checked_mul(WAVENET_MAX_NUM_FRAMES)
-            .ok_or(NamErrorCode::InvalidModelTopology)?;
         let layer = Self {
             conv1d,
             input_mixin,
             one_by_one,
             activation: ActivationType::Tanh,
-            scratch_mixin: AlignedVec::new(scratch_size, 0.0f32)?,
-            scratch_conv: AlignedVec::new(scratch_size, 0.0f32)?,
         };
         if !layer.is_sound(ch, cond) {
             return Err(NamErrorCode::InvalidModelTopology);
@@ -101,13 +90,13 @@ impl WaveNetLayerDyn {
         &self.activation
     }
 
-    /// Returns whether this layer still satisfies the geometry and buffer
-    /// contract of [`Self::process_block_internal`].
+    /// Returns whether this layer still satisfies the geometry contract of
+    /// [`Self::process_block_with_precision`].
+    ///
+    /// The scratch-capacity half of the contract is owned by the layer array
+    /// (see [`WaveNetLayerArrayDyn::is_sound`](super::layer_array_dyn::WaveNetLayerArrayDyn::is_sound)).
     #[inline]
     pub(crate) fn is_sound(&self, ch: usize, cond: usize) -> bool {
-        let Some(scratch_min) = ch.checked_mul(WAVENET_MAX_NUM_FRAMES) else {
-            return false;
-        };
         self.conv1d.in_ch == ch
             && self.conv1d.out_ch == ch
             && self.conv1d.is_sound()
@@ -117,15 +106,14 @@ impl WaveNetLayerDyn {
             && self.one_by_one.in_ch == ch
             && self.one_by_one.out_ch == ch
             && self.one_by_one.is_sound()
-            && self.scratch_mixin.len() >= scratch_min
-            && self.scratch_conv.len() >= scratch_min
     }
 
     /// Processes a full WaveNet layer with runtime-dimensional scratch buffers.
     ///
     /// Uses dual-frame Conv1D tiling (process_block) for SIMD amortization.
-    /// Scratch buffers are pre-allocated `AlignedVec<f32>` on the heap,
-    /// replacing the const-generic stack buffer `[f32; 1024]` to support CH > 16.
+    /// The scratch pair comes from the enclosing array through
+    /// [`WavenetProcessContext`], replacing the const-generic stack buffer
+    /// `[f32; 1024]` to support CH > 16.
     ///
     /// Uses full-precision f32 weights (no quantization) and exact `f32::tanh`.
     ///
@@ -152,10 +140,16 @@ impl WaveNetLayerDyn {
         let ch = self.conv1d.in_ch;
         let scratch_len = ctx.num_frames * ch;
         debug_assert!(
-            scratch_len <= self.scratch_mixin.len(),
-            "process_block_internal: num_frames*ch ({}) exceeds scratch buffer ({})",
+            scratch_len <= ctx.scratch_mixin.len(),
+            "process_block_with_precision: num_frames*ch ({}) exceeds scratch_mixin ({})",
             scratch_len,
-            self.scratch_mixin.len()
+            ctx.scratch_mixin.len()
+        );
+        debug_assert!(
+            scratch_len <= ctx.scratch_conv.len(),
+            "process_block_with_precision: num_frames*ch ({}) exceeds scratch_conv ({})",
+            scratch_len,
+            ctx.scratch_conv.len()
         );
 
         // SAFETY: the `debug_assert!` above bounds `scratch_len = num_frames * ch` within the
@@ -165,11 +159,11 @@ impl WaveNetLayerDyn {
         // (`process_block`, activation and residual kernels) are reached under those same
         // validated preconditions with `M` dispatched by runtime CPUID checks.
         unsafe {
-            let mixin_out = &mut self.scratch_mixin[..scratch_len];
+            let mixin_out = &mut ctx.scratch_mixin[..scratch_len];
             self.input_mixin
                 .process_block::<M>(ctx.condition, mixin_out, ctx.num_frames);
 
-            let conv_slice = &mut self.scratch_conv[..scratch_len];
+            let conv_slice = &mut ctx.scratch_conv[..scratch_len];
             self.conv1d.process_block::<M>(
                 ctx.layer_buffer,
                 conv_slice,

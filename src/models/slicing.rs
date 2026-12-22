@@ -425,6 +425,8 @@ pub fn slice_wavenet_array(
         receptive_field_size,
         block_size,
         block_buffer: AlignedVec::new(block_size * WAVENET_MAX_NUM_FRAMES, 0.0)?,
+        scratch_mixin: AlignedVec::new(new_ch * WAVENET_MAX_NUM_FRAMES, 0.0)?,
+        scratch_conv: AlignedVec::new(new_ch * WAVENET_MAX_NUM_FRAMES, 0.0)?,
         effective_layers: num_layers,
     })
 }

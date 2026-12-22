@@ -77,6 +77,22 @@ pub(crate) fn validate_raw_batchnorm_params(
     Ok(())
 }
 
+/// Fail-closed frame count for the affine kernels.
+///
+/// RT-safety (F-10): `frame * channel` overflow or a short `data` slice never
+/// panics on the audio hot-path. The frame count is clamped to the frames that
+/// fit both `data` and the channel layout; callers return early when it is `0`.
+#[inline(always)]
+fn clamp_frames(data_len: usize, num_channels: usize, num_frames: usize) -> usize {
+    if num_channels == 0 {
+        return 0;
+    }
+    match num_frames.checked_mul(num_channels) {
+        Some(needed) if needed <= data_len => num_frames,
+        _ => data_len / num_channels,
+    }
+}
+
 impl BatchNorm1D {
     /// Returns the number of heap bytes owned by this batch-norm layer.
     ///
@@ -185,23 +201,19 @@ impl BatchNorm1D {
     /// Applies the batch normalization affine transform in-place, via SIMD dispatch.
     ///
     /// `data` layout: `[f0_c0, f0_c1, ..., f0_c{n_ch-1}, f1_c0, ...]`.
-    /// `data.len()` must be at least `num_frames * num_channels`.
+    /// `data.len()` must cover `num_frames * num_channels` complete frames.
     ///
     /// # Safety
-    /// The caller must ensure `data.len() >= num_frames * num_channels` and that
-    /// the slice holds valid initialized frame data.
+    /// The caller must pass a slice holding valid initialized frame data. A
+    /// short slice (or a `num_frames` that would overflow) is clamped to the
+    /// frames that fit instead of panicking; an empty result is a no-op.
     #[inline(always)]
     pub unsafe fn process(&self, data: &mut [f32], num_frames: usize) {
-        let needed = num_frames
-            .checked_mul(self.num_channels)
-            .expect("BatchNorm1D::process frame*channel count overflow");
-        assert!(
-            data.len() >= needed,
-            "BatchNorm1D::process: data slice too short ({} < {})",
-            data.len(),
-            needed
-        );
-        // SAFETY: the assertion above establishes `data.len() >= num_frames * num_channels`,
+        let num_frames = clamp_frames(data.len(), self.num_channels, num_frames);
+        if num_frames == 0 {
+            return;
+        }
+        // SAFETY: `clamp_frames` guarantees `data.len() >= num_frames * num_channels`,
         // the precondition of `process_simd_unchecked`; `dispatch_simd!` selects the ISA backend.
         unsafe {
             crate::math::common::dispatch_simd!(self, process_simd_unchecked, data, num_frames)
@@ -210,24 +222,22 @@ impl BatchNorm1D {
 
     /// Monomorphized batch normalization affine transform with frame×channel validation.
     ///
-    /// Validates the layout once and then delegates to `process_simd_unchecked`.
-    /// `process` performs the same validation and dispatches `process_simd_unchecked`
-    /// directly, so the validation is not repeated on its path.
+    /// Clamps `num_frames` to the frames available in `data` once and then
+    /// delegates to `process_simd_unchecked`. `process` performs the same
+    /// fail-closed clamp and dispatches `process_simd_unchecked` directly, so
+    /// the clamp is not repeated on its path.
     ///
     /// # Safety
-    /// `data.len() >= num_frames * self.num_channels`.
+    /// The caller must pass a slice holding valid initialized frame data. A
+    /// short slice (or a `num_frames` that would overflow) is clamped to the
+    /// frames that fit instead of panicking; an empty result is a no-op.
     #[inline(always)]
     pub unsafe fn process_simd<M: SimdMath>(&self, data: &mut [f32], num_frames: usize) {
-        let needed = num_frames
-            .checked_mul(self.num_channels)
-            .expect("BatchNorm1D::process_simd frame*channel count overflow");
-        assert!(
-            data.len() >= needed,
-            "BatchNorm1D::process_simd: data slice too short ({} < {})",
-            data.len(),
-            needed
-        );
-        // SAFETY: the assertion above establishes the layout precondition of
+        let num_frames = clamp_frames(data.len(), self.num_channels, num_frames);
+        if num_frames == 0 {
+            return;
+        }
+        // SAFETY: `clamp_frames` establishes the layout precondition of
         // `process_simd_unchecked`.
         unsafe { self.process_simd_unchecked::<M>(data, num_frames) };
     }
@@ -259,19 +269,17 @@ impl BatchNorm1D {
     /// Scalar reference implementation — always available, used for testing parity.
     ///
     /// # Safety
-    /// `data.len()` must be at least `num_frames * self.num_channels`.
+    /// The caller must pass a slice holding valid initialized frame data. A
+    /// short slice (or a `num_frames` that would overflow) is clamped to the
+    /// frames that fit instead of panicking; an empty result is a no-op.
     #[inline(always)]
     pub unsafe fn process_scalar(&self, data: &mut [f32], num_frames: usize) {
-        let needed = num_frames
-            .checked_mul(self.num_channels)
-            .expect("BatchNorm1D::process_scalar frame*channel count overflow");
-        assert!(
-            data.len() >= needed,
-            "BatchNorm1D::process_scalar: data slice too short ({} < {})",
-            data.len(),
-            needed
-        );
-        // SAFETY: caller guarantees the frame×channel layout invariant.
+        let num_frames = clamp_frames(data.len(), self.num_channels, num_frames);
+        if num_frames == 0 {
+            return;
+        }
+        // SAFETY: caller passes valid initialized frame data and `clamp_frames`
+        // guarantees the frame×channel layout invariant.
         // scale and offset each have `num_channels` elements (validated at
         // construction). `process_scalar_ref` iterates within these bounds.
         unsafe {

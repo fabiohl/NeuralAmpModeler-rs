@@ -236,42 +236,66 @@ impl FiLMLayer {
                 self.channels / g
             };
 
-            for grp in 0..g {
-                // SAFETY: `process` requires `condition.len() >= cond_size` and
-                // `grp < g`, so `grp * cond_per_group .. (grp + 1) * cond_per_group`
-                // lies within `cond_size` (truncated `cond_per_group` keeps the
-                // upper bound ≤ `cond_size`).
-                let cond_slice = unsafe {
-                    condition.get_unchecked(grp * cond_per_group..(grp + 1) * cond_per_group)
-                };
-                let w_offset = grp * out_per_group * cond_per_group;
-
-                for row in 0..out_per_group {
-                    // Conv1x1 groups partition all output rows; scale/shift are
-                    // split only after projection, not within each group.
-                    let global_out = grp * out_per_group + row;
-
-                    // SAFETY: `load()` sizes `bias` to at least `channels` (or
-                    // `2 * channels` when shifting) and `global_out < out_rows`, so
-                    // this read is in bounds.
-                    let mut sum = unsafe { *self.bias.get_unchecked(global_out) };
-                    let w_start = w_offset + row * cond_per_group;
-                    // SAFETY: `load()` guarantees `weights.len() >= groups *
-                    // out_per_group * cond_per_group` (same truncated-division
-                    // layout), so `w_start + cond_per_group` ≤ that extent for
-                    // every `grp < g`, `row < out_per_group`.
-                    let w_row = unsafe {
-                        self.weights
-                            .get_unchecked(w_start..w_start + cond_per_group)
+            if cond_per_group == 1 {
+                for grp in 0..g {
+                    let base = grp * out_per_group;
+                    // SAFETY: `load()` guarantees `weights` covers `g * out_per_group`
+                    // rows of one tap, `bias` covers `out_rows >= base + out_per_group`,
+                    // `scale_shift_buf` covers `2 * channels >= out_rows`, and
+                    // `condition` covers `g` taps (`cond_size >= g` since `cond_per_group == 1`).
+                    unsafe {
+                        fma_rows_avx2(
+                            self.weights.as_ptr().add(base),
+                            self.bias.as_ptr().add(base),
+                            *condition.get_unchecked(grp),
+                            self.scale_shift_buf.as_mut_ptr().add(base),
+                            out_per_group,
+                        );
+                    }
+                }
+            } else {
+                for grp in 0..g {
+                    // SAFETY: `process` requires `condition.len() >= cond_size` and
+                    // `grp < g`, so `grp * cond_per_group .. (grp + 1) * cond_per_group`
+                    // lies within `cond_size` (truncated `cond_per_group` keeps the
+                    // upper bound ≤ `cond_size`).
+                    let cond_slice = unsafe {
+                        condition.get_unchecked(grp * cond_per_group..(grp + 1) * cond_per_group)
                     };
-                    // SAFETY: `dot_product_avx2` requires both slices to have the
-                    // same length; `cond_slice` and `w_row` are both `cond_per_group`
-                    // elements and live in initialized f32 buffers. Its AVX2+FMA
-                    // intrinsics are valid under the x86-64-v3 build baseline.
-                    sum += unsafe { dot_product_avx2(w_row, cond_slice) };
-                    // SAFETY: `scale_shift_buf` always has `channels * 2` elements
-                    // and `global_out < out_rows <= 2 * channels`.
-                    unsafe { *self.scale_shift_buf.get_unchecked_mut(global_out) = sum };
+                    let w_offset = grp * out_per_group * cond_per_group;
+
+                    for row in 0..out_per_group {
+                        // Conv1x1 groups partition all output rows; scale/shift are
+                        // split only after projection, not within each group.
+                        let global_out = grp * out_per_group + row;
+
+                        // SAFETY: `load()` sizes `bias` to at least `channels` (or
+                        // `2 * channels` when shifting) and `global_out < out_rows`, so
+                        // this read is in bounds.
+                        let mut sum = unsafe { *self.bias.get_unchecked(global_out) };
+                        let w_start = w_offset + row * cond_per_group;
+                        // SAFETY: `load()` guarantees `weights.len() >= groups *
+                        // out_per_group * cond_per_group` (same truncated-division
+                        // layout), so `w_start + cond_per_group` ≤ that extent for
+                        // every `grp < g`, `row < out_per_group`.
+                        let w_row = unsafe {
+                            self.weights
+                                .get_unchecked(w_start..w_start + cond_per_group)
+                        };
+                        // SAFETY: `cond_slice` and `w_row` both hold `cond_per_group`
+                        // elements. Short taps use masked AVX2 lanes (no tail reads past
+                        // the slice); long taps use the bit-pinned `dot_product_avx2`.
+                        sum += unsafe {
+                            if cond_per_group < 8 {
+                                dot_masked_avx2(w_row, cond_slice)
+                            } else {
+                                dot_product_avx2(w_row, cond_slice)
+                            }
+                        };
+                        // SAFETY: `scale_shift_buf` always has `channels * 2` elements
+                        // and `global_out < out_rows <= 2 * channels`.
+                        unsafe { *self.scale_shift_buf.get_unchecked_mut(global_out) = sum };
+                    }
                 }
             }
 
@@ -1147,8 +1171,19 @@ impl FiLMLayer {
             }
 
             let off = in_chunks.len() * 8;
-            for c in 0..in_rem.len() {
-                input[off + c] = input[off + c] * scale[off + c] + shift[off + c];
+            let rem = in_rem.len();
+            if rem > 0 {
+                // SAFETY: `off + rem == limit <= min(input.len(), channels)`, and `scale` /
+                // `shift` cover `channels` lanes. The masked loads/store touch only the
+                // first `rem` lanes, so no lane past `limit` is read or written.
+                unsafe {
+                    let mask = tail_mask_avx2(rem);
+                    let dst = input.as_mut_ptr().add(off);
+                    let v_in = _mm256_maskload_ps(dst, mask);
+                    let v_scale = _mm256_maskload_ps(scale.as_ptr().add(off), mask);
+                    let v_shift = _mm256_maskload_ps(shift.as_ptr().add(off), mask);
+                    _mm256_maskstore_ps(dst, mask, _mm256_fmadd_ps(v_in, v_scale, v_shift));
+                }
             }
         }
     }
@@ -1228,7 +1263,55 @@ impl FiLMLayer {
             }
         }
     }
+}
 
+/// Applies one FiLM stage over a contiguous `[nf][ch]` block (`data[..nf * ch]`)
+/// with the widest available block kernel for the target.
+///
+/// This is the single source of truth for "batch one FiLM slot across the whole
+/// block": on `x86_64` it dispatches to [`FiLMLayer::process_block_avx2`], on
+/// `aarch64` to [`FiLMLayer::process_block_neon`], and on any other target it
+/// falls back to the per-frame [`FiLMLayer::process`] loop. All three are
+/// bit-exact with one another, so callers never diverge per ISA. Every block
+/// kernel validates its own slice lengths fail-closed.
+///
+/// # Safety
+/// The CPU must provide the target's block-kernel ISA (`x86_64`: AVX2+FMA;
+/// `aarch64`: NEON baseline). `data` must cover `nf * ch` values, `cond` must
+/// hold `nf` frames of the layer's `cond_size` condition channels, and
+/// `ch <= film.channels()`.
+#[inline]
+pub(crate) unsafe fn film_block_apply(
+    film: &mut FiLMLayer,
+    data: &mut [f32],
+    cond: &[f32],
+    nf: usize,
+    ch: usize,
+) {
+    #[cfg(target_arch = "x86_64")]
+    {
+        // SAFETY: caller contract — AVX2+FMA target and validated lengths;
+        // `process_block_avx2` re-checks slice extents fail-closed.
+        unsafe { film.process_block_avx2(data, cond, nf, ch) };
+    }
+    #[cfg(target_arch = "aarch64")]
+    {
+        // SAFETY: caller contract — NEON baseline and validated lengths;
+        // `process_block_neon` re-checks slice extents fail-closed.
+        unsafe { film.process_block_neon(data, cond, nf, ch) };
+    }
+    #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
+    {
+        for f in 0..nf {
+            let cond_slice = &cond[f * film.cond_size..(f + 1) * film.cond_size];
+            // SAFETY: caller contract — `cond` holds `nf` condition frames and
+            // `data` covers `nf * ch` values with `ch <= film.channels`.
+            unsafe { film.process(&mut data[f * ch..(f + 1) * ch], cond_slice) };
+        }
+    }
+}
+
+impl FiLMLayer {
     /// Fused live `cond_size == 1`, `groups == 1` x86-64-v3 kernel: per 8-channel chunk the
     /// scale/shift weights and biases stay in YMM registers while `nf` frames are modulated.
     ///
@@ -1336,6 +1419,95 @@ unsafe fn modulate_precomputed_avx2(
                 *p = *p * sc + sh;
             }
             c += 1;
+        }
+    }
+}
+
+/// Lane mask selecting the first `n` (`1..=7`) f32 lanes of a YMM register.
+///
+/// # Safety
+/// AVX2 must be available (x86-64-v3 build baseline).
+#[cfg(target_arch = "x86_64")]
+#[inline(always)]
+unsafe fn tail_mask_avx2(n: usize) -> __m256i {
+    // SAFETY: register-only intrinsics; AVX2 is guaranteed by the build baseline.
+    unsafe {
+        _mm256_cmpgt_epi32(
+            _mm256_set1_epi32(n as i32),
+            _mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7),
+        )
+    }
+}
+
+/// Horizontal sum of the 8 f32 lanes of a YMM register.
+///
+/// # Safety
+/// AVX2 must be available (x86-64-v3 build baseline).
+#[cfg(target_arch = "x86_64")]
+#[inline(always)]
+unsafe fn hsum256_avx2(v: __m256) -> f32 {
+    // SAFETY: register-only intrinsics; AVX2 is guaranteed by the build baseline.
+    unsafe {
+        let s128 = _mm_add_ps(_mm256_castps256_ps128(v), _mm256_extractf128_ps(v, 1));
+        let shuf = _mm_movehdup_ps(s128);
+        let sums = _mm_add_ps(s128, shuf);
+        _mm_cvtss_f32(_mm_add_ss(sums, _mm_movehl_ps(sums, sums)))
+    }
+}
+
+/// Dot product of two equal-length slices shorter than 8 lanes, using one masked
+/// AVX2 load per operand. Masked-off lanes are never read.
+///
+/// # Safety
+/// AVX2+FMA must be available. `a.len() == b.len() < 8`.
+#[cfg(target_arch = "x86_64")]
+#[inline(always)]
+unsafe fn dot_masked_avx2(a: &[f32], b: &[f32]) -> f32 {
+    let n = a.len();
+    if n == 0 {
+        return 0.0;
+    }
+    debug_assert!(n < 8 && b.len() == n);
+    // SAFETY: `n` is in `1..8`, so the mask selects only lanes `< n`, which lie inside
+    // `a` and `b`; the masked loads do not touch the remaining lanes.
+    unsafe {
+        let mask = tail_mask_avx2(n);
+        let prod = _mm256_mul_ps(
+            _mm256_maskload_ps(a.as_ptr(), mask),
+            _mm256_maskload_ps(b.as_ptr(), mask),
+        );
+        hsum256_avx2(prod)
+    }
+}
+
+/// `out[i] = w[i] * c + b[i]` for `i < n`, 8 lanes per step with a masked tail.
+/// Used by the single-tap (`cond_per_group == 1`) `_cond_to_scale_shift` path.
+///
+/// # Safety
+/// AVX2+FMA must be available. `w`, `b`, and `out` must each be valid for `n` f32
+/// lanes (reads from `w`/`b`, writes to `out`); `out` must not alias `w` or `b`.
+#[cfg(target_arch = "x86_64")]
+#[inline(always)]
+unsafe fn fma_rows_avx2(w: *const f32, b: *const f32, c: f32, out: *mut f32, n: usize) {
+    // SAFETY: caller contract above; every full-width access is at `i + 8 <= n` and the
+    // tail uses a lane mask limited to `n - i` lanes.
+    unsafe {
+        let cv = _mm256_set1_ps(c);
+        let mut i = 0usize;
+        while i + 8 <= n {
+            let v = _mm256_fmadd_ps(_mm256_loadu_ps(w.add(i)), cv, _mm256_loadu_ps(b.add(i)));
+            _mm256_storeu_ps(out.add(i), v);
+            i += 8;
+        }
+        let rem = n - i;
+        if rem > 0 {
+            let mask = tail_mask_avx2(rem);
+            let v = _mm256_fmadd_ps(
+                _mm256_maskload_ps(w.add(i), mask),
+                cv,
+                _mm256_maskload_ps(b.add(i), mask),
+            );
+            _mm256_maskstore_ps(out.add(i), mask, v);
         }
     }
 }

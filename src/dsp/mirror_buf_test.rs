@@ -604,14 +604,14 @@ fn test_win32_tx_fault_injection_s0_to_s4() {
             }
             let base = 0x1000_0000usize;
             self.active_placeholders.push((base, total_size));
-            Ok(base as *mut u8)
+            Ok(std::ptr::without_provenance_mut(base))
         }
 
         fn split_placeholder(&mut self, base: *mut u8, half_size: usize) -> std::io::Result<()> {
             if self.fail_at == Some(Win32Stage::S1SplitPlaceholder) {
                 return Err(Self::stage_error(Win32Stage::S1SplitPlaceholder));
             }
-            let base_addr = base as usize;
+            let base_addr = base.addr();
             let pos = self
                 .active_placeholders
                 .iter()
@@ -626,7 +626,7 @@ fn test_win32_tx_fault_injection_s0_to_s4() {
 
         fn free_placeholder(&mut self, addr: *mut u8) {
             self.error_clobber_count += 1;
-            let addr_u = addr as usize;
+            let addr_u = addr.addr();
             let pos = self
                 .active_placeholders
                 .iter()
@@ -674,7 +674,7 @@ fn test_win32_tx_fault_injection_s0_to_s4() {
                     .any(|&(h, sz)| h == handle && sz == size_bytes),
                 "map_view called with invalid section handle/size"
             );
-            let base_addr = base as usize;
+            let base_addr = base.addr();
             let pos = self
                 .active_placeholders
                 .iter()
@@ -687,7 +687,7 @@ fn test_win32_tx_fault_injection_s0_to_s4() {
 
         fn unmap_view(&mut self, base: *mut u8) {
             self.error_clobber_count += 1;
-            let base_addr = base as usize;
+            let base_addr = base.addr();
             let pos = self
                 .active_views
                 .iter()

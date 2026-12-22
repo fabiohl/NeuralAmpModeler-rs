@@ -34,6 +34,14 @@ pub struct WavenetProcessContext<'a> {
     /// Optional seed for fused seed+tanh accumulation on the first layer.
     /// Eliminates the separate `copy_from_slice` of `prev_head_outputs`.
     pub seed: Option<&'a [f32]>,
+    /// Array-owned conditioning-mixin scratch (`CH * WAVENET_MAX_NUM_FRAMES`).
+    ///
+    /// Shared by every layer of the array: each layer overwrites it in full, so
+    /// a single pair keeps the scratch footprint in L1D instead of duplicating
+    /// it per layer. Kernels refuse to run if it cannot cover `num_frames * CH`.
+    pub scratch_mixin: &'a mut [f32],
+    /// Array-owned Conv1D + mixin intermediate scratch (`CH * WAVENET_MAX_NUM_FRAMES`).
+    pub scratch_conv: &'a mut [f32],
 }
 
 /// Manages the buffer memory of a WaveNet cell.

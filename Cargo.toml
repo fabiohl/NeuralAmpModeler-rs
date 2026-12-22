@@ -80,7 +80,7 @@ serial_test = { version = "4", features = ["async"] }
 # introspection, and the opt-in `rt-hardening` module (Linux affinity/scheduler
 # and macOS QoS/time-constraint/memory-locking primitives).
 [target.'cfg(unix)'.dependencies]
-libc = "0.2.191"
+libc = "0.2.192"
 
 # Loom model-checking for concurrency protocols.
 #
@@ -282,6 +282,14 @@ panic = "unwind"
 inherits = "release"
 lto = "thin"
 codegen-units = 1
+
+# Release-equivalent build for tests that exercise runtime behaviour rather than
+# codegen: keeps opt-level = 3 but skips ThinLTO recompilation, which otherwise
+# dominates heap-audit and AVX-512 unit-test cycles. Parity, isa-codegen and
+# benchmarks stay on `release`.
+[profile.release-nolto]
+inherits = "release"
+lto = false
 
 [profile.dist]
 inherits = "release"

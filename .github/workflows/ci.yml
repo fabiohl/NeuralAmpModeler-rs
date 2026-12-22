@@ -34,7 +34,7 @@ jobs:
           persist-credentials: false
       # Runner images can ship an older preinstalled stable; the crate needs rust-version 1.99.
       - name: Update Rust toolchain
-        run: rustup update --no-self-update stable && rustup target add aarch64-unknown-linux-gnu x86_64-pc-windows-msvc aarch64-pc-windows-msvc && rustc --version
+        run: rustup update --no-self-update stable && rustup target add aarch64-unknown-linux-gnu aarch64-apple-darwin x86_64-pc-windows-msvc aarch64-pc-windows-msvc && rustc --version
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/dev') }}
@@ -110,7 +110,7 @@ jobs:
           cargo run --release --locked --bin simd_probe -- --check-avx512 || rc=$?
           if [ "$rc" -eq 0 ]; then
             echo "AVX512_GENERATED=1" > target/parity-vectors/x86_64-avx512/status.env
-            cargo test --locked --release --lib --features testing,avx512 --no-fail-fast -- --test-threads=1
+            cargo test --locked --release --features testing,avx512 --test isa_contract -- --nocapture
             cargo build --release --locked -p nam-qa --bin nam_parity_vector --features NeuralAmpModeler-rs/avx512
             for stem in BossWN-standard BossLSTM-1x16 BossLSTM-2x8 wavenet_a2_lite wavenet_a2_full convnet_nobn linear_nobias; do
               ./target/release/nam_parity_vector generate \
@@ -156,7 +156,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Update Rust toolchain
-        run: rustup update --no-self-update stable && rustup target add x86_64-unknown-linux-gnu x86_64-pc-windows-msvc aarch64-pc-windows-msvc && rustc --version
+        run: rustup update --no-self-update stable && rustup target add x86_64-unknown-linux-gnu aarch64-apple-darwin x86_64-pc-windows-msvc aarch64-pc-windows-msvc && rustc --version
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/dev') }}

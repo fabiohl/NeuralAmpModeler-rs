@@ -3,7 +3,7 @@
 # Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
 # tests-long.sh — long-duration audit, stress, and verification suite. Classe B.
 # Uso: utils/tests-long.sh [--strict] [--only <fase>[,<fase>]]
-# Orçamento: 395         # +10: zero-ZMM objdump check in isa-codegen
+# Orçamento: 420         # isa-codegen: fail-closed zero-ZMM scan over linked executables
 set -x; PS4='+ ${BASH_SOURCE##*/}:${LINENO}: '
 set -o pipefail
 cd "$(dirname "$0")/.."
@@ -223,7 +223,7 @@ run_preflight_render() {
 exec_phase "preflight-render" "preflight-render" 300 0 run_preflight_render
 
 # --- Preflight 2: catalog ---
-run_preflight_catalog() { run_cmd cargo test --locked --release --features testing --test models catalog_preflight -- --nocapture; }
+run_preflight_catalog() { run_cmd cargo test --locked --release --features testing,rt-hardening --test models catalog_preflight -- --nocapture; }
 exec_phase "preflight-catalog" "preflight-catalog" 300 1 run_preflight_catalog
 
 # --- Preflight 3: package ---
@@ -274,24 +274,52 @@ run_phase_soak() {
 exec_phase "phase2" "soak" 600 1 run_phase_soak
 
 # --- Phase 3: isa-codegen ---
-run_phase_isa_codegen() {
-  run_cmd cargo run --quiet --locked --release --bin simd_probe || return 1
-  run_cmd cargo test --locked --release --features testing --test isa_contract -- --nocapture || return 1
-  if [ "$(uname -m)" = "x86_64" ]; then
-    if command -v objdump >/dev/null 2>&1; then
-      local bin="$CARGO_TARGET_DIR/release/simd_probe" rlib="$CARGO_TARGET_DIR/release/libneural_amp_modeler_rs.rlib" art
-      [ -x "$bin" ] || { echo "ERROR: missing $bin for zero-ZMM check" >&2; return 1; }
-      [ -f "$rlib" ] || { echo "ERROR: missing $rlib for zero-ZMM check" >&2; return 1; }
-      for art in "$bin" "$rlib"; do
-        if objdump -d "$art" | grep -qE '%zmm[0-9]|\{%k[0-7]\}'; then
-          echo "ERROR: unexpected EVEX zmm/opmask instructions in default artifact $art" >&2; return 1
-        fi
-        echo "zero-ZMM check PASS: $art"
-      done
-    else
-      PHASE_GAP="objdump-missing"
-    fi
+# Fail-closed zero-ZMM scan of a linked executable. ThinLTO leaves LLVM bitcode in
+# `.rcgu.o` members of the `.rlib`, which GNU objdump cannot disassemble, so the
+# gate only accepts real post-LTO machine code: a missing tool, a failed
+# disassembly, or an unexpectedly short listing is an error, never a PASS.
+zero_zmm_check() {
+  local tool="$1" art="$2" asm_tmp lines rc=0
+  [ -x "$art" ] || { echo "ERROR: missing $art for zero-ZMM check" >&2; return 1; }
+  asm_tmp="$(mktemp)" || { echo "ERROR: cannot create temporary file for zero-ZMM check" >&2; return 1; }
+  "$tool" -d "$art" > "$asm_tmp" 2>/dev/null || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    rm -f "$asm_tmp"; echo "ERROR: $tool -d failed (rc=$rc) on $art" >&2; return 1
   fi
+  lines=$(wc -l < "$asm_tmp")
+  if [ "$lines" -lt 100 ]; then
+    rm -f "$asm_tmp"; echo "ERROR: disassembly unexpectedly short ($lines lines) for $art" >&2; return 1
+  fi
+  if grep -qE '%zmm[0-9]|\{%k[0-7]\}|\bzmm[0-9]+\b|\{k[0-7]\}' "$asm_tmp"; then
+    rm -f "$asm_tmp"; echo "ERROR: unexpected EVEX zmm/opmask instructions in default artifact $art" >&2; return 1
+  fi
+  rm -f "$asm_tmp"
+  echo "zero-ZMM check PASS: $art ($lines lines)"
+}
+run_phase_isa_codegen() {
+  local host_triple exe_ext="" tool="" json sim probe isa_bins=()
+  run_cmd cargo run --quiet --locked --release --bin simd_probe || return 1
+  host_triple=$(rustc -vV | sed -n 's/^host: //p')
+  [[ "$host_triple" == x86_64-* ]] || return 0
+  # Link real test executables so the scan covers post-ThinLTO codegen, not bitcode.
+  [[ "$host_triple" == *-windows-* ]] && exe_ext=".exe"
+  if json=$(cargo test --locked --release --features testing,rt-hardening --test isa_contract --no-run --message-format=json); then
+    sim=$(sed -n 's/.*"executable":"\([^"]*simd_probe[^"]*\)".*/\1/p' <<<"$json" | head -n 1 | sed 's/\\\\/\//g')
+    probe=$(sed -n 's/.*"executable":"\([^"]*isa_contract[^"]*\)".*/\1/p' <<<"$json" | head -n 1 | sed 's/\\\\/\//g')
+    [ -n "$sim" ] && isa_bins+=("$sim")
+    [ -n "$probe" ] && isa_bins+=("$probe")
+  else
+    echo "ERROR: cargo test --no-run for isa_contract failed" >&2; return 1
+  fi
+  isa_bins+=("$CARGO_TARGET_DIR/release/simd_probe${exe_ext}")
+  run_cmd cargo test --locked --release --features testing,rt-hardening --test isa_contract -- --nocapture || return 1
+  if command -v llvm-objdump >/dev/null 2>&1; then tool=llvm-objdump
+  elif command -v objdump >/dev/null 2>&1; then tool=objdump
+  else PHASE_GAP="objdump-missing"; return 0
+  fi
+  for art in "${isa_bins[@]}"; do
+    zero_zmm_check "$tool" "$art" || return 1
+  done
   return 0
 }
 exec_phase "phase3" "isa-codegen" 300 1 run_phase_isa_codegen
@@ -299,7 +327,7 @@ exec_phase "phase3" "isa-codegen" 300 1 run_phase_isa_codegen
 # --- Phase 4: heap-audit (alvos e filtro: ver docs/testing.md; perfil próprio) ---
 run_phase_heap_audit() {
   export CARGO_TARGET_DIR="$LONG_ROOT/heap-audit"
-  run_cmd cargo test --locked --release --features testing,heap-audit --no-fail-fast --test rt_constraints --test cabsim_stereo \
+  run_cmd cargo test --locked --profile release-nolto --features testing,heap-audit --no-fail-fast --test rt_constraints --test cabsim_stereo \
     --test models -- --include-ignored heap_audit
 }
 exec_phase "phase4" "heap-audit" 300 1 run_phase_heap_audit

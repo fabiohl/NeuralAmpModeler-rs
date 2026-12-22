@@ -126,6 +126,42 @@ fn test_loglinear_percentile_monotonic() {
     }
 }
 
+/// The relaxed pre-check around `fetch_max`/`fetch_min` must keep the exact
+/// bounds correct when samples arrive out of order and when `reset()` races a
+/// record: a stale read only widens the RMW, never corrupts the bound.
+#[test]
+fn test_record_precheck_preserves_exact_bounds() {
+    let hist = LatencyHistogram::new();
+    for &value in &[500u64, 1200, 250, 900, 1750, 3, 4000, 700] {
+        hist.record(value);
+    }
+    assert_eq!(hist.get_exact_max(), 4000);
+    assert_eq!(hist.get_exact_min(), 3);
+    assert_eq!(hist.get_mean(), 1162);
+
+    // A record racing `reset()` must leave a valid bound, never a torn mix.
+    for _ in 0..64 {
+        let hist = std::sync::Arc::new(LatencyHistogram::new());
+        let writer = std::sync::Arc::clone(&hist);
+        let resetter = std::sync::Arc::clone(&hist);
+        std::thread::scope(|s| {
+            s.spawn(move || {
+                for value in 1u64..=512 {
+                    writer.record(value);
+                }
+            });
+            s.spawn(move || {
+                for _ in 0..8 {
+                    resetter.reset();
+                }
+            });
+        });
+        assert!(hist.get_exact_max() <= 512);
+        let min = hist.get_exact_min();
+        assert!(min == 0 || min <= 512, "min bound out of range: {min}");
+    }
+}
+
 mod loglinear_properties {
     use super::*;
     use proptest::prelude::*;

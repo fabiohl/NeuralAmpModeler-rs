@@ -538,15 +538,16 @@ fn test_grouped_conv1d_no_bias() {
 }
 
 // =============================================================================
-// #[should_panic] tests — SIMD contract validation
+// Fail-closed contract tests — `process_single_frame` bounds guards
 // =============================================================================
-// These tests ensure that broken shapes / misaligned dims passed to unsafe
-// SIMD kernel functions trigger debug_assert! panics instead of producing
-// silent out-of-bounds memory accesses (General Protection Fault / segfault).
+// `process_single_frame` validates every buffer/frame invariant and returns
+// without writing when one is violated: a contract break must never panic on
+// the audio hot-path. The raw SIMD kernels still keep their release `assert!`s
+// (unreachable once these guards hold) so a direct kernel misuse still fails
+// loudly instead of producing an out-of-bounds access.
 
 #[test]
-#[should_panic(expected = "out_frame")]
-fn should_panic_process_single_frame_out_frame_too_short() {
+fn failclosed_process_single_frame_out_frame_too_short() {
     let in_ch = 8;
     let out_ch = 4;
     let kernel = 3;
@@ -569,16 +570,24 @@ fn should_panic_process_single_frame_out_frame_too_short() {
     let frame_idx = 400;
     let mut out_frame = vec![0.0f32; out_ch - 1]; // too short by 1
 
-    // SAFETY: test-only call; buffers deliberately under-sized to exercise the kernel's
-    // debug_assert; the test is marked #[should_panic] (expected "out_frame").
+    // The frame buffer is too short: the guard returns without writing and
+    // without touching `out_frame`, so no out-of-bounds store can occur.
+    let expected = out_frame.clone();
+    let frame = frame_idx;
+
+    // SAFETY: test-only call; a deliberately short `out_frame` exercises the
+    // fail-closed guard, which returns before any kernel runs.
     unsafe {
-        conv.process_single_frame(&layer_buffer, &mut out_frame, frame_idx, None);
+        conv.process_single_frame(&layer_buffer, &mut out_frame, frame, None);
     }
+    assert_eq!(
+        out_frame, expected,
+        "fail-closed: short out_frame must not be written"
+    );
 }
 
 #[test]
-#[should_panic(expected = "frame_idx")]
-fn should_panic_process_single_frame_frame_idx_too_low() {
+fn failclosed_process_single_frame_frame_idx_too_low() {
     let in_ch = 8;
     let out_ch = 4;
     let kernel = 3;
@@ -601,16 +610,23 @@ fn should_panic_process_single_frame_frame_idx_too_low() {
     let frame_idx = 1; // far too low: lookback = 64 * 2 = 128
     let mut out_frame = vec![0.0f32; out_ch];
 
-    // SAFETY: test-only call; buffers deliberately under-sized to exercise the kernel's
-    // debug_assert; the test is marked #[should_panic] (expected "frame_idx").
+    // `frame_idx` is below the dilated lookback: the guard returns fail-closed.
+    let expected = out_frame.clone();
+    let frame = frame_idx;
+
+    // SAFETY: test-only call; an out-of-range `frame_idx` exercises the
+    // fail-closed guard, which returns before any kernel runs.
     unsafe {
-        conv.process_single_frame(&layer_buffer, &mut out_frame, frame_idx, None);
+        conv.process_single_frame(&layer_buffer, &mut out_frame, frame, None);
     }
+    assert_eq!(
+        out_frame, expected,
+        "fail-closed: frame before lookback must not be written"
+    );
 }
 
 #[test]
-#[should_panic(expected = "mixin len")]
-fn should_panic_process_single_frame_mixin_too_short() {
+fn failclosed_process_single_frame_mixin_too_short() {
     let in_ch = 8;
     let out_ch = 4;
     let kernel = 3;
@@ -634,16 +650,23 @@ fn should_panic_process_single_frame_mixin_too_short() {
     let mut out_frame = vec![0.0f32; out_ch];
     let mixin = vec![0.0f32; out_ch - 1];
 
-    // SAFETY: test-only call; buffers deliberately under-sized to exercise the kernel's
-    // debug_assert; the test is marked #[should_panic] (expected "mixin len").
+    // The mixin is shorter than `out_ch`: the guard returns fail-closed.
+    let expected = out_frame.clone();
+    let frame = frame_idx;
+
+    // SAFETY: test-only call; a short `mixin` exercises the fail-closed guard,
+    // which returns before any kernel runs.
     unsafe {
-        conv.process_single_frame(&layer_buffer, &mut out_frame, frame_idx, Some(&mixin));
+        conv.process_single_frame(&layer_buffer, &mut out_frame, frame, Some(&mixin));
     }
+    assert_eq!(
+        out_frame, expected,
+        "fail-closed: short mixin must not be written"
+    );
 }
 
 #[test]
-#[should_panic(expected = "layer_buffer")]
-fn should_panic_process_single_frame_layer_buffer_too_small() {
+fn failclosed_process_single_frame_layer_buffer_too_small() {
     let in_ch = 8;
     let out_ch = 4;
     let kernel = 3;
@@ -667,11 +690,19 @@ fn should_panic_process_single_frame_layer_buffer_too_small() {
     let frame_idx = 400; // way beyond buffer
     let mut out_frame = vec![0.0f32; out_ch];
 
-    // SAFETY: test-only call; buffers deliberately under-sized to exercise the kernel's
-    // debug_assert; the test is marked #[should_panic] (expected "layer_buffer").
+    // `layer_buffer` does not cover `frame_idx`: the guard returns fail-closed.
+    let expected = out_frame.clone();
+    let frame = frame_idx;
+
+    // SAFETY: test-only call; an undersized `layer_buffer` exercises the
+    // fail-closed guard, which returns before any kernel runs.
     unsafe {
-        conv.process_single_frame(&layer_buffer, &mut out_frame, frame_idx, None);
+        conv.process_single_frame(&layer_buffer, &mut out_frame, frame, None);
     }
+    assert_eq!(
+        out_frame, expected,
+        "fail-closed: short layer_buffer must not be written"
+    );
 }
 
 #[test]
@@ -1600,44 +1631,57 @@ fn new_rejects_zero_channels_and_invalid_dilation() {
 }
 
 #[test]
-#[should_panic(expected = "layer_buffer len")]
-fn should_panic_process_single_frame_partial_last_row_grouped() {
+fn failclosed_process_single_frame_partial_last_row_grouped() {
     let conv = build_conv(8, 4, 3, 2, 2, 11, true);
     let frame_idx = 10;
     // Partial row: strictly > frame_idx * in_ch, but < (frame_idx + 1) * in_ch.
     let layer_buffer = vec![0.0f32; frame_idx * conv.in_ch + 1];
     let mut out_frame = vec![0.0f32; conv.out_ch];
-    // SAFETY: deliberately partial `layer_buffer` to verify the release-mode
-    // `(frame_idx + 1) * in_ch` boundary check prevents OOB reads.
+    let expected = out_frame.clone();
+    // SAFETY: a partial `layer_buffer` exercises the fail-closed
+    // `(frame_idx + 1) * in_ch` boundary guard, which prevents OOB reads.
     unsafe {
         conv.process_single_frame(&layer_buffer, &mut out_frame, frame_idx, None);
     }
+    assert_eq!(
+        out_frame, expected,
+        "fail-closed: partial layer_buffer must not be written"
+    );
 }
 
 #[test]
-#[should_panic(expected = "layer_buffer len")]
-fn should_panic_process_single_frame_partial_last_row_depthwise() {
+fn failclosed_process_single_frame_partial_last_row_depthwise() {
     let conv = build_conv(8, 8, 3, 2, 8, 12, true);
     let frame_idx = 10;
     let layer_buffer = vec![0.0f32; frame_idx * conv.in_ch + 1];
     let mut out_frame = vec![0.0f32; conv.out_ch];
-    // SAFETY: deliberately partial `layer_buffer` to verify the release-mode
-    // `(frame_idx + 1) * in_ch` boundary check prevents OOB reads in depthwise.
+    let expected = out_frame.clone();
+    // SAFETY: a partial `layer_buffer` exercises the fail-closed
+    // `(frame_idx + 1) * in_ch` boundary guard in the depthwise path.
     unsafe {
         conv.process_single_frame(&layer_buffer, &mut out_frame, frame_idx, None);
     }
+    assert_eq!(
+        out_frame, expected,
+        "fail-closed: partial layer_buffer must not be written"
+    );
 }
 
 #[test]
-#[should_panic(expected = "frame_idx overflow")]
-fn should_panic_process_single_frame_idx_overflow() {
+fn failclosed_process_single_frame_idx_overflow() {
     let conv = build_conv(8, 4, 3, 2, 2, 13, true);
     let layer_buffer = vec![0.0f32; 64];
     let mut out_frame = vec![0.0f32; conv.out_ch];
-    // SAFETY: deliberately passing `usize::MAX` to verify checked arithmetic.
+    let expected = out_frame.clone();
+    // SAFETY: `usize::MAX` exercises the checked arithmetic guard, which returns
+    // fail-closed instead of wrapping.
     unsafe {
         conv.process_single_frame(&layer_buffer, &mut out_frame, usize::MAX, None);
     }
+    assert_eq!(
+        out_frame, expected,
+        "fail-closed: frame_idx overflow must not be written"
+    );
 }
 
 #[cfg(target_arch = "x86_64")]

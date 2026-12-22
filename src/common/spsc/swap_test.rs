@@ -158,7 +158,7 @@ struct Harness {
     gc_prod: Producer<GcItem>,
     gc_cons: Consumer<GcItem>,
     parking_lot: [Option<GcItem>; 16],
-    overflow: Arc<GcOverflowBuffer>,
+    overflow: GcOverflowBuffer,
     rt_status: Arc<RtStatusFlags>,
     dirty: Arc<AtomicBool>,
 }
@@ -180,7 +180,7 @@ impl Harness {
             gc_prod,
             gc_cons,
             parking_lot: std::array::from_fn(|_| None),
-            overflow: Arc::new(GcOverflowBuffer::new(64)),
+            overflow: GcOverflowBuffer::new(64),
             rt_status: Arc::new(RtStatusFlags::new()),
             dirty: Arc::new(AtomicBool::new(false)),
         }
@@ -193,14 +193,25 @@ impl Harness {
     }
 
     fn run_drain(&mut self, handler: &mut TestHandler, budget: &mut SwapBudget) {
+        // Field-disjoint split borrow lets the (borrow-based) `RtSwapDrain`
+        // coexist with a `GcSink` that now needs `&self.overflow`.
+        let Self {
+            drain,
+            gc_prod,
+            parking_lot,
+            overflow,
+            rt_status,
+            dirty,
+            ..
+        } = self;
         let mut sink = GcSink {
-            producer: &mut self.gc_prod,
-            parking_lot: &mut self.parking_lot,
-            overflow: &self.overflow,
-            rt_status: &self.rt_status,
-            parking_lot_dirty: Some(&self.dirty),
+            producer: gc_prod,
+            parking_lot,
+            overflow,
+            rt_status,
+            parking_lot_dirty: Some(dirty),
         };
-        self.drain.drain(handler, budget, &mut sink);
+        drain.drain(handler, budget, &mut sink);
     }
 
     /// Drains the off-RT GC side and returns the number of retired items

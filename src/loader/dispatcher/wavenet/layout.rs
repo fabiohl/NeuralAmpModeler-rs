@@ -350,8 +350,11 @@ pub(crate) fn transpose_4wide_to_16wide(
 /// Selects the optimal interleaving width based on output channel count.
 /// Must be used consistently by both the weight loader (to store weights
 /// in the correct layout) and the convolution processors (to read them back).
-/// The `out_ch == 12` case intentionally selects 16-wide padded blocks for the
-/// CH=12 kernel path.
+/// The `out_ch == 12` case intentionally selects 16-wide padded blocks and the
+/// `out_ch == 6` case selects 8-wide padded blocks, so the CH=12 (Lite) and
+/// CH=6 (Lite array 2) kernels run a single padded SIMD block per frame instead
+/// of two 4-wide passes; the two pad lanes are zero-weighted and never stored
+/// (`store_8_accums` guards them with the real `OUT`).
 ///
 /// `const fn` so the per-SKU hot-path kernels (const-generic `OUT`) fold the
 /// choice at compile time and monomorphize exactly one `match` arm — verified
@@ -362,7 +365,7 @@ pub(crate) fn transpose_4wide_to_16wide(
 pub const fn select_interleave_width(out_ch: usize) -> usize {
     if out_ch.is_multiple_of(16) || out_ch == 12 {
         16
-    } else if out_ch.is_multiple_of(8) {
+    } else if out_ch.is_multiple_of(8) || out_ch == 6 {
         8
     } else {
         4

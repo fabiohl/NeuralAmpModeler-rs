@@ -102,10 +102,6 @@ fn build_const_generic_model<const CH: usize, const K: usize, const HEAD: usize>
                 do_bias: false,
             },
             activation: ActivationType::Tanh,
-            scratch_mixin: AlignedVec::new(CH * WAVENET_MAX_NUM_FRAMES, 0.0f32)
-                .expect("scratch alloc"),
-            scratch_conv: AlignedVec::new(CH * WAVENET_MAX_NUM_FRAMES, 0.0f32)
-                .expect("scratch alloc"),
         }
     };
 
@@ -140,6 +136,10 @@ fn build_const_generic_model<const CH: usize, const K: usize, const HEAD: usize>
         block_size: CH,
         block_buffer: AlignedVec::from_vec(vec![0.0; CH * WAVENET_MAX_NUM_FRAMES])
             .expect("allocation should succeed for test-sized buffers"),
+        scratch_mixin: AlignedVec::from_vec(vec![0.0; CH * WAVENET_MAX_NUM_FRAMES])
+            .expect("allocation should succeed for test-sized buffers"),
+        scratch_conv: AlignedVec::from_vec(vec![0.0; CH * WAVENET_MAX_NUM_FRAMES])
+            .expect("allocation should succeed for test-sized buffers"),
     };
 
     let make_layer_a2 = |dilation: usize| -> WaveNetLayer<1, HEAD, K> {
@@ -161,10 +161,6 @@ fn build_const_generic_model<const CH: usize, const K: usize, const HEAD: usize>
                 do_bias: false,
             },
             activation: ActivationType::Tanh,
-            scratch_mixin: AlignedVec::new(HEAD * WAVENET_MAX_NUM_FRAMES, 0.0f32)
-                .expect("scratch alloc"),
-            scratch_conv: AlignedVec::new(HEAD * WAVENET_MAX_NUM_FRAMES, 0.0f32)
-                .expect("scratch alloc"),
         }
     };
 
@@ -198,6 +194,10 @@ fn build_const_generic_model<const CH: usize, const K: usize, const HEAD: usize>
         receptive_field_size: rf2,
         block_size: HEAD,
         block_buffer: AlignedVec::from_vec(vec![0.0; HEAD * WAVENET_MAX_NUM_FRAMES])
+            .expect("allocation should succeed for test-sized buffers"),
+        scratch_mixin: AlignedVec::from_vec(vec![0.0; HEAD * WAVENET_MAX_NUM_FRAMES])
+            .expect("allocation should succeed for test-sized buffers"),
+        scratch_conv: AlignedVec::from_vec(vec![0.0; HEAD * WAVENET_MAX_NUM_FRAMES])
             .expect("allocation should succeed for test-sized buffers"),
     };
 
@@ -280,6 +280,10 @@ fn build_dynamic_model(ch: usize, k: usize, head: usize) -> WaveNetModelDyn {
         block_size: ch,
         block_buffer: AlignedVec::from_vec(vec![0.0; ch * WAVENET_MAX_NUM_FRAMES])
             .expect("allocation should succeed for test-sized buffers"),
+        scratch_mixin: AlignedVec::from_vec(vec![0.0; ch * WAVENET_MAX_NUM_FRAMES])
+            .expect("allocation should succeed for test-sized buffers"),
+        scratch_conv: AlignedVec::from_vec(vec![0.0; ch * WAVENET_MAX_NUM_FRAMES])
+            .expect("allocation should succeed for test-sized buffers"),
     };
 
     // Array 2 layers: COND=1, CH=head, K=k
@@ -320,6 +324,10 @@ fn build_dynamic_model(ch: usize, k: usize, head: usize) -> WaveNetModelDyn {
         receptive_field_size: rf,
         block_size: head,
         block_buffer: AlignedVec::from_vec(vec![0.0; head * WAVENET_MAX_NUM_FRAMES])
+            .expect("allocation should succeed for test-sized buffers"),
+        scratch_mixin: AlignedVec::from_vec(vec![0.0; head * WAVENET_MAX_NUM_FRAMES])
+            .expect("allocation should succeed for test-sized buffers"),
+        scratch_conv: AlignedVec::from_vec(vec![0.0; head * WAVENET_MAX_NUM_FRAMES])
             .expect("allocation should succeed for test-sized buffers"),
     };
 
@@ -497,6 +505,10 @@ fn build_dynamic_model_with_cond(ch: usize, k: usize, head: usize, cond: usize) 
         block_size: ch,
         block_buffer: AlignedVec::from_vec(vec![0.0; ch * WAVENET_MAX_NUM_FRAMES])
             .expect("allocation should succeed for test-sized buffers"),
+        scratch_mixin: AlignedVec::from_vec(vec![0.0; ch * WAVENET_MAX_NUM_FRAMES])
+            .expect("allocation should succeed for test-sized buffers"),
+        scratch_conv: AlignedVec::from_vec(vec![0.0; ch * WAVENET_MAX_NUM_FRAMES])
+            .expect("allocation should succeed for test-sized buffers"),
     };
 
     let layers_2: Vec<WaveNetLayerDyn> = TEST_DILATIONS
@@ -536,6 +548,10 @@ fn build_dynamic_model_with_cond(ch: usize, k: usize, head: usize, cond: usize) 
         receptive_field_size: rf,
         block_size: head,
         block_buffer: AlignedVec::from_vec(vec![0.0; head * WAVENET_MAX_NUM_FRAMES])
+            .expect("allocation should succeed for test-sized buffers"),
+        scratch_mixin: AlignedVec::from_vec(vec![0.0; head * WAVENET_MAX_NUM_FRAMES])
+            .expect("allocation should succeed for test-sized buffers"),
+        scratch_conv: AlignedVec::from_vec(vec![0.0; head * WAVENET_MAX_NUM_FRAMES])
             .expect("allocation should succeed for test-sized buffers"),
     };
 

@@ -17,16 +17,21 @@
 //! drop heap-owned values on the audio thread.
 
 use crate::common::atomics::AtomicU64;
+use core::cell::UnsafeCell;
+use core::mem::MaybeUninit;
 use core::sync::atomic::{AtomicBool, Ordering};
 use rtrb::Consumer;
 
-/// Unified declaration of GcItem variants and their dispatch methods.
+/// Unified declaration of GcItem variants and their type IDs.
 ///
 /// Each entry maps a variant name to its inner type and a unique `type_id`.
-/// The macro generates the `GcItem` enum plus the three dispatch methods
-/// (`type_id`, `from_raw_parts`, `into_packed`) from this single source
-/// of truth.  To add a new GC item type, only this invocation needs updating —
-/// no more duplicated match blocks.
+/// The macro generates the `GcItem` enum plus the `Debug` impl and the
+/// `type_id` accessor from this single source of truth. To add a new GC item
+/// type, only this invocation needs updating — no more duplicated match blocks.
+///
+/// The `type_id` is retained as stable, per-variant telemetry metadata; it is
+/// no longer part of any wire format because the overflow buffer stores the
+/// boxed item directly in a typed slot (crate-internal, `mem::forget`-safe).
 macro_rules! define_gc_item {
     (
         $(
@@ -56,18 +61,12 @@ macro_rules! define_gc_item {
         }
 
         impl GcItem {
-            /// Returns the raw user-space address of the boxed allocation without
-            /// transferring ownership.
-            fn raw_addr(&self) -> u64 {
-                match self {
-                    $(
-                        $(#[$attr])*
-                        GcItem::$variant(b) => (&raw const **b as usize) as u64,
-                    )*
-                }
-            }
-
-            /// Returns the type ID for the overflow buffer.
+            /// Returns the stable type ID for this GC item variant.
+            ///
+            /// Retained as stable, per-variant telemetry/metadata; it is no
+            /// longer part of any wire format (the overflow buffer stores the
+            /// boxed item directly in a typed slot).
+            #[cfg_attr(not(test), expect(dead_code, reason = "documented per-variant metadata; consumed by the GC dispatch tests only"))]
             fn type_id(&self) -> u8 {
                 match self {
                     $(
@@ -75,104 +74,6 @@ macro_rules! define_gc_item {
                         GcItem::$variant(_) => $id,
                     )*
                 }
-            }
-
-            /// Reconstructs a `GcItem` from an exposed-provenance address and a type ID.
-            ///
-            /// Returns `None` if the type ID is unknown. In that case, the caller
-            /// must intentionally leak the allocation to avoid UB from `Box::from_raw`
-            /// with a mismatched type.
-            ///
-            /// # Safety
-            /// `addr` must be the address of a pointer produced by `Box::into_raw`
-            /// whose provenance was exposed via `expose_provenance`, and `type_id`
-            /// must identify that allocation's type.
-            ///
-            /// ## Dispatch protocol
-            ///
-            /// Each variant is assigned a fixed `type_id`.
-            /// The ID is validated before `Box::from_raw` — an unknown ID results in
-            /// `None`, and the caller must leak the allocation. This ensures that
-            /// even if the packed u64 is corrupted in the overflow buffer, the RT
-            /// thread never calls `Box::from_raw` with a mismatched layout.
-            unsafe fn from_raw_parts(addr: usize, type_id: u8) -> Option<Self> {
-                match type_id {
-                    $(
-                        $(#[$attr])*
-                        // SAFETY: `addr` was produced by `Box::into_raw` of a live
-                        // `Box<$inner>` and its provenance exposed; the caller
-                        // validated `type_id`, so this arm's `$inner` matches the
-                        // original allocation. Provenance recovery goes through the
-                        // stable `with_exposed_provenance_mut` API rather than an
-                        // integer-to-pointer `as` cast, so Miri can track it.
-                        $id => Some(GcItem::$variant(unsafe {
-                            Box::from_raw(std::ptr::with_exposed_provenance_mut::<$inner>(addr))
-                        })),
-                    )*
-                    _ => None,
-                }
-            }
-
-            /// Converts this GcItem into a packed 64-bit representation for the
-            /// overflow buffer.
-            ///
-            /// Returns `None` when the pointer **cannot** be represented — i.e. a
-            /// heap address of 56 bits or more. In that case the raw allocation
-            /// is **intentionally leaked** (never re-boxed via `Box::from_raw`
-            /// and never freed): the RT thread must not perform a heap drop
-            /// (Zero-Heap-Drop), and a truncated pack would corrupt the
-            /// `type_id` and later dispatch `Box::from_raw` with a mismatched
-            /// type — UB. See the [`GcItem`] docs and `GcOverflowBuffer::new`
-            /// for the setup-time probe that makes this path unreachable on
-            /// conforming systems (H-01 deterministic fail-fast, off-RT).
-            ///
-            /// Layout (little-endian):
-            ///   Bits 0-55:  user-space pointer (≤ 56 bits)
-            ///   Bits 56-63: type ID
-            ///
-            /// ## Platform dependency
-            ///
-            /// This packing scheme relies on **x86-64 canonical addressing**: under
-            /// **4-level paging** (LA48, 48-bit) or **5-level paging** (LA57, 57-bit),
-            /// the Linux kernel maps the user-space virtual address range so that the
-            /// top byte (bits 56–63) of any `malloc`/`Box` pointer on the heap is
-            /// guaranteed to be zero.  Consequently, all live heap pointers fit
-            /// within 56 bits, and repurposing bits 56–63 for the type ID is safe.
-            ///
-            /// Should a future x86-64 extension widen the canonical address range
-            /// beyond 57 bits or a non-Linux kernel violate this convention, this
-            /// method returns `None` instead of panicking on the audio thread —
-            /// the raw allocation is leaked (RT-safe, no heap drop, no unwinding)
-            /// and `GcOverflowBuffer::new` fails deterministically at setup (H-01).
-            /// A silent truncation would corrupt the `type_id` and later dispatch
-            /// `Box::from_raw` with a mismatched type — UB — so it must never happen.
-            pub(crate) fn into_packed(self) -> Option<u64> {
-                let type_id = self.type_id();
-                // Expose provenance explicitly (stable) before packing the address
-                // into a plain integer, so the round trip in `from_packed` recovers
-                // a pointer with the same provenance instead of a wildcard.
-                let addr = match self {
-                    $(
-                        $(#[$attr])*
-                        GcItem::$variant(b) => Box::into_raw(b).expose_provenance() as u64,
-                    )*
-                };
-
-                // H-01: fail-fast without unwinding on the RT thread. Previously an
-                // `assert!` (release check replacing a `debug_assert!`); the `assert!`
-                // could panic across the host callback. A 57-bit+ address is unreachable
-                // after `GcOverflowBuffer::new`'s setup probe on conforming systems, so
-                // the defensive action is: leak the raw pointer (no `Box::from_raw`, no
-                // heap drop on RT) and signal via `None` instead of aborting the thread.
-                if addr >= (1u64 << 56) {
-                    // Intentional leak: the raw pointer is dropped without
-                    // `Box::from_raw`, so the allocation is never freed on the RT thread
-                    // (Zero-Heap-Drop preserved). Deterministic fail-fast is owned by
-                    // the `GcOverflowBuffer::new` probe.
-                    return None;
-                }
-
-                Some(((type_id as u64) << 56) | (addr & 0x00FF_FFFF_FFFF_FFFF))
             }
         }
     };
@@ -208,51 +109,6 @@ define_gc_item! {
     LoomTag(u32) = 253,
 }
 
-impl GcItem {
-    /// Reconstructs a GcItem from a packed 64-bit value.
-    ///
-    /// The complement of [`into_packed`](Self::into_packed): unmarshals the
-    /// raw pointer (bits 0–55) and type ID (bits 56–63) and dispatches via
-    /// [`from_raw_parts`](Self::from_raw_parts).
-    ///
-    /// Returns `None` if the packed value is zero (empty slot), the type
-    /// ID is zero, or the type ID is unknown. On unknown/zero type ID, the
-    /// caller must leak the pointer to avoid UB.
-    ///
-    /// ## Platform dependency
-    ///
-    /// See [`into_packed`](Self::into_packed) — the same 56-bit canonical
-    /// address assumption applies here, as the address is extracted via
-    /// `packed & 0x00FF_FFFF_FFFF_FFFF` and its provenance is recovered with
-    /// the stable `with_exposed_provenance_mut` API.  If that assumption does
-    /// not hold, `into_packed` returns `None` (leaking the raw allocation in
-    /// place on the RT thread — never freed, no heap drop) instead of ever
-    /// producing a truncated pointer that could reach this function; the
-    /// deterministic fail-fast owner is the setup probe in `GcOverflowBuffer::new`.
-    ///
-    /// # Safety
-    /// The address embedded in `packed` must be valid for the type encoded
-    /// in bits 56–63.  A corrupted type ID leads to a `None` return and a
-    /// controlled leak by the caller.
-    unsafe fn from_packed(packed: u64) -> Option<Self> {
-        if packed == 0 {
-            return None;
-        }
-        let type_id = ((packed >> 56) & 0xFF) as u8;
-        if type_id == 0 {
-            return None;
-        }
-        let addr = (packed & 0x00FF_FFFF_FFFF_FFFF) as usize;
-        // SAFETY: `addr` and `type_id` were recovered from a value produced by
-        // `GcItem::into_packed`, which packs the exact `Box::into_raw` address
-        // after exposing its provenance (checked to fit in 56 bits; otherwise it
-        // returns `None` and leaks the raw allocation instead of truncating) with
-        // the type_id of that same box; `from_raw_parts` recovers the provenance
-        // and re-boxes only known type_ids, leaking unknown ones.
-        unsafe { Self::from_raw_parts(addr, type_id) }
-    }
-}
-
 #[cfg(test)]
 #[path = "gc_test.rs"]
 mod gc_test;
@@ -285,18 +141,55 @@ impl Drop for TestDropGuard {
     }
 }
 
-/// Circular "final parking" buffer for GC items.
+/// Slot state for the GC overflow buffer.
 ///
-/// Each slot is a single `AtomicU64` packing type_id (bits 56-63) and
-/// pointer (bits 0-55) into one atomic word, eliminating the torn-read
-/// window that existed when type and pointer were swapped independently.
+/// The state word is the *only* atomically synchronized field: `payload` is
+/// non-atomic and is read/written only by the thread that owns the state
+/// transition it observes through `compare_exchange`/`store`.
+const SLOT_EMPTY: u64 = 0;
+const SLOT_WRITING: u64 = 1;
+const SLOT_READY: u64 = 2;
+const SLOT_DRAINING: u64 = 3;
+
+/// One overflow slot: an atomically-versioned state plus an inline payload.
+///
+/// Storing the `GcItem` directly (instead of packing its pointer into 56 bits
+/// of a `u64`) keeps full pointer provenance for Miri and for platforms whose
+/// heap addresses exceed 56 bits — e.g. ARM64 with top-byte-ignore (TBI) in
+/// use, or 57-bit x86-64 (LA57) layouts where the top byte is not guaranteed
+/// zero. The payload is never torn: it is published by the `Release` store of
+/// [`SLOT_READY`] and reclaimed by the matching `Acquire` transition.
+struct OverflowSlot {
+    state: AtomicU64,
+    payload: UnsafeCell<MaybeUninit<GcItem>>,
+}
+
+// SAFETY: exclusive access to `payload` is arbitrated by the AcqRel state
+// transitions (EMPTY -> WRITING -> READY -> DRAINING -> EMPTY). A writer touches
+// the payload only after winning `compare_exchange(EMPTY, WRITING)`, a reader
+// only after winning `compare_exchange(READY, DRAINING)`, so at most one thread
+// accesses the payload at a time; the Release/Acquire pair on `state` publishes
+// the payload write to the reader.
+unsafe impl Sync for OverflowSlot {}
+
+impl OverflowSlot {
+    /// Creates an empty slot with an uninitialized payload.
+    fn new() -> Self {
+        Self {
+            state: AtomicU64::new(SLOT_EMPTY),
+            payload: UnsafeCell::new(MaybeUninit::uninit()),
+        }
+    }
+}
+
+/// Circular "final parking" buffer for GC items.
 ///
 /// Used when the main SPSC channel and the thread's parking lot are both full.
 /// Under the backpressure policy, slots are never overwritten (`compare_exchange`
 /// probes for an empty slot); off-RT callers reject new swaps before saturation,
 /// and the audio thread never drops heap objects.
 pub struct GcOverflowBuffer {
-    pub(crate) slots: Box<[AtomicU64]>,
+    slots: Box<[OverflowSlot]>,
     write_idx: AtomicU64,
     /// Monotonic count of undrained overflow slots overwritten (telemetry).
     overwritten_total: AtomicU64,
@@ -312,32 +205,9 @@ impl GcOverflowBuffer {
             capacity > 0,
             "GcOverflowBuffer: capacity must be greater than 0 to avoid division by zero panic."
         );
-        // H-01: initialization probe — verify the 56-bit pointer packing scheme
-        // is safe on this system before any real GC item is packed. On x86-64
-        // with 4-level (LA48) or 5-level (LA57) paging this always passes; a
-        // widened canonical address range fails deterministically here (off-RT,
-        // at setup) instead of silently colliding with the type_id at runtime.
-        let probe_addr = {
-            let probe = Box::new(0u8);
-            let raw = Box::into_raw(probe);
-            let addr = raw.expose_provenance() as u64;
-            // SAFETY: re-box the very raw pointer returned by `Box::into_raw` of
-            // the probe (same type, same allocation, no aliasing) to restore its
-            // ownership for a normal drop. No integer round trip is involved, so
-            // this only observes the address; nothing is leaked or freed.
-            unsafe {
-                drop(Box::from_raw(raw));
-            }
-            addr
-        };
-        assert!(
-            probe_addr < (1u64 << 56),
-            "GC 56-bit packing scheme is unsafe on this system: heap probe pointer \
-             0x{probe_addr:016X} exceeds 56 bits (requires LA48/LA57 canonical addressing)"
-        );
         let mut slots = Vec::with_capacity(capacity);
         for _ in 0..capacity {
-            slots.push(AtomicU64::new(0));
+            slots.push(OverflowSlot::new());
         }
         Self {
             slots: slots.into_boxed_slice(),
@@ -358,7 +228,7 @@ impl GcOverflowBuffer {
     pub fn occupied(&self) -> usize {
         self.slots
             .iter()
-            .filter(|slot| slot.load(Ordering::Acquire) != 0)
+            .filter(|slot| slot.state.load(Ordering::Acquire) != SLOT_EMPTY)
             .count()
     }
 
@@ -373,7 +243,7 @@ impl GcOverflowBuffer {
     pub fn is_full(&self) -> bool {
         self.slots
             .iter()
-            .all(|slot| slot.load(Ordering::Acquire) != 0)
+            .all(|slot| slot.state.load(Ordering::Acquire) != SLOT_EMPTY)
     }
 
     /// Returns the monotonic count of undrained slots overwritten in the overflow buffer.
@@ -382,7 +252,7 @@ impl GcOverflowBuffer {
         self.overwritten_total.load(Ordering::Relaxed)
     }
 
-    /// Returns the monotonic count of items discarded or rejected when full/unpackable.
+    /// Returns the monotonic count of items discarded or rejected when full.
     #[inline]
     pub fn discarded_total(&self) -> u64 {
         self.discarded_total.load(Ordering::Relaxed)
@@ -392,49 +262,47 @@ impl GcOverflowBuffer {
     /// overwriting any existing slot.
     ///
     /// Returns `Ok(())` on success, or `Err(item)` if every slot is currently
-    /// occupied (or if the heap address exceeds 56 bits), preserving ownership
-    /// so off-RT callers can retain or drop the item without leaking.
+    /// occupied, preserving ownership so off-RT callers can retain or drop the
+    /// item without leaking.
     pub fn try_push(&self, item: GcItem) -> Result<(), GcItem> {
-        if item.raw_addr() >= (1u64 << 56) {
-            self.discarded_total.fetch_add(1, Ordering::Relaxed);
-            return Err(item);
-        }
-
-        let Some(packed) = item.into_packed() else {
-            // Unreachable after the `raw_addr` check above, kept fail-closed.
-            self.discarded_total.fetch_add(1, Ordering::Relaxed);
-            return Ok(());
-        };
-
         let len = self.slots.len();
-        let start = (self.write_idx.fetch_add(1, Ordering::Relaxed) % len as u64) as usize; // Relaxed safe: cursor only distributes probe starts; happens-before via slot compare_exchange(AcqRel)
+        // Relaxed is safe: the cursor only distributes probe starting indices;
+        // the happens-before edge comes from each slot's AcqRel compare_exchange.
+        let start = (self.write_idx.fetch_add(1, Ordering::Relaxed) % len as u64) as usize;
 
         for offset in 0..len {
             let idx = (start + offset) % len;
-            if self.slots[idx]
-                .compare_exchange(0, packed, Ordering::AcqRel, Ordering::Acquire)
-                .is_ok()
+            let slot = &self.slots[idx];
+            if slot
+                .state
+                .compare_exchange(
+                    SLOT_EMPTY,
+                    SLOT_WRITING,
+                    Ordering::AcqRel,
+                    Ordering::Acquire,
+                )
+                .is_err()
             {
-                return Ok(());
+                continue;
             }
+            // SAFETY: we won the EMPTY -> WRITING transition, so no other thread
+            // can access this slot's payload until we publish SLOT_READY below.
+            unsafe {
+                (*slot.payload.get()).write(item);
+            }
+            slot.state.store(SLOT_READY, Ordering::Release);
+            return Ok(());
         }
 
         self.discarded_total.fetch_add(1, Ordering::Relaxed);
-        // SAFETY: `packed` was produced by `GcItem::into_packed` just above and
-        // was never stored into any slot; `from_packed` recovers the exact `Box`
-        // with its exposed provenance.
-        if let Some(rebuilt) = unsafe { GcItem::from_packed(packed) } {
-            Err(rebuilt)
-        } else {
-            Ok(())
-        }
+        Err(item)
     }
 
     /// Attempts to park an item in the overflow buffer without RT allocations
     /// or heap drops.
     ///
     /// Scans for an empty slot using `compare_exchange` (`AcqRel`/`Acquire`) so
-    /// existing parked pointers are never overwritten. If every slot is occupied
+    /// existing parked items are never overwritten. If every slot is occupied
     /// (e.g. called directly on RT bypassing control-thread backpressure), the
     /// new item is intentionally leaked via `mem::forget` (`Zero-Heap-Drop`),
     /// `discarded_total` is incremented, and `true` is returned so `gc_cascade`
@@ -442,9 +310,18 @@ impl GcOverflowBuffer {
     ///
     /// ## Concurrency note
     ///
-    /// `write_idx` uses `Relaxed` to distribute probe starting indices across
-    /// pushes; the `AcqRel` `compare_exchange` on each slot paired with the
-    /// `AcqRel` `swap(0)` in [`Self::drain`] establishes the happens-before edge.
+    /// Both `push` and [`Self::try_push`] take `&self`, so the buffer can be
+    /// shared with the off-RT drainer through an `Arc`/shared reference without
+    /// an aliasing `&mut`. Soundness under concurrency comes from the `AcqRel`
+    /// transitions on each slot's atomic `state`
+    /// (`EMPTY -> WRITING -> READY -> DRAINING -> EMPTY`) over the
+    /// `UnsafeCell<MaybeUninit<GcItem>>` payload: a slot payload is touched by
+    /// at most one thread at a time (writer after winning `EMPTY -> WRITING`,
+    /// reader after winning `READY -> DRAINING`), and the `Release`/`Acquire`
+    /// pair on `state` publishes the write to the reader. `write_idx` uses
+    /// `Relaxed` to distribute probe starting indices across pushes; the
+    /// happens-before edge comes from each slot's `compare_exchange` paired with
+    /// the `AcqRel` transition in [`Self::drain`].
     pub fn push(&self, item: GcItem) -> bool {
         match self.try_push(item) {
             Ok(()) => false,
@@ -461,30 +338,52 @@ impl GcOverflowBuffer {
     /// Drains all accumulated items from the overflow buffer.
     /// Should be called periodically by the main thread (Cold Path).
     ///
-    /// On corrupted slots (unknown type_id), the pointer is intentionally leaked
-    /// and `RT_STATUS_GC_CORRUPTED` is set via the `rt_status` parameter.
     /// Returns ownership of the drained items so the caller can drop them.
-    pub fn drain(&self, rt_status: &super::RtStatusFlags) -> Vec<GcItem> {
+    pub fn drain(&self, _rt_status: &super::RtStatusFlags) -> Vec<GcItem> {
         let mut items = Vec::with_capacity(self.slots.len());
-        for i in 0..self.slots.len() {
-            let packed = self.slots[i].swap(0, Ordering::AcqRel);
-            if packed == 0 {
+        for slot in self.slots.iter() {
+            if slot
+                .state
+                .compare_exchange(
+                    SLOT_READY,
+                    SLOT_DRAINING,
+                    Ordering::AcqRel,
+                    Ordering::Acquire,
+                )
+                .is_err()
+            {
                 continue;
             }
-            // SAFETY: each non-zero slot value was written by `push` via
-            // `GcItem::into_packed` (a `Box::into_raw` pointer packed with its
-            // matching type_id); `swap(0, AcqRel)` hands the slot over exactly
-            // once, and `from_packed` re-boxes only known type_ids.
-            unsafe {
-                match GcItem::from_packed(packed) {
-                    Some(item) => items.push(item),
-                    None => {
-                        rt_status.set_flag(super::RT_STATUS_GC_CORRUPTED);
-                    }
-                }
-            }
+            // SAFETY: we won the READY -> DRAINING transition, so the producer
+            // has finished writing the payload (its Release store pairs with our
+            // Acquire) and no other thread can touch this slot. `assume_init_read`
+            // moves the item out exactly once; the slot is freed for reuse below.
+            let item = unsafe { (*slot.payload.get()).assume_init_read() };
+            slot.state.store(SLOT_EMPTY, Ordering::Release);
+            items.push(item);
         }
         items
+    }
+}
+
+impl Drop for GcOverflowBuffer {
+    fn drop(&mut self) {
+        // Exclusive `&mut self`: no concurrent producer/consumer remains. A slot
+        // left in READY holds a live `GcItem` that was never drained (e.g. abrupt
+        // teardown after a saturated cascade); drop it here, on the owning
+        // (non-RT) thread, so the heap allocation is released exactly once.
+        for slot in self.slots.iter_mut() {
+            // `&mut self` guarantees exclusivity, so no concurrent producer or
+            // drainer can transition the state while teardown inspects it.
+            if slot.state.load(Ordering::Relaxed) == SLOT_READY {
+                // SAFETY: a READY slot was fully written by `try_push` and never
+                // read, so it is initialized; the exclusive borrow prevents reuse.
+                unsafe {
+                    (*slot.payload.get()).assume_init_drop();
+                }
+                slot.state.store(SLOT_EMPTY, Ordering::Relaxed);
+            }
+        }
     }
 }
 
@@ -575,7 +474,8 @@ pub fn flush_gc_parking_lot(
 /// - `item`: The `GcItem` to dispose of outside the RT thread.
 /// - `gc_producer`: SPSC GC channel.
 /// - `parking_lot`: 16-slot fallback array shared across all drainers.
-/// - `gc_overflow`: Overflow ring buffer.
+/// - `gc_overflow`: Overflow ring buffer (shared `&`: its slot protocol is
+///   safe against the concurrent off-RT drainer).
 /// - `rt_status`: Status flags (sets `RT_STATUS_GC_TIER3` and
 ///   `RT_STATUS_GC_OVERFLOW` on actual overwrite).
 #[inline(always)]

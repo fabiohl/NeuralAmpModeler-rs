@@ -454,41 +454,27 @@ impl A2GroupedConv1d {
         frame_idx: usize,
         mixin: Option<&[f32]>,
     ) {
-        assert!(
-            out_frame.len() >= self.out_ch,
-            "out_frame len {} < out_ch {}",
-            out_frame.len(),
-            self.out_ch
-        );
+        // Fail-closed bounds: an out-of-contract call returns without writing
+        // instead of panicking on the audio hot-path. The kernels below rely on
+        // exactly these invariants, so nothing is executed unless all hold.
+        if out_frame.len() < self.out_ch {
+            return;
+        }
         let lookback = self.dilation * (self.kernel.saturating_sub(1));
-        assert!(
-            frame_idx >= lookback,
-            "frame_idx {} < lookback {} (dilation={} * kernel-1={})",
-            frame_idx,
-            lookback,
-            self.dilation,
-            self.kernel.saturating_sub(1)
-        );
-        let end_idx = frame_idx
+        if frame_idx < lookback || mixin.is_some_and(|m| m.len() < self.out_ch) {
+            return;
+        }
+        let Some(end_idx) = frame_idx
             .checked_add(1)
             .and_then(|f| f.checked_mul(self.in_ch))
-            .expect("frame_idx overflow");
-        assert!(
-            layer_buffer.len() >= end_idx,
-            "layer_buffer len {} < (frame_idx {} + 1) * in_ch {} ({})",
-            layer_buffer.len(),
-            frame_idx,
-            self.in_ch,
-            end_idx
-        );
-        assert!(
-            mixin.is_none_or(|m| m.len() >= self.out_ch),
-            "mixin len {:?} < out_ch {}",
-            mixin.map(|m| m.len()),
-            self.out_ch
-        );
+        else {
+            return;
+        };
+        if layer_buffer.len() < end_idx {
+            return;
+        }
 
-        // SAFETY: the `assert!`s above guarantee the documented preconditions of this
+        // SAFETY: the guards above establish the documented preconditions of this
         // `unsafe fn`: `out_frame.len() >= self.out_ch`, `frame_idx >= lookback`,
         // `layer_buffer.len() >= (frame_idx + 1) * self.in_ch`, and the `mixin` length check,
         // keeping the raw pointer arithmetic in the kernels in-bounds.

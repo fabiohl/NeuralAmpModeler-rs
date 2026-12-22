@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
 
-//! Unit tests for the `GcItem` dispatch surface — round-trip pack/unpack and
+//! Unit tests for the `GcItem` dispatch surface — stable type IDs and
 //! drop accounting for the heap-owning SRI variants (`SriBankPair`,
-//! `SriModelBank`).
+//! `SriModelBank`) travelling through the overflow buffer's typed slots.
 
 use super::*;
-use crate::common::spsc::{RT_STATUS_GC_CORRUPTED, RtStatusFlags};
+use crate::common::spsc::RtStatusFlags;
 use crate::dsp::oversample::{OversampleFactor, SriBankPair, SriModelBank};
 use crate::loader::nam_json::LinearImplementation;
 use crate::models::StaticModel;
@@ -29,7 +29,7 @@ fn linear_model(receptive_field: usize) -> StaticModel {
 /// dispatch without allocating `M` full model instances.
 fn linear_bank(max_block: usize) -> SriModelBank {
     SriModelBank::from_models(OversampleFactor::X2, max_block, vec![linear_model(8)])
-        .expect("linear SRI bank must build")
+        .expect("SRI bank must build")
 }
 
 /// A non-linear bank with `M` phases sharing the same weights.
@@ -52,8 +52,8 @@ fn multi_phase_bank(factor: OversampleFactor, max_block: usize) -> SriModelBank 
     ignore = "MirroredBuffer virtual memory mapping is unsupported under Miri"
 )]
 fn test_gc_item_sri_type_ids_are_unique_and_stable() {
-    // The type IDs are part of the packed wire format (bits 56-63); they must
-    // not collide with any other variant.
+    // The type IDs are stable per-variant metadata and must not collide with
+    // any other variant.
     let bank = GcItem::SriModelBank(Box::new(linear_bank(64)));
     assert_eq!(bank.type_id(), 13);
 
@@ -73,27 +73,22 @@ fn test_gc_item_sri_type_ids_are_unique_and_stable() {
     miri,
     ignore = "MirroredBuffer virtual memory mapping is unsupported under Miri"
 )]
-fn test_gc_item_sri_model_bank_pack_unpack_round_trip() {
-    let bank = GcItem::SriModelBank(Box::new(linear_bank(64)));
+fn test_gc_item_sri_model_bank_overflow_round_trip() {
+    let overflow = GcOverflowBuffer::new(4);
+    let rt_status = RtStatusFlags::new();
 
-    let packed = bank
-        .into_packed()
-        .expect("heap address must fit in 56 bits on x86-64 canonical addressing");
+    overflow
+        .try_push(GcItem::SriModelBank(Box::new(linear_bank(64))))
+        .expect("empty slot must accept the item");
+    assert_eq!(overflow.occupied(), 1);
 
-    // The type ID occupies bits 56-63 and the pointer bits 0-55.
-    assert_eq!((packed >> 56) & 0xFF, 13);
-    assert_ne!(packed & 0x00FF_FFFF_FFFF_FFFF, 0);
-
-    // SAFETY: `packed` was produced by `into_packed` from a live
-    // `Box<SriModelBank>` with a matching type ID; `from_packed` recovers the
-    // exposed provenance and re-boxes the same allocation.
-    let rebuilt = unsafe { GcItem::from_packed(packed) }.expect("known type ID must unpack");
-    match rebuilt {
-        GcItem::SriModelBank(_) => {}
+    let drained = overflow.drain(&rt_status);
+    assert_eq!(drained.len(), 1);
+    match drained.into_iter().next() {
+        Some(GcItem::SriModelBank(bank)) => assert!(bank.phase_count() >= 1),
         other => panic!("expected SriModelBank, got {other:?}"),
     }
-    // Dropping the rebuilt item frees the original allocation exactly once.
-    drop(rebuilt);
+    assert_eq!(overflow.occupied(), 0);
 }
 
 #[test]
@@ -101,21 +96,21 @@ fn test_gc_item_sri_model_bank_pack_unpack_round_trip() {
     miri,
     ignore = "MirroredBuffer virtual memory mapping is unsupported under Miri"
 )]
-fn test_gc_item_sri_bank_pair_pack_unpack_round_trip() {
-    let pair = GcItem::SriBankPair(Box::new(SriBankPair {
-        generation: 42,
-        l: Box::new(linear_bank(64)),
-        r: Some(Box::new(linear_bank(64))),
-    }));
+fn test_gc_item_sri_bank_pair_overflow_round_trip() {
+    let overflow = GcOverflowBuffer::new(4);
+    let rt_status = RtStatusFlags::new();
 
-    let packed = pair
-        .into_packed()
-        .expect("heap address must fit in 56 bits on x86-64 canonical addressing");
-    assert_eq!((packed >> 56) & 0xFF, 12);
+    overflow
+        .try_push(GcItem::SriBankPair(Box::new(SriBankPair {
+            generation: 42,
+            l: Box::new(linear_bank(64)),
+            r: Some(Box::new(linear_bank(64))),
+        })))
+        .expect("empty slot must accept the item");
 
-    // SAFETY: see `test_gc_item_sri_model_bank_pack_unpack_round_trip`.
-    let rebuilt = unsafe { GcItem::from_packed(packed) }.expect("known type ID must unpack");
-    match &rebuilt {
+    let drained = overflow.drain(&rt_status);
+    assert_eq!(drained.len(), 1);
+    match &drained[0] {
         GcItem::SriBankPair(p) => {
             assert_eq!(p.generation, 42);
             assert!(p.l.phase_count() >= 1);
@@ -123,7 +118,8 @@ fn test_gc_item_sri_bank_pair_pack_unpack_round_trip() {
         }
         other => panic!("expected SriBankPair, got {other:?}"),
     }
-    drop(rebuilt);
+    // Dropping the drained item frees the original allocation exactly once.
+    drop(drained);
 }
 
 #[test]
@@ -174,7 +170,7 @@ fn test_gc_item_sri_variants_drop_exactly_once_after_drain() {
 )]
 fn test_gc_item_sri_variants_survive_overflow_buffer_round_trip() {
     // The overflow buffer is the last-resort tier; it must be able to park
-    // and recover the heap-heavy SRI payloads without corrupting the type ID.
+    // and recover the heap-heavy SRI payloads without corrupting them.
     let overflow = GcOverflowBuffer::new(4);
     let rt_status = RtStatusFlags::new();
 
@@ -202,34 +198,38 @@ fn test_gc_item_sri_variants_survive_overflow_buffer_round_trip() {
         }
     }
     assert!(saw_bank && saw_pair);
-    assert!(!rt_status.check_flag(RT_STATUS_GC_CORRUPTED));
 
     // Dropping the drained items releases the banks exactly once.
     drop(drained);
     assert_eq!(overflow.occupied(), 0);
 }
 
+/// Items still parked in READY slots at buffer teardown must be dropped exactly
+/// once by `Drop for GcOverflowBuffer` (the off-RT teardown path).
 #[test]
-#[cfg_attr(
-    miri,
-    ignore = "MirroredBuffer virtual memory mapping is unsupported under Miri"
-)]
-fn test_gc_item_sri_variants_unknown_type_id_is_rejected_not_unsafe_dispatch() {
-    // A corrupted type ID must never reach `Box::from_raw` with a mismatched
-    // layout: the dispatch returns `None` and the caller leaks deliberately.
-    let bank = GcItem::SriModelBank(Box::new(linear_bank(64)));
-    let packed = bank
-        .into_packed()
-        .expect("heap address must fit in 56 bits on x86-64 canonical addressing");
+fn test_gc_overflow_drop_releases_parked_items() {
+    use std::sync::Arc;
+    use std::sync::atomic::AtomicUsize;
 
-    // Recompose the word with an unknown type ID (e.g. 199).
-    let corrupted = (packed & 0x00FF_FFFF_FFFF_FFFF) | (199u64 << 56);
-
-    // SAFETY: the pointer is a live `Box<SriModelBank>` allocation; the type
-    // ID is intentionally unknown, so `from_packed` must decline to dispatch.
-    // The allocation is intentionally leaked by the unknown-ID contract.
-    let rebuilt = unsafe { GcItem::from_packed(corrupted) };
-    assert!(rebuilt.is_none(), "unknown type ID must not dispatch");
+    let drops = Arc::new(AtomicUsize::new(0));
+    {
+        let overflow = GcOverflowBuffer::new(4);
+        for _ in 0..3 {
+            overflow
+                .try_push(GcItem::TestDrop(Box::new(TestDropGuard::new(Arc::clone(
+                    &drops,
+                )))))
+                .expect("slot within capacity must succeed");
+        }
+        assert_eq!(overflow.occupied(), 3);
+        // No drop while the buffer is alive.
+        assert_eq!(drops.load(Ordering::Relaxed), 0);
+    }
+    assert_eq!(
+        drops.load(Ordering::Relaxed),
+        3,
+        "every parked item must be released exactly once on buffer drop"
+    );
 }
 
 #[test]

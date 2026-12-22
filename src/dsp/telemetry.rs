@@ -129,8 +129,18 @@ impl LatencyHistogram {
     /// Lock-free and zero-allocation: safe for the DSP hot-path.
     #[inline(always)]
     pub fn record(&self, duration_ns: u64) {
-        self.exact_max.fetch_max(duration_ns, Ordering::Relaxed);
-        self.exact_min.fetch_min(duration_ns, Ordering::Relaxed);
+        // Pre-check before each RMW: `fetch_max`/`fetch_min` are read-modify-write
+        // operations that serialize on the cache line even when they are no-ops.
+        // The common case — a sample between the running min and max — therefore
+        // costs only two `Relaxed` loads, skipping both RMWs entirely. Benign
+        // races with `reset()` or concurrent records are harmless: the relaxed
+        // loads bound the RMWs and the atomics still keep min/max correct.
+        if duration_ns > self.exact_max.load(Ordering::Relaxed) {
+            self.exact_max.fetch_max(duration_ns, Ordering::Relaxed);
+        }
+        if duration_ns < self.exact_min.load(Ordering::Relaxed) {
+            self.exact_min.fetch_min(duration_ns, Ordering::Relaxed);
+        }
         self.sum_ns.fetch_add(duration_ns, Ordering::Relaxed);
         let index = latency_bin_index(duration_ns);
         // `index < LATENCY_BIN_COUNT` by construction; `get` keeps the hot path panic-free.

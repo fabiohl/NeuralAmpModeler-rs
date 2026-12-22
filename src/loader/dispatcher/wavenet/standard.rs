@@ -173,8 +173,6 @@ pub(crate) fn build_wavenet_array<
             input_mixin,
             one_by_one,
             activation: activation.clone(),
-            scratch_mixin: AlignedVec::new(CH * WAVENET_MAX_NUM_FRAMES, 0.0f32)?,
-            scratch_conv: AlignedVec::new(CH * WAVENET_MAX_NUM_FRAMES, 0.0f32)?,
         });
 
         let rf = (K - 1) * dilation;
@@ -198,6 +196,11 @@ pub(crate) fn build_wavenet_array<
 
     let block_size = CH;
     let block_buffer = AlignedVec::new(block_size * WAVENET_MAX_NUM_FRAMES, 0.0)?;
+    // One shared mixin/conv scratch pair for the whole array (F-PERF-02): each
+    // layer overwrites it in full, so per-layer copies only inflated the
+    // footprint (~120 KiB → ~12 KiB on the Standard topology) past L1D.
+    let scratch_mixin = AlignedVec::new(CH * WAVENET_MAX_NUM_FRAMES, 0.0)?;
+    let scratch_conv = AlignedVec::new(CH * WAVENET_MAX_NUM_FRAMES, 0.0)?;
     let num_layers = layers.len();
 
     Ok(WaveNetLayerArray {
@@ -211,6 +214,8 @@ pub(crate) fn build_wavenet_array<
         receptive_field_size,
         block_size,
         block_buffer,
+        scratch_mixin,
+        scratch_conv,
         effective_layers: num_layers,
     })
 }

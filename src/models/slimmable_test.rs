@@ -109,6 +109,10 @@ fn make_wavenet_array(
         block_size,
         block_buffer: AlignedVec::new(block_size * WAVENET_MAX_NUM_FRAMES, 0.0)
             .expect("allocation should succeed for test-sized buffers"),
+        scratch_mixin: AlignedVec::new(ch * WAVENET_MAX_NUM_FRAMES, 0.0)
+            .expect("allocation should succeed for test-sized buffers"),
+        scratch_conv: AlignedVec::new(ch * WAVENET_MAX_NUM_FRAMES, 0.0)
+            .expect("allocation should succeed for test-sized buffers"),
         effective_layers: num_layers,
     }
 }
@@ -323,8 +327,6 @@ fn test_slice_wavenet_layer_dims() {
     assert_eq!(sliced.input_mixin.out_ch, CH_SLIM);
     assert_eq!(sliced.one_by_one.in_ch, CH_SLIM);
     assert_eq!(sliced.one_by_one.out_ch, CH_SLIM);
-    assert_eq!(sliced.scratch_mixin.len(), CH_SLIM * WAVENET_MAX_NUM_FRAMES);
-    assert_eq!(sliced.scratch_conv.len(), CH_SLIM * WAVENET_MAX_NUM_FRAMES);
 }
 
 #[test]

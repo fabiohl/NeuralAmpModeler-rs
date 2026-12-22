@@ -597,7 +597,12 @@ impl<T: MirrorSafe> MirroredBuffer<T> {
     /// would cross the FFI boundary.
     pub fn try_clone(&self) -> std::io::Result<Self> {
         let mut new_buf = Self::new(self.size_elements)?;
-        new_buf.write_slice_at(0, &self[..self.size_elements]);
+        // `new_buf` was just sized to `size_elements`, so the full-length window
+        // always fits: `len == N` and `offset + len == N <= 2N`.
+        let dst = new_buf
+            .try_window_mut(0, self.size_elements)
+            .ok_or_else(|| std::io::Error::other("mirrored window exceeds physical size"))?;
+        dst.copy_from_slice(&self[..self.size_elements]);
         Ok(new_buf)
     }
 }

@@ -7,7 +7,7 @@ use super::A2Conv1dCh8;
 use super::MAX_KERNEL_FRAMES;
 use crate::arch::simd::*;
 use crate::math::common::SimdMath;
-use crate::models::a2::film::FilmBlock;
+use crate::models::a2::film::{FilmBlock, film_block_apply};
 use crate::models::a2::params::A2_LEAKY_SLOPE;
 
 /// T=8 frame-tiled tap-major dilated conv for CH=8, AVX2+FMA.
@@ -291,14 +291,22 @@ pub unsafe fn layer_forward_ch8_block(
     const M_ACT_POST: u8 = 1 << 4;
     const M_L1X1_POST: u8 = 1 << 5;
 
-    // 1b. FiLM: conv_post_film (post-conv, pre-mixin).
+    // 1b. FiLM: conv_post_film (post-conv, pre-mixin). Batch over the whole
+    // block: bit-exact with the per-frame `process` loop, but reuses each
+    // weight across frames instead of re-reading it per frame.
     if mask & M_CONV_POST != 0
         && let Some(ref mut film) = film.conv_post_film
     {
-        for f in 0..num_frames {
-            let cond = &input_cond[f..f + 1];
-            let z_slice = &mut z_buf[f * ch..(f + 1) * ch];
-            film.process(z_slice, cond);
+        // SAFETY: AVX2+FMA / NEON build contract; `film_block_apply` validates
+        // all slice lengths fail-closed and is the single shared batched entry.
+        unsafe {
+            film_block_apply(
+                film,
+                &mut z_buf[..num_frames * ch],
+                input_cond,
+                num_frames,
+                ch,
+            );
         }
     }
 
@@ -311,6 +319,18 @@ pub unsafe fn layer_forward_ch8_block(
     let has_mixin_post = mask & M_MIXIN_POST != 0;
     let has_act_pre = mask & M_ACT_PRE != 0;
     {
+        // When `input_mixin_post_film` is active, build the whole block's
+        // mixin vectors into a contiguous `[nf][ch]` scratch and FiLM them in
+        // one batched pass (bit-exact with the per-frame loop). Otherwise the
+        // mixin is a pure broadcast, accumulated straight into `z_buf`, and the
+        // scratch is never allocated or zero-initialised.
+        let mut mixin_blk_storage;
+        let mixin_blk: &mut [f32] = if has_mixin_post {
+            mixin_blk_storage = [0.0f32; MAX_KERNEL_FRAMES * 8];
+            &mut mixin_blk_storage[..]
+        } else {
+            &mut []
+        };
         let z = z_buf.as_mut_ptr();
         let mixin_v = _mm256_loadu_ps(mixin_w.as_ptr());
         for (f, cond_val) in input_cond.iter().take(num_frames).enumerate() {
@@ -332,22 +352,38 @@ pub unsafe fn layer_forward_ch8_block(
             }
             let cond_v = _mm256_set1_ps(cond_mod);
             let mix_v = _mm256_mul_ps(mixin_v, cond_v);
-
-            let mut mixin_scratch = [0.0f32; 8];
-            _mm256_storeu_ps(mixin_scratch.as_mut_ptr(), mix_v);
-
-            let cond = &input_cond[f..f + 1];
-            if has_mixin_post && let Some(ref mut film) = film.input_mixin_post_film {
-                film.process(&mut mixin_scratch, cond);
+            if has_mixin_post {
+                _mm256_storeu_ps(mixin_blk.as_mut_ptr().add(off), mix_v);
+            } else {
+                let mut zv = _mm256_loadu_ps(z.add(off));
+                zv = _mm256_add_ps(zv, mix_v);
+                _mm256_storeu_ps(z.add(off), zv);
             }
-
-            let mix_v_modulated = _mm256_loadu_ps(mixin_scratch.as_ptr());
-            let mut zv = _mm256_loadu_ps(z.add(off));
-            zv = _mm256_add_ps(zv, mix_v_modulated);
-            _mm256_storeu_ps(z.add(off), zv);
-
-            let z_slice = &mut z_buf[off..off + ch];
-            if has_act_pre && let Some(ref mut film) = film.activation_pre_film {
+        }
+        if has_mixin_post && let Some(ref mut film) = film.input_mixin_post_film {
+            // SAFETY: AVX2+FMA / NEON build contract; buffer is `[nf][ch]` sized.
+            unsafe {
+                film_block_apply(
+                    film,
+                    &mut mixin_blk[..num_frames * ch],
+                    input_cond,
+                    num_frames,
+                    ch,
+                );
+            }
+            for f in 0..num_frames {
+                let off = f * ch;
+                let mix_v_modulated = _mm256_loadu_ps(mixin_blk.as_ptr().add(off));
+                let mut zv = _mm256_loadu_ps(z.add(off));
+                zv = _mm256_add_ps(zv, mix_v_modulated);
+                _mm256_storeu_ps(z.add(off), zv);
+            }
+        }
+        if has_act_pre && let Some(ref mut film) = film.activation_pre_film {
+            for f in 0..num_frames {
+                let off = f * ch;
+                let cond = &input_cond[f..f + 1];
+                let z_slice = &mut z_buf[off..off + ch];
                 film.process(z_slice, cond);
             }
         }
@@ -367,14 +403,20 @@ pub unsafe fn layer_forward_ch8_block(
         }
     }
 
-    // 3b. FiLM: activation_post_film (post-activation).
+    // 3b. FiLM: activation_post_film (post-activation). Batched over the block.
     if mask & M_ACT_POST != 0
         && let Some(ref mut film) = film.activation_post_film
     {
-        for f in 0..num_frames {
-            let cond = &input_cond[f..f + 1];
-            let z_slice = &mut z_buf[f * ch..(f + 1) * ch];
-            film.process(z_slice, cond);
+        // SAFETY: AVX2+FMA / NEON build contract; `film_block_apply` validates
+        // slice lengths fail-closed.
+        unsafe {
+            film_block_apply(
+                film,
+                &mut z_buf[..num_frames * ch],
+                input_cond,
+                num_frames,
+                ch,
+            );
         }
     }
 
@@ -404,6 +446,17 @@ pub unsafe fn layer_forward_ch8_block(
         let lin = layer_in.as_mut_ptr();
         let l1x1_b_v = _mm256_loadu_ps(l1x1_b.as_ptr());
         let l1x1_w_ptr = l1x1_w.as_ptr();
+        // Compute the block's l1x1 outputs into a contiguous `[nf][ch]` scratch
+        // so an active `layer1x1_post_film` runs as one batched pass instead of
+        // per frame (bit-exact with the per-frame loop). Without FiLM we write
+        // straight into `layer_in` and the scratch is never allocated.
+        let mut l1x1_blk_storage;
+        let l1x1_blk: &mut [f32] = if has_l1x1_post {
+            l1x1_blk_storage = [0.0f32; MAX_KERNEL_FRAMES * 8];
+            &mut l1x1_blk_storage[..]
+        } else {
+            &mut []
+        };
         for f in 0..num_frames {
             let off = f * ch;
             let mut acc = l1x1_b_v;
@@ -413,18 +466,30 @@ pub unsafe fn layer_forward_ch8_block(
                 let w_col = _mm256_loadu_ps(l1x1_w_ptr.add(u * ch));
                 acc = _mm256_fmadd_ps(zu_v, w_col, acc);
             }
-
-            let mut l1x1_scratch = [0.0f32; 8];
-            _mm256_storeu_ps(l1x1_scratch.as_mut_ptr(), acc);
-
-            let cond = &input_cond[f..f + 1];
-            if has_l1x1_post && let Some(ref mut film) = film.layer1x1_post_film {
-                film.process(&mut l1x1_scratch, cond);
+            if has_l1x1_post {
+                _mm256_storeu_ps(l1x1_blk.as_mut_ptr().add(off), acc);
+            } else {
+                let lv = _mm256_loadu_ps(lin.add(off));
+                _mm256_storeu_ps(lin.add(off), _mm256_add_ps(lv, acc));
             }
-
-            let l1x1_v_modulated = _mm256_loadu_ps(l1x1_scratch.as_ptr());
-            let lv = _mm256_loadu_ps(lin.add(off));
-            _mm256_storeu_ps(lin.add(off), _mm256_add_ps(lv, l1x1_v_modulated));
+        }
+        if has_l1x1_post && let Some(ref mut film) = film.layer1x1_post_film {
+            // SAFETY: AVX2+FMA / NEON build contract; buffer is `[nf][ch]` sized.
+            unsafe {
+                film_block_apply(
+                    film,
+                    &mut l1x1_blk[..num_frames * ch],
+                    input_cond,
+                    num_frames,
+                    ch,
+                );
+            }
+            for f in 0..num_frames {
+                let off = f * ch;
+                let l1x1_v_modulated = _mm256_loadu_ps(l1x1_blk.as_ptr().add(off));
+                let lv = _mm256_loadu_ps(lin.add(off));
+                _mm256_storeu_ps(lin.add(off), _mm256_add_ps(lv, l1x1_v_modulated));
+            }
         }
     }
 }
@@ -769,16 +834,22 @@ pub unsafe fn layer_forward_ch8_block_simdmath<M: SimdMath>(
         return;
     }
 
-    // 1b. FiLM: conv_post_film (post-conv, pre-mixin).
-    // Hoisted: `mask != 0` here (fast path returned above), so test the
-    // single bit instead of the `Option` discriminant per frame.
+    // 1b. FiLM: conv_post_film (post-conv, pre-mixin). Batched over the block;
+    // `film_block_apply` is the same primitive `layer_forward_ch8_block` uses,
+    // so AVX-512 and AVX2 stay bit-identical.
     if film.active_mask() & (1 << 0) != 0
         && let Some(ref mut film) = film.conv_post_film
     {
-        for f in 0..num_frames {
-            let cond = &input_cond[f..f + 1];
-            let z_slice = &mut z_buf[f * ch..(f + 1) * ch];
-            film.process(z_slice, cond);
+        // SAFETY: AVX2 / NEON build contract; `film_block_apply` validates
+        // slice lengths fail-closed.
+        unsafe {
+            film_block_apply(
+                film,
+                &mut z_buf[..num_frames * ch],
+                input_cond,
+                num_frames,
+                ch,
+            );
         }
     }
 
@@ -787,6 +858,15 @@ pub unsafe fn layer_forward_ch8_block_simdmath<M: SimdMath>(
     let has_mixin_post = film.active_mask() & (1 << 2) != 0;
     let has_act_pre = film.active_mask() & (1 << 3) != 0;
     {
+        // Contiguous `[nf][ch]` mixin scratch, allocated only when the
+        // post-mixin FiLM is active (see `layer_forward_ch8_block`).
+        let mut mixin_blk_storage;
+        let mixin_blk: &mut [f32] = if has_mixin_post {
+            mixin_blk_storage = [0.0f32; MAX_KERNEL_FRAMES * 8];
+            &mut mixin_blk_storage[..]
+        } else {
+            &mut []
+        };
         let z = z_buf.as_mut_ptr();
         let mixin_v = _mm256_loadu_ps(mixin_w.as_ptr());
         for (f, cond_val) in input_cond.iter().take(num_frames).enumerate() {
@@ -808,22 +888,38 @@ pub unsafe fn layer_forward_ch8_block_simdmath<M: SimdMath>(
             }
             let cond_v = _mm256_set1_ps(cond_mod);
             let mix_v = _mm256_mul_ps(mixin_v, cond_v);
-
-            let mut mixin_scratch = [0.0f32; 8];
-            _mm256_storeu_ps(mixin_scratch.as_mut_ptr(), mix_v);
-
-            let cond = &input_cond[f..f + 1];
-            if has_mixin_post && let Some(ref mut film) = film.input_mixin_post_film {
-                film.process(&mut mixin_scratch, cond);
+            if has_mixin_post {
+                _mm256_storeu_ps(mixin_blk.as_mut_ptr().add(off), mix_v);
+            } else {
+                let mut zv = _mm256_loadu_ps(z.add(off));
+                zv = _mm256_add_ps(zv, mix_v);
+                _mm256_storeu_ps(z.add(off), zv);
             }
-
-            let mix_v_modulated = _mm256_loadu_ps(mixin_scratch.as_ptr());
-            let mut zv = _mm256_loadu_ps(z.add(off));
-            zv = _mm256_add_ps(zv, mix_v_modulated);
-            _mm256_storeu_ps(z.add(off), zv);
-
-            let z_slice = &mut z_buf[off..off + ch];
-            if has_act_pre && let Some(ref mut film) = film.activation_pre_film {
+        }
+        if has_mixin_post && let Some(ref mut film) = film.input_mixin_post_film {
+            // SAFETY: AVX2 / NEON build contract; buffer is `[nf][ch]` sized.
+            unsafe {
+                film_block_apply(
+                    film,
+                    &mut mixin_blk[..num_frames * ch],
+                    input_cond,
+                    num_frames,
+                    ch,
+                );
+            }
+            for f in 0..num_frames {
+                let off = f * ch;
+                let mix_v_modulated = _mm256_loadu_ps(mixin_blk.as_ptr().add(off));
+                let mut zv = _mm256_loadu_ps(z.add(off));
+                zv = _mm256_add_ps(zv, mix_v_modulated);
+                _mm256_storeu_ps(z.add(off), zv);
+            }
+        }
+        if has_act_pre && let Some(ref mut film) = film.activation_pre_film {
+            for f in 0..num_frames {
+                let off = f * ch;
+                let cond = &input_cond[f..f + 1];
+                let z_slice = &mut z_buf[off..off + ch];
                 film.process(z_slice, cond);
             }
         }
@@ -843,14 +939,19 @@ pub unsafe fn layer_forward_ch8_block_simdmath<M: SimdMath>(
         }
     }
 
-    // 3b. FiLM: activation_post_film (post-activation).
+    // 3b. FiLM: activation_post_film (post-activation). Batched over the block.
     if film.active_mask() & (1 << 4) != 0
         && let Some(ref mut film) = film.activation_post_film
     {
-        for f in 0..num_frames {
-            let cond = &input_cond[f..f + 1];
-            let z_slice = &mut z_buf[f * ch..(f + 1) * ch];
-            film.process(z_slice, cond);
+        // SAFETY: AVX2 / NEON build contract; `film_block_apply` validates lengths.
+        unsafe {
+            film_block_apply(
+                film,
+                &mut z_buf[..num_frames * ch],
+                input_cond,
+                num_frames,
+                ch,
+            );
         }
     }
 
@@ -880,6 +981,14 @@ pub unsafe fn layer_forward_ch8_block_simdmath<M: SimdMath>(
         let lin = layer_in.as_mut_ptr();
         let l1x1_b_v = _mm256_loadu_ps(l1x1_b.as_ptr());
         let l1x1_w_ptr = l1x1_w.as_ptr();
+        // Contiguous `[nf][ch]` l1x1 scratch, allocated only when active.
+        let mut l1x1_blk_storage;
+        let l1x1_blk: &mut [f32] = if has_l1x1_post {
+            l1x1_blk_storage = [0.0f32; MAX_KERNEL_FRAMES * 8];
+            &mut l1x1_blk_storage[..]
+        } else {
+            &mut []
+        };
         for f in 0..num_frames {
             let off = f * ch;
             let mut acc = l1x1_b_v;
@@ -889,18 +998,30 @@ pub unsafe fn layer_forward_ch8_block_simdmath<M: SimdMath>(
                 let w_col = _mm256_loadu_ps(l1x1_w_ptr.add(u * ch));
                 acc = _mm256_fmadd_ps(zu_v, w_col, acc);
             }
-
-            let mut l1x1_scratch = [0.0f32; 8];
-            _mm256_storeu_ps(l1x1_scratch.as_mut_ptr(), acc);
-
-            let cond = &input_cond[f..f + 1];
-            if has_l1x1_post && let Some(ref mut film) = film.layer1x1_post_film {
-                film.process(&mut l1x1_scratch, cond);
+            if has_l1x1_post {
+                _mm256_storeu_ps(l1x1_blk.as_mut_ptr().add(off), acc);
+            } else {
+                let lv = _mm256_loadu_ps(lin.add(off));
+                _mm256_storeu_ps(lin.add(off), _mm256_add_ps(lv, acc));
             }
-
-            let l1x1_v_modulated = _mm256_loadu_ps(l1x1_scratch.as_ptr());
-            let lv = _mm256_loadu_ps(lin.add(off));
-            _mm256_storeu_ps(lin.add(off), _mm256_add_ps(lv, l1x1_v_modulated));
+        }
+        if has_l1x1_post && let Some(ref mut film) = film.layer1x1_post_film {
+            // SAFETY: AVX2 / NEON build contract; buffer is `[nf][ch]` sized.
+            unsafe {
+                film_block_apply(
+                    film,
+                    &mut l1x1_blk[..num_frames * ch],
+                    input_cond,
+                    num_frames,
+                    ch,
+                );
+            }
+            for f in 0..num_frames {
+                let off = f * ch;
+                let l1x1_v_modulated = _mm256_loadu_ps(l1x1_blk.as_ptr().add(off));
+                let lv = _mm256_loadu_ps(lin.add(off));
+                _mm256_storeu_ps(lin.add(off), _mm256_add_ps(lv, l1x1_v_modulated));
+            }
         }
     }
 }

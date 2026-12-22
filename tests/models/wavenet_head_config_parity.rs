@@ -337,6 +337,7 @@ fn test_wavenet_head_config_prewarm_transient_suppression() {
 // =============================================================================
 
 #[test]
+#[ignore = "requires namcore_render C++ oracle (run in long catch-all)"]
 fn test_wavenet_head_config_cpp_render_parity() {
     let Some(render_bin) = neural_amp_modeler_rs::testing::require_or_skip_cpp_oracle(
         "test_wavenet_head_config_cpp_render_parity",

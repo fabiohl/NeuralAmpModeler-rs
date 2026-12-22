@@ -408,3 +408,8 @@ pub mod pick_core;
 
 /// Mandatory cross-ISA parity matrix contract and fail-closed JSONL reconciler.
 pub mod simd_parity;
+
+/// Cross-ISA parity receipt reconciliation: reconcile the dashboard's
+/// `isa_parity_cross_isa` `SKIP_CAPABILITY` phase against the remote gate
+/// receipt so the human verdict never contradicts the JSONL.
+pub mod cross_isa_reconcile;

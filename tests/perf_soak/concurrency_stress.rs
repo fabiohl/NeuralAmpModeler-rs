@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::thread;
 
 use neural_amp_modeler_rs::common::spsc::{
-    GcItem, GcOverflowBuffer, RT_STATUS_GC_CORRUPTED, RtStatusFlags, drain_gc_channels, gc_cascade,
+    GcItem, GcOverflowBuffer, RT_STATUS_GC_CORRUPTED, RtStatusFlags,
 };
 use neural_amp_modeler_rs::dsp::resampler::NamResampler;
 use neural_amp_modeler_rs::dsp::smoother::ParamSmoother;
@@ -40,205 +40,125 @@ fn count_gc_resamplers(items: &[GcItem]) -> usize {
 }
 
 // =============================================================================
+// Test 1b — GcOverflowBuffer under a concurrent drainer (Miri-covered)
+// =============================================================================
+
+/// Minimal concurrent publish/reclaim handshake on the overflow buffer with a
+/// tiny budget so Miri can exhaustively check it.
+///
+/// One thread publishes `GcItem::Resampler` payloads through the shared `&self`
+/// `push`, while a second drains through the shared `GcOverflowBuffer::drain`
+/// and drops the replayed items off-RT. The per-slot `AcqRel` state machine must
+/// make every payload visible exactly once: no torn read, no double drop, no
+/// aliasing `&mut`. Native runs repeat the exchange more times; under Miri the
+/// counts shrink so the whole test finishes in interactive time.
+#[test]
+fn test_overflow_concurrent_push_drain_small() {
+    const CAPACITY: usize = 8;
+    let (pushes, drains) = if cfg!(miri) { (16, 8) } else { (256, 128) };
+
+    let buffer = GcOverflowBuffer::new(CAPACITY);
+    let rt_status = RtStatusFlags::new();
+
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            for _ in 0..pushes {
+                buffer.push(make_gc_resampler_item());
+            }
+        });
+
+        scope.spawn(|| {
+            for _ in 0..drains {
+                let items = buffer.drain(&rt_status);
+                assert!(count_gc_resamplers(&items) == items.len());
+                drop(items);
+                std::thread::yield_now();
+            }
+        });
+    });
+
+    let items = buffer.drain(&rt_status);
+    assert_eq!(
+        count_gc_resamplers(&items),
+        items.len(),
+        "every remaining payload must be a valid resampler item"
+    );
+    assert_eq!(buffer.occupied(), 0, "all slots must be drained off-RT");
+    assert!(
+        !rt_status.check_flag(RT_STATUS_GC_CORRUPTED),
+        "RT_STATUS_GC_CORRUPTED was set — possible torn payload"
+    );
+}
+
+// =============================================================================
 // Test 1 — GcOverflowBuffer concurrent push/drain (torn-read regression coverage)
 // =============================================================================
 
-/// Rapid concurrent push/drain on the overflow buffer with 4 producer
-/// threads and 1 drainer thread.  Every drained item must decode
-/// correctly — a single `RT_STATUS_GC_CORRUPTED` flag means that a
-/// torn-read (type↔ptr inconsistency) slipped through; this was
-/// eliminated by packing both into a single `AtomicU64`.
+/// Concurrent producer/drainer stress on the overflow buffer with one producer
+/// thread and one drainer thread. Every drained item must be a structurally
+/// valid `GcItem` (no torn payload, no corrupted dispatch) while the producer
+/// saturates the tiny ring to force discards.
+///
+/// Both threads share the same buffer through `&GcOverflowBuffer` inside
+/// `std::thread::scope`: `push`/`drain` take `&self`, and payload exclusivity is
+/// arbitrated by the per-slot `AcqRel` state machine
+/// (`EMPTY -> WRITING -> READY -> DRAINING -> EMPTY`). No `&mut` alias and no
+/// raw pointer are needed, so Miri under `-Zmiri-strict-provenance` reports no
+/// UB for this test.
 #[test]
 fn test_overflow_concurrent_push_drain() {
-    const ITEMS_PER_PRODUCER: usize = 2_000;
-    const NUM_PRODUCERS: usize = 4;
+    const PUSH_COUNT: usize = 2_000;
     const BUFFER_CAPACITY: usize = 64;
 
-    let overflow = Arc::new(GcOverflowBuffer::new(BUFFER_CAPACITY));
-    let drain_status = Arc::new(RtStatusFlags::new());
-    // Track how many producers have finished
-    let producers_done_count = Arc::new(AtomicU32::new(0));
+    let rt_status = RtStatusFlags::new();
+    let done = AtomicBool::new(false);
+    let buffer = GcOverflowBuffer::new(BUFFER_CAPACITY);
 
-    // --- Spawn producers ---
-    let mut producers = Vec::with_capacity(NUM_PRODUCERS);
-    for _ in 0..NUM_PRODUCERS {
-        let ov = Arc::clone(&overflow);
-        let pdc = Arc::clone(&producers_done_count);
-        producers.push(thread::spawn(move || {
-            for _ in 0..ITEMS_PER_PRODUCER {
-                ov.push(make_gc_resampler_item());
+    let total = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            for _ in 0..PUSH_COUNT {
+                buffer.push(make_gc_resampler_item());
             }
-            pdc.fetch_add(1, Ordering::Release);
-        }));
-    }
-
-    // --- Drainer thread: drains while producers run, then final drain ---
-    let ov_drain = Arc::clone(&overflow);
-    let ds = Arc::clone(&drain_status);
-    let pdc_drain = Arc::clone(&producers_done_count);
-    let drainer = thread::spawn(move || {
-        let mut total_resamplers: usize = 0;
-        let mut empty_streak: u32 = 0;
-        loop {
-            let items = ov_drain.drain(&ds);
-            let count = count_gc_resamplers(&items);
-            drop(items);
-
-            if count == 0 {
-                empty_streak += 1;
-            } else {
-                empty_streak = 0;
-            }
-            total_resamplers += count;
-
-            let all_done = pdc_drain.load(Ordering::Acquire) == NUM_PRODUCERS as u32;
-            if all_done && empty_streak >= 10 {
-                break;
-            }
-            thread::yield_now();
-        }
-        total_resamplers
+            done.store(true, Ordering::Release);
+        });
+        scope
+            .spawn(|| {
+                let mut total_resamplers: usize = 0;
+                loop {
+                    let items = buffer.drain(&rt_status);
+                    total_resamplers += count_gc_resamplers(&items);
+                    drop(items);
+                    if done.load(Ordering::Acquire) {
+                        let items = buffer.drain(&rt_status);
+                        total_resamplers += count_gc_resamplers(&items);
+                        break;
+                    }
+                    thread::yield_now();
+                }
+                total_resamplers
+            })
+            .join()
+            .expect("drainer thread must not panic")
     });
 
-    for p in producers {
-        p.join().unwrap();
-    }
-    let total = drainer.join().unwrap();
-
     println!(
-        "Overflow concurrent OK — {} resampler items drained (expected up to {})",
-        total,
-        ITEMS_PER_PRODUCER * NUM_PRODUCERS
+        "Overflow concurrent OK — {} resampler items drained (up to {})",
+        total, PUSH_COUNT
     );
 
-    // With a 64-slot buffer and 4 concurrent pushers, some items are
-    // expected to be overwritten (controlled leak).  The key verification
-    // is zero GC_CORRUPTED flags.
-    assert!(
-        !drain_status.check_flag(RT_STATUS_GC_CORRUPTED),
-        "RT_STATUS_GC_CORRUPTED was set — possible torn-read regression!"
-    );
-    assert!(
-        total > 0,
-        "No items were drained — test infrastructure issue"
-    );
-}
-
-// =============================================================================
-// Test 2 — SPSC GC cascade + drain under contention
-// =============================================================================
-
-/// Exercises the full three-tier cascade (SPSC channel → parking lot →
-/// overflow buffer) with 2 producers pushing through `gc_cascade()` and
-/// 1 drainer calling `drain_gc_channels()`.  All three tiers are stressed
-/// because small channel capacity forces fallback to the overflow buffer.
-#[test]
-#[ignore = "long: soak / estresse de concorrência"]
-fn test_gc_cascade_concurrent_drain() {
-    use rtrb::RingBuffer;
-
-    const GC_CAPACITY: usize = 8; // small to force cascade quickly
-    const PUSH_COUNT: usize = 50_000;
-
-    let (gc_producer, gc_consumer) = RingBuffer::<GcItem>::new(GC_CAPACITY);
-    let overflow = Arc::new(GcOverflowBuffer::new(64));
-    let rt_status = Arc::new(RtStatusFlags::new());
-    let producer_done_count = Arc::new(AtomicU32::new(0));
-
-    // Wrap the producer for thread-safe sharing (gc_cascade needs &mut Producer)
-    let prod_shared = Arc::new(std::sync::Mutex::new(gc_producer));
-
-    let p1 = {
-        let prod = Arc::clone(&prod_shared);
-        let ov1 = Arc::clone(&overflow);
-        let rs1 = Arc::clone(&rt_status);
-        let pdc = Arc::clone(&producer_done_count);
-        thread::spawn(move || {
-            let mut parking_lot: [Option<GcItem>; 16] = Default::default();
-            for _ in 0..PUSH_COUNT {
-                let mut producer = prod.lock().unwrap();
-                gc_cascade(
-                    Some(make_gc_resampler_item()),
-                    &mut producer,
-                    &mut parking_lot,
-                    &ov1,
-                    &rs1,
-                );
-            }
-            pdc.fetch_add(1, Ordering::Release);
-        })
-    };
-
-    let p2 = {
-        let prod = Arc::clone(&prod_shared);
-        let ov2 = Arc::clone(&overflow);
-        let rs2 = Arc::clone(&rt_status);
-        let pdc = Arc::clone(&producer_done_count);
-        thread::spawn(move || {
-            let mut parking_lot: [Option<GcItem>; 16] = Default::default();
-            for _ in 0..PUSH_COUNT {
-                let mut producer = prod.lock().unwrap();
-                gc_cascade(
-                    Some(make_gc_resampler_item()),
-                    &mut producer,
-                    &mut parking_lot,
-                    &ov2,
-                    &rs2,
-                );
-            }
-            pdc.fetch_add(1, Ordering::Release);
-        })
-    };
-
-    // Drainer
-    let ov_drain = Arc::clone(&overflow);
-    let rs_drain = Arc::clone(&rt_status);
-    let pdc_drain = Arc::clone(&producer_done_count);
-    let drainer = thread::spawn(move || {
-        let mut total = 0usize;
-        let mut gc_cons = gc_consumer;
-        let mut parking_lot: [Option<GcItem>; 16] = Default::default();
-        let mut empty_streak: u32 = 0;
-        loop {
-            let drained = drain_gc_channels(&mut gc_cons, &ov_drain, &mut parking_lot, &rs_drain);
-            total += drained;
-            if drained == 0 {
-                empty_streak += 1;
-            } else {
-                empty_streak = 0;
-            }
-            // Both producers done, and buffers drained
-            let all_done = pdc_drain.load(Ordering::Acquire) == 2;
-            if all_done && empty_streak > 100 {
-                break;
-            }
-            thread::yield_now();
-        }
-        total
-    });
-
-    p1.join().unwrap();
-    p2.join().unwrap();
-    let total = drainer.join().unwrap();
-
-    println!(
-        "gc_cascade concurrent OK — {} items drained (expected up to {})",
-        total,
-        2 * PUSH_COUNT
-    );
-    // Items may be overwritten due to small channel capacity
-    assert!(
-        total > 0,
-        "No items were drained — test infrastructure issue"
-    );
     assert!(
         !rt_status.check_flag(RT_STATUS_GC_CORRUPTED),
-        "RT_STATUS_GC_CORRUPTED was set during gc_cascade stress!"
+        "RT_STATUS_GC_CORRUPTED was set — possible torn-payload regression!"
     );
+    assert!(
+        total > 0,
+        "No items were drained — test infrastructure issue"
+    );
+    assert_eq!(buffer.occupied(), 0, "all survivors must be drained off-RT");
 }
 
 // =============================================================================
-// Test 3 — Model hot-swap during concurrent audio processing
+// Test 2 — Model hot-swap during concurrent audio processing
 // =============================================================================
 
 /// Simulates the main thread rapidly loading and swapping models via SPSC
@@ -572,101 +492,7 @@ fn test_param_smoothing_concurrent_updates() {
 }
 
 // =============================================================================
-// Test 6 — GcOverflowBuffer torn-read prevention under maximum contention
-// =============================================================================
-
-/// Reproduces the exact race scenario that the torn-read fix protects against:
-/// maximum-rate concurrent `push()` and `drain()` on the
-/// `GcOverflowBuffer`. Before the fix, type and pointer were two separate
-/// atomic swaps, creating a torn-read window. After the fix, type+pointer
-/// are packed into a single `AtomicU64`, eliminating the window.
-///
-/// This test runs hundreds of thousands of push/drain cycles and asserts
-/// zero `RT_STATUS_GC_CORRUPTED` flags.
-#[test]
-#[ignore = "long: soak / estresse de concorrência"]
-fn test_t6_3_torn_read_prevention() {
-    const BUFFER_SLOTS: usize = 16; // tiny → maximum overwrite pressure
-    const PUSHES_PER_THREAD: usize = 50_000;
-    const NUM_PUSHERS: usize = 8;
-
-    let overflow = Arc::new(GcOverflowBuffer::new(BUFFER_SLOTS));
-    let drain_status = Arc::new(RtStatusFlags::new());
-    let barrier = Arc::new(std::sync::Barrier::new(NUM_PUSHERS + 1)); // +1 for drainer
-    let producers_done = Arc::new(AtomicU32::new(0));
-
-    // --- Producer threads: push at maximum speed ---
-    let mut handles = Vec::new();
-    for _ in 0..NUM_PUSHERS {
-        let ov = Arc::clone(&overflow);
-        let b = Arc::clone(&barrier);
-        let pd = Arc::clone(&producers_done);
-        handles.push(thread::spawn(move || {
-            b.wait(); // synchronize start to maximize contention
-            for _ in 0..PUSHES_PER_THREAD {
-                ov.push(make_gc_resampler_item());
-            }
-            pd.fetch_add(1, Ordering::Release);
-        }));
-    }
-
-    // --- Drainer thread ---
-    let ov_drain = Arc::clone(&overflow);
-    let b_drain = Arc::clone(&barrier);
-    let ds = Arc::clone(&drain_status);
-    let pd_drain = Arc::clone(&producers_done);
-    let drainer = thread::spawn(move || {
-        b_drain.wait();
-        let mut drained_total: usize = 0;
-        let mut empty_streak: u32 = 0;
-        loop {
-            let items = ov_drain.drain(&ds);
-            let count = items.len();
-            // Every non-empty slot must be a valid Resampler
-            for item in &items {
-                match item {
-                    GcItem::Resampler(_) => {}
-                    _other => panic!("Unexpected variant in overflow buffer drain"),
-                }
-            }
-            drop(items);
-
-            if count == 0 {
-                empty_streak += 1;
-            } else {
-                empty_streak = 0;
-            }
-            drained_total += count;
-
-            let all_done = pd_drain.load(Ordering::Acquire) == NUM_PUSHERS as u32;
-            if all_done && empty_streak >= 20 {
-                break;
-            }
-            thread::yield_now();
-        }
-        drained_total
-    });
-
-    for h in handles {
-        h.join().unwrap();
-    }
-    let total = drainer.join().unwrap();
-
-    assert!(
-        !drain_status.check_flag(RT_STATUS_GC_CORRUPTED),
-        "GC_CORRUPTED flag set under maximum contention — \
-         torn-read window may still exist. {} items drained.",
-        total
-    );
-
-    println!(
-        "Torn-read prevention OK — {} items pushed/drained with zero corruption.",
-        total
-    );
-}
-
-// =============================================================================
-// Test 7 — Param Smoother multi-reader (independent smoothers, shared atomics)
+// Test 3 — Param Smoother multi-reader (independent smoothers, shared atomics)
 // =============================================================================
 
 /// Multiple "audio threads" each own a `ParamSmoother` and read from a

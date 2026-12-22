@@ -142,6 +142,7 @@ fn test_post_stack_head_rust_oracle_matches_python_anchor() {
 }
 
 #[test]
+#[ignore = "requires namcore_render C++ oracle (run in long catch-all)"]
 fn test_post_stack_head_live_cpp_parity() {
     let Some(render_bin) = neural_amp_modeler_rs::testing::require_or_skip_cpp_oracle(
         "test_post_stack_head_live_cpp_parity",

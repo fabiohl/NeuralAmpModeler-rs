@@ -61,10 +61,6 @@ fn build_tiny_wavenet() -> WaveNetModel<4, 3, 2> {
                 do_bias: false,
             },
             activation: ActivationType::Tanh,
-            scratch_mixin: AlignedVec::new(4 * WAVENET_MAX_NUM_FRAMES, 0.0f32)
-                .expect("scratch alloc"),
-            scratch_conv: AlignedVec::new(4 * WAVENET_MAX_NUM_FRAMES, 0.0f32)
-                .expect("scratch alloc"),
         }
     };
 
@@ -106,10 +102,6 @@ fn build_tiny_wavenet() -> WaveNetModel<4, 3, 2> {
                 do_bias: false,
             },
             activation: ActivationType::Tanh,
-            scratch_mixin: AlignedVec::new(2 * WAVENET_MAX_NUM_FRAMES, 0.0f32)
-                .expect("scratch alloc"),
-            scratch_conv: AlignedVec::new(2 * WAVENET_MAX_NUM_FRAMES, 0.0f32)
-                .expect("scratch alloc"),
         }
     };
 
@@ -161,6 +153,10 @@ fn build_tiny_wavenet() -> WaveNetModel<4, 3, 2> {
         block_size: 4,
         block_buffer: AlignedVec::from_vec(vec![0.0; 4 * WAVENET_MAX_NUM_FRAMES])
             .expect("allocation should succeed for test-sized buffers"),
+        scratch_mixin: AlignedVec::from_vec(vec![0.0; 4 * WAVENET_MAX_NUM_FRAMES])
+            .expect("allocation should succeed for test-sized buffers"),
+        scratch_conv: AlignedVec::from_vec(vec![0.0; 4 * WAVENET_MAX_NUM_FRAMES])
+            .expect("allocation should succeed for test-sized buffers"),
     };
 
     // Array2 (Head Definition): The secondary array acts on refined final predictions.
@@ -199,6 +195,10 @@ fn build_tiny_wavenet() -> WaveNetModel<4, 3, 2> {
         receptive_field_size: rf2,
         block_size: 2,
         block_buffer: AlignedVec::from_vec(vec![0.0; 2 * WAVENET_MAX_NUM_FRAMES])
+            .expect("allocation should succeed for test-sized buffers"),
+        scratch_mixin: AlignedVec::from_vec(vec![0.0; 2 * WAVENET_MAX_NUM_FRAMES])
+            .expect("allocation should succeed for test-sized buffers"),
+        scratch_conv: AlignedVec::from_vec(vec![0.0; 2 * WAVENET_MAX_NUM_FRAMES])
             .expect("allocation should succeed for test-sized buffers"),
     };
 

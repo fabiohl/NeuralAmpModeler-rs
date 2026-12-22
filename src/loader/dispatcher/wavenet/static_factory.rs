@@ -617,6 +617,7 @@ fn build_wavenet_a2_dynamic(data: &NamModelData) -> Result<Box<StaticModel>, Mod
                 ),
             )
         })?;
+        model.allocate_block_scratch()?;
 
         model
             .load_weights_inner(&data.weights, &mut weight_pos, total_weights)

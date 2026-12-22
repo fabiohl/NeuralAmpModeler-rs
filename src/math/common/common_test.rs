@@ -129,6 +129,60 @@ fn test_set_daz_ftz() {
     }
 }
 
+/// Verifies `set_daz_ftz` is idempotent: a second call on an already-configured
+/// thread leaves DAZ/FTZ set and does not disturb the rest of the control word.
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn test_set_daz_ftz_is_idempotent_on_configured_thread() {
+    // SAFETY: same contract as `test_set_daz_ftz`; MXCSR is thread-local and
+    // restored before returning.
+    unsafe {
+        let mut before: u32 = 0;
+        core::arch::asm!("stmxcsr [{0}]", in(reg) &mut before);
+
+        set_daz_ftz();
+        let mut first: u32 = 0;
+        core::arch::asm!("stmxcsr [{0}]", in(reg) &mut first);
+
+        // Second call takes the read-only fast path (bits already set).
+        set_daz_ftz();
+        let mut second: u32 = 0;
+        core::arch::asm!("stmxcsr [{0}]", in(reg) &mut second);
+
+        core::arch::asm!("ldmxcsr [{0}]", in(reg) &before);
+
+        assert_eq!(first & 0x8040, 0x8040, "first call must set DAZ+FTZ");
+        assert_eq!(
+            first, second,
+            "second call must leave the control word unchanged (idempotent)"
+        );
+    }
+}
+
+/// Verifies that `set_daz_ftz` still flushes denormals after the read-only fast
+/// path: once configured, a second call must not silently disable the policy.
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn test_set_daz_ftz_fast_path_keeps_flushing_denormals() {
+    // SAFETY: MXCSR is thread-local; restored before returning.
+    unsafe {
+        let mut before: u32 = 0;
+        core::arch::asm!("stmxcsr [{0}]", in(reg) &mut before);
+
+        set_daz_ftz();
+        set_daz_ftz();
+        let tiny = std::hint::black_box(1.0e-38f32);
+        let product = std::hint::black_box(tiny * std::hint::black_box(0.5f32));
+
+        core::arch::asm!("ldmxcsr [{0}]", in(reg) &before);
+
+        assert_eq!(
+            product, 0.0,
+            "denormal product must flush to zero with DAZ+FTZ active"
+        );
+    }
+}
+
 #[test]
 fn test_compute_energy_avx2() {
     // Tests energy calculation (average volume) using AVX2 acceleration.
