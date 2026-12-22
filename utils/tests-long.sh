@@ -299,6 +299,7 @@ zero_zmm_check() {
 run_phase_isa_codegen() {
   local host_triple exe_ext="" tool="" json sim probe isa_bins=()
   run_cmd cargo run --quiet --locked --release --bin simd_probe || return 1
+  run_cmd cargo test --locked --release --features testing,rt-hardening --test isa_contract -- --nocapture || return 1
   host_triple=$(rustc -vV | sed -n 's/^host: //p')
   [[ "$host_triple" == x86_64-* ]] || return 0
   # Link real test executables so the scan covers post-ThinLTO codegen, not bitcode.
@@ -312,7 +313,6 @@ run_phase_isa_codegen() {
     echo "ERROR: cargo test --no-run for isa_contract failed" >&2; return 1
   fi
   isa_bins+=("$CARGO_TARGET_DIR/release/simd_probe${exe_ext}")
-  run_cmd cargo test --locked --release --features testing,rt-hardening --test isa_contract -- --nocapture || return 1
   if command -v llvm-objdump >/dev/null 2>&1; then tool=llvm-objdump
   elif command -v objdump >/dev/null 2>&1; then tool=objdump
   else PHASE_GAP="objdump-missing"; return 0

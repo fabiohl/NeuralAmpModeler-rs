@@ -39,12 +39,15 @@ else
 fi
 
 log_skips="$LOG_DIR/quick-skips.log"; rc_skips=0; PHASE_NAME=skips; PHASE_LOG="$log_skips"
-blocking=$(cargo run --quiet --locked -p nam-qa --bin nam_skips -- --path "$SKIPS" --run-id "$NAM_RUN_ID" --format blocking 2>"$log_skips") || rc_skips=$?
-if [ "$rc_skips" -ne 0 ] || ! [[ "$blocking" =~ ^[0-9]+$ ]]; then
+cargo run --quiet --locked -p nam-qa --bin nam_skips -- --path "$SKIPS" --run-id "$NAM_RUN_ID" --format counts >"$log_skips" 2>&1 || rc_skips=$?
+skip_counts=""; blocking=""
+if [ -s "$log_skips" ]; then skip_counts="$(tail -n 1 "$log_skips")"; fi
+if [[ "$skip_counts" =~ ^total=[0-9]+\ optional=[0-9]+\ blocking=([0-9]+)$ ]]; then blocking="${BASH_REMATCH[1]}"; fi
+if [ "$rc_skips" -ne 0 ] || [ -z "$blocking" ]; then
   cat "$log_skips" >&2 || true
   FAILS+=("skips"); emit "PHASE: skips FAIL rc=${rc_skips:-1} log=$log_skips"; finish || exit 1; exit 1
-elif [ "$blocking" -gt 0 ]; then
-  PHASE_NAME=tests; gap "skip-capability:$blocking"
 fi
+echo "Skips summary: $skip_counts"
+if [ "$blocking" -gt 0 ]; then PHASE_NAME=tests; gap "skip-capability:$blocking"; fi
 
 finish || exit 1

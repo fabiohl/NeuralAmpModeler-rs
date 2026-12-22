@@ -143,7 +143,7 @@ fn worst(acc: &mut Stats, s: Stats) {
 }
 
 #[test]
-#[ignore = "C1 measurement probe for planning item 9.1; run explicitly"]
+#[ignore = "long: C1 gate profile transition measurement probe; run explicitly"]
 fn gate_profile_transition_probe() {
     let amps: [(&str, f32); 4] = [
         ("-100dBFS", 1e-5),
