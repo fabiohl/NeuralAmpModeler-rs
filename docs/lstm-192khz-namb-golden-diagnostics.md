@@ -7,10 +7,10 @@ DSP implementation or golden threshold was changed.
 
 ## 1. Reproducibility and provenance
 
-Measurement command (run from the repository root under the memory guard):
+Measurement command (run from the repository root):
 
 ```sh
-.agents/scripts/mem-guard.sh cargo test --locked --release --features testing \
+cargo test --locked --release --features testing \
   --test parity -- --ignored --nocapture \
   test_lstm_192k_long_drift_and_fragmentation_parity
 ```
@@ -101,7 +101,7 @@ Cumulative prefixes (`[0..N]`):
 Command run:
 
 ```sh
-.agents/scripts/mem-guard.sh cargo test --locked --features testing,pinned,rt-hardening \
+cargo test --locked --features testing,pinned,rt-hardening \
   --test models namb
 ```
 
@@ -129,7 +129,7 @@ falls back to the standard WaveNet template.
 Command run:
 
 ```sh
-.agents/scripts/mem-guard.sh cargo test --locked --features testing,pinned,rt-hardening \
+cargo test --locked --features testing,pinned,rt-hardening \
   --lib testing::catalog
 ```
 
