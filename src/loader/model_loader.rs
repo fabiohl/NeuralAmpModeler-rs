@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 use crate::common::diagnostics::SystemSnapshot;
 use crate::dsp::oversample::OversampleFactor;
-use crate::loader::{LoadError, LoadOptions, LoadedModelPair, build};
+use crate::loader::{LoadError, LoadFailure, LoadOptions, LoadedModelPair, build};
 
 /// Number of samples the loader pre-sizes scratch buffers for when no explicit
 /// maximum is requested (the engine's maximum resampler block).
@@ -187,6 +187,17 @@ impl<'a> ModelLoader<'a> {
 
     /// Loads and builds the model pair, reading diagnostics context from `sys`.
     pub fn load(self, sys: &SystemSnapshot) -> Result<LoadedModelPair, LoadError> {
+        self.load_detailed(sys).map_err(LoadError::from)
+    }
+
+    /// Loads and builds the model pair, keeping the typed cause of a failure.
+    ///
+    /// Same inputs, same work, same logs and same legacy classification as
+    /// [`ModelLoader::load`]: the only difference is that the returned
+    /// [`LoadFailure`] also exposes the [`JsonError`](crate::loader::JsonError) or
+    /// [`ModelError`](crate::models::ModelError) that the legacy [`LoadError`]
+    /// variant does not carry.
+    pub fn load_detailed(self, sys: &SystemSnapshot) -> Result<LoadedModelPair, LoadFailure> {
         let plan = BuildPlan {
             channel_mode: self.channel_mode,
             prewarm: self.prewarm,

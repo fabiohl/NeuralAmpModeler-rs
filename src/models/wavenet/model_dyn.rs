@@ -697,10 +697,8 @@ impl WaveNetModelDyn {
 
     /// Stabilizes the model by processing silence (Zero Input) for pre-warm.
     ///
-    /// AVX-512 vs AVX2 dispatch is done via `SimdMathConfig::get().is_avx512` —
-    /// Relaxed atomic read of a `LazyLock` initialized at startup, without calling
-    /// `is_x86_feature_detected!` per invocation (cold-path, but consistent with
-    /// the dispatch pattern of the rest of the codebase).
+    /// Fixed to the `Avx2Math` backend, like [`Self::process`]; this model has no
+    /// AVX-512 monomorph and performs no runtime ISA dispatch.
     #[cold]
     pub fn prewarm(&mut self) {
         debug_assert!(

@@ -16,8 +16,11 @@ impl<const CH: usize> WaveNetA2<CH> {
     /// Replaces canonical A2 coefficients in place, preserving streaming history.
     ///
     /// Call [`Self::set_weights`] off-thread first. This operation accepts the
-    /// same NAM serialized order for CH=3/8 models **without FiLM** and refreshes
-    /// both the generic interleaved and CH-specialized convolution layouts.
+    /// same NAM serialized order for canonical CH=3/8 static models, with or
+    /// without active FiLM slots, and refreshes both the generic interleaved
+    /// and CH-specialized convolution layouts plus active FiLM projection
+    /// weights/biases in place. Inactive or mismatched FiLM descriptors are
+    /// rejected with [`A2WeightUpdateError::UnsupportedTopology`].
     /// It does not resize buffers, prewarm, reset histories/cursors, or change
     /// the negotiated block size. The next processing call uses the new weights
     /// against the existing history. The caller must serialize updates and

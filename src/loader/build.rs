@@ -12,7 +12,7 @@ use log::{debug, error, info};
 use std::borrow::Cow;
 use std::path::Path;
 
-use super::error::LoadError;
+use super::error::{LoadError, LoadFailure};
 use super::loaded_model_pair::{
     DEFAULT_INPUT_LEVEL_DBU, DEFAULT_LOUDNESS_DB, DEFAULT_SAMPLE_RATE, LoadedModelPair,
     MAX_MODEL_BYTES, validate_metadata_floats,
@@ -137,7 +137,7 @@ pub(crate) fn load_model_path(
     path: &Path,
     sys: &SystemSnapshot,
     plan: BuildPlan,
-) -> Result<LoadedModelPair, LoadError> {
+) -> Result<LoadedModelPair, LoadFailure> {
     let path_str = path.to_string_lossy();
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
     let ext_lower = ext.to_lowercase();
@@ -162,7 +162,7 @@ pub(crate) fn load_model_path(
             0,
             NamErrorCode::UnknownExtension
         );
-        return Err(LoadError::UnsupportedExtension(ext.to_string()));
+        return Err(LoadError::UnsupportedExtension(ext.to_string()).into());
     };
 
     let bytes = read_and_validate_model_bytes(path, &path_str)?;
@@ -213,6 +213,7 @@ pub fn load_and_build_wav_ir(
         &path_str,
         BuildPlan::from_legacy(dual_mono, options),
     )
+    .map_err(LoadError::from)
 }
 
 /// Loads and builds a model pair directly from an in-memory byte slice.
@@ -328,7 +329,7 @@ pub(crate) fn load_model_bytes(
     source_label: &str,
     sys: &SystemSnapshot,
     plan: BuildPlan,
-) -> Result<LoadedModelPair, LoadError> {
+) -> Result<LoadedModelPair, LoadFailure> {
     info!(
         "[Loader] Loading model from bytes: label=\"{}\", size={} bytes",
         source_label,
@@ -426,6 +427,7 @@ pub fn load_and_build_wav_ir_from_bytes_named(
         source_label,
         BuildPlan::from_legacy(dual_mono, options),
     )
+    .map_err(LoadError::from)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -439,7 +441,7 @@ fn parse_model_bytes(
     bytes: Cow<'_, [u8]>,
     source_label: &str,
     format: ModelFormat,
-) -> Result<NamModelData, LoadError> {
+) -> Result<NamModelData, LoadFailure> {
     let file_size = bytes.len();
     match format {
         ModelFormat::Wav => {
@@ -451,7 +453,7 @@ fn parse_model_bytes(
                      invalid WAV impulse response (detail: {}).",
                     source_label, file_size, code, load_err
                 );
-                load_err
+                LoadFailure::from(load_err)
             })?;
             Ok(super::wav::wav_ir_to_model_data(wav_data))
         }
@@ -466,7 +468,7 @@ fn parse_model_bytes(
                      invalid \".namb\" file (detail: {}).",
                     source_label, file_size, code, load_err
                 );
-                load_err
+                LoadFailure::from(load_err)
             })?;
             Ok(data)
         }
@@ -480,7 +482,7 @@ fn parse_model_bytes(
                  .nam files are supported.",
                     source_label, file_size, code, load_err
                 );
-                load_err
+                LoadFailure::from(load_err)
             })?;
             let data = nam_json::parse_nam_json(&json).map_err(|e| {
                 let detail = e.to_string();
@@ -489,15 +491,21 @@ fn parse_model_bytes(
                 // messages are preserved verbatim. Consumers that match on
                 // `ModelTooLarge`, `NonFiniteWeights` or
                 // `UnsupportedArchitecture(_)` keep observing exactly those
-                // variants; the structured `JsonError` remains available from
-                // the raw parser API (`parse_nam_json`). R1.8 records the
-                // typed-source alternative as an explicit non-breaking GAP.
-                let load_err = match e {
-                    nam_json::JsonError::InvalidEnvelope { .. } => LoadError::Json(e),
+                // variants. The structured `JsonError` that the legacy variant
+                // discards is attached as the typed cause of the `LoadFailure`
+                // returned by `ModelLoader::load_detailed`.
+                let failure = match e {
+                    nam_json::JsonError::InvalidEnvelope { .. } => {
+                        LoadFailure::from(LoadError::Json(e))
+                    }
                     nam_json::JsonError::WeightsExceedLimit { .. }
                     | nam_json::JsonError::TrainingTooLarge { .. }
-                    | nam_json::JsonError::JsonValueExceedsLimit { .. } => LoadError::ModelTooLarge,
-                    nam_json::JsonError::WeightNotFinite { .. } => LoadError::NonFiniteWeights,
+                    | nam_json::JsonError::JsonValueExceedsLimit { .. } => {
+                        LoadFailure::with_cause(LoadError::ModelTooLarge, e)
+                    }
+                    nam_json::JsonError::WeightNotFinite { .. } => {
+                        LoadFailure::with_cause(LoadError::NonFiniteWeights, e)
+                    }
                     nam_json::JsonError::UnsupportedTopology { .. }
                     | nam_json::JsonError::UnsupportedVersion { .. }
                     | nam_json::JsonError::UnsupportedMultiChannel { .. }
@@ -505,27 +513,31 @@ fn parse_model_bytes(
                     | nam_json::JsonError::TrainingTooDeep { .. }
                     | nam_json::JsonError::SubmodelsExceedLimit { .. }
                     | nam_json::JsonError::SequentialChildrenExceedLimit { .. } => {
-                        LoadError::UnsupportedArchitecture(detail.clone())
+                        LoadFailure::with_cause(
+                            LoadError::UnsupportedArchitecture(detail.clone()),
+                            e,
+                        )
                     }
                     // v4.0.0 dedicated payload shape (not `JsonError`'s
                     // Display): "Invalid version format: {raw}".
                     nam_json::JsonError::InvalidVersionFormat { ref raw } => {
-                        LoadError::UnsupportedArchitecture(format!("Invalid version format: {raw}"))
+                        let payload = format!("Invalid version format: {raw}");
+                        LoadFailure::with_cause(LoadError::UnsupportedArchitecture(payload), e)
                     }
-                    nam_json::JsonError::JsonValueTooDeep { .. } => LoadError::Json(e),
-                    nam_json::JsonError::InvalidSampleRate { .. } => LoadError::Json(e),
-                    nam_json::JsonError::Serde(_) => LoadError::Json(e),
+                    nam_json::JsonError::JsonValueTooDeep { .. }
+                    | nam_json::JsonError::InvalidSampleRate { .. }
+                    | nam_json::JsonError::Serde(_) => LoadFailure::from(LoadError::Json(e)),
                 };
                 // Single source of truth: the logged code is the code exposed
                 // by the returned `LoadError` (they used to diverge for size,
                 // topology and metadata classifications).
-                let code = load_err.code();
+                let code = failure.code();
                 error!(
                     "[Loader] Model build failed: file='{}', size={} bytes, code={:?} — \
                  error parsing model JSON (detail: {}).",
                     source_label, file_size, code, detail
                 );
-                load_err
+                failure
             })?;
             Ok(data)
         }
@@ -537,7 +549,7 @@ fn build_model_pair_from_data(
     file_size: usize,
     source_label: &str,
     plan: BuildPlan,
-) -> Result<LoadedModelPair, LoadError> {
+) -> Result<LoadedModelPair, LoadFailure> {
     let model_version = model_data.version.as_deref().unwrap_or("(unknown)");
     let weights_count = model_data.weights.len();
     // DEC-01b: publish the *resolved* expected sample rate of the root node.
@@ -710,7 +722,7 @@ fn build_and_prewarm_channel(
     channel_label: &str,
     plan: BuildPlan,
     map_invalid_sample_rate: bool,
-) -> Result<Box<crate::models::StaticModel>, LoadError> {
+) -> Result<Box<crate::models::StaticModel>, LoadFailure> {
     // Pass `prewarm = false` here so architectures with a build-time prewarm
     // (`SlimmableContainer`) do not run a duplicate pass before the explicit
     // `set_max_buffer_size` + `prewarm` sequence below.
@@ -730,20 +742,22 @@ fn build_and_prewarm_channel(
             source_label, file_size, code, channel_label, e
         );
         if map_invalid_sample_rate && code == NamErrorCode::NamJsonInvalidSampleRate {
-            nam_json::JsonError::InvalidSampleRate {
+            LoadFailure::from(LoadError::from(nam_json::JsonError::InvalidSampleRate {
                 value: model_data.sample_rate.unwrap_or(0.0),
                 reason: "nested declared sample rate must be a positive integer exactly representable as u32",
-            }
-            .into()
-        } else if is_topo {
-            LoadError::InvalidTopology {
-                code,
-                reason: e.reason().to_string(),
-            }
-        } else if code == NamErrorCode::WeightCountMismatch {
-            LoadError::DimensionMismatch(e.reason().to_string())
+            }))
         } else {
-            LoadError::ModelBuildFailed(e.to_string())
+            let legacy = if is_topo {
+                LoadError::InvalidTopology {
+                    code,
+                    reason: e.reason().to_string(),
+                }
+            } else if code == NamErrorCode::WeightCountMismatch {
+                LoadError::DimensionMismatch(e.reason().to_string())
+            } else {
+                LoadError::ModelBuildFailed(e.to_string())
+            };
+            LoadFailure::with_cause(legacy, e)
         }
     })?;
 
@@ -753,7 +767,7 @@ fn build_and_prewarm_channel(
     // never triggers buffer growth or memory reallocation on the RT hot-path.
     model
         .set_max_buffer_size(plan.max_buffer_size)
-        .map_err(|e| LoadError::Internal(e.to_string()))?;
+        .map_err(|e| LoadFailure::with_cause(LoadError::Internal(e.to_string()), e))?;
 
     // Prewarm state history: flushes receptive fields and recurrent cell states to
     // steady-state before audio processing starts.

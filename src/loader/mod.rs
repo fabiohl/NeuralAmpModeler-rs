@@ -38,7 +38,7 @@ pub use build::{
     load_and_build_wav_ir, load_and_build_wav_ir_from_bytes,
     load_and_build_wav_ir_from_bytes_named,
 };
-pub use error::LoadError;
+pub use error::{LoadError, LoadFailure};
 pub use loaded_model_pair::*;
 pub use model_loader::{ChannelMode, ModelLoader, PrewarmPolicy};
 pub use nam_json::JsonError;

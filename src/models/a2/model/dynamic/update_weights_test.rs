@@ -169,6 +169,77 @@ fn dynamic_runtime_updates_pack_multichannel_mixin_and_rechannel() {
 }
 
 #[test]
+fn dynamic_try_set_weights_finite_rejects_without_mutation() {
+    let shape = make_model(5, 7, GatingMode::None, 2, 1);
+    let count = count(&shape);
+    for n in [0, count - 1, count + 1] {
+        let mut fresh = make_model(5, 7, GatingMode::None, 2, 1);
+        let err = fresh.try_set_weights_finite(&vec![0.0f32; n]).unwrap_err();
+        assert_eq!(err.code(), NamErrorCode::WeightCountMismatch);
+    }
+
+    let initial = weights(count, 17);
+    let mut actual = make_model(5, 7, GatingMode::None, 2, 1);
+    let mut control = make_model(5, 7, GatingMode::None, 2, 1);
+    actual.try_set_weights_finite(&initial).unwrap();
+    control.set_weights(&initial).unwrap();
+    actual.set_max_buffer_size(128).unwrap();
+    control.set_max_buffer_size(128).unwrap();
+    actual.prewarm();
+    control.prewarm();
+    assert_eq!(actual.runtime_weight_count(), Ok(initial.len()));
+
+    let input: Vec<f32> = (0..128)
+        .map(|i| (2.0 * std::f32::consts::PI * 440.0 * (i as f32) / 48_000.0).sin())
+        .collect();
+    let mut warm_actual = vec![0.0f32; input.len()];
+    let mut warm_control = vec![0.0f32; input.len()];
+    actual.process(&input, &mut warm_actual);
+    control.process(&input, &mut warm_control);
+    assert!(
+        warm_actual
+            .iter()
+            .zip(&warm_control)
+            .all(|(a, b)| a.to_bits() == b.to_bits()),
+        "valid try_set_weights_finite must match set_weights before rejection"
+    );
+
+    let stored_before = stored_weights(&actual);
+    let head_before = actual.head_accum.to_vec();
+    let head_pos_before = actual.head_write_pos;
+    let starts_before = actual.layer_buffer_starts.clone();
+    for index in [0, count / 2, count - 1] {
+        for value in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            let mut invalid = initial.clone();
+            invalid[index] = value;
+            let err = actual.try_set_weights_finite(&invalid).unwrap_err();
+            assert_eq!(err.code(), NamErrorCode::NamJsonWeightNotFinite);
+            assert!(
+                err.reason().contains(&format!("weight[{index}]")),
+                "non-finite error must identify the offending index: {err}"
+            );
+            assert_eq!(actual.runtime_weight_count(), Ok(count));
+            assert_eq!(stored_weights(&actual), stored_before);
+            assert_eq!(&*actual.head_accum, head_before.as_slice());
+            assert_eq!(actual.head_write_pos, head_pos_before);
+            assert_eq!(actual.layer_buffer_starts, starts_before);
+        }
+    }
+
+    let mut probe_actual = vec![0.0f32; input.len()];
+    let mut probe_control = vec![0.0f32; input.len()];
+    actual.process(&input, &mut probe_actual);
+    control.process(&input, &mut probe_control);
+    assert!(
+        probe_actual
+            .iter()
+            .zip(&probe_control)
+            .all(|(a, b)| a.to_bits() == b.to_bits()),
+        "non-finite rejection must preserve coefficients and streaming state"
+    );
+}
+
+#[test]
 fn dynamic_runtime_updates_reject_atomically() {
     let mut model = make_model(5, 7, GatingMode::None, 2, 1);
     assert_eq!(

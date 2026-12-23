@@ -3220,6 +3220,7 @@ fn test_lstm_192k_long_drift_and_fragmentation_parity() {
     use neural_amp_modeler_rs::loader::nam_json::parse_nam_json;
     use neural_amp_modeler_rs::testing::perceptual::compute_snr_db;
     use neural_amp_modeler_rs::testing::reference_oracle::{PrecisionConfig, oracle_forward};
+    use sha2::{Digest, Sha256};
     use std::path::Path;
 
     if !ensure_render_compiled() {
@@ -3231,6 +3232,16 @@ fn test_lstm_192k_long_drift_and_fragmentation_parity() {
     }
 
     let bin = render_bin();
+    let sha256_of = |path: &Path| -> String {
+        let bytes = fs::read(path).expect("read file for sha256");
+        let digest = Sha256::digest(&bytes);
+        let mut out = String::with_capacity(digest.len() * 2);
+        for byte in digest {
+            use std::fmt::Write as _;
+            write!(&mut out, "{byte:02x}").expect("format sha256");
+        }
+        out
+    };
     let models_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/models");
     let temp_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/tmp_parity");
     fs::create_dir_all(&temp_dir).ok();
@@ -3244,6 +3255,15 @@ fn test_lstm_192k_long_drift_and_fragmentation_parity() {
     let sine: Vec<f32> = (0..total)
         .map(|i| 0.35 * ((i as f32) * 0.015).sin())
         .collect();
+
+    eprintln!(
+        "[lstm192] provenance engine_pkg={} render_bin={} render_sha256={} sr={} frames={} blocks=64,irregular=[13,37,128,256] resets=reset_before_each_run prewarm_on_reset=true windows=segments+cumulative_1s_5s",
+        env!("CARGO_PKG_VERSION"),
+        bin.display(),
+        sha256_of(&bin),
+        sr,
+        total,
+    );
 
     let run_pattern = |m: &mut dyn NamModel, sig: &[f32], pat: &[usize]| -> Vec<f32> {
         let mut out = vec![0.0f32; sig.len()];
@@ -3262,6 +3282,11 @@ fn test_lstm_192k_long_drift_and_fragmentation_parity() {
         let mpath = models_dir.join(model_name);
         let json = fs::read_to_string(&mpath).expect("read lstm fixture");
         let md = parse_nam_json(&json).expect("parse lstm fixture");
+        eprintln!(
+            "[lstm192] model={model_name} sha256={} architecture={}",
+            sha256_of(&mpath),
+            md.architecture,
+        );
 
         for (stim_name, sig) in [("v2_stress", &stress), ("sine", &sine)] {
             let in_wav = temp_dir.join(format!("lstm192_{model_name}_{stim_name}_{pid}_{seq}.wav"));
@@ -3302,6 +3327,10 @@ fn test_lstm_192k_long_drift_and_fragmentation_parity() {
 
             let full_snr_cpp = compute_snr_db(&cpp_out, &rust_64);
             let full_snr_f64 = compute_snr_db(&f64_sig, &rust_64);
+            let full_snr_cpp_f64 = compute_snr_db(&f64_sig, &cpp_out);
+            eprintln!(
+                "[lstm192] measured model={model_name} stimulus={stim_name} window=full[0..{total}] warmup={warm} rust_vs_cpp={full_snr_cpp:.2}dB rust_vs_f64={full_snr_f64:.2}dB cpp_vs_f64={full_snr_cpp_f64:.2}dB reset_invariance=bit_exact"
+            );
             // Measured (release @ 192 kHz, 960k samples):
             // - BossLSTM-1x16 v2_stress: Rust×C++ SNR=93.11 dB (win[240k..480k] 88.92 dB), Rust×f64=95.90 dB; sine: 109.75 dB / 108.18 dB
             // - BossLSTM-2x8  v2_stress: Rust×C++ SNR=106.43 dB, Rust×f64=105.81 dB; sine: 119.05 dB / 117.35 dB
@@ -3318,9 +3347,22 @@ fn test_lstm_192k_long_drift_and_fragmentation_parity() {
             ] {
                 let w_cpp = compute_snr_db(&cpp_out[s..e], &rust_64[s..e]);
                 let w_f64 = compute_snr_db(&f64_sig[s..e], &rust_64[s..e]);
+                let w_cpp_f64 = compute_snr_db(&f64_sig[s..e], &cpp_out[s..e]);
+                eprintln!(
+                    "[lstm192] measured model={model_name} stimulus={stim_name} window=[{s}..{e}] rust_vs_cpp={w_cpp:.2}dB rust_vs_f64={w_f64:.2}dB cpp_vs_f64={w_cpp_f64:.2}dB"
+                );
                 assert!(
                     w_cpp > 80.0 && w_f64 > 80.0,
                     "{model_name} ({stim_name}) win[{s}..{e}] SNR regressed: vs_cpp={w_cpp:.2}, vs_f64={w_f64:.2}"
+                );
+            }
+            for secs in 1..=5usize {
+                let end = secs * sr as usize;
+                let c_rust = compute_snr_db(&rust_64[..end], &cpp_out[..end]);
+                let f_rust = compute_snr_db(&rust_64[..end], &f64_sig[..end]);
+                let f_cpp = compute_snr_db(&cpp_out[..end], &f64_sig[..end]);
+                eprintln!(
+                    "[lstm192] measured model={model_name} stimulus={stim_name} window=[0..{end}] ({secs}s) rust_vs_cpp={c_rust:.2}dB rust_vs_f64={f_rust:.2}dB cpp_vs_f64={f_cpp:.2}dB"
                 );
             }
 

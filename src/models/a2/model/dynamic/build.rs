@@ -20,6 +20,25 @@ use crate::models::a2::weights_layout::{
 use super::WaveNetA2Dyn;
 
 impl WaveNetA2Dyn {
+    /// Loads weights after rejecting non-finite values before any mutation.
+    ///
+    /// This is the additive, validation-first entry point for untrusted weight
+    /// streams. It scans the complete slice for `NaN`/`±Inf` before delegating
+    /// to [`Self::set_weights`]. A non-finite value returns
+    /// [`NamErrorCode::NamJsonWeightNotFinite`] and leaves coefficients,
+    /// cached layout and streaming state untouched.
+    ///
+    /// Finite streams keep the exact [`Self::set_weights`] semantics. Errors
+    /// other than non-finite values (for example a wrong count) retain the
+    /// legacy contract and are not guaranteed to be state-preserving.
+    ///
+    /// [`Self::set_weights`] remains available for compatibility and does not
+    /// validate every coefficient.
+    pub fn try_set_weights_finite(&mut self, weights: &[f32]) -> Result<(), ModelError> {
+        super::super::set_weights::ensure_finite_weights(weights, "try_set_weights_finite")?;
+        self.set_weights(weights)
+    }
+
     /// Loads weights from a flat f32 slice in A2 stream order.
     ///
     /// Convenience wrapper: starts at position 0 and checks exhaustion.

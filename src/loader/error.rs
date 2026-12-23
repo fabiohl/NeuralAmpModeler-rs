@@ -9,6 +9,7 @@ use super::namb::NambError;
 use super::wav::WavError;
 use crate::common::diagnostics::NamErrorCode;
 use crate::models::ModelError;
+use std::fmt;
 use thiserror::Error;
 
 /// Public error returned by [`load_and_build_model`](crate::loader::load_and_build_model)
@@ -171,6 +172,88 @@ impl LoadError {
             Self::ModelBuildFailed(_) => NamErrorCode::ModelBuildFailed,
             Self::Internal(_) => NamErrorCode::ModelBuildFailed,
         }
+    }
+}
+
+/// Failure returned by [`ModelLoader::load_detailed`](crate::loader::ModelLoader::load_detailed).
+///
+/// Wraps the legacy [`LoadError`] classification with the typed cause that the
+/// classification may have consumed. [`LoadFailure::error`] and
+/// [`LoadFailure::code`] are identical to what [`ModelLoader::load`](crate::loader::ModelLoader::load)
+/// reports for the same input, and the legacy variants keep their shape. The
+/// cause is additional information only.
+///
+/// [`LoadFailure::cause`] is `None` when the classification was derived from data
+/// already reduced to text or a code before the capture point; no typed source is
+/// invented in that case.
+#[derive(Debug)]
+#[non_exhaustive]
+pub struct LoadFailure {
+    error: LoadError,
+    cause: Option<Box<dyn std::error::Error + Send + Sync + 'static>>,
+}
+
+impl LoadFailure {
+    /// Pairs a legacy classification with the typed cause it would otherwise discard.
+    pub(crate) fn with_cause(
+        error: LoadError,
+        cause: impl std::error::Error + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            error,
+            cause: Some(Box::new(cause)),
+        }
+    }
+
+    /// Returns the legacy classification, identical to the error of [`ModelLoader::load`](crate::loader::ModelLoader::load).
+    pub fn error(&self) -> &LoadError {
+        &self.error
+    }
+
+    /// Consumes the failure and returns the legacy classification.
+    pub fn into_error(self) -> LoadError {
+        self.error
+    }
+
+    /// Returns the diagnostic code of the failure, as [`LoadError::code`] does.
+    pub fn code(&self) -> NamErrorCode {
+        self.error.code()
+    }
+
+    /// Returns the typed cause when one is available.
+    ///
+    /// Downcast the result with `downcast_ref::<T>()` to inspect the concrete type,
+    /// for example [`JsonError`] or [`ModelError`]. Returns `None` when the failure
+    /// carries no typed source.
+    pub fn cause(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match &self.cause {
+            Some(cause) => Some(cause.as_ref()),
+            None => std::error::Error::source(&self.error),
+        }
+    }
+}
+
+impl fmt::Display for LoadFailure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(&self.error, f)
+    }
+}
+
+impl std::error::Error for LoadFailure {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        self.cause()
+    }
+}
+
+impl From<LoadError> for LoadFailure {
+    fn from(error: LoadError) -> Self {
+        Self { error, cause: None }
+    }
+}
+
+impl From<LoadFailure> for LoadError {
+    fn from(failure: LoadFailure) -> Self {
+        failure.error
     }
 }
 

@@ -70,12 +70,8 @@ pins that distinction. When combined with runtime weight updates
 the precomputed override flag remains active until the caller calls
 `use_conditioned_modulation()` or replaces the override.
 
-A schema-1 adapter can retain its original control-network coefficients and
-prepare a canonical A2 inference model with constant activation-pre FiLM
-projections. It then installs the evaluated gamma/beta once for each host block.
-That conversion, skip-head/DC ordering, restored controls, reset and full-chain
-performance need separate validation. No stationary snapshot speedup is implied
-for a dynamic FiLM path.
+This API does not provide a loader or evaluator for a parametric model format.
+See [Parametric model support](hyperwavenet-spec.md) for the current scope.
 
 ## Checks
 

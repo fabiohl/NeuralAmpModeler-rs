@@ -354,8 +354,8 @@ pub mod prelude {
     pub use crate::dsp::smoother::ParamSmoother;
     pub use crate::dsp::utils::DelayLine;
     pub use crate::loader::{
-        ChannelMode, JsonError, LoadError, LoadOptions, LoadedModelPair, ModelLoader, NambError,
-        PrewarmPolicy, load_and_build_model, load_and_build_model_from_bytes,
+        ChannelMode, JsonError, LoadError, LoadFailure, LoadOptions, LoadedModelPair, ModelLoader,
+        NambError, PrewarmPolicy, load_and_build_model, load_and_build_model_from_bytes,
         load_and_build_model_from_bytes_named,
     };
     pub use crate::models::{ModelError, ModelGeometryError, NamModel, StaticModel};

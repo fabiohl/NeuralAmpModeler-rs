@@ -159,7 +159,7 @@ and `ModelLoader::channel_mode`.
   — expected, not a defect.
 - On aarch64 targets the AVX-512 items do not exist (§2), so their absence from
   aarch64 docs is correct; the badge vocabulary never over-claims there.
-- `cargo clippy` does **not** run rustdoc; CI doc coverage is limited to the `x86_64-linux` host `utils/lints.sh` run (`cargo doc --all-features`) plus this matrix's local verification below.
+- `cargo clippy` does **not** run rustdoc. In CI, both Linux lints jobs (`x86_64-linux` and `linux-arm64`) run stable host `cargo doc` through `utils/lints.sh`, `macos-latest` runs native `cargo doc --locked --lib --no-deps --all-features` for `aarch64-apple-darwin`, and the Windows MSVC matrix runs the same native `cargo doc` for `x86_64-pc-windows-msvc` / `aarch64-pc-windows-msvc` only when `nam_preflight` sets `WIN_HOST_READY=1`; a conditioned job does not prove it executed.
 
 ## 5. Verification status (commit `1691491`)
 
@@ -170,9 +170,12 @@ The AVX-512 symbols are absent from the three aarch64 doc trees (verified by gre
 the only AVX-512 mention visible there is the `avx512` feature row in the crate-level
 feature table, which accurately documents that the feature is experimental and x86_64-only.
 
-CI (GitHub Actions, `.github/workflows/ci.yml`) runs per-target doc builds only on
-`x86_64-linux` via `./utils/lints.sh`, whose phase 5 is stable host `cargo doc --all-features`;
-the other four targets are not doc-built in CI.
+CI (GitHub Actions, `.github/workflows/ci.yml`) runs stable host `cargo doc` on both
+Linux lints jobs (`x86_64-unknown-linux-gnu` and `aarch64-unknown-linux-gnu`), a native
+`cargo doc` step on `macos-latest` (`aarch64-apple-darwin`), and a native `cargo doc`
+step on the Windows MSVC matrix (`x86_64-pc-windows-msvc` and `aarch64-pc-windows-msvc`)
+only when `nam_preflight` sets `WIN_HOST_READY=1`; a conditioned job does not prove it executed.
+CI does not run the nightly `--cfg docsrs` five-target sweep (`utils/docsrs-check.sh`).
 docs.rs publication evidence is unavailable until the next crates.io release.
 
 ### Open GAPs (not evidence of conformance)
@@ -181,11 +184,16 @@ docs.rs publication evidence is unavailable until the next crates.io release.
 - **GAP-docs-2:** `utils/docsrs-check.sh` (nightly, five targets) not executed: it
   requires operator authorization; covers intra-doc-link/doc(cfg) diagnostics that
   stable rustdoc does not report.
-- **GAP-docs-3:** CI doc coverage is host-only; per-target rustdoc warnings on the
-  four non-Linux targets are verified locally only, not enforced in CI.
-- **GAP-cfg-1 (closed):** Default `x86_64` release artifacts are audited in the
-  `isa-codegen` phase of `utils/tests-long.sh` via `objdump -d` to confirm zero
-  `zmm`/opmask EVEX instructions when `avx512` is not enabled. On `aarch64`,
+- **GAP-docs-3:** CI stable rustdoc coverage is per-target through the two Linux
+  lints jobs, the native macOS ARM64 step, and the Windows MSVC step (the last runs
+  only when `WIN_HOST_READY=1`, so job presence does not prove execution). CI does
+  not run the nightly `--cfg docsrs` sweep for the five targets (see GAP-docs-2).
+- **GAP-cfg-1 (closed for its stated scope):** the `isa-codegen` phase of
+  `utils/tests-long.sh` disassembles linked `x86_64` release executables
+  (`simd_probe`, `isa_contract`) with `objdump -d`/`llvm-objdump -d` and fails
+  closed on `zmm`/opmask patterns when `avx512` is not enabled. This pattern scan
+  does not cover every EVEX encoding and is not part of the quick/CI gates; the
+  compile-time `nam_avx512` omission remains the primary guarantee. On `aarch64`,
   `nam_avx512` is never emitted by construction.
 
 ## 6. Rules for new gated public items

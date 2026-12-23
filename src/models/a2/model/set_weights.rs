@@ -28,6 +28,25 @@ use crate::models::a2::weights_layout::{
 };
 
 impl<const CH: usize> WaveNetA2<CH> {
+    /// Loads weights after rejecting non-finite values before any mutation.
+    ///
+    /// This is the additive, validation-first entry point for untrusted weight
+    /// streams. It scans the complete slice for `NaN`/`±Inf` before delegating
+    /// to [`Self::set_weights`]. A non-finite value returns
+    /// [`NamErrorCode::NamJsonWeightNotFinite`] and leaves coefficients and
+    /// streaming state untouched.
+    ///
+    /// Finite streams keep the exact [`Self::set_weights`] semantics. Errors
+    /// other than non-finite values (for example a wrong count) retain the
+    /// legacy contract and must not be treated as atomic guarantees.
+    ///
+    /// [`Self::set_weights`] remains available for compatibility and does not
+    /// validate every coefficient.
+    pub fn try_set_weights_finite(&mut self, weights: &[f32]) -> Result<(), ModelError> {
+        ensure_finite_weights(weights, "try_set_weights_finite")?;
+        self.set_weights(weights)
+    }
+
     /// Loads weights from a flat f32 slice in the exact A2 stream order.
     ///
     /// ## Weight order (mirrors `a2_fast.cpp:196-282`)
@@ -239,6 +258,22 @@ impl<const CH: usize> WaveNetA2<CH> {
 // =============================================================================
 // Private helpers for set_weights
 // =============================================================================
+
+/// Rejects non-finite values before a weight loader mutates model state.
+#[inline]
+pub(crate) fn ensure_finite_weights(weights: &[f32], method: &str) -> Result<(), ModelError> {
+    if let Some((index, value)) = weights
+        .iter()
+        .enumerate()
+        .find(|(_, value)| !value.is_finite())
+    {
+        return Err(ModelError::new(
+            NamErrorCode::NamJsonWeightNotFinite,
+            format!("{method}: weight[{index}] is not finite (value: {value:e})"),
+        ));
+    }
+    Ok(())
+}
 
 /// Reads a contiguous slice of `n` f32 values from `weights[pos..]`,
 /// advancing `pos`. Returns an error with the label if out of bounds.

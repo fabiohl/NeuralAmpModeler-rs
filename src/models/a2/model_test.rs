@@ -303,7 +303,8 @@ fn test_set_weights_process_smoke_ch8() {
 
 // ── set_weights finitude & bounds tests ─────────────────────────────
 
-/// NaN in weight stream: currently accepted silently (F1 documents the gap).
+/// Legacy `set_weights` remains unvalidated for general coefficients; the
+/// additive `try_set_weights_finite` path rejects non-finite streams.
 #[test]
 fn test_set_weights_with_nan_ch3() {
     let mut model = WaveNetA2::<3>::new().unwrap();
@@ -313,7 +314,7 @@ fn test_set_weights_with_nan_ch3() {
     let result = model.set_weights(&weights);
     assert!(
         result.is_ok(),
-        "NaN in weights is currently accepted silently: {result:?}"
+        "legacy set_weights does not validate general coefficients: {result:?}"
     );
 }
 
@@ -326,7 +327,7 @@ fn test_set_weights_with_inf_ch3() {
     let result = model.set_weights(&weights);
     assert!(
         result.is_ok(),
-        "Infinity in weights is currently accepted silently: {result:?}"
+        "legacy set_weights does not validate general coefficients: {result:?}"
     );
 }
 
@@ -339,7 +340,7 @@ fn test_set_weights_with_neg_inf_ch3() {
     let result = model.set_weights(&weights);
     assert!(
         result.is_ok(),
-        "negative Infinity is currently accepted silently: {result:?}"
+        "legacy set_weights does not validate general coefficients: {result:?}"
     );
 }
 
@@ -441,6 +442,86 @@ fn test_set_weights_empty_slice_ch8() {
         err_msg.reason().contains("stream exhausted"),
         "error should mention exhaustion: {err_msg}"
     );
+}
+
+fn assert_static_try_set_weights_finite<const CH: usize>() {
+    let count = a2_weight_count::<CH>();
+    let initial = make_test_weights(count, 42);
+
+    let mut fresh = WaveNetA2::<CH>::new().unwrap();
+    for n in [0, count - 1, count + 1] {
+        let err = fresh.try_set_weights_finite(&vec![0.0f32; n]).unwrap_err();
+        assert_eq!(
+            err.code(),
+            crate::common::diagnostics::NamErrorCode::WeightCountMismatch,
+            "wrong-sized finite stream must keep legacy count error"
+        );
+    }
+    assert!(!fresh.has_weights());
+
+    let mut model = WaveNetA2::<CH>::new().unwrap();
+    let mut control = WaveNetA2::<CH>::new().unwrap();
+    model.try_set_weights_finite(&initial).unwrap();
+    control.set_weights(&initial).unwrap();
+    model.set_max_buffer_size(128).unwrap();
+    control.set_max_buffer_size(128).unwrap();
+    model.prewarm();
+    control.prewarm();
+
+    let input: Vec<f32> = (0..128)
+        .map(|i| (2.0 * std::f32::consts::PI * 440.0 * (i as f32) / 48_000.0).sin())
+        .collect();
+    let mut warm_model = vec![0.0f32; input.len()];
+    let mut warm_control = vec![0.0f32; input.len()];
+    model.process(&input, &mut warm_model);
+    control.process(&input, &mut warm_control);
+    assert!(warm_model.iter().all(|v| v.is_finite()));
+    assert!(
+        warm_model
+            .iter()
+            .zip(&warm_control)
+            .all(|(a, b)| a.to_bits() == b.to_bits()),
+        "valid try_set_weights_finite must match legacy set_weights before rejection"
+    );
+
+    for index in [0, count / 2, count - 1] {
+        for value in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            let mut invalid = initial.clone();
+            invalid[index] = value;
+            let err = model.try_set_weights_finite(&invalid).unwrap_err();
+            assert_eq!(
+                err.code(),
+                crate::common::diagnostics::NamErrorCode::NamJsonWeightNotFinite
+            );
+            assert!(
+                err.reason().contains(&format!("weight[{index}]")),
+                "non-finite error must identify the offending index: {err}"
+            );
+            assert!(model.has_weights());
+        }
+    }
+
+    let mut probe_model = vec![0.0f32; input.len()];
+    let mut probe_control = vec![0.0f32; input.len()];
+    model.process(&input, &mut probe_model);
+    control.process(&input, &mut probe_control);
+    assert!(
+        probe_model
+            .iter()
+            .zip(&probe_control)
+            .all(|(a, b)| a.to_bits() == b.to_bits()),
+        "non-finite rejection must preserve coefficients and streaming state"
+    );
+}
+
+#[test]
+fn test_try_set_weights_finite_ch3() {
+    assert_static_try_set_weights_finite::<3>();
+}
+
+#[test]
+fn test_try_set_weights_finite_ch8() {
+    assert_static_try_set_weights_finite::<8>();
 }
 
 // ── Block invariance & negative tests ─────────────────────────────────

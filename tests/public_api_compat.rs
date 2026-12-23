@@ -161,3 +161,145 @@ fn load_error_legacy_json_classification_is_stable() {
         "Unsupported model architecture or topology: Invalid version format: not-semver"
     );
 }
+
+/// S1.1: `ModelLoader::load_detailed` reports the same legacy `LoadError` and
+/// `NamErrorCode` as `ModelLoader::load`, and exposes the typed cause that the
+/// legacy variant discards. Pinned through the bytes and the file entry points.
+#[test]
+fn load_detailed_matches_legacy_classification_and_exposes_typed_cause() {
+    use neural_amp_modeler_rs::SystemSnapshot;
+    use neural_amp_modeler_rs::loader::{JsonError, LoadError, ModelLoader, NambError};
+    use neural_amp_modeler_rs::models::ModelError;
+    use std::error::Error;
+
+    let sys = SystemSnapshot::capture();
+
+    let cases: [(&str, &str); 4] = [
+        (
+            "non_finite",
+            r#"{"version":"0.5.0","architecture":"LSTM","config":{"num_layers":1,"input_size":1,"hidden_size":8},"weights":[1e39],"sample_rate":48000}"#,
+        ),
+        (
+            "topology_limit",
+            r#"{"version":"0.5.0","architecture":"LSTM","config":{"num_layers":1,"input_size":1,"hidden_size":513},"weights":[],"sample_rate":48000}"#,
+        ),
+        (
+            "invalid_version",
+            r#"{"version":"not-semver","architecture":"LSTM","config":{"layers":[]},"weights":[],"sample_rate":48000}"#,
+        ),
+        ("invalid_syntax", "{ invalid json syntax"),
+    ];
+
+    for (name, json) in cases {
+        let legacy = ModelLoader::from_bytes_named(json.as_bytes(), "case.nam")
+            .load(&sys)
+            .expect_err(name);
+        let detailed = ModelLoader::from_bytes_named(json.as_bytes(), "case.nam")
+            .load_detailed(&sys)
+            .expect_err(name);
+
+        assert_eq!(
+            format!("{:?}", detailed.error()),
+            format!("{legacy:?}"),
+            "{name}"
+        );
+        assert_eq!(detailed.to_string(), legacy.to_string(), "{name}");
+        assert_eq!(detailed.code(), legacy.code(), "{name}");
+        assert!(
+            detailed.cause().is_some(),
+            "{name}: typed JSON cause must be exposed"
+        );
+        assert!(
+            detailed
+                .cause()
+                .is_some_and(|c| c.downcast_ref::<JsonError>().is_some()),
+            "{name}: cause must be a JsonError"
+        );
+    }
+
+    let non_finite = ModelLoader::from_bytes_named(cases[0].1.as_bytes(), "case.nam")
+        .load_detailed(&sys)
+        .expect_err("non-finite weight must be rejected");
+    assert!(matches!(non_finite.error(), LoadError::NonFiniteWeights));
+    assert!(matches!(
+        non_finite
+            .cause()
+            .and_then(|c| c.downcast_ref::<JsonError>()),
+        Some(JsonError::WeightNotFinite { .. })
+    ));
+    assert!(
+        non_finite.source().is_some(),
+        "std::error::Error::source must expose the cause"
+    );
+
+    let syntax = ModelLoader::from_bytes_named(cases[3].1.as_bytes(), "case.nam")
+        .load_detailed(&sys)
+        .expect_err("invalid syntax must be rejected");
+    assert!(matches!(syntax.error(), LoadError::Json(_)));
+    let serde_cause = syntax
+        .cause()
+        .and_then(|c| c.downcast_ref::<JsonError>())
+        .and_then(|e| e.source())
+        .and_then(|c| c.downcast_ref::<serde_json::Error>());
+    assert!(
+        serde_cause.is_some_and(|e| e.is_syntax() || e.is_eof() || e.is_data()),
+        "serde_json::Error must remain reachable through the JsonError source"
+    );
+
+    let unknown_arch = ModelLoader::from_bytes_named(
+        br#"{"version":"0.5.0","architecture":"NoSuchArchitecture","config":{},"weights":[],"sample_rate":48000}"#,
+        "case.nam",
+    )
+    .load_detailed(&sys)
+    .expect_err("unknown architecture must be rejected");
+    // Legacy `LoadError::code()` for `ModelBuildFailed` stays `ModelBuildFailed`;
+    // the typed `ModelError` cause keeps the precise dispatcher code.
+    assert_eq!(unknown_arch.code(), NamErrorCode::ModelBuildFailed);
+    let model_error = unknown_arch
+        .cause()
+        .and_then(|c| c.downcast_ref::<ModelError>())
+        .expect("dispatcher failure must expose its ModelError");
+    assert_eq!(model_error.code(), NamErrorCode::UnsupportedArchitecture);
+    assert!(unknown_arch.to_string().contains(model_error.reason()));
+
+    let io = ModelLoader::from_path("/nonexistent/s1_1_missing.nam")
+        .load_detailed(&sys)
+        .expect_err("missing file must be rejected");
+    assert!(matches!(io.error(), LoadError::Io(_)));
+    assert!(
+        io.cause()
+            .is_some_and(|c| c.downcast_ref::<std::io::Error>().is_some())
+    );
+
+    let namb = ModelLoader::from_bytes_named(b"BMAN\x00\x00\x00\x00", "case.namb")
+        .load_detailed(&sys)
+        .expect_err("truncated namb must be rejected");
+    assert!(matches!(namb.error(), LoadError::Namb(_)));
+    assert!(
+        namb.cause()
+            .is_some_and(|c| c.downcast_ref::<NambError>().is_some())
+    );
+
+    let sentinel = "S1_1_SENSITIVE_SENTINEL";
+    let leaky = format!(
+        r#"{{"version":"0.5.0","architecture":"LSTM","config":{{"num_layers":1,"input_size":1,"hidden_size":513}},"weights":[],"sample_rate":48000,"metadata":{{"name":"{sentinel}"}}}}"#
+    );
+    let leaky_failure = ModelLoader::from_bytes_named(leaky.as_bytes(), "case.nam")
+        .load_detailed(&sys)
+        .expect_err("topology limit must be rejected");
+    let rendered = format!(
+        "{leaky_failure} {leaky_failure:?} {:?}",
+        leaky_failure.cause()
+    );
+    assert!(
+        !rendered.contains(sentinel),
+        "unrelated metadata must not appear in the detailed diagnostic"
+    );
+}
+
+#[test]
+fn load_failure_is_send_sync_error() {
+    fn assert_bounds<T: std::error::Error + Send + Sync + 'static>() {}
+    assert_bounds::<neural_amp_modeler_rs::loader::LoadFailure>();
+    assert_bounds::<neural_amp_modeler_rs::loader::LoadError>();
+}

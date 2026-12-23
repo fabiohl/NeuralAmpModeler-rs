@@ -5,6 +5,29 @@ Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights 
 
 # Runtime A2 weight updates
 
+## Validated direct loading
+
+For untrusted direct weight streams, `WaveNetA2::<3>::try_set_weights_finite`,
+`WaveNetA2::<8>::try_set_weights_finite` and
+`WaveNetA2Dyn::try_set_weights_finite` are additive preflight entry points. They
+scan the complete slice for `NaN` and `±Inf` before calling `set_weights`; a
+non-finite value returns `ModelError` with
+`NamErrorCode::NamJsonWeightNotFinite`, reports the offending index in the
+reason, and leaves coefficients, cached layout and streaming state unchanged.
+Finite streams retain the exact `set_weights` semantics, including its
+`WeightCountMismatch`/exhaustion errors.
+
+The legacy `set_weights` entry points remain available and are not a validation
+boundary for general coefficients; use the validated symbols for untrusted
+input. Only non-finite preflight rejection is atomic. Other `set_weights` errors
+follow the legacy behavior: the static model commits locally, while a dynamic
+stream can be partially consumed and invalidate its cached runtime layout.
+
+`WaveNetA2Cascade` has no `set_weights`: its arrays are loaded individually
+before cascade construction (through either `WaveNetA2Dyn::set_weights` or
+`try_set_weights_finite`), and `WaveNetA2Cascade::update_weights` already
+validates the full concatenated stream and global `head_scale` atomically.
+
 `WaveNetA2::<3>::update_weights`, `WaveNetA2::<8>::update_weights` and
 `WaveNetA2Dyn::update_weights` replace coefficients in an already loaded A2
 model. They accept the same serialized NAM weight order as `set_weights`,
@@ -62,8 +85,9 @@ design.
 
 ## Scope and parametric models
 
-This API is a first primitive for hypernetwork-produced weights, not a parametric
-model loader. Supported layouts are:
+These APIs update already-loaded models; they do not load parametric model
+formats. See [Parametric model support](hyperwavenet-spec.md) for the current
+scope. Supported layouts are:
 
 - Canonical 23-layer static CH=3/8 models (with or without active FiLM slots).
 
@@ -101,11 +125,6 @@ the separate global scale before modifying any array. Reading the current
 arrays accounts for replacements through the public array list without walking
 their layers. An invalid count, non-finite coefficient or unsupported destination
 in the last array cannot partially update the first.
-
-End-to-end HyperWaveNet support still needs the hypernetwork evaluator, remaining
-main-network layouts, control metadata, parameter normalization and a loader.
-Concat and FiLM conditioning need separate APIs. This change alone does not enable
-loading or playing those parametric model families.
 
 ## Validation
 
