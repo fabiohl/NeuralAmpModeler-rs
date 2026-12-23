@@ -16,7 +16,7 @@ the build scripts.
 `x86-64-v3` enforcement), and the `cfg`/`cfg_attr` attributes in `src/`. If this
 document and the source disagree, the source wins — file an issue.
 
-**Snapshot:** audited against commit `b683d20` (`rustc 1.100.1`). Counts reflect that baseline.
+**Inventory:** counts verified against the current `src/` tree (`rustc 1.100.1`).
 
 ## 1. Build-time gates at a glance
 
@@ -28,7 +28,7 @@ document and the source disagree, the source wins — file an issue.
 | `pinned`                               | Cargo feature                           | any                      | no      | Nothing in `src/`. Only lifts `required-features` on the `rt_pinned` / `soak_pinned` test targets (used by `utils/tests-long.sh`).                                                     |
 | `avx512`                               | Cargo feature                           | **x86_64 only** (see §2) | no      | Opt-in, experimental AVX-512 kernels and dispatch for research and cross-ISA validation. Never a default; not a production recommendation.                                             |
 | `rt-hardening`                         | Cargo feature                           | Linux, macOS             | no      | `rt_hardening` module: THP/`mlockall`/`SCHED_FIFO`/affinity/`/dev/cpu_dma_latency` (Linux); QoS/time-constraint/`mlock_region`/Audio Workgroups (macOS). Compile-time no-op elsewhere. |
-| `on-demand`                            | Cargo feature                           | any                      | no      | Internal diagnostic probes (`wavenet_ch12_diagnostic_test`, `tsc_test`). Never enabled by CI or release scripts.                                                                      |
+| `on-demand`                            | Cargo feature                           | any                      | no      | Internal diagnostic probes (`wavenet_ch12_diagnostic_test`, `tsc_test`). Never enabled by CI or release scripts.                                                                       |
 | `nam_avx512`                           | custom `cfg` (build.rs)                 | x86_64 only              | no      | The **actual compilation gate** for every AVX-512 kernel. Emitted only when `CARGO_FEATURE_AVX512` is set **and** `CARGO_CFG_TARGET_ARCH == "x86_64"`. Never emitted otherwise.        |
 | `docsrs`                               | custom `cfg` (docs.rs / `RUSTDOCFLAGS`) | docs builds              | n/a     | Enables `#![feature(doc_cfg)]` and the `doc(cfg(...))` badges on gated items. No runtime effect.                                                                                       |
 | `target_arch = "x86_64"` / `"aarch64"` | built-in                                | —                        | —       | Compile-time baseline selection (AVX2+FMA vs NEON), intrinsic implementations, `SystemSnapshot` feature detection.                                                                     |
@@ -48,7 +48,7 @@ compiles AVX-512 code, never enables `rt-hardening`, and never exposes test hook
    the feature is enabled and the target is `x86_64`**. On aarch64 the cfg is never
    emitted, so `--features avx512` compiles **zero** AVX-512 code there.
 3. All AVX-512 kernels, dispatch tables and test hooks are gated on
-   `#[cfg(nam_avx512)]` (242 `nam_avx512` occurrences in `src/` at the snapshot commit, including test sources), never on
+   `#[cfg(nam_avx512)]` (242 `nam_avx512` occurrences in `src/`, including test sources), never on
    `#[cfg(feature = "avx512")]` alone. On `aarch64` the AVX-512 surface does not exist.
 4. Rustdoc badges use `#[cfg_attr(docsrs, doc(cfg(feature = "avx512")))]` so docs.rs
    renders "This is supported on crate feature `avx512` only" on the gated items.
@@ -64,7 +64,7 @@ itself is gated on `#[cfg(nam_avx512)]`.
 
 ## 3. Inventory of gated public items
 
-All counts are at the snapshot commit and cover non-test sources. Private kernels
+All counts are for the current tree and cover non-test sources. Private kernels
 share the same gates.
 
 ### 3.1 `feature = "testing"` (21 `doc(cfg(feature = "testing"))` attributes + `arch` + `ExactLatencyReservoir`)
@@ -103,12 +103,12 @@ runtime probes; callers must still respect the compile-time gate.
 
 ### 3.3 `feature = "heap-audit"`
 
-| Item                                                                   | Path                       |
-|:---------------------------------------------------------------------- |:-------------------------- |
-| `common::alloc_audit` module                                           | `src/common/mod.rs`        |
+| Item                                                                   | Path                                |
+|:---------------------------------------------------------------------- |:----------------------------------- |
+| `common::alloc_audit` module                                           | `src/common/mod.rs`                 |
 | `testing::pipeline_test_util::infra::{TrackingGuard, get_alloc_count}` | `src/testing/pipeline_test_util.rs` |
-| `common::panic_hook::format_panic_report_for_audit_test`               | `src/common/panic_hook.rs` |
-| `dsp::telemetry::ExactLatencyReservoir` (also enabled under `testing`) | `src/dsp/telemetry.rs`     |
+| `common::panic_hook::format_panic_report_for_audit_test`               | `src/common/panic_hook.rs`          |
+| `dsp::telemetry::ExactLatencyReservoir` (also enabled under `testing`) | `src/dsp/telemetry.rs`              |
 
 ### 3.4 `feature = "fft-radix4-planner"`
 

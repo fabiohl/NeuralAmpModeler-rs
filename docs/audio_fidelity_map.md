@@ -13,16 +13,16 @@ The upstream `.nam` and `.namb` specifications define only: network topology (Wa
 
 ## Quick Reference Summary
 
-| #     | Design Factor               | Spec? | Mandatory?                       | User Control  | Audio Fidelity & Latency Impact                                                                                             | Operational Status  |
-|:-----:|:--------------------------- |:-----:|:--------------------------------:|:-------------:|:--------------------------------------------------------------------------------------------------------------------------- |:-------------------:|
-| **1** | **Native f32 Weights**      | ❌    | ✅ Yes                           | ❌ No         | Unquantized FP32 matching NAMCore; eliminates quantization drift and L1 cache decompression penalty.                        | ✅ Active           |
-| **2** | **Activation Precision**    | ❌    | ✅ Default (Standard)            | ✅ Host / API | Standard (exact polynomial): ~103–150 dB SNR; Fast (Padé): −53 dB error (WaveNet) / recurrent drift (LSTM).                 | ✅ Active           |
-| **3** | **LSTM State Precision**    | ❌    | ✅ Yes                           | ❌ No         | Interop ESR $\sim 10^{-11} \text{ to } 10^{-13}$ vs NAMCore; tracks f64 oracle to $\sim 10^{-12} \text{ to } 10^{-13}$.     | ✅ Active           |
-| **4** | **Polyphase Resampler**     | ❌    | ✅ When $f_s \neq 48\text{ kHz}$ | ❌ No         | 64-tap minimum-phase sinc FIR; measured passband ripple $0.042$–$0.048\text{ dB}$ (20 Hz–16 kHz, 48 kHz roundtrip); stopband design target $\ge 105\text{ dB}$ above the transition band (see line 119). 48 kHz bypass. | ✅ Active           |
-| **5** | **Neural Oversampling**     | ❌    | ❌ Off by default                | ✅ Host / API | Multi-stage Kaiser half-band FIR; suppresses aliasing; adds 12/18 samples latency; recurrent time-constant shift in LSTMs.  | ✅ Active           |
-| **6** | **Denormal Prevention**     | ❌    | ✅ Yes                           | ❌ No         | Hardware MXCSR/FPCR FTZ/DAZ is reasserted per callback; no fixed DC dither enters the nonlinear model.                      | ✅ Active           |
-| **7** | **Adaptive Compute**        | ❌    | ✅ Default (Auto)                | ✅ Host / API | Graceful fallback FSM (Full → Reduced → Minimal) under CPU spikes to prevent xruns.                                         | ✅ Active           |
-| **8** | **CabSim UPOLS Partitions** | ❌    | ✅ Host policy                   | ✅ Host / API | Uniform-partitioned overlap-save FIR; zero frequency distortion; trades latency ($P$ samples) vs FFT event rate ($f_s/P$).  | ✅ Active           |
+| #     | Design Factor               | Spec? | Mandatory?                       | User Control  | Audio Fidelity & Latency Impact                                                                                                                                                                                         | Operational Status |
+|:-----:|:--------------------------- |:-----:|:--------------------------------:|:-------------:|:----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |:------------------:|
+| **1** | **Native f32 Weights**      | ❌    | ✅ Yes                           | ❌ No         | Unquantized FP32 matching NAMCore; eliminates quantization drift and L1 cache decompression penalty.                                                                                                                    | ✅ Active          |
+| **2** | **Activation Precision**    | ❌    | ✅ Default (Standard)            | ✅ Host / API | Standard (exact polynomial): ~103–150 dB SNR; Fast (Padé): −53 dB error (WaveNet) / recurrent drift (LSTM).                                                                                                             | ✅ Active          |
+| **3** | **LSTM State Precision**    | ❌    | ✅ Yes                           | ❌ No         | Interop ESR $\sim 10^{-11} \text{ to } 10^{-13}$ vs NAMCore; tracks f64 oracle to $\sim 10^{-12} \text{ to } 10^{-13}$.                                                                                                 | ✅ Active          |
+| **4** | **Polyphase Resampler**     | ❌    | ✅ When $f_s \neq 48\text{ kHz}$ | ❌ No         | 64-tap minimum-phase sinc FIR; measured passband ripple $0.042$–$0.048\text{ dB}$ (20 Hz–16 kHz, 48 kHz roundtrip); stopband design target $\ge 105\text{ dB}$ above the transition band (see line 119). 48 kHz bypass. | ✅ Active          |
+| **5** | **Neural Oversampling**     | ❌    | ❌ Off by default                | ✅ Host / API | Multi-stage Kaiser half-band FIR; suppresses aliasing; adds 12/18 samples latency; recurrent time-constant shift in LSTMs.                                                                                              | ✅ Active          |
+| **6** | **Denormal Prevention**     | ❌    | ✅ Yes                           | ❌ No         | Hardware MXCSR/FPCR FTZ/DAZ is reasserted per callback; no fixed DC dither enters the nonlinear model.                                                                                                                  | ✅ Active          |
+| **7** | **Adaptive Compute**        | ❌    | ✅ Default (Auto)                | ✅ Host / API | Graceful fallback FSM (Full → Reduced → Minimal) under CPU spikes to prevent xruns.                                                                                                                                     | ✅ Active          |
+| **8** | **CabSim UPOLS Partitions** | ❌    | ✅ Host policy                   | ✅ Host / API | Uniform-partitioned overlap-save FIR; zero frequency distortion; trades latency ($P$ samples) vs FFT event rate ($f_s/P$).                                                                                              | ✅ Active          |
 
 ---
 
@@ -227,11 +227,11 @@ Criterion suite (`benches/sri_bench.rs`, ids `RT_SRI_*`), deliberately outside
 the frozen `regression_gate` id set so the shipped contract baselines stay
 valid. On the reference host, measured on an isolated core:
 
-| Path | Before (scalar-store transpose) | After (4×4 SIMD transpose) |
-|:-----|-------------------------------:|---------------------------:|
-| `RT_SRI_4x_Kernels_Deinterleave` | 151.9 ns | 100.3 ns (−34.0%) |
-| `RT_SRI_4x_Kernels_Reinterleave` | 119.9 ns | 95.3 ns (−20.6%) |
-| `RT_SRI_4x_Bank_Process` (64-sample block) | 196.5 µs | 191.3 µs (−2.7%) |
+| Path                                       | Before (scalar-store transpose) | After (4×4 SIMD transpose) |
+|:------------------------------------------ | -------------------------------:| --------------------------:|
+| `RT_SRI_4x_Kernels_Deinterleave`           | 151.9 ns                        | 100.3 ns (−34.0%)          |
+| `RT_SRI_4x_Kernels_Reinterleave`           | 119.9 ns                        | 95.3 ns (−20.6%)           |
+| `RT_SRI_4x_Bank_Process` (64-sample block) | 196.5 µs                        | 191.3 µs (−2.7%)           |
 
 The `Off` path and the legacy rate-shifting path are untouched: the legacy
 `OversampleEngine` does not use the phase-plane kernels, so the frozen

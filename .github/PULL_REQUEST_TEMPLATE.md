@@ -83,7 +83,7 @@ cargo test --lib <module>
 ### 2. Optional Full Local Suite (If environment allows)
 
 ```bash
-# Static analysis (10 phases: fmt, check/clippy matrix, cross-target clippy, doc, SPDX, policies, script-budget):
+# Static analysis (11 phases: fmt, check/clippy matrix, cross-target clippy, doc, SPDX, policies, script-budget):
 utils/lints.sh
 
 # Agile QA test suite (debug mode, non-ignored targets):

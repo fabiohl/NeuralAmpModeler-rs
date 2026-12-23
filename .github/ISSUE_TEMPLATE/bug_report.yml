@@ -85,7 +85,7 @@ body:
       label: Environment & Hardware
       description: Provide details about your CPU microarchitecture, OS, and Rust toolchain.
       placeholder: |
-        - NeuralAmpModeler-rs version: 4.1.0 (or commit hash)
+        - NeuralAmpModeler-rs version: 5.0.0 (or commit hash)
         - Rustc version: rustc 1.100.1 (or output of `rustc --version`; MSRV 1.99.0)
         - Target triple: x86_64-unknown-linux-gnu / aarch64-apple-darwin / x86_64-pc-windows-msvc
         - CPU Model: AMD Ryzen 9 7950X / Intel Core i7-13700K (AVX2, AVX-512)
