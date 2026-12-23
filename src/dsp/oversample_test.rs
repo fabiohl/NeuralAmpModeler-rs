@@ -791,7 +791,7 @@ fn test_required_scratch_len() {
 }
 
 // ---------------------------------------------------------------------------
-// `convert_os_latency_to_host` — host-rate latency conversion (Tarefa 1.2)
+// `convert_os_latency_to_host` — host-rate latency conversion
 // ---------------------------------------------------------------------------
 
 #[test]

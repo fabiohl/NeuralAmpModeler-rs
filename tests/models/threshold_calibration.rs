@@ -496,7 +496,7 @@ fn skip_reason_has_date(reason: &str) -> bool {
 /// in `get_calibrated_threshold()`. Returns `None` for entries that only
 /// need date-check validation (skip_reason).
 ///
-/// Covers ALL entries in `src/testing/catalog.rs::GOLDEN_GEN_CATALOG`,
+/// Covers ALL entries in `src/testing/catalog/golden.rs::GOLDEN_GEN_CATALOG`,
 /// including models that don't have committed `.bin` fixtures
 /// (e.g. A2-FiLM, dynamic engines).
 fn catalog_entry_to_model_name<'a>(_nam_file: &str, golden_name: &'a str) -> Option<&'a str> {
@@ -551,7 +551,7 @@ fn catalog_entry_to_model_name<'a>(_nam_file: &str, golden_name: &'a str) -> Opt
 /// Anti-Placebo Audit Extended to the Golden Registry.
 ///
 /// Extends `test_all_thresholds_anti_placebo` beyond `.bin` fixtures to
-/// cover ALL entries in `src/testing/catalog.rs::GOLDEN_GEN_CATALOG`,
+/// cover ALL entries in `src/testing/catalog/golden.rs::GOLDEN_GEN_CATALOG`,
 /// including models without golden binaries (e.g. FiLM, dynamic engines).
 ///
 /// # Rules enforced:
@@ -566,7 +566,7 @@ fn catalog_entry_to_model_name<'a>(_nam_file: &str, golden_name: &'a str) -> Opt
 /// # Registry source:
 ///
 /// The golden registry is Rust-only: it lives in
-/// `src/testing/catalog.rs::GOLDEN_GEN_CATALOG` and the shell generator
+/// `src/testing/catalog/golden.rs::GOLDEN_GEN_CATALOG` and the shell generator
 /// consumes it through `nam_golden_catalog emit-catalog` — no bash array
 /// defines the catalog anymore.
 ///
@@ -658,7 +658,7 @@ fn test_catalog_anti_placebo_audit() {
 
     assert!(
         tested_skip + tested_calibrated > 0,
-        "No golden registry entries parsed — check GOLDEN_GEN_CATALOG in src/testing/catalog.rs"
+        "No golden registry entries parsed — check GOLDEN_GEN_CATALOG in src/testing/catalog/golden.rs"
     );
 
     if !failures.is_empty() {

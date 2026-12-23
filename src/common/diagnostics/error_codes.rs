@@ -21,13 +21,16 @@
 //! their own host surfaces. Changes to this reservation must be synchronized
 //! with `docs/architecture.md` (§6).
 //!
-//! The **exceptions** to this rule are the constructor validation codes
-//! constructed by the core crate itself:
+//! The **exceptions** to this rule are the validation codes constructed by
+//! the core crate itself:
 //! [`InvalidCabsimPartitionSize`](NamErrorCode::InvalidCabsimPartitionSize)
 //! (E2202, `ConvEngine::new` with `partition_size == 0`),
 //! [`ResamplerBuildFailed`](NamErrorCode::ResamplerBuildFailed) (E2200, the
 //! typed `NamResampler::new` / `new_linear` constructors when a
-//! sample rate is outside `4_000..=384_000` Hz), and
+//! sample rate is outside `4_000..=384_000` Hz),
+//! [`HostFormatContractViolation`](NamErrorCode::HostFormatContractViolation)
+//! (E2304, the planar multichannel helpers and `PlanarRoute` when supplied
+//! channel planes or frame blocks violate the declared geometry), and
 //! [`InvalidSpscCapacity`](NamErrorCode::InvalidSpscCapacity) (E3103, the
 //! `setup_spsc` constructor when `capacity == 0` or `capacity * 4` overflows).
 //! All are pure parameter validation errors, not host/backend surfaces.
@@ -178,9 +181,10 @@ pub enum NamErrorCode {
 
     // E2xxx — Audio Backend / Processing
     // Reserved for downstream integrations (e.g., plugin wrappers, standalone hosts).
-    // This host-agnostic core crate constructs only the two DSP constructor-validation
-    // exceptions documented on `ResamplerBuildFailed` (E2200) and
-    // `InvalidCabsimPartitionSize` (E2202).
+    // This host-agnostic core crate constructs only the three DSP validation
+    // exceptions documented on `ResamplerBuildFailed` (E2200),
+    // `InvalidCabsimPartitionSize` (E2202), and
+    // `HostFormatContractViolation` (E2304).
     /// Failed to initialize the audio backend (context/core).
     AudioInitFailed,
     /// Failed to connect the audio stream.
@@ -198,12 +202,16 @@ pub enum NamErrorCode {
     ResamplerChannelFull,
     /// Cab-sim partition size must be positive (`ConvEngine::new` invariant).
     ///
-    /// Unlike every other E2xxx code (which are reserved for downstream
+    /// Unlike most E2xxx codes (which are reserved for downstream
     /// integrations and never constructed by this core crate), this code is
-    /// one of two exceptions: it is a DSP constructor-parameter validation
-    /// error returned by the core crate's own `ConvEngine::new` when a host
-    /// passes `partition_size == 0` (transient host init, config reset, or
-    /// incorrect public-API usage). See `docs/architecture.md` §6.
+    /// one of the three core-constructed E2xxx exceptions: it is a DSP
+    /// constructor-parameter validation error returned by the core crate's
+    /// own `ConvEngine::new` when a host passes `partition_size == 0`
+    /// (transient host init, config reset, or incorrect public-API usage).
+    /// The other two are [`ResamplerBuildFailed`](Self::ResamplerBuildFailed)
+    /// (E2200) and
+    /// [`HostFormatContractViolation`](Self::HostFormatContractViolation)
+    /// (E2304). See `docs/architecture.md` §6.
     InvalidCabsimPartitionSize,
     /// Permission denied for real-time scheduling (no RT privileges).
     RtPriorityDenied,
@@ -233,6 +241,11 @@ pub enum NamErrorCode {
     RtGetSchedFailed,
     /// The audio host renegotiated a format diverging from the strict
     /// contract (e.g. non-planar, incorrect channel count).
+    ///
+    /// Constructed by the core crate's planar multichannel helpers and planar
+    /// route when supplied channel planes or frame blocks violate the declared
+    /// geometry, alongside downstream host emissions. See `docs/architecture.md`
+    /// §6.
     HostFormatContractViolation,
     /// Non-finite audio input (NaN/Inf) contained and zeroed.
     NonFiniteInputContained,

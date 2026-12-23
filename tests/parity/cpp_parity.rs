@@ -1836,7 +1836,7 @@ fn live_cross_validation_wavenet_a2_film_chaos_stress() {
     require_live_completed(outcome, "wavenet_a2_film_chaos_stress.nam");
 }
 
-// wavenet_a2_max — parity verified (Fase 3, 2026-10-08): prod×C++ SNR 135.90 dB (V1).
+// wavenet_a2_max — parity verified: prod×C++ SNR 135.90 dB (V1).
 #[test]
 #[ignore = "long: paridade C++ (spawn NAMCore)"]
 fn live_cross_validation_wavenet_a2_max() {
@@ -1916,7 +1916,7 @@ fn live_cross_validation_v2_wavenet_a2_film_chaos_stress() {
     );
 }
 
-// wavenet_a2_max v2 — parity verified (Fase 3, 2026-10-08): prod×C++ SNR 135.97 dB (V2)
+// wavenet_a2_max v2 — parity verified: prod×C++ SNR 135.97 dB (V2)
 #[test]
 #[ignore = "long: paridade C++ (spawn NAMCore)"]
 fn live_cross_validation_v2_wavenet_a2_max() {

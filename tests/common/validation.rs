@@ -1205,7 +1205,7 @@ pub fn get_calibrated_threshold(
         // --- ConvNet Test (CH=1, 1 block, C++ flat format) ---
         // Measured: SNR=143.8 dB, ESR=4.20e-15, MR-STFT=1.20e-6 (C++ render
         // cross-validation, 2026-07-28, 2048-sample v1 stress signal).
-        // Prewarm fix (TASK-CONVNET-01) eliminated the 2.54e-5 transient,
+        // Prewarm fix eliminated the 2.54e-5 transient,
         // bringing ESR to the f32 numerical noise floor.
         //
         // Floor: SNR - 23.8 dB, ESR factor ~238×, MR-STFT factor ~83×.

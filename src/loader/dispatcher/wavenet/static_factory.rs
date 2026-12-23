@@ -229,9 +229,9 @@ pub(crate) fn build_wavenet_a2(
 // A2 Max flagship dispatch verification (guard retired)
 // =============================================================================
 
-/// WaveNet A2 Max (`wavenet_a2_max.nam`) — parity verified (Fase 3, 2026-10-08).
+/// WaveNet A2 Max (`wavenet_a2_max.nam`) — parity verified.
 ///
-/// Historical fail-closed guard (`reject_wavenet_a2_max_class`, KB-A2-MAX) was
+/// Historical fail-closed guard (`reject_wavenet_a2_max_class`) was
 /// retired after production f32 × NAMCore C++ golden reached **SNR 135.90 dB
 /// (V1, ESR 2.57e-14)** and **SNR 135.97 dB (V2 48 kHz, ESR 2.53e-14)** —
 /// parity gates 1–3 satisfied (see `docs/cpp_parity_map.md` §4.3 retired and §7.1).

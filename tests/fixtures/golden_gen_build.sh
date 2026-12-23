@@ -316,7 +316,7 @@ echo "  wav_to_golden: $WAV_TO_GOLDEN"
 # Golden registry — loaded from Rust (single source of truth)
 # =============================================================================
 # The canonical model↔golden registry (39 entries) lives in
-# src/testing/catalog.rs::GOLDEN_GEN_CATALOG — the former static bash catalog
+# src/testing/catalog/golden.rs::GOLDEN_GEN_CATALOG — the former static bash catalog
 # array was removed so model lists are never duplicated in shell scripts.
 # `nam_golden_catalog emit-catalog` serializes it in the same line format the
 # loops below already parse:
@@ -354,7 +354,7 @@ echo "  wav_to_golden: $WAV_TO_GOLDEN"
 #
 #   This rationale is the single source of truth — docs/testing.md and
 #   docs/fixtures.md reference this comment rather than duplicating it.
-echo "  Loading golden registry from Rust (src/testing/catalog.rs)..."
+echo "  Loading golden registry from Rust (src/testing/catalog/golden.rs)..."
 mapfile -t CATALOG < <("$GOLDEN_CATALOG_BIN" emit-catalog)
 if [ ${#CATALOG[@]} -lt 15 ]; then
     echo "ERROR: nam_golden_catalog emit-catalog returned ${#CATALOG[@]} entries (< 15 expected)."
@@ -385,7 +385,7 @@ done
 # =============================================================================
 phase "Running render for each model (v1)..."
 
-# $CATALOG is loaded above from src/testing/catalog.rs (Rust single source of
+# $CATALOG is loaded above from src/testing/catalog/golden.rs (Rust single source of
 # truth). Models with skip_reason set are skipped cleanly in both v1
 # and v2 loops.
 
@@ -434,7 +434,7 @@ done
 # =============================================================================
 phase "Generating v2 multi-SR golden vectors..."
 
-# v2 iterates the same Rust-sourced $CATALOG (src/testing/catalog.rs).
+# v2 iterates the same Rust-sourced $CATALOG (src/testing/catalog/golden.rs).
 # Models with v2_scope="none" are skipped entirely;
 # v2_scope="48k_only" only produces the 48 kHz golden;
 # v2_scope="all" generates all 5 sample rates respecting skip_srs.

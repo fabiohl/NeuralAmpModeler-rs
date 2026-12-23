@@ -790,6 +790,13 @@ It does not claim hardware stack sampling where none was performed.
   `head1x1` topologies atomically when the layout matches (rejecting mismatched
   layouts with `UnsupportedTopology`). Hosts must smooth precomputed modulation
   between blocks using their real frame count.
+- **Memory and state introspection.** Allocation-free `memory_bytes()` methods
+  report lower-bound heap usage across models, layers, DSP stages
+  (`OversampleEngine`, `SriModelBank`, `MirroredBuffer`) and `AlignedVec`;
+  allocator padding and third-party planner internals are excluded.
+  `buffer_state_count()` on the model surfaces reports the retained streaming
+  state slots used to size adaptive-crossfade scratch buffers off the audio
+  thread.
 - **Cycle clock fallback.** On x86-64 Linux the reference hosts call
   `calibrate_tsc()` once during startup, before the audio stream starts. The
   calibrated path performs no syscall; `TSC_MULT == 0` selects the `Instant`

@@ -51,7 +51,7 @@ pub const CONVNET_ESR_LIMIT: f64 = 1e-12;
 pub const A2_FILM_ESR_LIMIT: f64 = 1e-9;
 // A2 Generic (wavenet_a2_max.nam) — calibrated from empirical measurement (F-03).
 // Measured: ESR = 2.57e-14 (V1) / 2.53e-14 (V2), SNR = 135.90 dB (V1) / 135.97 dB (V2)
-/// Calibrated ESR limit for WaveNet A2 Generic oracle parity — parity verified (Fase 3, 2026-10-08).
+/// Calibrated ESR limit for WaveNet A2 Generic oracle parity — parity verified.
 pub const A2_GENERIC_ESR_LIMIT: f64 = 1e-11;
 
 // ── Recurrent State Drift Diagnostic Limits ──

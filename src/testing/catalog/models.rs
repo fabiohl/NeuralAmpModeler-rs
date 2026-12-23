@@ -338,7 +338,7 @@ pub static MODEL_CATALOG: &[ModelCatalogEntry] = &[
         aliases: &["third-party/NeuralAmpModelerCore/example_models/wavenet_a2_max.nam"],
         architecture: "{'channels': None, 'topology': 'A2-Dynamic', 'type': 'WaveNet', 'weights_layout': 'Original'}",
         support: ModelSupportKind::Supported,
-        description: "WaveNet A2 Max (A2-Dynamic, CH=4, cond=8, FiLM) — KB-A2-MAX retired (Fase 3, 2026-10-08); prod×C++ SNR 135.90 dB V1 / 135.97 dB V2",
+        description: "WaveNet A2 Max (A2-Dynamic, CH=4, cond=8, FiLM) — rejection gate retired; prod×C++ SNR 135.90 dB V1 / 135.97 dB V2",
     },
     ModelCatalogEntry {
         sha256: "1af5a5d4eb079b894e095882738c102fd2d9eeced387a16d0d24cd73a07de718",

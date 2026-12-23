@@ -178,7 +178,7 @@ fn run_v2_golden_test(
 // =============================================================================
 //
 // The canonical V2 golden catalog (models, sample rates, expected fixtures,
-// distribution policy) lives in `src/testing/catalog.rs::GOLDEN_GEN_CATALOG`
+// distribution policy) lives in `src/testing/catalog/golden.rs::GOLDEN_GEN_CATALOG`
 // and is consumed here through `v2_sample_rates_for` (imported above). The
 // former local `V2_CATALOG` table and the bash `V2_CATALOG_SCOPE` array in
 // `utils/tests-long.sh` were removed — Rust is the only definition, validated
@@ -1022,9 +1022,9 @@ fn test_golden_vectors_a2_example_slimmable() {
     );
 }
 
-/// Test 8k: `wavenet_a2_max.nam` dispatch succeeds — parity verified (Fase 3, 2026-10-08).
+/// Test 8k: `wavenet_a2_max.nam` dispatch succeeds — parity verified.
 ///
-/// Historical fail-closed guard TR1.1 (KB-A2-MAX) retired: prod f32 × C++ golden
+/// Historical fail-closed guard retired: prod f32 × C++ golden
 /// SNR 135.90 dB (V1) / 135.97 dB (V2). `build_model` must return `Ok`.
 #[test]
 fn test_wavenet_a2_max_dispatch_accepted() {
@@ -1035,7 +1035,7 @@ fn test_wavenet_a2_max_dispatch_accepted() {
     let result = build_model(&data);
     assert!(
         result.is_ok(),
-        "wavenet_a2_max.nam must build after KB-A2-MAX retirement (Fase 3). Error: {:?}",
+        "wavenet_a2_max.nam must build after rejection-gate retirement. Error: {:?}",
         result.err()
     );
 }
@@ -3129,7 +3129,7 @@ fn test_golden_vectors_lstm_dyn_test() {
 /// Builds the ConvNet model from `convnet_test.nam`, processes the v1 stress
 /// signal via `model.process()`, and verifies output determinism by running
 /// two independent instances. C++ golden cross-reference (live parity) is
-/// confirmed at ESR=4.20e-15 (TASK-CONVNET-04/07).
+/// confirmed at ESR=4.20e-15.
 ///
 /// ConvNet produces `out_ch` > 1 channels per frame when there is no
 /// post-stack head. The output buffer must be `num_frames × out_ch`.
@@ -3244,10 +3244,10 @@ fn test_golden_vectors_convnet_test() {
 
 /// Test 10d: Golden — WaveNet A2 Max (CH=4, cond=8, FiLM, head1x1)
 ///
-/// ## Gate state: parity verified (Fase 3, 2026-10-08) — active CI gate.
+/// ## Gate state: parity verified — active CI gate.
 ///
 /// Prod f32 × C++ golden: **SNR 135.90 dB** (ESR 2.57e-14, V1) /
-/// **SNR 135.97 dB** (ESR 2.53e-14, V2 48 kHz). KB-A2-MAX retired.
+/// **SNR 135.97 dB** (ESR 2.53e-14, V2 48 kHz). Rejection gate retired.
 #[test]
 fn test_golden_vectors_wavenet_a2_max() {
     let nam_path = model_path("wavenet_a2_max.nam");
@@ -4414,7 +4414,7 @@ fn test_golden_vectors_linear_nobias() {
 ///
 /// 2. **V1 golden catalog validation** — runs
 ///    `catalog::validate_v1_goldens()` against the Rust single source of truth
-///    (`src/testing/catalog.rs::V1_GOLDEN_CATALOG`), checking every 48 kHz v1
+///    (`src/testing/catalog/validation.rs::V1_GOLDEN_CATALOG`), checking every 48 kHz v1
 ///    golden binary on disk: DistributedCore model goldens and the CabSim
 ///    convolution goldens (RequiredLocal, hard-fail) plus the
 ///    LocalNonDistributable WaveNet Lite golden (OptionalExternal, graceful).
@@ -4424,7 +4424,7 @@ fn test_golden_vectors_linear_nobias() {
 ///
 /// 3. **V2 golden catalog validation** — runs
 ///    `catalog::validate_v2_catalog()` against the Rust single source of truth
-///    (`src/testing/catalog.rs::GOLDEN_GEN_CATALOG`), checking every model
+///    (`src/testing/catalog/golden.rs::GOLDEN_GEN_CATALOG`), checking every model
 ///    fixture and every expected `*_v2_{sr}.bin` golden per the model's
 ///    sample-rate scope. The former bash `V2_CATALOG_SCOPE` preflight in
 ///    `utils/tests-long.sh` was removed; this Rust gate is the only V2 check.

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
 
-//! Gate-gain to streaming-output alignment characterization (sprint C5.1, A7).
+//! Gate-gain to streaming-output alignment characterization.
 //!
-//! The plugin computes the Musical gate trigger and gains over the host input block and applies
+//! The streaming host computes the Musical gate trigger and gains over the host input block and applies
 //! them, index by index, to the first `n_out` samples of the streaming resampler output. That output
 //! is delayed by the resampler latency, so the gain applied to output sample `k` belongs to input
 //! sample `k`, while the audio at `k` belongs to input `k - d`. This probe measures the real delay

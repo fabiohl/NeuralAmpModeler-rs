@@ -36,6 +36,7 @@ cargo bench --bench planar_route_bench
 cargo bench --bench fft_radix4_bench --features fft-radix4-planner
 cargo bench --bench conv1d_hotpath_bench
 cargo bench --bench prewarm_cache_bench
+cargo bench --bench sri_bench
 ```
 
 > [!NOTE]
@@ -191,7 +192,7 @@ Two dedicated AWS EC2 Nitro VM contracts (`c8i.4xlarge` on `bb045b6`, `c8g.4xlar
 ### 3.2 Planar multichannel route
 
 The canonical 26-target roster exercises the dual-mono `1→1` pipeline and does
-not cover the coupled geometries added by `PlanarRoute` (`T4.1`).
+not cover the coupled geometries added by `PlanarRoute`.
 [`benches/planar_route_bench.rs`](../benches/planar_route_bench.rs) supplies
 per-block/per-channel evidence for the new route. Values below were measured at
 commit `83ad102` on the reference host (`AMD Ryzen 7 5700U`, isolated `core 8`,
@@ -249,7 +250,7 @@ Measured via `utils/compare_namcore_bench.py` against the pinned C++ `NAMCore` `
 
 ## 4. Regression Gate — Automated Performance Defense
 
-The `nam_perf_gate run` binary ([`tools/qa/src/bin/nam_perf_gate.rs`](../tools/qa/src/bin/nam_perf_gate.rs) and its modules under `tools/qa/src/bin/nam_perf_gate/`: `cli.rs`, `commands.rs`, `receipt.rs`, `runner.rs`, `verdict.rs`) is the canonical benchmark-based performance defense tool. It compares current timings against a persisted statistical baseline and fails closed if latency degrades beyond the allowed threshold.
+The `nam_perf_gate run` binary ([nam_perf_gate.rs](../tools/qa/src/bin/nam_perf_gate.rs) and its modules under `tools/qa/src/bin/nam_perf_gate/`: `cli.rs`, `commands.rs`, `receipt.rs`, `runner.rs`, `verdict.rs`) is the canonical benchmark-based performance defense tool. It compares current timings against a persisted statistical baseline and fails closed if latency degrades beyond the allowed threshold.
 
 ### Core Mechanisms
 

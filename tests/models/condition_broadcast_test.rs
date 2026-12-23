@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
 
-//! Dedicated verification for Condition-DSP broadcasting (TCP2.4 / F-PERF-05).
+//! Dedicated verification for Condition-DSP broadcasting.
 //!
 //! Validates:
 //! 1. Single-channel condition DSP (`dsp_ch == 1`) broadcasting across all `cond_size`

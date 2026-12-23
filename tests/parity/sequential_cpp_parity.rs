@@ -46,7 +46,7 @@
 //    an exact multiple of the C++ chunk (no overshoot at all at 48 kHz).
 //
 //  ## Gates (floor calibration: `// Measured:` per test)
-//  - Linear/WaveNet chains: ESR < 1e-12, SNR > 120 dB (task-proposed full
+//  - Linear/WaveNet chains: ESR < 1e-12, SNR > 120 dB (conservative full
 //    floors; measured margins recorded in the test bodies and in
 //    docs/cpp_parity_map.md §6.6).
 //  - LSTM chain: calibrated with margin over the LSTM C++ parity band

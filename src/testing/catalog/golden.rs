@@ -24,7 +24,7 @@
 // Models with `in_v2_catalog == true` (24) are the validated V2 subset checked
 // by `validate_v2_catalog`/`catalog_preflight`. The remaining generator
 // registry entries (15) are v1-only models (v2_scope=none) or v1 models that
-// carry an incidental unrequired v2@48k golden (KB-A2-MAX + dyn/convnet v1
+// carry an incidental unrequired v2@48k golden (A2-Max + dyn/convnet v1
 // fixtures): they keep generating but are never preflight gates.
 
 /// Sample-rate scope of a golden catalog entry.

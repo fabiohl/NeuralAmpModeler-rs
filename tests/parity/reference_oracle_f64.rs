@@ -1445,7 +1445,7 @@ fn test_combined_simulation_a2_generic() {
 ///
 /// **Note:** Triple agreement (Rust f32, C++ NAMCore, Rust f64) for
 /// `wavenet_a2_max.nam` is closed per `docs/cpp_parity_map.md` §4.3
-/// (KB-A2-MAX retired; Case A, all three legs >= 90 dB; evidence
+/// (A2-Max rejection gate retired; Case A, all three legs >= 90 dB; evidence
 /// `test_h0_triple_decomposition --ignored`). The Python anchor
 /// (`validate_oracle_f64.py`) remains a secondary offline reference; this
 /// standalone test provides the primary oracle gate.

@@ -73,7 +73,7 @@ The statuses below summarize the documented fixtures and test scenarios, not exh
 |:-------------------- |:----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |:--------------------------------- |
 | **LSTM**             | ✅ Verified in tested cases — Native f32 weights, tolerance-bounded interop vs NAMcore; multi-I/O dynamic path                                                                                                   | [§2](#2-lstm-architecture)        |
 | **WaveNet A1**       | ✅ Verified in tested cases — Const-generic fast path & dynamic fallback pass golden gates; fail-closed A2 guards                                                                                                           | [§3](#3-wavenet-a1-architecture)  |
-| **WaveNet A2**       | ✅ Verified in tested cases — Dynamic/Fast paths and feature fixture `wavenet_a2_max.nam` (KB-A2-Max) parity closed vs NAMcore/f64                                                                                          | [§4](#4-wavenet-a2-architecture)  |
+| **WaveNet A2**       | ✅ Verified in tested cases — Dynamic/Fast paths and feature fixture `wavenet_a2_max.nam` parity closed vs NAMcore/f64                                                                                          | [§4](#4-wavenet-a2-architecture)  |
 | **ConvNet**          | ✅ Verified in tested cases — Initialization and arithmetic comparisons, including silence prewarm and selected multi-channel/groups                                                                                 | [§6](#6-other-architectures)      |
 | **Linear / CabSim**  | ✅ Verified in tested cases — Affine linear models, `SlimmableContainer`, and FIR CabSim cross-validated (v0.6.0 multi-channel tracked)                                                                           | [§6](#6-other-architectures)      |
 | **SlimmableWavenet** | ✅ Verified in tested cases — Dynamic channel slicing per-array, union breakpoints, and `render --slim` live C++ comparisons                                                                                       | [§6](#6-other-architectures)      |
@@ -387,7 +387,7 @@ Measured against NAMcore at 48 kHz ([`quality-contract_x86_zen3_laptop.json`](qu
 | WaveNet A2 Dynamic Gated (CH8)   | 2.81e-14        | 1.84e-14          | 135.5    | 9.33e-06 | ✅ Near-bit-exact floor |
 | WaveNet A2 Dynamic Blended (CH3) | 5.10e-14        | 2.96e-14          | 132.9    | 1.01e-05 | ✅ Near-bit-exact floor |
 
-### 4.3 ✅ Retired KB-A2-MAX: `wavenet_a2_max.nam` — parity verified
+### 4.3 ✅ Retired A2-Max rejection gate: `wavenet_a2_max.nam` — parity verified
 
 **Status:** Resolved. Former fail-closed guard (`reject_wavenet_a2_max_class`) retired.
 
@@ -690,7 +690,7 @@ Measured parity (release; 64-frame blocks; v2 stress signal at each rate):
 | `sequential_double_lstm.nam` (LSTM→LSTM)                  | 48k              | 1.023e-14       | 139.9          | 1.022e-14      | 139.9          | 9.217e-16     | 150.4         | 7.451e-9                | 48000          |
 | positive control (no prewarm, double LSTM × same renders) | 48k              | —               |                |                |                |               |               | 2.291e-3                | 0 (defect)     |
 
-¹ ESR floors (error-to-signal ratio: noise-to-signal energy, 0 = bit-exact). Gates calibrated in the test module header (`MONO_*_LIMITS`) at the task-proposed norms — ESR < 1e-12 / SNR > 120 dB — with ≥ 260× / ≥ 20 dB margins over every measured cell, including the recurrent chain.
+¹ ESR floors (error-to-signal ratio: noise-to-signal energy, 0 = bit-exact). Gates calibrated in the test module header (`MONO_*_LIMITS`) at the conservative norms — ESR < 1e-12 / SNR > 120 dB — with ≥ 260× / ≥ 20 dB margins over every measured cell, including the recurrent chain.
 ² First 256 signal frames from frame zero after the single chain-wide warm (windowed SNR gates ≥ 110 dB round-trip at the f32 kernel noise; the WaveNet child's windowed SNR resolved to inf — zero abs diff within the window at the ULP of the chained response). Since the v0.6.1 pin, the Linear-chain fixtures are compared from frame 0 with max |diff| = 0.0 in the previously-skipped RF−1 frames.
 
 **Prewarm count arithmetic verified:** Linear contributes `receptive_field` (`LinearModel::prewarm_samples() == self.receptive_field`, aligned with NAMCore PR #352 `Linear::GetPrewarmSamples()`, present in the pinned v0.6.1 (`91d7a139`)), WaveNet contributes 1 + Σ array RFs (`wavenet/model.cpp` L656–660, RUST mirror = RF-sum), LSTM contributes 0.5·declared rate (24000 @ 48 kHz, `lstm.cpp` L127–133). Standalone `LinearModel::prewarm()` and `reset()` continue to clear FIR history and FFT state directly in O(ring) without heap allocations or `process()` zero-feeds, and `LinearModel::prewarm_reset()` arms a single accounting unit (`prewarm_pending = 1`). Inside `SequentialModel`, returning `receptive_field` ensures that chains with a `Linear` stage downstream of a DC/bias-producing stage feed enough stabilization frames (`saturating_prewarm_sum`) to fill the FIR delay line with the upstream steady-state output on both integral `reset()` and split `prewarm_reset()`/`prewarm_step()`. Against the currently pinned NAMCore v0.6.1 render (PR #352 included), the Linear-chain fixtures (`sequential_linear2` RF=4, `sequential_linear_chain` RF=4, `sequential_nested` RF=4, `sequential_multichannel` RF=8) match Rust **from frame zero**: the first `receptive_field − 1` frames that were excluded under the pre-PR #352 pin measure max |diff| = 0.0 (re-measured 2026-12-08 against `build/namcore_render` with provenance `core_commit=91d7a139…`), so the historical `v060_linear_prewarm_skip` exclusions were removed and the whole-signal gates now cover frames 0..N. Historically (v0.6.0, pre-PR #352), those chains diverged in the first RF−1 frames (`2.955e-2` multichannel, `6.731e-3` linear2, `6.099e-3` chain/nested) while Rust matched the f64 oracle and PR #352. C++ `DSP::prewarm` feeds whole 64-frame chunks (overshoot tolerance, `dsp.cpp` L95–99) while the Rust chain feeds the exact saturating sum (`48000 = 750·64` on the double-LSTM fixture).
@@ -768,7 +768,7 @@ upstream rejection outcomes:
 
 ## 7. Known-Broken & Policy Ledger
 
-### 7.1 ✅ Retired KB-A2-MAX
+### 7.1 ✅ Retired A2-Max rejection gate
 
 | Item / Model         | Symptom (historical)                                                | Status                                                                    |
 |:-------------------- |:------------------------------------------------------------------- |:------------------------------------------------------------------------- |

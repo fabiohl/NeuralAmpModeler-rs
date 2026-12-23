@@ -1,0 +1,199 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
+
+use super::A2HeadConv;
+use super::scalar::a2_head_single_frame_scalar_ref;
+use crate::arch::simd::*;
+use crate::math::common::hsum_avx2;
+
+// =============================================================================
+// AVX2+FMA kernel for CH=8
+// =============================================================================
+
+/// AVX2+FMA SIMD kernel for A2 Head Conv with CH=8.
+///
+/// Processes `num_frames` frames using T=4 frame-tiling:
+/// loads the K=16 weights once per tap and accumulates
+/// via broadcast FMA across 4 concurrent `__m256` accumulators.
+///
+/// At the end of each 4-frame tile, `hsum_avx2` reduces each accumulator,
+/// adds `head_b`, and multiplies by `head_scale`.
+///
+/// # Safety
+/// - Requires AVX2+FMA support on x86, or baseline NEON on aarch64. The project
+///   targets x86-64-v3; the caller must run on a compatible CPU, as
+///   `#[target_feature]` does not check CPU support at runtime.
+/// - `head_w` must have at least `K * 8` elements.
+/// - `head_history` must have `(ring_mask + 1) * 8` elements.
+/// - `output` must have at least `num_frames` elements.
+/// - Implicit `num_channels` = 8 (caller must guarantee).
+#[expect(
+    clippy::too_many_arguments,
+    reason = "FFI design or complex DSP kernel signature required by construction"
+)]
+#[cfg_attr(target_arch = "x86_64", target_feature(enable = "avx2,fma"))]
+#[cfg_attr(target_arch = "aarch64", target_feature(enable = "neon"))]
+pub unsafe fn head_process_ch8_avx2(
+    head_w: &[f32],
+    head_b: f32,
+    head_scale: f32,
+    head_history: &[f32],
+    head_write_pos: usize,
+    ring_mask: usize,
+    num_frames: usize,
+    output: &mut [f32],
+) {
+    let k = A2HeadConv::HEAD_KERNEL_SIZE;
+    const T: usize = 4;
+    let n_tiled = (num_frames / T) * T;
+    let base = head_write_pos.wrapping_sub(num_frames);
+
+    for f in (0..n_tiled).step_by(T) {
+        let mut a0 = _mm256_setzero_ps();
+        let mut a1 = _mm256_setzero_ps();
+        let mut a2 = _mm256_setzero_ps();
+        let mut a3 = _mm256_setzero_ps();
+
+        let col_base_f = base.wrapping_add(f);
+
+        for t in 0..k {
+            // SAFETY: `t < k` and the contract requires `head_w.len() >= k * 8`,
+            // so the 8-f32 unaligned load at `t * 8` is in bounds. The four
+            // history loads index `colN * 8` where `colN = ... & ring_mask`, and
+            // the contract guarantees `head_history.len() >= (ring_mask + 1) * 8`.
+            // All slices are initialized f32; `loadu` does not require alignment.
+            // ISA: caller must provide x86-64-v3 (AVX2+FMA) or aarch64 NEON;
+            // `target_feature` is not a runtime CPU check.
+            unsafe {
+                let w_v = _mm256_loadu_ps(head_w.as_ptr().add(t * 8));
+
+                let col0 = col_base_f.wrapping_sub(k - 1 - t) & ring_mask;
+                let h0 = _mm256_loadu_ps(head_history.as_ptr().add(col0 * 8));
+                a0 = _mm256_fmadd_ps(w_v, h0, a0);
+
+                let col1 = col_base_f.wrapping_add(1).wrapping_sub(k - 1 - t) & ring_mask;
+                let h1 = _mm256_loadu_ps(head_history.as_ptr().add(col1 * 8));
+                a1 = _mm256_fmadd_ps(w_v, h1, a1);
+
+                let col2 = col_base_f.wrapping_add(2).wrapping_sub(k - 1 - t) & ring_mask;
+                let h2 = _mm256_loadu_ps(head_history.as_ptr().add(col2 * 8));
+                a2 = _mm256_fmadd_ps(w_v, h2, a2);
+
+                let col3 = col_base_f.wrapping_add(3).wrapping_sub(k - 1 - t) & ring_mask;
+                let h3 = _mm256_loadu_ps(head_history.as_ptr().add(col3 * 8));
+                a3 = _mm256_fmadd_ps(w_v, h3, a3);
+            }
+        }
+
+        // SAFETY: `hsum_avx2` reduces only a register and has no memory access.
+        // ISA: caller must provide x86-64-v3 (AVX2) or aarch64 NEON;
+        // `#[target_feature]` does not itself check CPU support at runtime.
+        output[f] = (unsafe { hsum_avx2(a0) } + head_b) * head_scale;
+        // SAFETY: `hsum_avx2` reduces only a register and has no memory access;
+        // ISA: caller must provide x86-64-v3 (AVX2) or aarch64 NEON.
+        output[f + 1] = (unsafe { hsum_avx2(a1) } + head_b) * head_scale;
+        // SAFETY: `hsum_avx2` reduces only a register and has no memory access;
+        // ISA: caller must provide x86-64-v3 (AVX2) or aarch64 NEON.
+        output[f + 2] = (unsafe { hsum_avx2(a2) } + head_b) * head_scale;
+        // SAFETY: `hsum_avx2` reduces only a register and has no memory access;
+        // ISA: caller must provide x86-64-v3 (AVX2) or aarch64 NEON.
+        output[f + 3] = (unsafe { hsum_avx2(a3) } + head_b) * head_scale;
+    }
+
+    // Scalar tail for remaining frames (< T)
+    for (f, out_val) in output.iter_mut().take(num_frames).enumerate().skip(n_tiled) {
+        *out_val = a2_head_single_frame_scalar_ref(
+            head_w,
+            head_b,
+            head_scale,
+            8,
+            head_history,
+            head_write_pos,
+            ring_mask,
+            num_frames,
+            f,
+        );
+    }
+}
+
+// =============================================================================
+// SSE+FMA kernel for CH=3
+// =============================================================================
+
+/// SSE+FMA SIMD kernel for A2 Head Conv with CH=3.
+///
+/// Processes `num_frames` frames, one at a time (without frame-tiling),
+/// using `_mm_setr_ps` to pack 3 weights + 0 and 3 history values + 0
+/// into `__m128` registers, accumulating via `_mm_fmadd_ps` across K=16 taps.
+///
+/// Final reduction uses `_mm_hadd_ps` × 2 + `_mm_cvtss_f32`,
+/// followed by `(y + head_b) * head_scale`.
+///
+/// # Safety
+/// - On x86, requires SSE (x86-64 baseline) and FMA (x86-64-v3 CPU); on
+///   aarch64 this kernel maps to baseline NEON. The caller must provide the
+///   compatible CPU; `#[target_feature]` does not check CPU support.
+/// - `head_w` must have at least `K * 3` elements.
+/// - `head_history` must have `(ring_mask + 1) * 3` elements.
+/// - `output` must have at least `num_frames` elements.
+/// - Implicit `num_channels` = 3 (caller must guarantee).
+#[expect(
+    clippy::too_many_arguments,
+    reason = "FFI design or complex DSP kernel signature required by construction"
+)]
+#[cfg_attr(target_arch = "x86_64", target_feature(enable = "fma"))]
+#[cfg_attr(target_arch = "aarch64", target_feature(enable = "neon"))]
+pub unsafe fn head_process_ch3_sse(
+    head_w: &[f32],
+    head_b: f32,
+    head_scale: f32,
+    head_history: &[f32],
+    head_write_pos: usize,
+    ring_mask: usize,
+    num_frames: usize,
+    output: &mut [f32],
+) {
+    let k = A2HeadConv::HEAD_KERNEL_SIZE;
+    let base = head_write_pos.wrapping_sub(num_frames);
+    let w_ptr = head_w.as_ptr();
+    let h_ptr = head_history.as_ptr();
+
+    for (f, out_val) in output.iter_mut().take(num_frames).enumerate() {
+        let mut acc = _mm_setzero_ps();
+        let col_base = base.wrapping_add(f);
+
+        for t in 0..k {
+            let col = col_base.wrapping_sub(k - 1 - t) & ring_mask;
+            let src_off = col * 3;
+            let w_off = t * 3;
+
+            // SAFETY: `t < k` (so `w_off + 2 < k * 3`) and the contract requires
+            // `head_w.len() >= k * 3`; `col <= ring_mask` and the contract
+            // requires `head_history.len() >= (ring_mask + 1) * 3`, so
+            // `src_off + 2` is in bounds. All reads are initialized f32. ISA:
+            // x86 callers must support FMA (x86-64-v3 baseline); aarch64 uses
+            // baseline NEON.
+            let (w0, w1, w2, h0, h1, h2) = unsafe {
+                (
+                    *w_ptr.add(w_off),
+                    *w_ptr.add(w_off + 1),
+                    *w_ptr.add(w_off + 2),
+                    *h_ptr.add(src_off),
+                    *h_ptr.add(src_off + 1),
+                    *h_ptr.add(src_off + 2),
+                )
+            };
+
+            let w_v = _mm_setr_ps(w0, w1, w2, 0.0);
+            let h_v = _mm_setr_ps(h0, h1, h2, 0.0);
+
+            acc = _mm_fmadd_ps(w_v, h_v, acc);
+        }
+
+        let hadd1 = _mm_hadd_ps(acc, acc);
+        let hadd2 = _mm_hadd_ps(hadd1, hadd1);
+        let y = _mm_cvtss_f32(hadd2);
+
+        *out_val = (y + head_b) * head_scale;
+    }
+}

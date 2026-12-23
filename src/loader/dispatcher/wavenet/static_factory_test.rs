@@ -26,8 +26,8 @@ fn test_a2_max_accepted_after_guard_retirement() {
     let json = fs::read_to_string(A2_MAX_FIXTURE).expect("Fixture wavenet_a2_max.nam not found");
     let data = parse_nam_json(&json).expect("Failed to parse fixture");
 
-    // KB-A2-MAX retired (Fase 3, 2026-10-08): parity verified, no unlock needed.
-    let model = build_model(&data).expect("A2 Max must build after KB-A2-MAX retirement");
+    // A2-Max rejection gate retired: parity verified, no unlock needed.
+    let model = build_model(&data).expect("A2 Max must build after rejection-gate retirement");
     assert!(
         matches!(*model, StaticModel::WavenetA2Dyn(_)),
         "Expected WavenetA2Dyn variant"

@@ -16,7 +16,7 @@ the build scripts.
 `x86-64-v3` enforcement), and the `cfg`/`cfg_attr` attributes in `src/`. If this
 document and the source disagree, the source wins — file an issue.
 
-**Snapshot:** audited against commit `1691491` (`rustc 1.100.1`). Counts reflect that baseline.
+**Snapshot:** audited against commit `b683d20` (`rustc 1.100.1`). Counts reflect that baseline.
 
 ## 1. Build-time gates at a glance
 
@@ -48,7 +48,7 @@ compiles AVX-512 code, never enables `rt-hardening`, and never exposes test hook
    the feature is enabled and the target is `x86_64`**. On aarch64 the cfg is never
    emitted, so `--features avx512` compiles **zero** AVX-512 code there.
 3. All AVX-512 kernels, dispatch tables and test hooks are gated on
-   `#[cfg(nam_avx512)]` (267 `nam_avx512` `cfg` occurrences in `src/` at the snapshot commit), never on
+   `#[cfg(nam_avx512)]` (242 `nam_avx512` occurrences in `src/` at the snapshot commit, including test sources), never on
    `#[cfg(feature = "avx512")]` alone. On `aarch64` the AVX-512 surface does not exist.
 4. Rustdoc badges use `#[cfg_attr(docsrs, doc(cfg(feature = "avx512")))]` so docs.rs
    renders "This is supported on crate feature `avx512` only" on the gated items.
@@ -88,7 +88,7 @@ share the same gates.
 The hooks are inert until explicitly armed; `tests/feature_surface.rs` pins that a
 `testing` build keeps the production crash directory and never pre-arms `DISABLE_GATE`.
 
-### 3.2 `nam_avx512` (x86_64 + `avx512`): 81 `doc(cfg(feature = "avx512"))` attributes
+### 3.2 `nam_avx512` (x86_64 + `avx512`): 66 `doc(cfg(feature = "avx512"))` attributes
 
 Concentrated in SIMD kernels (`math::activations::*`, `math::gemm::*`,
 `math::lstm::gates`, `math::dsp::stereo::*`, `math::common::{ops,utility,detect}`,
@@ -161,7 +161,7 @@ and `ModelLoader::channel_mode`.
   aarch64 docs is correct; the badge vocabulary never over-claims there.
 - `cargo clippy` does **not** run rustdoc. In CI, both Linux lints jobs (`x86_64-linux` and `linux-arm64`) run stable host `cargo doc` through `utils/lints.sh`, `macos-latest` runs native `cargo doc --locked --lib --no-deps --all-features` for `aarch64-apple-darwin`, and the Windows MSVC matrix runs the same native `cargo doc` for `x86_64-pc-windows-msvc` / `aarch64-pc-windows-msvc` only when `nam_preflight` sets `WIN_HOST_READY=1`; a conditioned job does not prove it executed.
 
-## 5. Verification status (commit `1691491`)
+## 5. Verification status
 
 Local stable `cargo doc --locked --lib --no-deps --all-features` succeeded for all
 five docs.rs targets: `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`,
@@ -181,9 +181,13 @@ docs.rs publication evidence is unavailable until the next crates.io release.
 ### Open GAPs (not evidence of conformance)
 
 - **GAP-docs-1:** docs.rs rendering of the published crate is unverified (release pending).
-- **GAP-docs-2:** `utils/docsrs-check.sh` (nightly, five targets) not executed: it
-  requires operator authorization; covers intra-doc-link/doc(cfg) diagnostics that
-  stable rustdoc does not report.
+- **GAP-docs-2 (partially closed):** `utils/docsrs-check.sh` (nightly, five targets)
+  was recorded on 2026-12-15 against commit `1833318`: PASS on
+  `x86_64-unknown-linux-gnu`, `aarch64-apple-darwin` and `aarch64-unknown-linux-gnu`;
+  GAP `target-not-installed` on `x86_64-pc-windows-msvc` and
+  `aarch64-pc-windows-msvc`. Those two Windows targets still need a native nightly
+  run; the script covers intra-doc-link/doc(cfg) diagnostics that stable rustdoc does
+  not report.
 - **GAP-docs-3:** CI stable rustdoc coverage is per-target through the two Linux
   lints jobs, the native macOS ARM64 step, and the Windows MSVC step (the last runs
   only when `WIN_HOST_READY=1`, so job presence does not prove execution). CI does

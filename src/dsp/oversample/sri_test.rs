@@ -231,7 +231,7 @@ fn set_effective_layers_is_mirrored_on_every_phase() {
 }
 
 // ---------------------------------------------------------------------------
-// Tarefa 1.2 — introspection helpers
+// Introspection helpers
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -329,7 +329,7 @@ fn convert_os_latency_to_host_never_overflows() {
 }
 
 // ---------------------------------------------------------------------------
-// Tarefa 1.3 — lockstep crossfade
+// Lockstep crossfade
 // ---------------------------------------------------------------------------
 
 /// Projects the block onto the complex exponentials of the `M`-th roots of

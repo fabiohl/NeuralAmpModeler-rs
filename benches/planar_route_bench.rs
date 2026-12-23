@@ -3,8 +3,8 @@
 
 //! Performance benchmarks for the host-agnostic planar multichannel route.
 //!
-//! Covers the coupled geometries introduced by the `PlanarRoute` candidate
-//! (`T4.1`): `1→2`, `2→2`, `4→4`, and the `MAX_PLANAR_CHANNELS` ceiling
+//! Covers the coupled geometries introduced by the `PlanarRoute` candidate:
+//! `1→2`, `2→2`, `4→4`, and the `MAX_PLANAR_CHANNELS` ceiling
 //! `16→16`, with the oversampling multiplier disabled and `1→2` at `2×`/`4×`.
 //! Latencies are reported **per 64-sample host block** so every row is directly
 //! comparable to the 1.333 ms real-time deadline at 48 kHz.

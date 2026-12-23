@@ -90,7 +90,7 @@ body:
         - Target triple: x86_64-unknown-linux-gnu / aarch64-apple-darwin / x86_64-pc-windows-msvc
         - CPU Model: AMD Ryzen 9 7950X / Intel Core i7-13700K (AVX2, AVX-512)
         - Active Crate Features: --features "testing,rt-hardening"
-        - Host / Embedding Context: Standalone host / CLAP wrapper / Offline renderer / Benchmark CLI
+        - Host / Embedding Context: Standalone host / Plugin wrapper / Offline renderer / Benchmark CLI
     validations:
       required: true
 

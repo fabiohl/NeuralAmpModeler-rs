@@ -10,7 +10,7 @@
 //! through this table — never with ad-hoc string matching in `verify.rs`.
 //!
 //! This module includes the catalog label↔fixture map (projection of
-//! `catalog.rs` `GOLDEN_GEN_CATALOG` — the bash `ESR_F64_MODEL_MAP` is **not**
+//! `catalog/golden.rs` `GOLDEN_GEN_CATALOG` — the bash `ESR_F64_MODEL_MAP` is **not**
 //! a source) and the explicit `RT_*` benchmark table of
 //! `benches/regression_gate.rs` (bench label → contract performance id +
 //! fixture). Both tables are guarded by consistency tests against their Rust
@@ -37,7 +37,7 @@ pub fn resolve_fidelity_alias(label: &str) -> Option<&'static str> {
 
 /// Golden-catalog label ↔ fixture file projection.
 ///
-/// Sourced **from `catalog.rs`** (`GOLDEN_GEN_CATALOG`), not from the bash
+/// Sourced **from `catalog/golden.rs`** (`GOLDEN_GEN_CATALOG`), not from the bash
 /// `ESR_F64_MODEL_MAP`: every entry is mechanically derived from the Rust
 /// catalog and `table_is_catalog_projection` enforces the equality. Used by
 /// the future oracle-pairing lookups of the verify engine.

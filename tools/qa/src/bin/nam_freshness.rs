@@ -260,7 +260,7 @@ fn main() {
             }
             if !outcome.orphans.is_empty() {
                 println!(
-                    "  {prefix} {} model(s) not registered in manifest. Add them to GOLDEN_GEN_CATALOG in src/testing/catalog.rs and regenerate.",
+                    "  {prefix} {} model(s) not registered in manifest. Add them to GOLDEN_GEN_CATALOG in src/testing/catalog/golden.rs and regenerate.",
                     outcome.orphans.len()
                 );
             }
