@@ -66,7 +66,7 @@ Fixes #
 <!--
 Responsible Verification Model:
 - Fast Local Feedback: Run cargo check and targeted tests for quick local iteration.
-- GitHub CI Automation: The full cross-platform matrix (Linux x86_64/ARM64, macOS ARM64, Windows x64/ARM64 MSVC, cross-platform bitwise parity, MSRV 1.99.0, C++ parity oracle, and consumer smoke tests) runs automatically in CI on every push and PR.
+- GitHub CI Automation: The full cross-platform matrix (Linux x86_64/ARM64, macOS ARM64, Windows x64/ARM64 MSVC, cross-platform bitwise parity, MSRV 1.99.0, C++ parity oracle, and consumer smoke tests) runs automatically in CI on every pull request.
 - Friendly Tip for Contributors: If you don't have C++ compilers, CMake, or ARM hardware locally, open a DRAFT PR and let GitHub Actions run the full verification matrix for you!
 -->
 

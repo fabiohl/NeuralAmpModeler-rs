@@ -20,6 +20,7 @@ pub use bridge::write_bridge;
 /// Writes processed output samples into the bridge together with the capture
 /// quantum start timestamp (per-generation capture→playback latency).
 pub use bridge::write_bridge_stamped;
+pub use bridge::write_bridge_stamped_epoch;
 /// Dispatches model inference across architecture-specific process methods.
 pub use inference::run_inference;
 /// Streaming inference pass with strict host cardinality (F-PERF-002).

@@ -29,7 +29,9 @@ mod stages;
 // Re-exports — preserve the same visibility as the original pipeline.rs.
 
 /// Bridge buffer structs and reader/writer interfaces for inter-stage data transfer.
-pub use bridge::{BridgeBuffer, BridgeRef, DspBridge, DspBridgeReader, DspBridgeWriter};
+pub use bridge::{
+    BridgeBuffer, BridgeRead, BridgeRef, DspBridge, DspBridgeReader, DspBridgeWriter,
+};
 /// Maximum bridge and resampler buffer capacities (in samples).
 pub use bridge::{MAX_BRIDGE_BUF, MAX_RESAMP_BUF};
 
@@ -59,6 +61,7 @@ pub use stages::run_inference_streaming;
 pub use stages::write_bridge;
 /// Bridge write-out published with the capture quantum start timestamp.
 pub use stages::write_bridge_stamped;
+pub use stages::write_bridge_stamped_epoch;
 
 /// Full DSP pipeline capture: input → processing chain → bridge in a single pass.
 pub use capture::capture_dsp_pipeline;

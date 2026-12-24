@@ -135,3 +135,48 @@ fn off_is_bitwise_passthrough_and_clamp_sanitizes() {
     assert_eq!(buf, [0.25, -1.0, 1.0, 0.0]);
     assert_eq!(limiter.latency_samples(), 0);
 }
+
+#[test]
+fn true_peak_latency_impulse_and_release_follow_sample_rate() {
+    for fs in [44_100u32, 48_000, 96_000] {
+        let mut limiter = OutputLimiter::with_policy(fs, OutputLimitPolicy::TruePeak);
+        let expected_delay = ((TRUE_PEAK_LOOKAHEAD_S * f64::from(fs)).round() as u32).max(1);
+        assert_eq!(
+            limiter.latency_samples(),
+            expected_delay,
+            "look-ahead must scale with {fs} Hz"
+        );
+        let expected_decay = (-1.0 / (TRUE_PEAK_RELEASE_S * f64::from(fs))).exp();
+        assert!(
+            (limiter.tp_env_decay - expected_decay).abs() < 1e-12,
+            "release coefficient must scale with {fs} Hz"
+        );
+
+        let delay = expected_delay as usize;
+        let mut impulse = vec![0.0f32; delay + 64];
+        impulse[0] = 0.5;
+        limiter.process_block_mono(&mut impulse);
+        let first_nonzero = impulse
+            .iter()
+            .position(|&x| x.abs() > 1e-6)
+            .expect("impulse must pass through the limiter");
+        assert_eq!(
+            first_nonzero, delay,
+            "impulse must emerge after the rate-scaled look-ahead at {fs} Hz"
+        );
+        assert!((impulse[delay] - 0.5).abs() < 1e-3);
+
+        let mut loud = vec![0.99f32; 128];
+        limiter.process_block_mono(&mut loud);
+        assert!(
+            limiter.tp_gain < 1.0,
+            "true-peak burst must engage the gain"
+        );
+        let mut silence = vec![0.0f32; (f64::from(fs) * (TRUE_PEAK_RELEASE_S * 4.0)) as usize];
+        limiter.process_block_mono(&mut silence);
+        assert!(
+            limiter.tp_gain > 0.99,
+            "gain must recover after the rate-scaled release time at {fs} Hz"
+        );
+    }
+}

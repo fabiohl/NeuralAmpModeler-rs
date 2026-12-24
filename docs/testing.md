@@ -151,7 +151,7 @@ Golden vectors validate inference determinism against pre-rendered reference out
 
 ### 3.4 Continuous Integration Workflow (`.github/workflows/ci.yml`)
 
-Every push and pull request targeting `main`, `dev` or `dev-*` triggers the multi-platform CI matrix:
+Every pull request and each manual dispatch of the `CI` workflow triggers the multi-platform CI matrix; plain pushes do not:
 
 1. **`x86_64-linux` (`ubuntu-26.04`):** Installs `aarch64-unknown-linux-gnu`, `aarch64-apple-darwin`, `x86_64-pc-windows-msvc`, and `aarch64-pc-windows-msvc` for the cross-target Clippy gates, records `target/logs/ci-provenance.log`, and executes `./utils/lints.sh` (with `CI=true`). This job is intentionally lint-only so a documentation/policy failure cannot suppress functional evidence.
 2. **`x86_64-linux-quick` (`ubuntu-26.04`):** Records `target/logs/ci-provenance.log`, runs `./utils/tests-quick.sh` (2,753 passed, 334 ignored), compiles `nam_parity_vector` in release mode, and generates release parity vectors for canonical reference models (AVX2, plus AVX-512 when `simd_probe --check-avx512` detects hardware support). It is independent of the lints job; `cross-platform-parity` waits for this job.

@@ -44,6 +44,11 @@ pub struct BridgeBuffer {
     /// playback thread can compute capture→playback latency for the *delivered*
     /// generation instead of the last global capture timestamp.
     pub capture_tsc: u64,
+    /// Producer-side stream epoch captured at the start of the capture
+    /// callback. Playback only accepts blocks stamped with the current epoch;
+    /// pre-transition blocks (mute/reopen, device switch) carry an older epoch
+    /// and are acknowledged without delivery.
+    pub epoch: u64,
 }
 
 impl BridgeBuffer {
@@ -55,6 +60,7 @@ impl BridgeBuffer {
             n_samples: 0,
             generation: 0,
             capture_tsc: 0,
+            epoch: 0,
         }
     }
 }
@@ -304,10 +310,12 @@ impl DspBridge {
         buf0.n_samples = 0;
         buf0.generation = 0;
         buf0.capture_tsc = 0;
+        buf0.epoch = 0;
         let buf1 = self.buffers[1].get_mut();
         buf1.n_samples = 0;
         buf1.generation = 0;
         buf1.capture_tsc = 0;
+        buf1.epoch = 0;
         self.active_read_idx.store(0, Ordering::Release);
         self.consumed_gen.store(next_gen, Ordering::Release);
         self.generation.store(next_gen, Ordering::Release);
@@ -350,6 +358,7 @@ impl DspBridge {
         back_buf.n_samples = n as u32;
         back_buf.generation = next_gen;
         back_buf.capture_tsc = 0;
+        back_buf.epoch = 0;
         self.active_read_idx.store(back_idx, Ordering::Release);
         self.generation.store(next_gen, Ordering::Release);
     }
@@ -524,6 +533,28 @@ impl DspBridgeWriter {
         process_mono: bool,
         capture_tsc: u64,
     ) {
+        self.write_block_epoch(
+            resamp_out_l,
+            resamp_out_r,
+            n_pw,
+            process_mono,
+            capture_tsc,
+            0,
+        );
+    }
+
+    /// Same as [`Self::write_block_stamped`] with an explicit stream `epoch`
+    /// stamped in the published buffer. Hosts use the epoch to build an
+    /// observable transition barrier for mute/reopen and device changes.
+    pub fn write_block_epoch(
+        &self,
+        resamp_out_l: &[f32],
+        resamp_out_r: &[f32],
+        n_pw: usize,
+        process_mono: bool,
+        capture_tsc: u64,
+        epoch: u64,
+    ) {
         let avail_l = resamp_out_l.len();
         let avail = if process_mono {
             avail_l
@@ -584,6 +615,7 @@ impl DspBridgeWriter {
             (*back_buf).n_samples = n_bridge as u32;
             (*back_buf).generation = next_gen;
             (*back_buf).capture_tsc = capture_tsc;
+            (*back_buf).epoch = epoch;
 
             (*bridge).active_read_idx.store(back_idx, Ordering::Release);
             (*bridge).generation.store(next_gen, Ordering::Release);
@@ -595,6 +627,11 @@ impl DspBridgeWriter {
     /// Skip-on-overflow: same prevention as `write_block` — if the reader hasn't consumed
     /// the last published generation, the write is skipped and `dropped_frames` is incremented.
     pub fn write_silence(&self) {
+        self.write_silence_epoch(0);
+    }
+
+    /// Same as [`Self::write_silence`] with an explicit stream `epoch`.
+    pub fn write_silence_epoch(&self, epoch: u64) {
         // SAFETY: Same rationale as `write_block`: the pointer is NonNull into
         // heap-immortal memory and is narrowed only to field places / the
         // exclusive back-buffer via `UnsafeCell::get` (no whole-struct reference
@@ -618,11 +655,33 @@ impl DspBridgeWriter {
             (*back_buf).n_samples = 0;
             (*back_buf).generation = next_gen;
             (*back_buf).capture_tsc = 0;
+            (*back_buf).epoch = epoch;
 
             (*bridge).active_read_idx.store(back_idx, Ordering::Release);
             (*bridge).generation.store(next_gen, Ordering::Release);
         }
     }
+}
+
+/// Outcome of reading a bridge block under an explicit stream epoch.
+#[derive(Debug)]
+pub enum BridgeRead<R> {
+    /// A block stamped with the current epoch, ready for delivery.
+    Fresh {
+        /// Published bridge generation that was read.
+        generation: u64,
+        /// Capture-side start timestamp stamped in that generation.
+        capture_tsc: u64,
+        /// Value returned by the caller's copy closure.
+        value: R,
+    },
+    /// A newer generation existed, but it belonged to an older epoch. It was
+    /// acknowledged (so the writer can publish again) and must not be
+    /// delivered as audio.
+    StaleEpoch {
+        /// Published generation that was consumed and rejected.
+        generation: u64,
+    },
 }
 
 /// Read face of `DspBridge` exposed exclusively to the single SPSC playback thread.
@@ -768,6 +827,67 @@ impl DspBridgeReader {
             (*bridge).consumed_gen.store(current_gen, Ordering::Release);
 
             Some((current_gen, capture_tsc, result))
+        }
+    }
+
+    /// Same as [`Self::read_block_stamped`], but only a block whose buffered
+    /// `epoch` equals `required_epoch` is handed to `f`. A block from an older
+    /// epoch is acknowledged and reported as [`BridgeRead::StaleEpoch`] without
+    /// invoking the copy closure, so a pre-transition capture block can never
+    /// become eligible after mute/reopen or a device switch.
+    pub fn read_block_for_epoch<F, R>(
+        &self,
+        last_bridge_gen: &mut u64,
+        required_epoch: u64,
+        f: F,
+    ) -> Option<BridgeRead<R>>
+    where
+        F: FnOnce(&[f32], &[f32]) -> R,
+    {
+        // SAFETY: same pointer/projection and single-consumer contract as
+        // `read_block_stamped`; the front-buffer is read exclusively here while
+        // the single writer mutates only the complementary back-buffer.
+        unsafe {
+            let bridge = self.0.as_ptr();
+            let current_gen = (*bridge).generation.load(Ordering::Acquire);
+            if current_gen == *last_bridge_gen {
+                return None;
+            }
+            let read_idx = (*bridge).active_read_idx.load(Ordering::Acquire);
+            let post_gen = (*bridge).generation.load(Ordering::Acquire);
+            if current_gen != post_gen {
+                return None;
+            }
+            let front_buf = (*bridge).buffers[read_idx].get();
+            if (*front_buf).generation != current_gen {
+                return None;
+            }
+            if (*front_buf).epoch != required_epoch {
+                *last_bridge_gen = current_gen;
+                (*bridge).consumed_gen.store(current_gen, Ordering::Release);
+                return Some(BridgeRead::StaleEpoch {
+                    generation: current_gen,
+                });
+            }
+            let n_samples = (*front_buf).n_samples as usize;
+            if n_samples == 0 || n_samples > MAX_BRIDGE_BUF {
+                *last_bridge_gen = current_gen;
+                (*bridge).consumed_gen.store(current_gen, Ordering::Release);
+                return None;
+            }
+
+            let result = f(
+                &(&(*front_buf).buf_l)[..n_samples],
+                &(&(*front_buf).buf_r)[..n_samples],
+            );
+            let capture_tsc = (*front_buf).capture_tsc;
+            *last_bridge_gen = current_gen;
+            (*bridge).consumed_gen.store(current_gen, Ordering::Release);
+            Some(BridgeRead::Fresh {
+                generation: current_gen,
+                capture_tsc,
+                value: result,
+            })
         }
     }
 }
