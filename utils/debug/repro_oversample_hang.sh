@@ -3,7 +3,7 @@
 # Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
 # repro_oversample_hang.sh — reprodução de hang sob cgroup e timeout. Classe D.
 # Uso: utils/debug/repro_oversample_hang.sh [flags canônicas]
-# Orçamento: 190
+# Orçamento: 215          # +25: fecho via _lib.sh (help, usage, precondição e RESULT/carrier)
 set -x; PS4='+ ${BASH_SOURCE##*/}:${LINENO}: '
 #
 # repro_oversample_hang.sh — General-purpose safety wrapper for reproducing
@@ -80,58 +80,42 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 cd "$PROJECT_ROOT"
+. utils/_lib.sh
 
-usage() {
-    echo "Usage: $0 <timeout_seconds> <label> -- <cargo full command...>" >&2
-    echo "Example: $0 15 varA-stable-debug -- cargo test --lib -- <test_name> --ignored --nocapture --test-threads=1" >&2
-    exit 2
-}
+USAGE_TEXT="Usage: utils/debug/repro_oversample_hang.sh <timeout_seconds> <label> -- <cargo full command...>
+Example: utils/debug/repro_oversample_hang.sh 15 varA-stable-debug -- cargo test --lib -- <test_name> --ignored --nocapture --test-threads=1"
+case "${1:-}" in -h|--help) help_exit "$USAGE_TEXT" ;; esac
+usage() { echo "$USAGE_TEXT" >&2; usage_fail "$1"; }
 
 if [ "$#" -lt 4 ]; then
-    usage
+    usage "requires <timeout_seconds> <label> -- <cargo command>"
 fi
 
 TIMEOUT_S="$1"
 LABEL="$2"
 shift 2
 
-if [ "$1" = "--" ]; then
-    shift
-else
-    echo "Error: expected '--' before the cargo command." >&2
-    usage
-fi
-
-if [ "$#" -eq 0 ]; then
-    echo "Error: no cargo command provided after '--'." >&2
-    usage
-fi
+[ "$1" = "--" ] || usage "expected '--' before the cargo command"
+shift
+[ "$#" -gt 0 ] || usage "no cargo command provided after '--'"
 
 case "$TIMEOUT_S" in
-    ''|*[!0-9]*)
-        echo "Error: <timeout_seconds> must be a positive integer (received: '${TIMEOUT_S}')." >&2
-        usage
-        ;;
+    ''|*[!0-9]*) usage "<timeout_seconds> must be a positive integer (received: '${TIMEOUT_S}')" ;;
 esac
-if [[ ! "$TIMEOUT_S" =~ [1-9] ]]; then
-    echo "Error: <timeout_seconds> must be greater than zero." >&2
-    usage
-fi
+[[ "$TIMEOUT_S" =~ [1-9] ]] || usage "<timeout_seconds> must be greater than zero"
 
 # Restrict <label> to a safe charset: it becomes part of a filesystem path
 # below (target/debug-logs/<label>.log|.exit). Without this check a crafted
 # label containing '/' or '..' could traverse outside that directory and
 # write/overwrite arbitrary files reachable by the current user.
 case "$LABEL" in
-    ''|*[!A-Za-z0-9_-]*)
-        echo "Error: <label> must contain only [A-Za-z0-9_-] (received: '${LABEL}')." >&2
-        usage
-        ;;
+    ''|*[!A-Za-z0-9_-]*) usage "<label> must contain only [A-Za-z0-9_-] (received: '${LABEL}')" ;;
 esac
+trap 'trap_fail $?' ERR
+lib_init
 
 if ! command -v systemd-run >/dev/null 2>&1; then
-    echo "Error: systemd-run not found (systemd user scope execution is unavailable in this environment)." >&2
-    exit 2
+    FAILS+=("systemd-run"); emit "PHASE: systemd-run FAIL rc=2 (systemd user scope unavailable)"; finish || true; exit 2
 fi
 
 mkdir -p target/debug-logs
@@ -140,17 +124,18 @@ EXIT_FILE="target/debug-logs/${LABEL}.exit"
 
 echo "=== $(date -Is) :: ${LABEL} :: RuntimeMaxSec=${TIMEOUT_S}s :: cmd: $* ===" >"$LOG"
 cat "$LOG"
+phase "wrapped-cmd"
 
 # No inner `timeout` process — see the CRITICAL FIX note above. The scope's
 # own `RuntimeMaxSec` is the *only* time limit, and it is enforced by systemd
 # against the whole cgroup (every descendant process), not just the direct
 # child. No pipe into `tee` for the authoritative status capture either (see
 # the "Secondary fix" note above) — `$?` right below is read directly.
+STATUS=0
 systemd-run --user --scope --collect \
     -p MemoryMax=1G -p MemorySwapMax=0 -p CPUQuota=100% -p TasksMax=64 \
     -p "RuntimeMaxSec=${TIMEOUT_S}" \
-    -- "$@" >>"$LOG" 2>&1
-STATUS=$?
+    -- "$@" >>"$LOG" 2>&1 || STATUS=$?
 
 echo "$STATUS" >"$EXIT_FILE"
 
@@ -167,22 +152,28 @@ fi
 
 if [ "$STATUS" -ge 128 ]; then
     echo "!!! HANG/RESOURCE-KILL detected (exit ${STATUS}) !!!" | tee -a "$LOG"
+    FAILS+=("hang-or-resource-kill:$STATUS")
+    emit "PHASE: wrapped-cmd FAIL rc=${STATUS} log=${LOG}"
 elif [ "$STATUS" -eq 0 ]; then
-    # Post-hoc consistency check: an exit 0 whose log ends mid-line exactly
-    # like libtest's "test <name> ... " in-progress marker (no trailing
-    # "ok"/"FAILED"/"ignored", no "test result:" summary anywhere in the
-    # log) is almost certainly a false negative, not a real pass — flag it
-    # loudly instead of trusting the exit code blindly.
-    if ! grep -q "^test result:" "$LOG"; then
-        echo "!!! SUSPICIOUS: exit 0 but no 'test result:' line in log — likely false negative. Treat as INCONCLUSIVE, not success. !!!" | tee -a "$LOG"
-    else
+    # Post-hoc consistency check (canonical helper, rules §9 exception):
+    # exit 0 without a completed Cargo test run is INCONCLUSIVE, never a pass.
+    if ran_tests "$LOG"; then
+        emit "PHASE: wrapped-cmd PASS log=${LOG}"
         echo "--- Command completed normally (exit 0) ---" | tee -a "$LOG"
+    else
+        echo "!!! SUSPICIOUS: exit 0 without a completed test run in log — treating as INCONCLUSIVE, not success. !!!" | tee -a "$LOG"
+        gap "no-tests-ran"
     fi
 else
     echo "--- Command finished with exit ${STATUS} (not a hang/OOM) ---" | tee -a "$LOG"
+    FAILS+=("cmd-rc=$STATUS")
+    emit "PHASE: wrapped-cmd FAIL rc=${STATUS} log=${LOG}"
 fi
 
 echo "--- dmesg tail ---" | tee -a "$LOG"
-dmesg -T 2>/dev/null | tail -n 20 | tee -a "$LOG"
+dmesg -T 2>/dev/null | tail -n 20 | tee -a "$LOG" || true
 
-exit "$STATUS"
+FINISH_RC=0
+finish || FINISH_RC=$?
+[ "$STATUS" -eq 0 ] || exit "$STATUS"
+exit "$FINISH_RC"

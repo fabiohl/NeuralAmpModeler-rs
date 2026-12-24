@@ -9,7 +9,11 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 . utils/_lib.sh
 
-case "${1:-}" in "") ;; -h|--help) help_exit "Uso: utils/tests-quick.sh" ;; *) usage_fail "tests-quick.sh não aceita argumentos ($*)" ;; esac
+case "$#:${1:-}" in
+  0:) ;;
+  1:-h|1:--help) help_exit "Uso: utils/tests-quick.sh" ;;
+  *) usage_fail "tests-quick.sh não aceita argumentos ($*)" ;;
+esac
 lib_init
 PHASE_NAME=init; PHASE_LOG="$LOG_DIR/quick-init.log"
 trap 'trap_fail $?' ERR
@@ -21,7 +25,7 @@ cargo run --quiet --locked -p nam-qa --bin nam_freshness -- artifacts-hard > "$l
 case "$rc_fresh" in
   0) emit "PHASE: freshness PASS log=$log_fresh" ;;
   3) gap "freshness:generator-drift" ;;
-  *) FAILS+=("freshness"); emit "PHASE: freshness FAIL rc=$rc_fresh log=$log_fresh" ;;
+  *) FAILS+=("freshness"); emit "PHASE: freshness FAIL rc=$rc_fresh log=$log_fresh"; finish || exit 1; exit 1 ;;
 esac
 
 phase tests

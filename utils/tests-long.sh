@@ -3,7 +3,7 @@
 # Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
 # tests-long.sh — long-duration audit, stress, and verification suite. Classe B.
 # Uso: utils/tests-long.sh [--strict] [--only <fase>[,<fase>]]
-# Orçamento: 420         # isa-codegen: fail-closed zero-ZMM scan over linked executables
+# Orçamento: 425         # isa-codegen: fail-closed zero-ZMM scan; objdump-missing é GAP (FAIL sob --strict)
 set -x; PS4='+ ${BASH_SOURCE##*/}:${LINENO}: '
 set -o pipefail
 cd "$(dirname "$0")/.."
@@ -154,6 +154,7 @@ phase_gap_authorized() {
   case "$PHASE_GAP" in
     no-bench-core) ! ran_tests "$log" ;;
     rt-jitter-not-measured) ran_tests "$log" && [ "$STRICT" -eq 0 ] ;;
+    objdump-missing) ran_tests "$log" ;;
     skip-capability:*) ran_tests "$log" ;;
     *) return 1 ;;
   esac
@@ -315,7 +316,10 @@ run_phase_isa_codegen() {
   isa_bins+=("$CARGO_TARGET_DIR/release/simd_probe${exe_ext}")
   if command -v llvm-objdump >/dev/null 2>&1; then tool=llvm-objdump
   elif command -v objdump >/dev/null 2>&1; then tool=objdump
-  else PHASE_GAP="objdump-missing"; return 0
+  else
+    PHASE_GAP="objdump-missing"
+    [ "$STRICT" -eq 1 ] && { echo "ERROR: llvm-objdump/objdump missing under --strict; zero-ZMM scan not executed" >&2; return 1; }
+    return 0
   fi
   for art in "${isa_bins[@]}"; do
     zero_zmm_check "$tool" "$art" || return 1

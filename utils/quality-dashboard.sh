@@ -3,7 +3,7 @@
 # Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
 # quality-dashboard.sh — Quality dashboard and contract verification. Classe A.
 # Uso: utils/quality-dashboard.sh [--check [<contrato>] [--fidelity-only] | --save]
-# Orçamento: 42          # +12: cross-ISA receipt reconciliation before the verdict
+# Orçamento: 50          # +20: cross-ISA receipt reconciliation; falha operacional do reconcile vira FAIL
 set -x; PS4='+ ${BASH_SOURCE##*/}:${LINENO}: '
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -32,11 +32,16 @@ report="target/logs/quality_report.jsonl"
 run_id="${NAM_RUN_ID:-}"
 [ -n "$run_id" ] || run_id=$(sed -n 's/.*"run_id":"\([^"]*\)".*/\1/p' "$report" 2>/dev/null | head -n 1)
 receipt="target/logs/remote-simd-parity-${run_id}.jsonl"
-reconcile_out=$("$qa_bin" reconcile --run-id "$run_id" --receipt "$receipt" --report "$report" 2>&1) || true
+reconcile_rc=0
+reconcile_out=$("$qa_bin" reconcile --run-id "$run_id" --receipt "$receipt" --report "$report" 2>&1) || reconcile_rc=$?
 printf '%s\n' "$reconcile_out"
-case "$reconcile_out" in
-  *CROSS_ISA_RECONCILED=*) ;;
-  *) gap "cross-isa-receipt-absent-or-mismatched" ;;
-esac
+if [ "$reconcile_rc" -ne 0 ]; then
+  FAILS+=("cross-isa-reconcile"); emit "PHASE: cross-isa-reconcile FAIL rc=$reconcile_rc"
+else
+  case "$reconcile_out" in
+    *CROSS_ISA_RECONCILED=*) ;;
+    *) gap "cross-isa-receipt-absent-or-mismatched" ;;
+  esac
+fi
 rc=0; finish || rc=$?
 exit "$rc"

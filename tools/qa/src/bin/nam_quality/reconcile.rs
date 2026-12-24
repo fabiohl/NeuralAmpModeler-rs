@@ -7,15 +7,16 @@
 //!
 //! Prints a single line `CROSS_ISA_RECONCILED=<cases>` when the receipt
 //! reconciles for `--run-id`, or `CROSS_ISA_GAP=<reason>` otherwise. The exit
-//! status is always `0` (a gap is a typed verdict, not a usage error), except
-//! for usage errors (`2`) or an unreadable/unparsable report (`1`). When
-//! `--report` is provided, the reconciled report is written back in place.
+//! status is `0` for a typed verdict, including an absent receipt (a legitimate
+//! gap). Usage errors exit `2`; an unreadable receipt, an unreadable, unparsable
+//! or unwritable report exit `1` and must not be read as a gap. When `--report`
+//! is provided, the reconciled report is written back in place.
 
 use std::fs;
 use std::process::exit;
 
 use neural_amp_modeler_rs::testing::qa::cross_isa_reconcile::{
-    reconcile_cross_isa_receipt, reconcile_report_file,
+    reconcile_report_file, try_reconcile_cross_isa_receipt,
 };
 
 use crate::cli::{HELP_REQUEST, parse_flags, required, run_error, usage_error};
@@ -40,6 +41,11 @@ pub(crate) fn cmd_reconcile(args: &[String]) {
         Err(e) => usage_error("reconcile", &e),
     };
     let receipt_path = std::path::Path::new(receipt);
+    match fs::File::open(receipt_path) {
+        Ok(_) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => run_error(format!("cannot read receipt {receipt}: {e}")),
+    }
 
     if let Some(report) = flags.get("report") {
         let report_path = std::path::Path::new(report);
@@ -54,7 +60,10 @@ pub(crate) fn cmd_reconcile(args: &[String]) {
         }
     }
 
-    let recon = reconcile_cross_isa_receipt(receipt_path, run_id);
+    let recon = match try_reconcile_cross_isa_receipt(receipt_path, run_id) {
+        Ok(recon) => recon,
+        Err(e) => run_error(format!("cannot reconcile receipt {receipt}: {e}")),
+    };
     if recon.reconciled {
         println!("CROSS_ISA_RECONCILED={}", recon.observed_cases);
     } else {

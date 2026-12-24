@@ -152,7 +152,12 @@ fn verify_model_invariance(model_path: &Path) -> anyhow::Result<()> {
     model.reset(sr, 128)?;
     model.process(&input, &mut out_full);
 
-    // 3. Verify block-size invariance
+    // 3. Verify block-size invariance; non-finite samples must fail before
+    // `f32::max` (which ignores NaN) can reduce the difference to zero.
+    assert!(
+        out_full.iter().chain(&out_split).all(|s| s.is_finite()),
+        "non-finite output sample"
+    );
     let max_diff = out_full.iter().zip(&out_split)
         .map(|(a, b)| (a - b).abs())
         .fold(0.0f32, f32::max);
@@ -294,7 +299,7 @@ When investigating suspected thread/process hangs or regressions under high cont
 - Enforces strict cgroup v2 limits (`MemoryMax=1G`, `CPUQuota=100%`, `TasksMax=64`).
 - Kills all descendant processes via `RuntimeMaxSec` on the scope itself, preventing orphaned test processes.
 - Records logs to `target/debug-logs/<label>.log` and raw exit codes to `target/debug-logs/<label>.exit`.
-- Validates the presence of `test result:` in the log to detect truncated or false-negative results.
+- Validates exit 0 with the canonical `ran_tests` helper; a log without a completed Cargo test run becomes the phased GAP `no-tests-ran` (inconclusive, never a false pass).
 
 ---
 

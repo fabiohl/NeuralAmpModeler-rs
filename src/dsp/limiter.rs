@@ -261,6 +261,12 @@ impl OutputLimiter {
         self.tp_gain = 1.0;
     }
 
+    /// Sample rate this limiter was sized for.
+    #[inline]
+    pub fn sample_rate(&self) -> u32 {
+        self.sample_rate
+    }
+
     /// Reported algorithmic latency in samples (`0` except `TruePeak`).
     #[inline]
     pub fn latency_samples(&self) -> u32 {

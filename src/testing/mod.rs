@@ -15,6 +15,7 @@
 pub mod aliasing;
 pub mod catalog;
 pub mod diagnostics;
+pub mod f64_resampler;
 pub mod fixtures;
 pub mod freshness;
 #[cfg(target_os = "linux")]

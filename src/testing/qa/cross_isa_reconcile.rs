@@ -24,7 +24,7 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use super::phases::{CROSS_ISA_GAP_REASON, ISA_PARITY_CROSS_ISA_PHASE};
-use super::simd_parity::reconcile_simd_parity_file;
+use super::simd_parity::{SimdParityError, reconcile_simd_parity_file};
 
 /// Typed gap reason emitted when the remote gate receipt does not reconcile.
 pub const CROSS_ISA_RECEIPT_GAP: &str = "cross_isa_receipt_absent_or_mismatched";
@@ -50,20 +50,44 @@ pub fn parity_receipt_path(log_dir: &Path, run_id: &str) -> PathBuf {
 ///
 /// Returns `reconciled = true` only when the receipt exists, every record
 /// matches `run_id`, and the fail-closed reconciler reports no violations.
-/// Any other outcome leaves `reconciled = false` and exposes the gap reason.
+/// Operational failures are folded into the typed gap; use
+/// [`try_reconcile_cross_isa_receipt`] to observe them.
 #[must_use]
 pub fn reconcile_cross_isa_receipt(receipt_path: &Path, run_id: &str) -> CrossIsaReconciliation {
+    try_reconcile_cross_isa_receipt(receipt_path, run_id).unwrap_or_else(|_| gap_reconciliation())
+}
+
+/// Reconciles the receipt, separating typed gaps from operational failures.
+///
+/// An absent or empty receipt and a receipt that fails the reconciler are
+/// legitimate typed gaps (`Ok` with `reconciled = false`). Stat, read, directory,
+/// malformed-record and blank-line errors, as well as an empty `run_id`, are
+/// operational failures and are returned as `Err` so they never become a gap.
+///
+/// # Errors
+/// Returns the reconciler error for operational failures.
+pub fn try_reconcile_cross_isa_receipt(
+    receipt_path: &Path,
+    run_id: &str,
+) -> Result<CrossIsaReconciliation, SimdParityError> {
     match reconcile_simd_parity_file(receipt_path, run_id) {
-        Ok(recon) if recon.is_pass() => CrossIsaReconciliation {
+        Ok(recon) if recon.is_pass() => Ok(CrossIsaReconciliation {
             reconciled: true,
             observed_cases: recon.expected_cases,
             reason: None,
-        },
-        Ok(_) | Err(_) => CrossIsaReconciliation {
-            reconciled: false,
-            observed_cases: 0,
-            reason: Some(CROSS_ISA_RECEIPT_GAP.to_string()),
-        },
+        }),
+        Ok(_) | Err(SimdParityError::NotFound { .. } | SimdParityError::Empty { .. }) => {
+            Ok(gap_reconciliation())
+        }
+        Err(err) => Err(err),
+    }
+}
+
+fn gap_reconciliation() -> CrossIsaReconciliation {
+    CrossIsaReconciliation {
+        reconciled: false,
+        observed_cases: 0,
+        reason: Some(CROSS_ISA_RECEIPT_GAP.to_string()),
     }
 }
 
@@ -80,7 +104,8 @@ pub fn reconcile_cross_isa_receipt(receipt_path: &Path, run_id: &str) -> CrossIs
 ///
 /// # Errors
 /// Returns [`super::verify::VerifyError::MalformedLine`] when a supplied line is
-/// not a JSON object.
+/// not a JSON object, and [`super::verify::VerifyError::Receipt`] when the
+/// receipt cannot be reconciled operationally.
 pub fn reconcile_report_lines(
     raw_lines: &[String],
     receipt_path: &Path,
@@ -94,7 +119,7 @@ pub fn reconcile_report_lines(
             }
         })?;
     }
-    let recon = reconcile_cross_isa_receipt(receipt_path, run_id);
+    let recon = try_reconcile_cross_isa_receipt(receipt_path, run_id)?;
 
     let mut out: Vec<String> = Vec::with_capacity(raw_lines.len());
     let mut seen_cross = false;

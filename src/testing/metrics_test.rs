@@ -25,6 +25,41 @@ fn percentile_exact_matches_rank_convention() {
 }
 
 #[test]
+fn percentile_exact_small_samples_follow_floor_rank_convention() {
+    let cases: [(&[u64], f64, u64); 6] = [
+        (&[1, 2], 0.5, 1),
+        (&[1, 2, 3], 0.5, 1),
+        (&[1, 2, 3], 0.9, 2),
+        (&[1, 2, 3, 4], 0.5, 2),
+        (&[1, 2, 3, 4, 5], 0.99, 4),
+        (&[1, 2, 3, 4, 5, 6, 7, 8, 9, 10], 0.99, 9),
+    ];
+    for (samples, p, expected) in cases {
+        assert_eq!(percentile_exact_copy(samples, p), expected, "p={p}");
+    }
+}
+
+#[test]
+fn percentile_exact_2048_samples_pins_documented_indices() {
+    let samples: Vec<u64> = (1..=2048).collect();
+    // Zero-based index floor(2048 * p) - 1: 1023, 1842, 2026, 2044.
+    assert_eq!(percentile_exact_copy(&samples, 0.50), 1024);
+    assert_eq!(percentile_exact_copy(&samples, 0.90), 1843);
+    assert_eq!(percentile_exact_copy(&samples, 0.99), 2027);
+    assert_eq!(percentile_exact_copy(&samples, 0.999), 2045);
+    assert_eq!(percentile_exact_copy(&samples, 1.0), 2048);
+}
+
+#[test]
+fn percentile_exact_is_order_independent_with_ties() {
+    let mut reversed: Vec<u64> = (1..=2048).rev().collect();
+    reversed.extend([2048u64; 4]);
+    assert_eq!(percentile_exact(&mut reversed, 1.0), 2048);
+    let mut ties = vec![5u64; 2048];
+    assert_eq!(percentile_exact(&mut ties, 0.99), 5);
+}
+
+#[test]
 fn percentile_exact_empty_and_clamped() {
     let mut empty: Vec<u64> = Vec::new();
     assert_eq!(percentile_exact(&mut empty, 0.5), 0);

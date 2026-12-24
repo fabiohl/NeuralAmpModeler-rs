@@ -280,9 +280,62 @@ impl LongAuditReceipt {
         self.phases.iter().filter(|p| is_preflight_id(&p.phase_id))
     }
 
-    /// Total executed tests/benchmarks across all phases (excluding `overall`).
+    /// Total executed tests across all phases (excluding `overall`) in a single
+    /// unit when every phase declares the same additive unit.
+    ///
+    /// - if every phase declares `cargo_tests`, returns their sum (Cargo tests);
+    /// - otherwise, if every phase declares `matrix_cells`, returns their sum;
+    /// - otherwise falls back to the historical sum of `tests_executed` for
+    ///   legacy/mixed receipts (never presented as a new single-unit total).
     pub fn tests_executed_total(&self) -> u64 {
+        if let Some(total) = self.uniform_phase_metric_total(|p| p.cargo_tests) {
+            return total;
+        }
+        if let Some(total) = self.uniform_phase_metric_total(|p| p.matrix_cells) {
+            return total;
+        }
         self.phase_entries().map(|p| p.tests_executed).sum()
+    }
+
+    /// Sum of Cargo-test counts over phases that declare [`LongPhaseReceipt::cargo_tests`].
+    /// Returns `None` when no phase declares the field (legacy receipts).
+    pub fn cargo_tests_total(&self) -> Option<u64> {
+        self.declared_metric_total(|p| p.cargo_tests)
+    }
+
+    /// Sum of distinct PASS matrix-cell counts over phases that declare
+    /// [`LongPhaseReceipt::matrix_cells`]. Returns `None` for legacy receipts.
+    pub fn matrix_cells_total(&self) -> Option<u64> {
+        self.declared_metric_total(|p| p.matrix_cells)
+    }
+
+    fn declared_metric_total<F>(&self, get: F) -> Option<u64>
+    where
+        F: Fn(&LongPhaseReceipt) -> Option<u64>,
+    {
+        let mut any = false;
+        let mut total = 0u64;
+        for phase in self.phase_entries() {
+            if let Some(value) = get(phase) {
+                any = true;
+                total = total.saturating_add(value);
+            }
+        }
+        any.then_some(total)
+    }
+
+    fn uniform_phase_metric_total<F>(&self, get: F) -> Option<u64>
+    where
+        F: Fn(&LongPhaseReceipt) -> Option<u64>,
+    {
+        let mut any = false;
+        let mut total = 0u64;
+        for phase in self.phase_entries() {
+            let value = get(phase)?;
+            any = true;
+            total = total.saturating_add(value);
+        }
+        any.then_some(total)
     }
 
     /// Total wall-clock duration across all phases, in milliseconds
@@ -411,6 +464,8 @@ impl LongAuditReceipt {
             status,
             duration_ms: self.duration_ms_total(),
             tests_executed: self.tests_executed_total(),
+            cargo_tests: self.cargo_tests_total(),
+            matrix_cells: self.matrix_cells_total(),
             gaps,
             optional_gaps,
             timestamp: now_iso8601(),

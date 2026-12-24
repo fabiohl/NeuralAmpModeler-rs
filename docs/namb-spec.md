@@ -408,6 +408,8 @@ The loader failure diagnostics in [`src/loader/build.rs`](../src/loader/build.rs
 
 Global limit: `MAX_MODEL_BYTES = 256 MiB`. Files larger than this limit are rejected by the loader before parsing with `NamErrorCode::ModelTooLarge` (E1304).
 
+The byte limit is enforced by the loader entry points (file and in-memory loading). The direct decoder `parse_namb` does not apply `MAX_MODEL_BYTES` to the slice it receives: it bounds the weight allocation with the float-count limit only, after the CRC and metadata checks of §8.1. Applications that pass untrusted bytes directly to `parse_namb` must apply their own size limit before reading the input.
+
 ### 8.1 Decoder Validation Order
 
 `parse_namb` evaluates the checks in this order and returns the first failure: header length, magic, and version (`NambHeader::from_slice`); `weights_offset` bounds; CRC presence (`CrcMissing` for v2+, `CrcMissingV1` for v1); CRC value; declared layout (`UnsupportedLayout` for unknown v2 bytes); metadata UTF-8 and JSON; layout/architecture/geometry coherence (`LayoutArchitectureMismatch`, `LayoutGeometryMismatch`); trailing-byte alignment and float-count limit; finiteness of every weight; header numeric fields (§1.4).

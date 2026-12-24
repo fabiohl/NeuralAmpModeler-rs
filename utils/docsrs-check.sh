@@ -15,8 +15,8 @@ case "$#:${1:-}" in
 esac
 
 lib_init
-require_nightly
 trap 'trap_fail $?' ERR
+require_nightly || { FAILS+=("precondition"); emit "PHASE: nightly FAIL rc=2"; finish || true; exit 2; }
 
 docsrs_feature_scope=$(awk '
   /^\[/ { sec = ($0 == "[package.metadata.docs.rs]"); next }

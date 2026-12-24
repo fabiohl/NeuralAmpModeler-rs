@@ -21,9 +21,14 @@ pub fn max_abs_diff(a: &[f32], b: &[f32]) -> f64 {
 
 /// Exact percentile of `samples` (`p` in `[0.0, 1.0]`), sorting in place.
 ///
-/// Uses the rank `(len * p).min(len).saturating_sub(1)` (the same convention as
-/// [`crate::dsp::telemetry::ExactLatencyReservoir::percentile_exact`]). Returns
-/// `0` for an empty slice; `p` is clamped to `[0.0, 1.0]`.
+/// Uses the zero-based index `floor(len * p).min(len).saturating_sub(1)` (the
+/// same convention as
+/// [`crate::dsp::telemetry::ExactLatencyReservoir::percentile_exact`]). This is
+/// not the nearest-rank index `ceil(len * p) - 1`: for 2 048 samples at
+/// `p = 0.99` it selects index 2 026, whereas nearest-rank selects 2 027.
+/// [`crate::dsp::telemetry::LatencyHistogram`] uses the ceiling rank. Results
+/// from different conventions are not interchangeable. Returns `0` for an
+/// empty slice; `p` is clamped to `[0.0, 1.0]`.
 pub fn percentile_exact(samples: &mut [u64], p: f64) -> u64 {
     let len = samples.len();
     if len == 0 {

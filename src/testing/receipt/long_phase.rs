@@ -193,11 +193,22 @@ pub struct LongPhaseReceipt {
     pub status: LongPhaseStatus,
     /// Wall-clock duration of the phase in milliseconds.
     pub duration_ms: u64,
-    /// Number of tests/benchmarks actually executed by the phase
-    /// (parsed from `test result:` lines of the phase log).
+    /// Number of tests/benchmarks actually executed by the phase.
+    /// Legacy aggregate: producers that can distinguish the units populate
+    /// [`Self::cargo_tests`] and [`Self::matrix_cells`] separately; this field
+    /// remains for byte/schema compatibility with historical receipts.
     pub tests_executed: u64,
-    /// Declared gap markers for this phase (typed log markers + explicit gaps
-    /// + the phase status itself when it is a gap status).
+    /// Number of Cargo test results executed by the phase (`test result:` lines).
+    /// Optional and additive; omitted by legacy receipts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cargo_tests: Option<u64>,
+    /// Number of distinct PASS matrix cells (`TEST_RESULT[...]=PASS` names).
+    /// Optional and additive; omitted by legacy receipts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub matrix_cells: Option<u64>,
+    /// Declared gap markers for this phase (typed log markers, explicit gaps,
+    /// and the phase status itself when it is a gap status). Gaps are always
+    /// kept separate from every test/cell count above.
     pub gaps: Vec<String>,
     /// Optional, non-distributable fixture skips. Reported and counted for
     /// traceability, but never part of the blocking gap set under `--strict`.
@@ -248,6 +259,8 @@ impl Default for LongPhaseReceipt {
             status: LongPhaseStatus::Passed,
             duration_ms: 0,
             tests_executed: 0,
+            cargo_tests: None,
+            matrix_cells: None,
             gaps: Vec::new(),
             optional_gaps: Vec::new(),
             timestamp: String::new(),

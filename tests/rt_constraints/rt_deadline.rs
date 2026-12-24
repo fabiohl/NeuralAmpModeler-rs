@@ -160,7 +160,10 @@ fn measure_rt_deadline(
 /// environment is controlled. Release builds assert (hard failure on
 /// violation); debug builds never assert and therefore emit an
 /// `INCONCLUSIVE` receipt — a deadline receipt never claims `deadline_ok`
-/// without having effectively asserted it.
+/// without having effectively asserted it. Limit convention: a block is a
+/// violation when its elapsed time is strictly greater than the deadline
+/// (nanoseconds), while the exact P99 (microseconds, truncated) must be strictly
+/// below it. The `deadline_ok` marker is printed only after both assertions pass.
 fn emit_and_assert(label: &str, stats: &DeadlineStats) {
     let pflight_ok = preflight_ok();
 
@@ -198,10 +201,6 @@ fn emit_and_assert(label: &str, stats: &DeadlineStats) {
                 );
             }
         } else {
-            println!(
-                "[{label}] RECEIPT: deadline_ok violations={}/{} max={}μs",
-                stats.violations, stats.total_blocks, stats.exact_max_us,
-            );
             assert!(
                 stats.violations == 0,
                 "[{label}] {}/{} blocks exceeded RT deadline {RT_DEADLINE_US}μs — \
@@ -214,6 +213,10 @@ fn emit_and_assert(label: &str, stats: &DeadlineStats) {
                 "[{label}] exact P99={}μs (bucket P99≈{}μs) exceeds RT deadline {RT_DEADLINE_US}μs — regression detected",
                 stats.exact_p99_us,
                 stats.p99_us,
+            );
+            println!(
+                "[{label}] RECEIPT: deadline_ok violations={}/{} max={}μs",
+                stats.violations, stats.total_blocks, stats.exact_max_us,
             );
         }
     } else {

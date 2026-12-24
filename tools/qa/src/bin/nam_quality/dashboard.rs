@@ -350,10 +350,16 @@ pub(crate) fn cmd_dashboard(args: &[String]) {
                 neural_amp_modeler_rs::testing::qa::cross_isa_reconcile::parity_receipt_path(
                     &log_dir, &run_id,
                 );
-            let recon = neural_amp_modeler_rs::testing::qa::cross_isa_reconcile::reconcile_cross_isa_receipt(
+            let recon = match neural_amp_modeler_rs::testing::qa::cross_isa_reconcile::try_reconcile_cross_isa_receipt(
                 &receipt_path,
                 &run_id,
-            );
+            ) {
+                Ok(recon) => recon,
+                Err(e) => run_error(format!(
+                    "cannot reconcile cross-ISA receipt {}: {e}",
+                    receipt_path.display()
+                )),
+            };
             let cross_rec = if recon.reconciled {
                 PhaseReceiptRecord {
                     phase_id: "isa_parity_cross_isa",

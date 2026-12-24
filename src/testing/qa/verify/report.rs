@@ -99,6 +99,9 @@ pub enum VerifyError {
     /// The report file could not be read.
     #[error("cannot read verify report: {0}")]
     Io(#[from] std::io::Error),
+    /// The cross-ISA receipt could not be reconciled due to an operational failure.
+    #[error("cannot reconcile cross-ISA receipt: {0}")]
+    Receipt(#[from] crate::testing::qa::simd_parity::SimdParityError),
 }
 
 /// Parses a verify report stream, fail-closed on malformed lines.
