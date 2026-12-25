@@ -153,14 +153,13 @@ ensure_namcore_render() {
   [ -n "$cxx" ] && command -v "$cxx" >/dev/null 2>&1 || { warn "no C++ compiler found"; return 1; }
   [ -d "$CORE_DIR" ] || { warn "NAMCore missing at $CORE_DIR"; return 3; }
   for cand in tools/render Release/render Debug/render; do [ -x "$build_dir/$cand" ] && bin="$build_dir/$cand" && break; done
-  local core_commit plugin_commit cxx_ver cmake_ver
+  local core_commit cxx_ver cmake_ver
   core_commit=$(git -C "$CORE_DIR" rev-parse HEAD 2>/dev/null || echo unknown)
-  plugin_commit=$(git -C "$THIRD_PARTY_DIR/NeuralAmpModelerPlugin" rev-parse HEAD 2>/dev/null || echo absent)
   local _cxx_out _cmake_out
   _cxx_out=$("$cxx" --version 2>/dev/null) || _cxx_out=""
   _cmake_out=$(cmake --version 2>/dev/null) || _cmake_out=""
   cxx_ver="${_cxx_out%%$'\n'*}"; cmake_ver="${_cmake_out%%$'\n'*}"
-  local fingerprint="$cxx:$build_type:$flags:std=20:a2=ON:core=$core_commit:plugin=$plugin_commit:cc=$cxx_ver:cmake=$cmake_ver"
+  local fingerprint="$cxx:$build_type:$flags:std=20:a2=ON:core=$core_commit:cc=$cxx_ver:cmake=$cmake_ver"
   if [ -n "$bin" ] && [ -f "$config_file" ] && [ "$(cat "$config_file" 2>/dev/null)" = "$fingerprint" ]; then echo "$bin"; return 0; fi
   rm -rf "$build_dir"; mkdir -p "$build_dir" "$logs_dir"
   # CMake 4.5+ rejects NAMCore v0.6.0's IDE-only `source_group(NAM ${CMAKE_CURRENT_SOURCE_DIR} ...)`.
@@ -175,8 +174,8 @@ ensure_namcore_render() {
   for cand in tools/render Release/render Debug/render; do [ -x "$build_dir/$cand" ] && bin="$build_dir/$cand" && break; done
   [ -z "$bin" ] && return 6
   echo "$fingerprint" > "$config_file"
-  printf 'core_commit=%s\nplugin_commit=%s\ncompiler=%s\ncompiler_version=%s\ncmake=%s\nflags=%s\n' \
-    "$core_commit" "$plugin_commit" "$cxx" "$cxx_ver" "$cmake_ver" "$flags" > "$prov_file"
+  printf 'core_commit=%s\ncompiler=%s\ncompiler_version=%s\ncmake=%s\nflags=%s\n' \
+    "$core_commit" "$cxx" "$cxx_ver" "$cmake_ver" "$flags" > "$prov_file"
   echo "$bin"
 }
 

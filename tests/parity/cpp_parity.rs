@@ -318,7 +318,19 @@ fn ensure_render_compiled() -> bool {
             eprintln!("Compiling render tool (utils/ensure_namcore_render.sh)...");
         }
 
-        let output = Command::new("bash")
+        // Avoid resolving Windows `System32\bash.exe` (WSL stub) when Git Bash
+        // or `QA_BASH` is available.
+        let bash = std::env::var_os("QA_BASH").unwrap_or_else(|| {
+            #[cfg(windows)]
+            {
+                let git_bash = PathBuf::from(r"C:\Program Files\Git\bin\bash.exe");
+                if git_bash.is_file() {
+                    return git_bash.into_os_string();
+                }
+            }
+            std::ffi::OsString::from("bash")
+        });
+        let output = Command::new(bash)
             .arg(&helper)
             .env("lib_quiet", "1")
             .current_dir(&project_root)

@@ -573,6 +573,21 @@ fn manifest_dir() -> PathBuf {
         .expect("CARGO_MANIFEST_DIR")
 }
 
+/// Resolves a POSIX bash executable, avoiding Windows `System32\bash.exe` (WSL stub)
+/// when `QA_BASH` or Git Bash is available.
+fn resolve_bash_bin() -> std::ffi::OsString {
+    std::env::var_os("QA_BASH").unwrap_or_else(|| {
+        #[cfg(windows)]
+        {
+            let git_bash = PathBuf::from(r"C:\Program Files\Git\bin\bash.exe");
+            if git_bash.is_file() {
+                return git_bash.into_os_string();
+            }
+        }
+        std::ffi::OsString::from("bash")
+    })
+}
+
 /// Path of the compiled Lanczos probe; compiles it once on demand through the
 /// Classe D helper (mirrors `utils/ensure_namcore_render.sh` usage).
 fn ensure_probe() -> Result<PathBuf, String> {
@@ -580,11 +595,15 @@ fn ensure_probe() -> Result<PathBuf, String> {
     PROBE
         .get_or_init(|| {
             let bin = manifest_dir().join("build/resampler_probe/lanczos_probe");
-            if bin.is_file() {
-                return Ok(bin);
+            let bin_exe = bin.with_extension("exe");
+            for candidate in [&bin, &bin_exe] {
+                if candidate.is_file() {
+                    return Ok(candidate.clone());
+                }
             }
             let helper = manifest_dir().join("utils/ensure_lanczos_probe.sh");
-            let out = Command::new("bash")
+            let bash = resolve_bash_bin();
+            let out = Command::new(&bash)
                 .arg(&helper)
                 .env("lib_quiet", "1")
                 .output()
@@ -596,13 +615,17 @@ fn ensure_probe() -> Result<PathBuf, String> {
                     String::from_utf8_lossy(&out.stderr)
                 ));
             }
+            // Git Bash on Windows prints an MSYS path (e.g. `/d/a/...`) that
+            // native Windows `Path::is_file` rejects; check the native path first.
             let path = String::from_utf8_lossy(&out.stdout);
             let path = path.split_whitespace().last().unwrap_or_default().trim();
-            let built = PathBuf::from(path);
-            if !built.is_file() {
-                return Err(format!("probe path not produced: '{path}'"));
+            let reported = PathBuf::from(path);
+            for candidate in [bin, bin_exe, reported] {
+                if candidate.is_file() {
+                    return Ok(candidate);
+                }
             }
-            Ok(built)
+            Err(format!("probe path not produced: '{path}'"))
         })
         .clone()
 }

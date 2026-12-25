@@ -22,7 +22,7 @@ use neural_amp_modeler_rs::testing::qa::{FidelityEntry, PerformanceEntry, Qualit
 
 use crate::cli::{HELP_REQUEST, parse_flags, required, run_error, usage_error};
 use crate::ingest::read_jsonl_lines;
-use crate::third_party::detect_active_isa;
+use crate::third_party::{detect_active_isa, effective_hardware_class};
 
 pub(crate) fn cmd_save(args: &[String]) {
     let flags = match parse_flags(args, &["contract", "receipt"], &[]) {
@@ -214,6 +214,7 @@ pub(crate) fn save_dashboard_contract(
 
     let probe = EnvProbe::probe();
     let active_isa = detect_active_isa(&probe);
+    let hw_class = effective_hardware_class(&probe);
     contract.generated_at = neural_amp_modeler_rs::common::diagnostics::format::timestamp();
     contract.provenance.git_commit = probe.git_commit;
     contract.provenance.git_dirty = probe.git_dirty;
@@ -222,7 +223,7 @@ pub(crate) fn save_dashboard_contract(
     contract.provenance.cpu_model = probe.cpu_model;
     contract.provenance.rustc = probe.rustc_version;
     contract.provenance.cargo_profile = "release".to_string();
-    contract.provenance.hardware_class = Some(probe.hardware_class.as_str().to_string());
+    contract.provenance.hardware_class = Some(hw_class.to_string());
     contract.provenance.engine_backend = Some(SIMD_MATH.name.to_string());
     contract.provenance.avx512_feature_active = Some(SIMD_MATH.is_avx512);
 
@@ -263,7 +264,7 @@ pub(crate) fn save_dashboard_contract(
                     lat.median_latency_us, bench.contract_id
                 ));
             }
-            let rounded = (lat.median_latency_us * 100.0).round() / 100.0;
+            let rounded = round_latency_us(lat.median_latency_us);
             updated_perf.push(PerformanceEntry::from_bench_entry(bench, rounded));
         }
         contract.performance = updated_perf;
@@ -329,6 +330,16 @@ fn print_save_help() {
     println!("PASS, when any phase other than regression_gate FAILed, or when any");
     println!("required metric is missing, non-finite, or negative.");
     println!("Performance NOT_VERIFIED never blocks (PERF-006).");
+}
+
+/// Preserves 4 decimals for sub-microsecond benchmarks so rounding does not
+/// erase double-digit percentage shifts, and 2 decimals at/above 1 µs.
+fn round_latency_us(us: f64) -> f64 {
+    if us < 1.0 {
+        (us * 10_000.0).round() / 10_000.0
+    } else {
+        (us * 100.0).round() / 100.0
+    }
 }
 
 /// Writes `content` to a temp sibling of `path` and renames it over `path`,
@@ -533,5 +544,13 @@ mod tests {
             .expect("optional entry must be restored once measured");
         assert_eq!(restored.esr_namcore, 1.0e-13);
         assert_eq!(restored.esr_f64, Some(2.0e-14));
+    }
+
+    #[test]
+    fn round_latency_us_preserves_sub_microsecond_precision() {
+        assert_eq!(round_latency_us(0.03124), 0.0312);
+        assert_eq!(round_latency_us(0.00096), 0.001);
+        assert_eq!(round_latency_us(1.3249), 1.32);
+        assert_eq!(round_latency_us(41.054), 41.05);
     }
 }

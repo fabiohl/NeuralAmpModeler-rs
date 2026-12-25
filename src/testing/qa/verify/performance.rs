@@ -9,6 +9,35 @@ use super::report::{LatencyRecord, VerifyReport};
 use super::types::{PerfCheck, PerfResult, PerformanceVerdict};
 use super::{REGRESSION_GATE_PHASE, phase_status};
 
+fn isa_family_incompatible(contract_isa: &str, report_isa: &str) -> bool {
+    let c = contract_isa.to_ascii_lowercase();
+    let r = report_isa.to_ascii_lowercase();
+    if c.is_empty() || r.is_empty() || r == "unknown" || c == "unknown" {
+        return false;
+    }
+    let arch_mismatch = (c.contains("x86") && r.contains("aarch64"))
+        || (c.contains("aarch64") && r.contains("x86"));
+    if arch_mismatch {
+        return true;
+    }
+    // Distinguish x86 feature tiers so an AVX2 contract cannot certify a scalar/v2 run
+    // or an AVX-512 run (and vice versa).
+    let x86_tier = |s: &str| -> Option<&'static str> {
+        if s.contains("avx-512") || s.contains("avx512") {
+            Some("avx512")
+        } else if s.contains("x86-64-v3") || s.contains("avx2") {
+            Some("x86-64-v3")
+        } else if s.contains("x86-64-v2") {
+            Some("x86-64-v2")
+        } else if s.contains("x86-64-v1") || s.contains("scalar") {
+            Some("scalar")
+        } else {
+            None
+        }
+    };
+    matches!((x86_tier(&c), x86_tier(&r)), (Some(ct), Some(rt)) if ct != rt)
+}
+
 pub(super) fn verify_performance_domain(
     contract: &QualityContract,
     report: &VerifyReport,
@@ -25,41 +54,62 @@ pub(super) fn verify_performance_domain(
         return (perf_checks, PerformanceVerdict::NotVerified);
     }
 
-    // Hardware compatibility validation (R-12): verify that report architecture
-    // matches the baseline contract provenance class.
+    // Hardware compatibility validation (R-12): verify that report architecture,
+    // ISA tier, hardware class, backend, CPU model, AVX-512 state, and rustc
+    // version match the baseline contract provenance.
     let hw_compatible = match &report.build_metadata {
         Some(meta) => {
             let contract_isa = &contract.provenance.effective_isa;
-            let is_isa_incompatible = !contract_isa.is_empty()
-                && meta.effective_isa != "unknown"
-                && ((contract_isa.contains("x86") && meta.effective_isa.contains("aarch64"))
-                    || (contract_isa.contains("aarch64") && meta.effective_isa.contains("x86")));
+            let is_isa_incompatible = isa_family_incompatible(contract_isa, &meta.effective_isa);
             let is_triple_incompatible = meta.target_triple != "unknown"
                 && ((contract_isa.contains("x86") && meta.target_triple.contains("aarch64"))
                     || (contract_isa.contains("aarch64") && meta.target_triple.contains("x86_64")));
             let is_hw_class_incompatible =
                 match (&contract.provenance.hardware_class, &meta.hardware_class) {
                     (Some(contract_hw), Some(report_hw)) => contract_hw != report_hw,
-                    _ => false,
+                    (Some(_), None) => true,
+                    (None, _) => false,
                 };
             let is_avx512_incompatible = match (
                 contract.provenance.avx512_feature_active,
                 meta.avx512_feature_active,
             ) {
                 (Some(contract_avx512), Some(report_avx512)) => contract_avx512 != report_avx512,
-                _ => false,
+                (Some(_), None) => true,
+                (None, _) => false,
+            };
+            let is_engine_backend_incompatible =
+                match (&contract.provenance.engine_backend, &meta.engine_backend) {
+                    (Some(cb), Some(rb)) => !cb.trim().eq_ignore_ascii_case(rb.trim()),
+                    _ => false,
+                };
+            let is_rustc_incompatible = {
+                let contract_rustc = contract.provenance.rustc.trim();
+                match meta.rustc_version.as_deref().map(str::trim) {
+                    Some(report_rustc)
+                        if !contract_rustc.is_empty()
+                            && !contract_rustc.eq_ignore_ascii_case("unknown")
+                            && !report_rustc.is_empty()
+                            && !report_rustc.eq_ignore_ascii_case("unknown") =>
+                    {
+                        contract_rustc != report_rustc
+                    }
+                    _ => false,
+                }
             };
             let is_cpu_model_incompatible = {
                 let contract_cpu = contract.provenance.cpu_model.trim();
+                let contract_has_cpu =
+                    !contract_cpu.is_empty() && !contract_cpu.eq_ignore_ascii_case("unknown");
                 match meta.cpu_model.as_deref().map(str::trim) {
                     Some(report_cpu)
-                        if !contract_cpu.is_empty()
-                            && !contract_cpu.eq_ignore_ascii_case("unknown")
+                        if contract_has_cpu
                             && !report_cpu.is_empty()
                             && !report_cpu.eq_ignore_ascii_case("unknown") =>
                     {
                         !contract_cpu.eq_ignore_ascii_case(report_cpu)
                     }
+                    None if contract_has_cpu => true,
                     _ => false,
                 }
             };
@@ -67,6 +117,8 @@ pub(super) fn verify_performance_domain(
                 && !is_triple_incompatible
                 && !is_hw_class_incompatible
                 && !is_avx512_incompatible
+                && !is_engine_backend_incompatible
+                && !is_rustc_incompatible
                 && !is_cpu_model_incompatible
         }
         None => false, // missing build_metadata
@@ -203,6 +255,8 @@ mod tests {
                 hardware_class: Some("zen3".into()),
                 cpu_model: None,
                 avx512_feature_active: Some(false),
+                engine_backend: None,
+                rustc_version: None,
             }),
         }
     }
@@ -264,5 +318,68 @@ mod tests {
         let (checks, verdict) = verify_performance_domain(&contract, &matching);
         assert_eq!(verdict, PerformanceVerdict::Ok);
         assert_eq!(checks.len(), 1);
+    }
+
+    #[test]
+    fn isa_tier_backend_rustc_and_missing_required_cpu_mark_not_verified() {
+        let mut contract = sample_contract();
+        contract.provenance.effective_isa = "x86-64-v3 (AVX2/FMA/F16C/BMI)".into();
+        contract.provenance.cpu_model = "AMD Ryzen 7 5700U".into();
+        contract.provenance.engine_backend = Some("AVX2".into());
+        contract.provenance.rustc = "rustc 1.100.1 (20ddd0171 2026-11-25)".into();
+
+        // Missing cpu_model when contract requires one -> fail-closed NotVerified.
+        let mut missing_cpu = base_report("PASS");
+        missing_cpu.build_metadata.as_mut().unwrap().effective_isa =
+            "x86-64-v3 (AVX2/FMA/F16C/BMI)".into();
+        assert_eq!(
+            verify_performance_domain(&contract, &missing_cpu).1,
+            PerformanceVerdict::NotVerified
+        );
+
+        // Scalar/v2 ISA tier mismatch on x86.
+        let mut wrong_tier = base_report("PASS");
+        let meta = wrong_tier.build_metadata.as_mut().unwrap();
+        meta.cpu_model = Some("AMD Ryzen 7 5700U".into());
+        meta.effective_isa = "x86-64-v2".into();
+        assert_eq!(
+            verify_performance_domain(&contract, &wrong_tier).1,
+            PerformanceVerdict::NotVerified
+        );
+
+        // Different engine_backend.
+        let mut wrong_backend = base_report("PASS");
+        let meta = wrong_backend.build_metadata.as_mut().unwrap();
+        meta.cpu_model = Some("AMD Ryzen 7 5700U".into());
+        meta.effective_isa = "x86-64-v3 (AVX2/FMA/F16C/BMI)".into();
+        meta.engine_backend = Some("Scalar".into());
+        assert_eq!(
+            verify_performance_domain(&contract, &wrong_backend).1,
+            PerformanceVerdict::NotVerified
+        );
+
+        // Different rustc version.
+        let mut wrong_rustc = base_report("PASS");
+        let meta = wrong_rustc.build_metadata.as_mut().unwrap();
+        meta.cpu_model = Some("AMD Ryzen 7 5700U".into());
+        meta.effective_isa = "x86-64-v3 (AVX2/FMA/F16C/BMI)".into();
+        meta.engine_backend = Some("AVX2".into());
+        meta.rustc_version = Some("rustc 1.99.0".into());
+        assert_eq!(
+            verify_performance_domain(&contract, &wrong_rustc).1,
+            PerformanceVerdict::NotVerified
+        );
+
+        // Matching provenance passes.
+        let mut ok_report = base_report("PASS");
+        let meta = ok_report.build_metadata.as_mut().unwrap();
+        meta.cpu_model = Some("AMD Ryzen 7 5700U".into());
+        meta.effective_isa = "x86-64-v3 (AVX2/FMA/F16C/BMI)".into();
+        meta.engine_backend = Some("AVX2".into());
+        meta.rustc_version = Some("rustc 1.100.1 (20ddd0171 2026-11-25)".into());
+        assert_eq!(
+            verify_performance_domain(&contract, &ok_report).1,
+            PerformanceVerdict::Ok
+        );
     }
 }

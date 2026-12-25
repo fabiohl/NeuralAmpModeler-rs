@@ -6,8 +6,15 @@
 //! This oracle is intentionally independent from the production
 //! [`crate::dsp::resampler::NamResampler`]: it has its own windowed-sinc kernel,
 //! its own phase table, and its own center-aligned (zero group-delay) offline
-//! alignment. It exists so cross-rate parity tests do not reuse the production
-//! resampler as their own reference.
+//! alignment. It exists so cross-rate linear-phase or phase-invariant parity
+//! tests do not reuse the production resampler as their own reference.
+//!
+//! Because this filter is linear-phase (symmetric), do not compare its output
+//! sample-by-sample against the minimum-phase [`crate::dsp::resampler::NamResampler::new`]:
+//! use [`crate::dsp::resampler::NamResampler::new_linear`] or phase-invariant
+//! magnitude/RMS metrics. When isolating model parity against a minimum-phase
+//! streaming path, wrap the model oracle with the matching minimum-phase
+//! resampler (the same pattern used for oversampling half-band filters).
 //!
 //! The prototype lowpass is evaluated in `f64` and sampled at every rational
 //! phase of the reduced rate ratio (`from_rate / to_rate`). For each output

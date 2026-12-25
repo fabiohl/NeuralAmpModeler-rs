@@ -28,10 +28,7 @@
 //!
 //!
 //! Literal-port notes:
-//! - ESR envelope limits are rounded with `printf "%.2e"` semantics BEFORE
-//!   the comparison — the rounded value is the effective gate
-//!   (`quality-dashboard.sh:2241-2250`, verification note). SNR, MR-STFT and latency
-//!   compare the exact limit.
+//! - ESR, SNR, MR-STFT, and latency envelopes compare exact `f64` limits.
 //! - All ESR metrics (NAMCore and f64 oracle) require finite, non-negative
 //!   `f64` values; `nan`, `inf`, `-inf`, overflows (`"1e400"`), negative values,
 //!   and unparseable literals fail closed as `Malformed` rather than passing

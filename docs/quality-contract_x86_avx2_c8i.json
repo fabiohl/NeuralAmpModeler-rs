@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "schema_notes": "Benchmarks with `batch_factor > 1` report total time for `batch_factor` blocks; the dashboard divides by `batch_factor` before comparing against threshold.",
+  "schema_notes": "Benchmarks with `batch_factor > 1` are stored as per-block median latencies in microseconds (`unit = per_block_us`); raw Criterion medians are divided once by `batch_factor` during ingest.",
   "generated_at": "2026-12-16T14:57:57Z",
   "provenance": {
     "git_commit": "bb045b61fb5c8bec43b61b32f8dea9863b8e2999",
@@ -10,7 +10,7 @@
     "cpu_model": "Intel(R) Xeon(R) 6975P-C",
     "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
     "cargo_profile": "release",
-    "hardware_class": "x86_avx512_server",
+    "hardware_class": "x86_avx2_c8i",
     "engine_backend": "AVX2",
     "avx512_feature_active": false
   },

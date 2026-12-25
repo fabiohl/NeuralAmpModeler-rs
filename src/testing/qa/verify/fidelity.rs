@@ -291,24 +291,11 @@ fn evaluate_esr(current: f64, baseline: f64, env: &EsrNamcoreEnvelope) -> Metric
     }
 }
 
-/// ESR envelope limits of one oracle — bash `:2241-2250` semantics: the
-/// limits are rounded with `printf "%.2e"` BEFORE the comparison, so the
-/// rounded values are the effective gates.
+/// Computes exact f64 ESR envelope limits (`noise`, `safety`) for one oracle.
 fn esr_limits(baseline: f64, env: &EsrNamcoreEnvelope) -> (f64, f64) {
     let noise = (baseline * env.noise_mult).max(baseline + env.noise_floor_abs);
     let safety = (baseline * env.safety_mult).max(env.safety_floor_abs);
-    (round_printf_2e(noise), round_printf_2e(safety))
-}
-
-/// Replicates `printf "%.2e"` rounding: mantissa rounded to 2 digits after
-/// the decimal point, then re-parsed — the same string round trip the bash
-/// performs (`awk 'BEGIN { printf "%.2e", lim }'` fed back into the
-/// comparison).
-fn round_printf_2e(v: f64) -> f64 {
-    if v == 0.0 || !v.is_finite() {
-        return v;
-    }
-    format!("{v:.2e}").parse::<f64>().unwrap_or(v)
+    (noise, safety)
 }
 
 /// Parses a raw metric that passed the `is_finite_num` syntactic gate.

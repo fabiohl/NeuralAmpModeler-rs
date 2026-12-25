@@ -10,28 +10,6 @@ use crate::common::diagnostics::NamErrorCode;
 use crate::math::common::SimdMath;
 use crate::models::a2::activations::ActivationType;
 
-#[cfg(test)]
-pub(crate) use telemetry_vars::*;
-
-#[cfg(test)]
-mod telemetry_vars {
-    use std::cell::RefCell;
-    use std::time::Duration;
-
-    thread_local! {
-        /// Cumulative time spent in the conditioning mixin stage (test telemetry).
-        pub static ACC_MIXIN: RefCell<Duration> = const { RefCell::new(Duration::ZERO) };
-        /// Cumulative time spent in the dilated Conv1D stage (test telemetry).
-        pub static ACC_CONV: RefCell<Duration> = const { RefCell::new(Duration::ZERO) };
-        /// Cumulative time spent in the layer activation stage (test telemetry).
-        pub static ACC_TANH: RefCell<Duration> = const { RefCell::new(Duration::ZERO) };
-        /// Cumulative time spent in the 1x1 projection stage (test telemetry).
-        pub static ACC_ONE_BY_ONE: RefCell<Duration> = const { RefCell::new(Duration::ZERO) };
-        /// Enables per-stage timing capture on the current thread during tests.
-        pub static TELEMETRY_ACTIVE: RefCell<bool> = const { RefCell::new(false) };
-    }
-}
-
 /// Complete Convolutional Cell (WaveNet Layer).
 #[derive(Clone)]
 pub struct WaveNetLayer<const COND: usize, const CH: usize, const K: usize> {
@@ -330,5 +308,27 @@ impl<const COND: usize, const CH: usize, const K: usize> WaveNetLayer<COND, CH, 
                     .with(|a| *a.borrow_mut() += now.duration_since(ts));
             }
         }
+    }
+}
+
+#[cfg(test)]
+pub(crate) use telemetry_vars::*;
+
+#[cfg(test)]
+mod telemetry_vars {
+    use std::cell::RefCell;
+    use std::time::Duration;
+
+    thread_local! {
+        /// Cumulative time spent in the conditioning mixin stage (test telemetry).
+        pub static ACC_MIXIN: RefCell<Duration> = const { RefCell::new(Duration::ZERO) };
+        /// Cumulative time spent in the dilated Conv1D stage (test telemetry).
+        pub static ACC_CONV: RefCell<Duration> = const { RefCell::new(Duration::ZERO) };
+        /// Cumulative time spent in the layer activation stage (test telemetry).
+        pub static ACC_TANH: RefCell<Duration> = const { RefCell::new(Duration::ZERO) };
+        /// Cumulative time spent in the 1x1 projection stage (test telemetry).
+        pub static ACC_ONE_BY_ONE: RefCell<Duration> = const { RefCell::new(Duration::ZERO) };
+        /// Enables per-stage timing capture on the current thread during tests.
+        pub static TELEMETRY_ACTIVE: RefCell<bool> = const { RefCell::new(false) };
     }
 }

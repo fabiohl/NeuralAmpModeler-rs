@@ -805,6 +805,7 @@ fn verify_coverage_and_verdict(ctx: &RunCtx, bench_exe: Option<&Path>, dur_str: 
 
     let initial_regressions: Vec<String> =
         outcome.regressions().map(|f| f.id().to_string()).collect();
+    let mut cleared_flakes: Vec<String> = Vec::new();
     if !initial_regressions.is_empty() && ctx.confirm_regressions {
         eprintln!(
             "\n[CONFIRM] Re-running {} flagged benchmark(s) individually to rule out transient jitter: {}",
@@ -844,6 +845,7 @@ fn verify_coverage_and_verdict(ctx: &RunCtx, bench_exe: Option<&Path>, dur_str: 
         for reg_id in &initial_regressions {
             if !remaining_ids.contains(reg_id.as_str()) {
                 eprintln!("  ✓ Transient regression cleared on re-run: {reg_id}");
+                cleared_flakes.push(reg_id.clone());
             }
         }
     }
@@ -893,6 +895,11 @@ fn verify_coverage_and_verdict(ctx: &RunCtx, bench_exe: Option<&Path>, dur_str: 
         );
     }
 
+    let check_reason = if cleared_flakes.is_empty() {
+        String::new()
+    } else {
+        format!("transient_regressions_cleared:{}", cleared_flakes.join(","))
+    };
     let pair = [
         PhaseReceiptRecord {
             phase_id: "regression_baseline_coverage",
@@ -909,7 +916,7 @@ fn verify_coverage_and_verdict(ctx: &RunCtx, bench_exe: Option<&Path>, dur_str: 
             exit_code: 0,
             observed_records: 1,
             expected_records: 1,
-            reason: "",
+            reason: &check_reason,
             run_id: &ctx.run_id,
         },
     ];

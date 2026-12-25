@@ -25,7 +25,8 @@ use crate::ingest::{read_jsonl_lines, run_ingest};
 use crate::receipt::{PhaseReceiptRecord, append_line};
 use crate::save::save_dashboard_contract;
 use crate::third_party::{
-    check_third_party, detect_active_isa, host_has_full_avx512, run_dashboard_phase,
+    check_third_party, detect_active_isa, effective_hardware_class, host_has_full_avx512,
+    run_dashboard_phase,
 };
 use crate::verify::{execute_verify, load_contract};
 
@@ -184,6 +185,7 @@ pub(crate) fn cmd_dashboard(args: &[String]) {
                 &[
                     "cargo",
                     "test",
+                    "--locked",
                     "--release",
                     "--features",
                     "testing",
@@ -215,6 +217,7 @@ pub(crate) fn cmd_dashboard(args: &[String]) {
                     &[
                         "cargo",
                         "test",
+                        "--locked",
                         "--release",
                         "--features",
                         "testing",
@@ -231,6 +234,7 @@ pub(crate) fn cmd_dashboard(args: &[String]) {
                     &[
                         "cargo",
                         "test",
+                        "--locked",
                         "--release",
                         "--features",
                         "testing",
@@ -263,6 +267,7 @@ pub(crate) fn cmd_dashboard(args: &[String]) {
                     &[
                         "cargo",
                         "test",
+                        "--locked",
                         "--release",
                         "--features",
                         "testing",
@@ -280,6 +285,7 @@ pub(crate) fn cmd_dashboard(args: &[String]) {
                     &[
                         "cargo",
                         "test",
+                        "--locked",
                         "--release",
                         "--features",
                         "testing",
@@ -316,6 +322,7 @@ pub(crate) fn cmd_dashboard(args: &[String]) {
                     &[
                         "cargo",
                         "test",
+                        "--locked",
                         "--release",
                         "--features",
                         "testing,avx512",
@@ -398,6 +405,7 @@ pub(crate) fn cmd_dashboard(args: &[String]) {
                     &[
                         "cargo",
                         "test",
+                        "--locked",
                         "--release",
                         "--features",
                         "testing",
@@ -413,6 +421,7 @@ pub(crate) fn cmd_dashboard(args: &[String]) {
                     &[
                         "cargo",
                         "test",
+                        "--locked",
                         "--release",
                         "--features",
                         "testing",
@@ -445,6 +454,7 @@ pub(crate) fn cmd_dashboard(args: &[String]) {
                 &[
                     "cargo",
                     "test",
+                    "--locked",
                     "--release",
                     "--features",
                     "testing",
@@ -487,6 +497,7 @@ pub(crate) fn cmd_dashboard(args: &[String]) {
                     &[
                         "cargo",
                         "test",
+                        "--locked",
                         "--release",
                         "--features",
                         "testing",
@@ -518,7 +529,7 @@ pub(crate) fn cmd_dashboard(args: &[String]) {
         let active_isa = detect_active_isa(&probe);
         let meta = serde_json::json!({
             "kind": "build_metadata",
-            "cargo_profile": "mixed (audio=release, tools=dev)",
+            "cargo_profile": "release",
             "audio_profile": "release",
             "tool_profile": "dev",
             "target_triple": probe.host_triple,
@@ -532,7 +543,7 @@ pub(crate) fn cmd_dashboard(args: &[String]) {
             "cpu_model": probe.cpu_model,
             "engine_backend": SIMD_MATH.name,
             "avx512_feature_active": SIMD_MATH.is_avx512,
-            "hardware_class": probe.hardware_class.as_str(),
+            "hardware_class": effective_hardware_class(&probe),
         });
         let _ = append_line(&receipt_path_str, &meta.to_string());
     }
@@ -568,14 +579,18 @@ pub(crate) fn cmd_dashboard(args: &[String]) {
             cmd.args(["--bench-core", core]);
         }
         let output = cmd.output();
-        let reg_exit = output
-            .as_ref()
-            .map(|o| o.status.code().unwrap_or(1))
-            .unwrap_or(1);
+        let reg_exit = match &output {
+            Ok(o) => o.status.code().unwrap_or(1),
+            Err(e) => {
+                eprintln!("   ERROR failed to spawn nam_perf_gate: {e}");
+                1
+            }
+        };
 
         let mut rec_status = "FAIL".to_string();
         let mut rec_reason = "missing_receipt".to_string();
         let mut run_id_match = false;
+        let mut saw_receipt_for_run = false;
 
         if let Ok(lines) = read_jsonl_lines(&reg_receipt_file.to_string_lossy()) {
             for line in lines.iter().rev() {
@@ -590,9 +605,25 @@ pub(crate) fn cmd_dashboard(args: &[String]) {
                     }
                     if let Some(rid) = v.get("run_id").and_then(Value::as_str) {
                         run_id_match = rid == run_id;
+                        saw_receipt_for_run = run_id_match;
                     }
                     break;
                 }
+            }
+        }
+        if (reg_exit != 0 || !saw_receipt_for_run)
+            && let Ok(o) = &output
+        {
+            if !o.stdout.is_empty() {
+                eprintln!("{}", String::from_utf8_lossy(&o.stdout));
+            }
+            if !o.stderr.is_empty() {
+                eprintln!("{}", String::from_utf8_lossy(&o.stderr));
+            }
+            if !reg_log_file.is_file() {
+                let mut combined = o.stdout.clone();
+                combined.extend_from_slice(&o.stderr);
+                let _ = fs::write(&reg_log_file, combined);
             }
         }
 

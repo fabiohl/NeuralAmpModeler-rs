@@ -55,6 +55,10 @@ pub struct BuildMetadataRecord {
     pub cpu_model: Option<String>,
     /// Whether the opt-in `avx512` Cargo feature was active at build time.
     pub avx512_feature_active: Option<bool>,
+    /// Active SIMD engine backend reported by `SIMD_MATH.name`, when present.
+    pub engine_backend: Option<String>,
+    /// `rustc --version` output recorded by the report, when present.
+    pub rustc_version: Option<String>,
 }
 
 /// Parsed verify report: phases + fidelity + latency streams.
@@ -190,6 +194,18 @@ fn build_metadata_from_json(value: &Value) -> BuildMetadataRecord {
             .filter(|s| !s.is_empty())
             .map(str::to_string),
         avx512_feature_active: value.get("avx512_feature_active").and_then(Value::as_bool),
+        engine_backend: value
+            .get("engine_backend")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string),
+        rustc_version: value
+            .get("rustc_version")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string),
     }
 }
 

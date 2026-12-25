@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "schema_notes": "Benchmarks with `batch_factor > 1` report total time for `batch_factor` blocks; the dashboard divides by `batch_factor` before comparing against threshold.",
+  "schema_notes": "Benchmarks with `batch_factor > 1` are stored as per-block median latencies in microseconds (`unit = per_block_us`); raw Criterion medians are divided once by `batch_factor` during ingest.",
   "generated_at": "2026-12-16T18:49:25Z",
   "provenance": {
     "git_commit": "ff35e7e8ab0e93b94dd57adffc156ff02d6facc7",

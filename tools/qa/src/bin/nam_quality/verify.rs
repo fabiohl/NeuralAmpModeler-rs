@@ -134,13 +134,27 @@ fn render_outcome(
         }
     }
     for phase in &report.phases {
+        let latest_status = report
+            .phases
+            .iter()
+            .rev()
+            .find(|p| p.phase_id == phase.phase_id)
+            .map(|p| p.status.as_str())
+            .unwrap_or("NOT_RUN");
+        let historical_mandatory_fail =
+            FIDELITY_PHASES.contains(&phase.phase_id.as_str()) && latest_status == "PASS";
         if phase.status == "FAIL"
-            && !FIDELITY_PHASES.contains(&phase.phase_id.as_str())
+            && (!FIDELITY_PHASES.contains(&phase.phase_id.as_str()) || historical_mandatory_fail)
             && phase.phase_id != "regression_gate"
             && phase.phase_id != PROVENANCE_PHASE
         {
+            let suffix = if historical_mandatory_fail {
+                " (historical FAIL superseded by later PASS)"
+            } else {
+                ""
+            };
             out.push_str(&format!(
-                "  PHASE_FAILED {}: status=FAIL (observed={}, expected={})\n",
+                "  PHASE_FAILED {}: status=FAIL (observed={}, expected={}){suffix}\n",
                 phase.phase_id, phase.observed_records, phase.expected_records
             ));
         }

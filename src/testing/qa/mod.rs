@@ -87,7 +87,7 @@ impl QualityContract {
         Self {
             schema_version: SCHEMA_VERSION,
             schema_notes: Some(
-                "Benchmarks with `batch_factor > 1` report total time for `batch_factor` blocks; the dashboard divides by `batch_factor` before comparing against threshold."
+                "Benchmarks with `batch_factor > 1` are stored as per-block median latencies in microseconds (`unit = per_block_us`); raw Criterion medians are divided once by `batch_factor` during ingest."
                     .to_string(),
             ),
             generated_at: String::new(),

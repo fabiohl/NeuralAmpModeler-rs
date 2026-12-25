@@ -170,9 +170,10 @@ std::vector<float> run_single(dsp::LanczosResampler<T_, 1, 12>& r, const std::ve
 template <typename T_>
 std::vector<float> run_pair(double in_rate, double out_rate, const std::vector<float>& in)
 {
-    dsp::ResamplingContainer<T_, 1, 12> container(out_rate);
-    container.Reset(in_rate, kMaxBlock);
-    std::printf("LATENCY_IN %d\n", container.GetLatency());
+    // Heap-allocate: the vendor container exceeds Windows' 1 MB default stack.
+    auto container = std::make_unique<dsp::ResamplingContainer<T_, 1, 12>>(out_rate);
+    container->Reset(in_rate, kMaxBlock);
+    std::printf("LATENCY_IN %d\n", container->GetLatency());
     std::vector<float> out;
     std::vector<T_> chunk_in(kChunk, static_cast<T_>(0.0f));
     std::vector<T_> chunk_out(kChunk, static_cast<T_>(0.0f));
@@ -191,7 +192,7 @@ std::vector<float> run_pair(double in_rate, double out_rate, const std::vector<f
         {
             chunk_in[s] = static_cast<T_>(in[pushed + s]);
         }
-        container.ProcessBlock(ip, op, static_cast<int>(take), passthrough);
+        container->ProcessBlock(ip, op, static_cast<int>(take), passthrough);
         for (size_t s = 0; s < take; ++s)
         {
             out.push_back(static_cast<float>(chunk_out[s]));
@@ -208,13 +209,12 @@ std::vector<float> run_pair(double in_rate, double out_rate, const std::vector<f
         {
             chunk_in[s] = static_cast<T_>(0.0f);
         }
-        container.ProcessBlock(ip, op, static_cast<int>(kChunk), passthrough);
+        container->ProcessBlock(ip, op, static_cast<int>(kChunk), passthrough);
     }
     if (out.size() > in.size())
     {
         out.resize(in.size());
     }
-    return out;
     return out;
 }
 
@@ -232,15 +232,15 @@ template <typename T_>
 void bench_stage(double in_rate, double out_rate, const std::vector<float>& in, long reps)
 {
     {
-        dsp::LanczosResampler<T_, 1, 12> warm(out_rate > in_rate ? out_rate : in_rate,
-                                              out_rate > in_rate ? in_rate : out_rate);
+        auto warm = std::make_unique<dsp::LanczosResampler<T_, 1, 12>>(
+            out_rate > in_rate ? out_rate : in_rate, out_rate > in_rate ? in_rate : out_rate);
         (void)warm; // guarantees the shared kernel table is built once
     }
     std::vector<double> per_out_ns;
     per_out_ns.reserve(static_cast<size_t>(reps));
     for (long rep = 0; rep < reps; ++rep)
     {
-        dsp::LanczosResampler<T_, 1, 12> r(in_rate, out_rate);
+        auto r = std::make_unique<dsp::LanczosResampler<T_, 1, 12>>(in_rate, out_rate);
         std::vector<T_> chunk_in(kChunk, static_cast<T_>(0.0f));
         std::vector<T_> chunk_out(kChunk, static_cast<T_>(0.0f));
         T_* ip[1] = {chunk_in.data()};
@@ -257,11 +257,11 @@ void bench_stage(double in_rate, double out_rate, const std::vector<float>& in, 
                 {
                     chunk_in[s] = static_cast<T_>(in[pushed + s]);
                 }
-                r.PushBlock(ip, take);
+                r->PushBlock(ip, take);
                 pushed += take;
-                r.RenormalizePhases();
+                r->RenormalizePhases();
             }
-            const size_t got = r.PopBlock(op, kChunk);
+            const size_t got = r->PopBlock(op, kChunk);
             out_samples += static_cast<double>(got);
             if (pushed >= in.size() && got == 0)
             {
@@ -284,8 +284,8 @@ void bench_container(double in_rate, double out_rate, const std::vector<float>& 
     per_out_ns.reserve(static_cast<size_t>(reps));
     for (long rep = 0; rep < reps; ++rep)
     {
-        dsp::ResamplingContainer<T_, 1, 12> container(out_rate);
-        container.Reset(in_rate, kMaxBlock);
+        auto container = std::make_unique<dsp::ResamplingContainer<T_, 1, 12>>(out_rate);
+        container->Reset(in_rate, kMaxBlock);
         std::vector<T_> chunk_in(kChunk, static_cast<T_>(0.0f));
         std::vector<T_> chunk_out(kChunk, static_cast<T_>(0.0f));
         T_* ip[1] = {chunk_in.data()};
@@ -304,7 +304,7 @@ void bench_container(double in_rate, double out_rate, const std::vector<float>& 
                 {
                     chunk_in[s] = static_cast<T_>(in[pushed + s]);
                 }
-                container.ProcessBlock(ip, op, static_cast<int>(take), passthrough);
+                container->ProcessBlock(ip, op, static_cast<int>(take), passthrough);
                 pushed += take;
             }
             if (pushed >= in.size())
@@ -364,13 +364,13 @@ int main(int argc, char** argv)
             std::vector<float> out;
             if (use_float)
             {
-                dsp::LanczosResampler<float, 1, 12> r(in_rate, out_rate);
-                out = run_single(r, in);
+                auto r = std::make_unique<dsp::LanczosResampler<float, 1, 12>>(in_rate, out_rate);
+                out = run_single(*r, in);
             }
             else
             {
-                dsp::LanczosResampler<double, 1, 12> r(in_rate, out_rate);
-                out = run_single(r, in);
+                auto r = std::make_unique<dsp::LanczosResampler<double, 1, 12>>(in_rate, out_rate);
+                out = run_single(*r, in);
             }
             std::printf("SAMPLES_OUT %zu\n", out.size());
             write_raw_f32(argv[5], out);

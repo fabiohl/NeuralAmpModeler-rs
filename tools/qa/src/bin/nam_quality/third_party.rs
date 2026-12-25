@@ -10,7 +10,7 @@ use std::process::Command;
 
 use neural_amp_modeler_rs::math::common::SIMD_MATH;
 use neural_amp_modeler_rs::testing::qa::command::run_command_with_timeout;
-use neural_amp_modeler_rs::testing::qa::env::{EnvProbe, ISA_AVX512, ISA_X86_64_V3};
+use neural_amp_modeler_rs::testing::qa::env::{EnvProbe, HardwareClass, ISA_AVX512, ISA_X86_64_V3};
 use neural_amp_modeler_rs::testing::qa::verify::PROVENANCE_PHASE;
 use neural_amp_modeler_rs::testing::receipt::tests_passed_from_output;
 
@@ -26,6 +26,16 @@ pub(crate) fn host_has_full_avx512() -> bool {
         is_x86_feature_detected!("avx512bw"),
         is_x86_feature_detected!("avx512dq"),
     )
+}
+
+/// Resolves the effective contract hardware class, mapping AVX-512 silicon
+/// running with `avx512` disabled to `x86_avx2_c8i` (matching consumers).
+pub(crate) fn effective_hardware_class(probe: &EnvProbe) -> &'static str {
+    if probe.hardware_class == HardwareClass::X86Avx512Server && !SIMD_MATH.is_avx512 {
+        "x86_avx2_c8i"
+    } else {
+        probe.hardware_class.as_str()
+    }
 }
 
 /// Returns the ISA actually active for engine dispatch (downscales AVX-512
@@ -150,6 +160,22 @@ pub(crate) fn check_third_party() -> ThirdPartyCheck {
         "third_party_plugin",
     ) {
         return failure;
+    }
+    // Plugin also declares IDE-only submodules that setup leaves uninitialized;
+    // verify the AudioDSPTools submodule specifically.
+    let Some(plugin_submodules) = git_line(
+        THIRD_PARTY_PLUGIN,
+        &["submodule", "status", "AudioDSPTools"],
+    ) else {
+        return ThirdPartyCheck::fail(
+            "third_party_plugin_submodule_status_unavailable".to_string(),
+        );
+    };
+    if let Some(bad) = plugin_submodules
+        .lines()
+        .find(|line| matches!(line.chars().next(), Some('-' | '+' | 'U')))
+    {
+        return ThirdPartyCheck::fail(format!("third_party_plugin_submodule:{bad}"));
     }
     ThirdPartyCheck {
         status: "PASS",
