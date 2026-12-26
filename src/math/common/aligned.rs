@@ -118,17 +118,31 @@ impl<T: Copy> AlignedVec<T> {
     /// The default guaranteed alignment (64 bytes).
     pub const ALIGN: usize = 64;
 
-    /// Creates an empty buffer with zero capacity (infallible, does not allocate).
+    /// Returns a non-null, 64-byte aligned dangling pointer valid for empty buffers
+    /// and all zero-sized types (`T` with `size_of::<T>() == 0`).
     #[inline]
-    pub fn empty() -> Self {
+    fn dangling_aligned() -> NonNull<T> {
         const {
+            assert!(
+                std::mem::align_of::<Aligned64<()>>() == Self::ALIGN,
+                "Aligned64 sentinel must match AlignedVec::ALIGN"
+            );
             assert!(
                 std::mem::align_of::<T>() <= Self::ALIGN,
                 "AlignedVec element alignment must not exceed 64 bytes"
             );
         };
+        // `Aligned64<()>` has alignment 64 (`Self::ALIGN`), so this dangling pointer
+        // is non-null, 64-byte aligned, and aligned for any `T` with `align_of::<T>() <= 64`
+        // (since alignments are powers of two).
+        NonNull::<Aligned64<()>>::dangling().cast::<T>()
+    }
+
+    /// Creates an empty buffer with zero capacity (infallible, does not allocate).
+    #[inline]
+    pub fn empty() -> Self {
         Self {
-            ptr: NonNull::dangling(),
+            ptr: Self::dangling_aligned(),
             len: 0,
             cap: 0,
         }
@@ -136,20 +150,17 @@ impl<T: Copy> AlignedVec<T> {
 
     /// Allocates a 64-byte aligned block for `capacity` elements.
     ///
-    /// Returns the raw pointer and the `Layout` used (for later deallocation).
+    /// Returns the raw non-null pointer and the `Layout` used (for later deallocation).
+    /// Zero capacity and zero-sized types never call the global allocator; they return
+    /// a 64-byte aligned dangling pointer paired with an unused zero-sized layout.
     /// This is the single allocation entry-point; all constructors route through it.
-    fn alloc_slot(capacity: usize) -> Result<(*mut T, Layout), NamErrorCode> {
-        const {
-            assert!(
-                std::mem::align_of::<T>() <= Self::ALIGN,
-                "AlignedVec element alignment must not exceed 64 bytes"
-            );
-        };
-        if capacity == 0 {
-            return Ok((NonNull::dangling().as_ptr(), Layout::new::<()>()));
+    fn alloc_slot(capacity: usize) -> Result<(NonNull<T>, Layout), NamErrorCode> {
+        let dangling = Self::dangling_aligned();
+        let element_size = std::mem::size_of::<T>();
+        if capacity == 0 || element_size == 0 {
+            return Ok((dangling, Layout::new::<()>()));
         }
 
-        let element_size = std::mem::size_of::<T>();
         let byte_size = capacity
             .checked_mul(element_size)
             .ok_or(NamErrorCode::OutOfMemory)?;
@@ -157,15 +168,13 @@ impl<T: Copy> AlignedVec<T> {
         let layout = Layout::from_size_align(byte_size, Self::ALIGN)
             .map_err(|_| NamErrorCode::OutOfMemory)?;
 
-        // SAFETY: layout is derived from valid size (capacity * element_size, checked against
-        // overflow) with 64-byte alignment (Self::ALIGN). alloc returns either a valid aligned
-        // pointer or null.
+        // SAFETY: layout has strictly positive size (capacity > 0, element_size > 0,
+        // checked against overflow) with 64-byte alignment (Self::ALIGN). alloc returns
+        // either a valid aligned pointer or null.
         let ptr = unsafe { alloc(layout) };
-        if ptr.is_null() {
-            return Err(NamErrorCode::OutOfMemory);
-        }
+        let ptr = NonNull::new(ptr as *mut T).ok_or(NamErrorCode::OutOfMemory)?;
 
-        Ok((ptr as *mut T, layout))
+        Ok((ptr, layout))
     }
 
     /// Creates a new aligned buffer and fills it with an initial value.
@@ -180,24 +189,22 @@ impl<T: Copy> AlignedVec<T> {
     where
         T: Zeroable,
     {
-        const {
-            assert!(
-                std::mem::align_of::<T>() <= Self::ALIGN,
-                "AlignedVec element alignment must not exceed 64 bytes"
-            );
-        };
         let mut vec = Self::with_capacity(len)?;
-        // SAFETY: ptr is non-null with cap ≥ len (from with_capacity).
-        // write_bytes sets raw memory — Zeroable guarantees all-zero bits is a valid T.
-        // Element-by-element write for non-zero default: T: Copy prevents double-free,
-        // and each slot receives a valid bitwise copy of default.
-        unsafe {
-            let ptr = vec.ptr.as_ptr();
-            if default.is_zero() {
-                std::ptr::write_bytes(ptr as *mut u8, 0u8, len * std::mem::size_of::<T>());
-            } else {
-                for i in 0..len {
-                    ptr.add(i).write(default);
+        let elem_size = std::mem::size_of::<T>();
+        if elem_size > 0 && len > 0 {
+            // SAFETY: elem_size > 0 and len > 0, so with_capacity allocated a live 64-byte
+            // aligned block of len * elem_size bytes (checked against overflow).
+            // write_bytes sets raw memory — Zeroable guarantees all-zero bits is a valid T.
+            // Element-by-element write for non-zero default: T: Copy prevents double-free,
+            // and each slot receives a valid bitwise copy of default.
+            unsafe {
+                let ptr = vec.ptr.as_ptr();
+                if default.is_zero() {
+                    std::ptr::write_bytes(ptr as *mut u8, 0u8, len * elem_size);
+                } else {
+                    for i in 0..len {
+                        ptr.add(i).write(default);
+                    }
                 }
             }
         }
@@ -215,15 +222,9 @@ impl<T: Copy> AlignedVec<T> {
     /// # Errors
     /// Returns `NamErrorCode::OutOfMemory` if allocation fails.
     pub fn with_capacity(capacity: usize) -> Result<Self, NamErrorCode> {
-        const {
-            assert!(
-                std::mem::align_of::<T>() <= Self::ALIGN,
-                "AlignedVec element alignment must not exceed 64 bytes"
-            );
-        };
         let (ptr, _layout) = Self::alloc_slot(capacity)?;
         Ok(Self {
-            ptr: NonNull::new(ptr).unwrap_or(NonNull::dangling()),
+            ptr,
             len: 0,
             cap: capacity,
         })
@@ -270,21 +271,27 @@ impl<T: Copy> AlignedVec<T> {
         if new_len <= self.len {
             return Ok(());
         }
+        let elem_size = std::mem::size_of::<T>();
+        if elem_size == 0 {
+            self.len = new_len;
+            self.cap = self.cap.max(new_len);
+            return Ok(());
+        }
         let mut new_vec = Self::with_capacity(new_len)?;
-        // SAFETY: old_ptr is valid for self.len reads (self is initialized).
-        // new_vec.ptr is non-null with cap ≥ new_len (freshly allocated). Source and
-        // destination are separate allocations — no overlap possible.
-        // copy_nonoverlapping moves self.len elements atomically.
-        // write_bytes fills remaining slots with zero bytes; Zeroable guarantees
-        // all-zero bits is a valid T.
-        // Element-by-element write for non-zero default covers remaining slots.
+        // SAFETY: elem_size > 0 and new_len > self.len. When self.len > 0, old_ptr is a live
+        // heap allocation valid for self.len reads. new_vec.ptr is a freshly allocated 64-byte
+        // aligned block valid for new_len writes. Source and destination are separate allocations,
+        // so no overlap is possible. write_bytes fills remaining slots with zero bytes (valid per
+        // Zeroable); non-zero defaults are written element-by-element (sound for T: Copy).
         unsafe {
             let old_ptr = self.ptr.as_ptr();
             let new_ptr = new_vec.ptr.as_ptr();
-            std::ptr::copy_nonoverlapping(old_ptr, new_ptr, self.len);
+            if self.len > 0 {
+                std::ptr::copy_nonoverlapping(old_ptr, new_ptr, self.len);
+            }
             if default.is_zero() {
                 let fill_start = new_ptr.add(self.len) as *mut u8;
-                let fill_bytes = (new_len - self.len) * std::mem::size_of::<T>();
+                let fill_bytes = (new_len - self.len) * elem_size;
                 std::ptr::write_bytes(fill_start, 0u8, fill_bytes);
             } else {
                 for i in self.len..new_len {
@@ -306,23 +313,25 @@ impl<T: Copy> AlignedVec<T> {
     /// # Errors
     /// Returns `NamErrorCode::OutOfMemory` if allocation fails.
     pub fn from_vec(v: Vec<T>) -> Result<Self, NamErrorCode> {
-        const {
-            assert!(
-                std::mem::align_of::<T>() <= Self::ALIGN,
-                "AlignedVec element alignment must not exceed 64 bytes"
-            );
-        };
-        if v.is_empty() {
-            return Self::with_capacity(0);
+        let len = v.len();
+        if len == 0 {
+            return Ok(Self::empty());
         }
-        let mut aligned = Self::with_capacity(v.len())?;
-        // SAFETY: v.as_ptr() is valid for v.len() reads (Vec invariant). aligned.ptr is non-null
-        // with cap = v.len() (freshly allocated by with_capacity). T: Copy guarantees the source
-        // and destination do not overlap (separate allocations), so copy_nonoverlapping is sound.
+        if std::mem::size_of::<T>() == 0 {
+            return Ok(Self {
+                ptr: Self::dangling_aligned(),
+                len,
+                cap: len,
+            });
+        }
+        let mut aligned = Self::with_capacity(len)?;
+        // SAFETY: len > 0 and size_of::<T>() > 0. v.as_ptr() is valid for len reads (Vec
+        // invariant). aligned.ptr is non-null with cap = len (freshly allocated by with_capacity).
+        // Source and destination are separate allocations, so copy_nonoverlapping is sound.
         unsafe {
-            std::ptr::copy_nonoverlapping(v.as_ptr(), aligned.ptr.as_ptr(), v.len());
+            std::ptr::copy_nonoverlapping(v.as_ptr(), aligned.ptr.as_ptr(), len);
         }
-        aligned.len = v.len();
+        aligned.len = len;
         Ok(aligned)
     }
 }
@@ -336,14 +345,14 @@ impl<T: Copy> Deref for AlignedVec<T> {
 
     #[inline]
     fn deref(&self) -> &Self::Target {
-        if self.len == 0 {
-            &[]
-        } else {
-            // SAFETY: self.ptr is non-null with 64-byte alignment, satisfying align_of::<T>() <= 64
-            // guaranteed at compile time by const assertion. Zero-cap dangling pointers are guarded
-            // by the len==0 branch above. self.len ≤ self.cap and all elements [0..len) are initialized.
-            unsafe { std::slice::from_raw_parts(self.ptr.as_ptr(), self.len) }
-        }
+        // SAFETY: self.ptr is always non-null and 64-byte aligned (either a live allocation from
+        // alloc_slot or Self::dangling_aligned()), satisfying align_of::<T>() <= 64 enforced at
+        // compile time.
+        // - For non-ZSTs with self.len > 0: self.cap >= self.len implies a live allocation of at
+        //   least self.len * size_of::<T>() <= isize::MAX bytes with [0..self.len) initialized.
+        // - For empty buffers and ZSTs: self.ptr is valid for zero-byte reads and the total byte
+        //   size is self.len * size_of::<T>() == 0 <= isize::MAX.
+        unsafe { std::slice::from_raw_parts(self.ptr.as_ptr(), self.len) }
     }
 }
 
@@ -353,14 +362,8 @@ impl<T: Copy> Deref for AlignedVec<T> {
 impl<T: Copy> DerefMut for AlignedVec<T> {
     #[inline]
     fn deref_mut(&mut self) -> &mut Self::Target {
-        if self.len == 0 {
-            &mut []
-        } else {
-            // SAFETY: self.ptr is non-null with cap > 0 and 64-byte alignment (align_of::<T>() <= 64
-            // guaranteed by const assertion). self.len ≤ self.cap, all elements in [0..len)
-            // are initialized. &mut self guarantees exclusive access — no aliasing possible.
-            unsafe { std::slice::from_raw_parts_mut(self.ptr.as_ptr(), self.len) }
-        }
+        // SAFETY: same validity guarantees as Deref, plus &mut self guarantees exclusive access.
+        unsafe { std::slice::from_raw_parts_mut(self.ptr.as_ptr(), self.len) }
     }
 }
 
@@ -370,17 +373,19 @@ impl<T: Copy> DerefMut for AlignedVec<T> {
 /// the buffer, preventing memory waste (so-called "memory leaks").
 impl<T: Copy> Drop for AlignedVec<T> {
     fn drop(&mut self) {
-        if self.cap > 0 {
+        let elem_size = std::mem::size_of::<T>();
+        if self.cap > 0 && elem_size > 0 {
             // Layout construction cannot fail here: self.cap was validated during allocation
             // when alloc_slot produced a valid layout with the same size + alignment.
-            if let Ok(layout) =
-                Layout::from_size_align(self.cap * std::mem::size_of::<T>(), Self::ALIGN)
+            if let Some(byte_size) = self.cap.checked_mul(elem_size)
+                && let Ok(layout) = Layout::from_size_align(byte_size, Self::ALIGN)
             {
                 // SAFETY: self.ptr was allocated by alloc_slot using an identical layout
-                // (size=cap*size_of::<T>(), align=64). The layout is recalculated identically
-                // here. Drop runs exactly once (Rust ownership semantics). No per-element
-                // destructors need to run: `T: Copy` (struct bound, F-10) guarantees the
-                // elements carry no `Drop` glue, so deallocating the raw block is complete.
+                // (size=cap*size_of::<T>() > 0, align=64). ZSTs and zero-capacity buffers never
+                // allocate and are skipped above. Drop runs exactly once (Rust ownership
+                // semantics). No per-element destructors need to run: `T: Copy` (struct bound,
+                // F-10) guarantees the elements carry no `Drop` glue, so deallocating the raw
+                // block is complete.
                 unsafe {
                     dealloc(self.ptr.as_ptr() as *mut u8, layout);
                 }
@@ -395,20 +400,27 @@ impl<T: Copy> Drop for AlignedVec<T> {
 /// `copy_nonoverlapping` blit — no element-by-element iteration.
 impl<T: Copy> Clone for AlignedVec<T> {
     fn clone(&self) -> Self {
-        // The layout (self.len * size_of::<T>(), 64) is identical to a layout that was
-        // already validated during the original allocation. Therefore, alloc_slot cannot
-        // return Err here — only a true system OOM could fail, which is unrecoverable.
+        if self.len == 0 || std::mem::size_of::<T>() == 0 {
+            return Self {
+                ptr: Self::dangling_aligned(),
+                len: self.len,
+                cap: self.len,
+            };
+        }
+        // The layout (self.len * size_of::<T>(), 64) is identical to or smaller than a layout
+        // that was already validated during the original allocation. Therefore, alloc_slot
+        // cannot return Err for layout overflow — only a true system OOM could fail.
         let (ptr, _layout) = Self::alloc_slot(self.len)
             .expect("clone: layout identical to validated original allocation");
         let mut new_vec = Self {
-            ptr: NonNull::new(ptr).unwrap_or(NonNull::dangling()),
+            ptr,
             len: 0,
             cap: self.len,
         };
-        // SAFETY: self.ptr is valid for self.len reads. new_vec.ptr is non-null with
-        // cap = self.len (freshly allocated). Source and destination are separate
-        // allocations — no overlap possible. T: Copy guarantees that bitwise duplication
-        // is semantically equivalent to Clone::clone.
+        // SAFETY: self.len > 0 and size_of::<T>() > 0. self.ptr is valid for self.len reads.
+        // new_vec.ptr is a freshly allocated heap block with cap = self.len. Source and
+        // destination are separate allocations — no overlap possible. T: Copy guarantees that
+        // bitwise duplication is semantically equivalent to Clone::clone.
         unsafe {
             std::ptr::copy_nonoverlapping(self.ptr.as_ptr(), new_vec.ptr.as_ptr(), self.len);
         }

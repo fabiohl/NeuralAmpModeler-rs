@@ -158,4 +158,196 @@ fn test_aligned_vec_alignment_invariants_r8() {
 
     let empty = AlignedVec::<Align64>::empty();
     assert_eq!(empty.len(), 0);
+    assert_eq!(empty.as_ptr() as usize % 64, 0);
+}
+
+#[test]
+fn non_zst_overflow_and_resize_error_preserve_state() {
+    assert_eq!(
+        AlignedVec::<u8>::with_capacity(isize::MAX as usize).unwrap_err(),
+        NamErrorCode::OutOfMemory
+    );
+    assert_eq!(
+        AlignedVec::<f32>::with_capacity((isize::MAX as usize / 4) + 1).unwrap_err(),
+        NamErrorCode::OutOfMemory
+    );
+
+    let mut v = AlignedVec::from_vec(vec![1.5f32, 2.5, 3.5]).unwrap();
+    assert_eq!(
+        v.resize((isize::MAX as usize / 4) + 1, 0.0f32).unwrap_err(),
+        NamErrorCode::OutOfMemory
+    );
+    assert_eq!(v.len(), 3);
+    assert_eq!(v.cap(), 3);
+    assert_eq!(&*v, &[1.5, 2.5, 3.5]);
+}
+
+#[test]
+fn non_zst_resize_from_zero_len_with_nonzero_default() {
+    let mut v = AlignedVec::<f32>::with_capacity(2).unwrap();
+    assert_eq!(v.len(), 0);
+    assert_eq!(v.cap(), 2);
+    v.resize(4, 7.0f32).unwrap();
+    assert_eq!(v.len(), 4);
+    assert_eq!(v.cap(), 4);
+    assert_eq!(&*v, &[7.0, 7.0, 7.0, 7.0]);
+    assert_eq!(v.as_ptr() as usize % AlignedVec::<f32>::ALIGN, 0);
+}
+
+#[test]
+fn zst_empty_and_default_are_aligned_and_drop_safely() {
+    let empty: AlignedVec<()> = AlignedVec::empty();
+    assert!(empty.is_empty());
+    assert_eq!(empty.len(), 0);
+    assert_eq!(empty.cap(), 0);
+    assert_eq!(empty.memory_bytes(), 0);
+    assert_eq!(empty.as_ptr() as usize % AlignedVec::<()>::ALIGN, 0);
+    assert_eq!(&*empty, &[]);
+
+    let default_vec: AlignedVec<()> = AlignedVec::default();
+    assert!(default_vec.is_empty());
+    assert_eq!(default_vec.cap(), 0);
+    assert_eq!(default_vec.memory_bytes(), 0);
+    assert_eq!(default_vec.as_ptr() as usize % AlignedVec::<()>::ALIGN, 0);
+
+    let from_empty: AlignedVec<()> = AlignedVec::from_vec(Vec::new()).unwrap();
+    assert!(from_empty.is_empty());
+    assert_eq!(from_empty.cap(), 0);
+    assert_eq!(from_empty.memory_bytes(), 0);
+}
+
+#[test]
+fn zst_with_capacity_positive_and_drop_are_safe() {
+    let v = AlignedVec::<()>::with_capacity(1).unwrap();
+    assert_eq!(v.len(), 0);
+    assert_eq!(v.cap(), 1);
+    assert!(v.is_empty());
+    assert_eq!(v.memory_bytes(), 0);
+    assert_eq!(v.as_ptr() as usize % AlignedVec::<()>::ALIGN, 0);
+    assert_eq!(&*v, &[]);
+    drop(v);
+
+    let v_large = AlignedVec::<()>::with_capacity(1024).unwrap();
+    assert_eq!(v_large.len(), 0);
+    assert_eq!(v_large.cap(), 1024);
+    assert_eq!(v_large.memory_bytes(), 0);
+    assert_eq!(v_large.as_ptr() as usize % AlignedVec::<()>::ALIGN, 0);
+    drop(v_large);
+
+    let v_max = AlignedVec::<()>::with_capacity(usize::MAX).unwrap();
+    assert_eq!(v_max.len(), 0);
+    assert_eq!(v_max.cap(), usize::MAX);
+    assert_eq!(v_max.memory_bytes(), 0);
+    assert_eq!(v_max.as_ptr() as usize % AlignedVec::<()>::ALIGN, 0);
+}
+
+#[test]
+fn zst_from_vec_views_clone_and_drop_are_safe() {
+    let mut v = AlignedVec::from_vec(vec![(), (), ()]).unwrap();
+    assert_eq!(v.len(), 3);
+    assert_eq!(v.cap(), 3);
+    assert!(!v.is_empty());
+    assert_eq!(v.memory_bytes(), 0);
+    assert_eq!(v.as_ptr() as usize % AlignedVec::<()>::ALIGN, 0);
+    assert_eq!(&*v, &[(), (), ()]);
+    {
+        let s: &mut [()] = &mut v;
+        assert_eq!(s.len(), 3);
+        s[1] = ();
+    }
+    let cloned = v.clone();
+    assert_eq!(cloned.len(), 3);
+    assert_eq!(cloned.cap(), 3);
+    assert_eq!(cloned.memory_bytes(), 0);
+    assert_eq!(cloned.as_ptr() as usize % AlignedVec::<()>::ALIGN, 0);
+    assert_eq!(&*cloned, &[(), (), ()]);
+    drop(cloned);
+    drop(v);
+}
+
+#[test]
+fn zst_new_resize_and_max_len_with_nonzero_zeroable_are_safe() {
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    struct NonZeroZst;
+
+    // SAFETY: NonZeroZst is a zero-sized unit struct with a single valid value.
+    // Returning false exercises the non-zero default path without looping over len.
+    unsafe impl super::Zeroable for NonZeroZst {
+        fn is_zero(&self) -> bool {
+            false
+        }
+    }
+
+    let mut v = AlignedVec::new(2, NonZeroZst).unwrap();
+    assert_eq!(v.len(), 2);
+    assert_eq!(v.cap(), 2);
+    assert_eq!(v.memory_bytes(), 0);
+    assert_eq!(v.as_ptr() as usize % AlignedVec::<NonZeroZst>::ALIGN, 0);
+    assert_eq!(&*v, &[NonZeroZst, NonZeroZst]);
+
+    // No-op resize
+    v.resize(1, NonZeroZst).unwrap();
+    assert_eq!(v.len(), 2);
+    assert_eq!(v.cap(), 2);
+
+    // Grow beyond capacity
+    v.resize(5, NonZeroZst).unwrap();
+    assert_eq!(v.len(), 5);
+    assert_eq!(v.cap(), 5);
+    assert_eq!(&*v, &[NonZeroZst; 5]);
+
+    // Grow within pre-reserved capacity keeps existing cap
+    let mut pre = AlignedVec::<NonZeroZst>::with_capacity(10).unwrap();
+    pre.resize(4, NonZeroZst).unwrap();
+    assert_eq!(pre.len(), 4);
+    assert_eq!(pre.cap(), 10);
+    assert_eq!(&*pre, &[NonZeroZst; 4]);
+
+    // Full usize::MAX length must complete in O(1) without overflow or UB
+    let mut max_v = AlignedVec::new(usize::MAX, NonZeroZst).unwrap();
+    assert_eq!(max_v.len(), usize::MAX);
+    assert_eq!(max_v.cap(), usize::MAX);
+    assert_eq!(max_v.memory_bytes(), 0);
+    assert_eq!(max_v.as_ptr() as usize % AlignedVec::<NonZeroZst>::ALIGN, 0);
+    let s: &[NonZeroZst] = &max_v;
+    assert_eq!(s.len(), usize::MAX);
+    let sm: &mut [NonZeroZst] = &mut max_v;
+    assert_eq!(sm.len(), usize::MAX);
+    assert_eq!(max_v[0], NonZeroZst);
+    assert_eq!(max_v.get(usize::MAX), None);
+    let max_clone = max_v.clone();
+    assert_eq!(max_clone.len(), usize::MAX);
+    assert_eq!(max_clone.cap(), usize::MAX);
+}
+
+#[test]
+fn zst_aligned_64_preserves_alignment() {
+    #[repr(align(64))]
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    struct Align64Zst;
+
+    // SAFETY: Align64Zst is a zero-sized unit struct with a single valid value.
+    unsafe impl super::Zeroable for Align64Zst {
+        fn is_zero(&self) -> bool {
+            true
+        }
+    }
+
+    assert_eq!(std::mem::size_of::<Align64Zst>(), 0);
+    assert_eq!(std::mem::align_of::<Align64Zst>(), 64);
+
+    let mut v = AlignedVec::new(3, Align64Zst).unwrap();
+    assert_eq!(v.len(), 3);
+    assert_eq!(v.cap(), 3);
+    assert_eq!(v.memory_bytes(), 0);
+    assert_eq!(v.as_ptr() as usize % 64, 0);
+    let sm: &mut [Align64Zst] = &mut v;
+    assert_eq!(sm.as_mut_ptr() as usize % 64, 0);
+    v.resize(6, Align64Zst).unwrap();
+    assert_eq!(v.len(), 6);
+    assert_eq!(v.cap(), 6);
+    assert_eq!(v.as_ptr() as usize % 64, 0);
+    let from_v = AlignedVec::from_vec(vec![Align64Zst; 4]).unwrap();
+    assert_eq!(from_v.len(), 4);
+    assert_eq!(from_v.as_ptr() as usize % 64, 0);
 }

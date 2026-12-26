@@ -936,8 +936,8 @@ Rust surface (`tools/qa/src/*` (`nam-qa`, `publish = false`) + `src/bin/*` +
 |:------------------------------------ | -----:| -----------------------------------:| ------:|
 | `NeuralAmpModeler-rs` (workspace QA) | 1,680 | 17,203 (bins 8,150 + testing 9,053) | 18,883 |
 
-Including `utils/debug/repro_oversample_hang.sh` (179 lines) brings shell QA
-to **1,859 lines** (**19,062** workspace total). Only `simd_probe`
+Including `utils/debug/repro_oversample_hang.sh` (442 lines) brings shell QA
+to **2,122 lines** (**19,325** workspace total). Only `simd_probe`
 (`src/bin/*`) remains packaged alongside
 `src/testing/qa` and `src/testing/receipt` in the published crate (**11,489
 lines**); maintainer tools live in `tools/qa/` (`publish = false`).
@@ -950,12 +950,15 @@ lines**); maintainer tools live in `tools/qa/` (`publish = false`).
 
 ### 15.1 Operational Guarantees
 
-1. **Cgroup v2 Resource Isolation:** Executes commands under `systemd-run --user --scope` with strict resource controls (`MemoryMax=1G`, `MemorySwapMax=0`, `CPUQuota=100%`, `TasksMax=64`), preventing runaway processes from exhausting memory, inducing OOM lockups, or freezing the graphical session.
-2. **Reliable Whole-Cgroup Teardown:** Unlike shell `timeout` (which only signals the direct `cargo` parent while leaking spawned test binaries at 100% CPU), the harness sets `-p RuntimeMaxSec=<timeout_seconds>` on the systemd scope. Systemd signals the entire process tree (`SIGTERM` followed by `SIGKILL`), ensuring zero residual or orphaned processes survive completion.
-3. **Durable Artifacts:** Captures timestamped output directly to `target/debug-logs/<label>.log` and stores the raw exit code in `target/debug-logs/<label>.exit`, followed by an automatic `dmesg` tail to capture kernel-level events.
-4. **False-Negative Detection:** Inspects exit code 0 logs with the canonical `ran_tests` helper (no ad-hoc `grep` in the harness). Logs without a completed Cargo test run are emitted as a phased `GAP` (`PHASE: wrapped-cmd GAP no-tests-ran`) and treated as inconclusive rather than false passes.
+1. **Cgroup v2 Resource Isolation:** Executes commands under `systemd-run --user --scope --unit=<unique>.scope --expand-environment=no --quiet` (omitting `--collect` so systemd preserves `Result` and `InvocationID` after failure/timeout) with strict resource controls (`KillMode=control-group`, `TimeoutStopSec=5`, `MemoryMax=1G`, `MemorySwapMax=0`, `CPUQuota=100%`, `TasksMax=64`).
+2. **Whole-Cgroup Timeout Teardown:** Unlike shell `timeout` (which only signals the direct `cargo` parent while leaking spawned test binaries at 100% CPU), the harness sets `-p RuntimeMaxSec=<timeout_seconds>` on the systemd scope (`SIGTERM` followed by `SIGKILL` after `TimeoutStopSec=5`).
+3. **Positive Scope Ownership & No Non-Atomic Actions:** Never runs global `pgrep`, never parses `systemd-run` human banners, and never signals third-party processes. The in-scope bash shim records systemd's own `INVOCATION_ID` (verified 32-hex and distinct from parent) and cgroup path atomically (`set -C`) before executing the command, then reads `cgroup.procs` right after return (before systemd unloads the empty scope on `rc < 128`). Post-run, `systemctl --user show` inspects the unit's `Id`, `LoadState`, `ActiveState`, `SubState`, `Result`, `ControlGroup`, `TasksCurrent`, and `InvocationID`. Foreign/mismatched or unlaunched units are never inspected as residuals or modified. Because systemd's CLI/D-Bus mutators (`StopUnit`, `Unit.Stop`, `ResetFailedUnit`, `Unit.ResetFailed`) address units by name without an atomic invocation-ID compare-and-swap, the harness never runs automatic `systemctl stop` or `reset-failed`: proven residual processes record `FAIL` (`residual-scope-procs`) plus `GAP` (`scope-stop-non-atomic` when owned and active) with safe manual inspection guidance, leaving `RuntimeMaxSec` + `KillMode=control-group` to bound the owned scope inside systemd. Missing systemd, missing `--expand-environment`/`--quiet`, identity mismatches, unowned units, or unobservable states record explicit `GAP`s (`systemd-unavailable`, `scope-expand-env-unsupported`, `scope-quiet-unsupported`, `scope-unowned`, `scope-identity-mismatch`, or `scope-unobservable`) and never infer emptiness from unit removal.
+4. **Isolated Durable Artifacts:** Creates an invocation-unique directory via `mktemp -d` under `target/debug-logs/<label>-<UTC>-<token>/` containing `<label>.log`, `<label>.exit`, `summary.txt`, and `repro_oversample_hang-status.tsv` (preventing truncation, interleaving, or `rm -f` races on shared `target/logs/` files across concurrent calls with the same label), followed by an automatic `dmesg` tail to capture kernel-level events.
+5. **False-Negative Detection:** With `--quiet`, `systemd-run` does not emit its human launch banner, so clean exit code 0 logs are passed directly to the canonical `ran_tests` helper. Logs without a completed Cargo test run are emitted as a phased `GAP` (`PHASE: wrapped-cmd GAP no-tests-ran`) and treated as inconclusive rather than false passes.
 
 ### 15.2 Usage Pattern
+
+The positional wrapper CLI (`<timeout_seconds> <label> -- <command...>`) is intentionally preserved for manual hang debugging.
 
 ```bash
 # General syntax:
