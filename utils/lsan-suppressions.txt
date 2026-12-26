@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
+# Surgical LeakSanitizer suppressions for intentional test-only leaks.
+
+# Intentional RT GC ring overflow stress/contract tests (overflowed items are leaked by design).
+leak:test_gc_concurrent_push_drain
+leak:test_gc_overflow_overwrite
+leak:test_gc_overflow_push_saturation_signals_without_rt_drop
+leak:test_gc_tier3_overflow_sets_status_flag
+leak:test_t7_1_saturation_accounting_and_no_double_free
+
+# Intentional RT GC overflow soak tests (overflowed items are leaked by design).
+leak:test_overflow_concurrent_push_drain
+
+# Test helper leaks a &'static str for install_panic_hook(&'static str).
+leak:unique_component

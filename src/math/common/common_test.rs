@@ -67,6 +67,7 @@ fn test_dot_product_avx512() {
 /// Verifies that `set_daz_ftz` sets FPCR.FZ (bit 24) on aarch64.
 #[cfg(target_arch = "aarch64")]
 #[test]
+#[cfg_attr(miri, ignore = "Miri does not support inline assembly")]
 fn test_set_daz_ftz() {
     // SAFETY: FPCR access is unprivileged and thread-local; the original value
     // is restored before returning.
@@ -103,6 +104,7 @@ fn test_set_daz_ftz() {
 /// Verifies that `set_daz_ftz` correctly sets the DAZ (6) and FTZ (15) bits in MXCSR.
 #[cfg(target_arch = "x86_64")]
 #[test]
+#[cfg_attr(miri, ignore = "Miri does not support inline assembly")]
 fn test_set_daz_ftz() {
     // Checks if the processor is configured to ignore 'ghostly'
     // tiny numbers (denormals). This avoids extreme slowdown in audio processing.
@@ -133,6 +135,7 @@ fn test_set_daz_ftz() {
 /// thread leaves DAZ/FTZ set and does not disturb the rest of the control word.
 #[cfg(target_arch = "x86_64")]
 #[test]
+#[cfg_attr(miri, ignore = "Miri does not support inline assembly")]
 fn test_set_daz_ftz_is_idempotent_on_configured_thread() {
     // SAFETY: same contract as `test_set_daz_ftz`; MXCSR is thread-local and
     // restored before returning.
@@ -163,6 +166,7 @@ fn test_set_daz_ftz_is_idempotent_on_configured_thread() {
 /// path: once configured, a second call must not silently disable the policy.
 #[cfg(target_arch = "x86_64")]
 #[test]
+#[cfg_attr(miri, ignore = "Miri does not support inline assembly")]
 fn test_set_daz_ftz_fast_path_keeps_flushing_denormals() {
     // SAFETY: MXCSR is thread-local; restored before returning.
     unsafe {
@@ -1055,6 +1059,10 @@ mod huge_alloc_tests {
     }
 
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "Miri does not support MAP_HUGETLB|MAP_HUGE_2MB in libc::mmap"
+    )]
     fn test_allocate_large_falls_back_gracefully() {
         let size = 2 * 1024 * 1024;
         let result = allocate_huge_pages(size);
@@ -1070,6 +1078,10 @@ mod huge_alloc_tests {
     }
 
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "Miri does not support MAP_HUGETLB|MAP_HUGE_2MB in libc::mmap"
+    )]
     fn test_huge_page_vec_fallback() {
         let len = 3 * 1024 * 1024 / 4;
         let result = HugePageVec::<f32>::new(len, 0.0);
@@ -1122,12 +1134,16 @@ mod huge_alloc_tests {
         assert_eq!(v_new[1023], 0.5);
         drop(v_new);
 
-        // Large allocation (≥ 1 MiB) hitting mmap/THP path, dropped with len == 0
-        let large_cap = 2 * 1024 * 1024 / std::mem::size_of::<f32>();
-        let (v_large, _status) = HugePageVec::<f32>::with_capacity(large_cap).unwrap();
-        assert_eq!(v_large.len(), 0);
-        assert_eq!(v_large.capacity(), large_cap);
-        drop(v_large);
+        // Large allocation (≥ 1 MiB) hitting mmap/THP path, dropped with len == 0.
+        // Miri does not support MAP_HUGETLB|MAP_HUGE_2MB in libc::mmap.
+        #[cfg(not(miri))]
+        {
+            let large_cap = 2 * 1024 * 1024 / std::mem::size_of::<f32>();
+            let (v_large, _status) = HugePageVec::<f32>::with_capacity(large_cap).unwrap();
+            assert_eq!(v_large.len(), 0);
+            assert_eq!(v_large.capacity(), large_cap);
+            drop(v_large);
+        }
     }
 
     #[test]
@@ -1187,6 +1203,10 @@ mod huge_alloc_tests {
     }
 
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "Miri does not support MAP_HUGETLB|MAP_HUGE_2MB in libc::mmap"
+    )]
     fn test_huge_page_vec_status_matches_constructor_and_alloc_info_signature() {
         use crate::math::common::huge_alloc::AllocInfo;
 

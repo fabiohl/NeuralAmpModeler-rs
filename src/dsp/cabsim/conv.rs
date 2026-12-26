@@ -329,14 +329,16 @@ impl ConvEngine {
         // SAFETY: Overlap-save shift-left: copies the trailing
         // `fft_size - partition_size` samples from the old input
         // block (starting at offset `partition_size`) to the front
-        // of the same buffer. Both source and destination are within
-        // `self.input_buf` (length `fft_size`), so `add` and
-        // `copy` are in-bounds. Regions may overlap (source >
-        // destination) but `copy` handles that correctly.
+        // of the same buffer. Derive both pointers from a single
+        // `as_mut_ptr()` call so the mutable retag does not
+        // invalidate a prior `SharedReadOnly` provenance tag.
+        // Both ranges are within `self.input_buf` (length
+        // `fft_size`) and `copy` handles overlapping regions.
         unsafe {
+            let base = self.input_buf.as_mut_ptr();
             core::ptr::copy(
-                self.input_buf.as_ptr().add(self.partition_size),
-                self.input_buf.as_mut_ptr(),
+                base.add(self.partition_size),
+                base,
                 in_len - self.partition_size,
             );
         }

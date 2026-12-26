@@ -116,12 +116,15 @@ finish() {
 }
 
 require_nightly() {
-  local comp="${1:-}"
+  local comp
   command -v rustup >/dev/null 2>&1 || { echo "ERROR: rustup not found" >&2; return 2; }
-  rustup toolchain list 2>/dev/null | grep -q "nightly" || { echo "ERROR: no nightly toolchain installed" >&2; return 2; }
-  if [ -n "$comp" ]; then
-    cargo +nightly "$comp" --version >/dev/null 2>&1 || { echo "ERROR: $comp component missing on nightly" >&2; return 2; }
-  fi
+  rustup toolchain list 2>/dev/null | grep '^nightly' >/dev/null || { echo "ERROR: no nightly toolchain installed" >&2; return 2; }
+  for comp in "$@"; do
+    case "$comp" in
+      rust-src) rustup component list --installed --toolchain nightly 2>/dev/null | grep -x 'rust-src' >/dev/null || { echo "ERROR: rust-src component missing on nightly" >&2; return 2; } ;;
+      *) cargo +nightly "$comp" --version >/dev/null 2>&1 || { echo "ERROR: $comp missing on nightly" >&2; return 2; } ;;
+    esac
+  done
 }
 
 assert_ran_tests() {

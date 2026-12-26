@@ -1,0 +1,52 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
+
+#![no_main]
+
+use libfuzzer_sys::fuzz_target;
+use neural_amp_modeler_rs::common::diagnostics::SystemSnapshot;
+use neural_amp_modeler_rs::loader::nam_json::parse_nam_json;
+use neural_amp_modeler_rs::loader::{
+    LoadOptions, LoadedModelPair, load_and_build_model_from_bytes,
+};
+use std::sync::LazyLock;
+
+const BLOCK_SIZE: usize = 64;
+const MAX_FUZZ_CHANNELS: usize = 16;
+
+static SYS: LazyLock<SystemSnapshot> = LazyLock::new(SystemSnapshot::capture);
+
+fn run_one_block(pair: &mut LoadedModelPair) {
+    let Some(model) = pair.left_mut() else {
+        return;
+    };
+    let in_ch = model.in_channels();
+    let out_ch = model.num_output_channels();
+    if in_ch == 0 || out_ch == 0 || in_ch > MAX_FUZZ_CHANNELS || out_ch > MAX_FUZZ_CHANNELS {
+        return;
+    }
+
+    let in_plane = [0.1_f32; BLOCK_SIZE];
+    let in_refs: Vec<&[f32]> = (0..in_ch).map(|_| in_plane.as_slice()).collect();
+    let mut out_planes = vec![vec![0.0_f32; BLOCK_SIZE]; out_ch];
+    let mut out_refs: Vec<&mut [f32]> = out_planes.iter_mut().map(|b| b.as_mut_slice()).collect();
+
+    if let Ok(frames) = model.process_multichannel(&in_refs, &mut out_refs) {
+        for plane in &out_planes {
+            for &sample in &plane[..frames.min(plane.len())] {
+                assert!(sample.is_finite(), "non-finite model output: {sample}");
+            }
+        }
+    }
+}
+
+fuzz_target!(|data: &[u8]| {
+    if let Ok(json_str) = std::str::from_utf8(data) {
+        let _ = parse_nam_json(json_str);
+    }
+
+    if let Ok(mut pair) = load_and_build_model_from_bytes(data, &SYS, false, LoadOptions::default())
+    {
+        run_one_block(&mut pair);
+    }
+});

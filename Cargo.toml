@@ -43,6 +43,7 @@ include = [
 # preflight lives in tools/preflight (publish = false) so the published manifest
 # carries only product bins and preflight can compile without AVX2/x86-64-v3.
 members = ["tools/qa", "tools/preflight"]
+exclude = ["fuzz"]
 resolver = "3"
 
 [lib]

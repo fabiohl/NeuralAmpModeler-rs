@@ -1089,7 +1089,7 @@ fn zero_alloc_retirement_under_saturation() {
 // dropped on the RT thread, and the final installed state equals the latest
 // delivered payload per coalesce key (restores apply in FIFO order).
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(256))]
+    #![proptest_config(ProptestConfig::with_cases(if cfg!(miri) { 16 } else { 256 }))]
     #[test]
     fn randomized_interleavings_never_drop_or_lose_payloads(
         ops in prop::collection::vec(op_strategy(), 1..=32),
