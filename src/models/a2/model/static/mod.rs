@@ -43,9 +43,9 @@ use serde_json::Value;
 use std::sync::Arc;
 
 /// Deferred and one-shot stabilization pass helpers for `WaveNetA2`.
-pub mod prewarm;
+pub(crate) mod prewarm;
 /// Audio-block inference routines for `WaveNetA2`.
-pub mod process;
+pub(crate) mod process;
 
 /// Complete WaveNet A2 Model.
 ///
@@ -355,7 +355,7 @@ impl<const CH: usize> WaveNetA2<CH> {
     /// Resets internal state without inflating the ring buffers beyond
     /// `WAVENET_MAX_NUM_FRAMES` (64).
     ///
-    /// Any block size is accepted by [`process`]: processing is internally
+    /// Any block size is accepted by [`Self::process`]: processing is internally
     /// chunked into sub-blocks of ≤ `WAVENET_MAX_NUM_FRAMES` (64), so the
     /// 23 per-layer `MirroredBuffer`s, `layer_in`, and `head_accum` never need
     /// capacity above `max_lookback + WAVENET_MAX_NUM_FRAMES + 1`.

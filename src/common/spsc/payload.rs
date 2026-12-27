@@ -160,3 +160,59 @@ impl ParamPayload {
         }
     }
 }
+
+impl std::fmt::Debug for ResamplerSwapPayload {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ResamplerSwapPayload")
+            .field("generation", &self.generation)
+            .field("resampler", &self.resampler)
+            .field("stream", &self.stream)
+            .finish()
+    }
+}
+
+impl std::fmt::Debug for CabSimSwapPayload {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CabSimSwapPayload")
+            .field("generation", &self.generation)
+            .field("pair", &self.pair)
+            .finish()
+    }
+}
+
+impl std::fmt::Debug for SlimModelPair {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SlimModelPair")
+            .field("generation", &self.generation)
+            .field("channels", &self.channels)
+            .field("l", &self.l)
+            .field("r", &self.r)
+            .finish()
+    }
+}
+
+impl std::fmt::Debug for ParamPayload {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::InputGain(v) => f.debug_tuple("InputGain").field(v).finish(),
+            Self::OutputGain(v) => f.debug_tuple("OutputGain").field(v).finish(),
+            Self::LoadModel {
+                model_l,
+                model_r,
+                input_mult_adj,
+                output_mult_adj,
+                sample_rate,
+            } => f
+                .debug_struct("LoadModel")
+                .field("model_l", &model_l.as_deref())
+                .field("model_r", &model_r.as_deref())
+                .field("input_mult_adj", input_mult_adj)
+                .field("output_mult_adj", output_mult_adj)
+                .field("sample_rate", sample_rate)
+                .finish(),
+            Self::GateConfig(cfg) => f.debug_tuple("GateConfig").field(cfg).finish(),
+            Self::SlimOverride(ov) => f.debug_tuple("SlimOverride").field(ov).finish(),
+            Self::SetOversample(factor) => f.debug_tuple("SetOversample").field(factor).finish(),
+        }
+    }
+}

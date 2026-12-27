@@ -15,22 +15,22 @@ pub use convolution_avx2::{
     convolve_mono_avx2, convolve_mono_dual_avx2, convolve_stereo_avx2, convolve_stereo_dual_avx2,
 };
 #[cfg(nam_avx512)]
-#[cfg_attr(docsrs, doc(cfg(feature = "avx512")))]
+#[cfg_attr(docsrs, doc(cfg(all(feature = "avx512", target_arch = "x86_64"))))]
 pub use convolution_avx512::{
     convolve_mono_avx512, convolve_mono_dual_avx512, convolve_stereo_avx512,
     convolve_stereo_dual_avx512,
 };
 pub use energy::{compute_energy_avx2, compute_energy_stereo_avx2};
 #[cfg(nam_avx512)]
-#[cfg_attr(docsrs, doc(cfg(feature = "avx512")))]
+#[cfg_attr(docsrs, doc(cfg(all(feature = "avx512", target_arch = "x86_64"))))]
 pub use energy::{compute_energy_avx512, compute_energy_stereo_avx512};
 pub use max_diff::compute_max_diff_avx2;
 #[cfg(nam_avx512)]
-#[cfg_attr(docsrs, doc(cfg(feature = "avx512")))]
+#[cfg_attr(docsrs, doc(cfg(all(feature = "avx512", target_arch = "x86_64"))))]
 pub use max_diff::compute_max_diff_avx512;
 pub use peak::compute_peak_abs_stereo_avx2;
 #[cfg(nam_avx512)]
-#[cfg_attr(docsrs, doc(cfg(feature = "avx512")))]
+#[cfg_attr(docsrs, doc(cfg(all(feature = "avx512", target_arch = "x86_64"))))]
 pub use peak::compute_peak_abs_stereo_avx512;
 
 /// Computes the maximum energy between two audio channels via SIMD dispatch.

@@ -664,6 +664,7 @@ impl DspBridgeWriter {
 }
 
 /// Outcome of reading a bridge block under an explicit stream epoch.
+#[non_exhaustive]
 #[derive(Debug)]
 pub enum BridgeRead<R> {
     /// A block stamped with the current epoch, ready for delivery.

@@ -27,18 +27,14 @@ use std::sync::Arc;
 /// # Examples
 ///
 /// ```no_run
-/// use std::path::Path;
 /// use neural_amp_modeler_rs::prelude::*;
 ///
-/// let sys = SystemSnapshot::capture();
-/// let pair = load_and_build_model(
-///     Path::new("models/amp.nam"),
-///     &sys,
-///     false, // dual_mono: left-channel only
-///     LoadOptions::default(),
-/// ).expect("failed to load model");
+/// let mut pair = ModelLoader::from_path("models/amp.nam")
+///     .channel_mode(ChannelMode::Mono)
+///     .load_with_system_capture()
+///     .expect("failed to load model");
 ///
-/// if let Some(mut model) = pair.model_l {
+/// if let Some(model) = pair.left_mut() {
 ///     let input = [0.0f32; 64];
 ///     let mut output = [0.0f32; 64];
 ///     model.process(&input, &mut output);
@@ -734,6 +730,44 @@ pub(crate) fn clone_condition_dsp(model: &Option<Box<StaticModel>>) -> Option<Bo
         StaticModel::WavenetDyn(w) => Some(Box::new(StaticModel::WavenetDyn(w.clone()))),
         _ => None,
     })
+}
+
+impl std::fmt::Debug for StaticModel {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let variant = match self {
+            Self::WavenetStandard(_) => "WavenetStandard",
+            Self::WavenetLite(_) => "WavenetLite",
+            Self::WavenetFeather(_) => "WavenetFeather",
+            Self::WavenetNano(_) => "WavenetNano",
+            Self::WavenetA2Full(_) => "WavenetA2Full",
+            Self::WavenetA2Lite(_) => "WavenetA2Lite",
+            Self::WavenetA2Dyn(_) => "WavenetA2Dyn",
+            Self::WavenetA2Cascade(_) => "WavenetA2Cascade",
+            Self::WavenetDyn(_) => "WavenetDyn",
+            Self::Lstm1x3(_) => "Lstm1x3",
+            Self::Lstm1x8(_) => "Lstm1x8",
+            Self::Lstm1x12(_) => "Lstm1x12",
+            Self::Lstm1x16(_) => "Lstm1x16",
+            Self::Lstm1x24(_) => "Lstm1x24",
+            Self::Lstm2x8(_) => "Lstm2x8",
+            Self::Lstm2x12(_) => "Lstm2x12",
+            Self::Lstm2x16(_) => "Lstm2x16",
+            Self::Lstm1x40(_) => "Lstm1x40",
+            Self::Lstm2x24(_) => "Lstm2x24",
+            Self::LstmDyn(_) => "LstmDyn",
+            Self::Container(_) => "Container",
+            Self::Linear(_) => "Linear",
+            Self::ConvNet(_) => "ConvNet",
+            Self::Sequential(_) => "Sequential",
+        };
+        f.debug_struct("StaticModel")
+            .field("variant", &variant)
+            .field("channels", &self.channels())
+            .field("receptive_field", &self.receptive_field())
+            .field("in_channels", &self.in_channels())
+            .field("out_channels", &self.num_output_channels())
+            .finish()
+    }
 }
 
 #[cfg(test)]

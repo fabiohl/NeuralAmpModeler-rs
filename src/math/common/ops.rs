@@ -13,7 +13,7 @@ use crate::arch::simd::*;
 /// `src` and `dest` must be valid slices. `dest` must have at least `src.len()` elements.
 /// AVX-512F+VL target feature must be available (enforced by CPU dispatch).
 #[cfg(nam_avx512)]
-#[cfg_attr(docsrs, doc(cfg(feature = "avx512")))]
+#[cfg_attr(docsrs, doc(cfg(all(feature = "avx512", target_arch = "x86_64"))))]
 #[target_feature(enable = "avx512f,avx512vl")]
 // SAFETY: Caller must ensure AVX-512F+VL is available and src/dest are valid
 // non-overlapping slices. This `pub unsafe fn` is the trust boundary.

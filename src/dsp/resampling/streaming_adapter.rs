@@ -970,6 +970,24 @@ impl StreamingResampleBuffer {
     }
 }
 
+impl std::fmt::Debug for StreamingResampleBuffer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StreamingResampleBuffer")
+            .field("host_rate", &self.host_rate())
+            .field("model_rate", &self.model_rate())
+            .field("max_block", &self.max_block)
+            .field("latency_host", &self.latency_host)
+            .field("priming_remaining", &self.priming_remaining)
+            .field("discard_remaining", &self.discard_remaining)
+            .field("input_total", &self.input_total)
+            .field("output_real_total", &self.output_real_total)
+            .field("output_padded_total", &self.output_padded_total)
+            .field("underflow_total", &self.underflow_total)
+            .field("linear_phase", &self.linear_phase)
+            .finish()
+    }
+}
+
 #[cfg(test)]
 #[path = "streaming_adapter_test.rs"]
 mod streaming_adapter_test;

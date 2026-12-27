@@ -74,7 +74,7 @@ use std::fmt;
 /// assert!(validate(48_000).is_ok());
 /// assert!(validate(0).is_err());
 /// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum NamErrorCode {
     // E1xxx — Model Loading

@@ -81,7 +81,7 @@ pub use tanh::*;
 /// previous naming, so existing host automation/state (raw `0`/`1`
 /// values) keeps selecting the same underlying kernel.
 #[non_exhaustive]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[repr(usize)]
 pub enum ActivationPrecision {
     /// Polynomial exp-based tanh/sigmoid (~2.4e-7 / ~2.1e-7).

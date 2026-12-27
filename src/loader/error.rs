@@ -12,7 +12,7 @@ use crate::models::ModelError;
 use std::fmt;
 use thiserror::Error;
 
-/// Public error returned by [`load_and_build_model`](crate::loader::load_and_build_model)
+/// Public error returned by [`ModelLoader`](crate::loader::ModelLoader)
 /// and related loader facilities.
 ///
 /// Each variant represents a distinct failure domain, enabling library consumers

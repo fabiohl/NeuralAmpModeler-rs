@@ -65,7 +65,7 @@ pub unsafe fn simd_softsign_dual_avx2(x1: __m256, x2: __m256) -> (__m256, __m256
 /// # Safety
 /// Requires AVX-512F, AVX-512VL and AVX-512DQ support.
 #[cfg(nam_avx512)]
-#[cfg_attr(docsrs, doc(cfg(feature = "avx512")))]
+#[cfg_attr(docsrs, doc(cfg(all(feature = "avx512", target_arch = "x86_64"))))]
 #[cfg_attr(
     target_arch = "x86_64",
     target_feature(enable = "avx512f,avx512vl,avx512dq")
@@ -129,7 +129,7 @@ pub unsafe fn softsign_slice_avx2(slice: &mut [f32]) {
 /// # Safety
 /// Requires AVX-512F, AVX-512VL and AVX-512DQ support.
 #[cfg(nam_avx512)]
-#[cfg_attr(docsrs, doc(cfg(feature = "avx512")))]
+#[cfg_attr(docsrs, doc(cfg(all(feature = "avx512", target_arch = "x86_64"))))]
 #[cfg_attr(
     target_arch = "x86_64",
     target_feature(enable = "avx512f,avx512vl,avx512dq")

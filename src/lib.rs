@@ -4,6 +4,8 @@
 #![warn(missing_docs)]
 // Every `unsafe` block must carry a `// SAFETY:` justification (enforced by clippy::undocumented_unsafe_blocks).
 #![warn(clippy::undocumented_unsafe_blocks)]
+// Every `pub unsafe fn` must document its caller safety contract (`# Safety`).
+#![warn(clippy::missing_safety_doc)]
 // Rustdoc resolves intra-doc links in a module's inner docs against the parent
 // module scope on the stable toolchain, but against the module's own scope on
 // nightly (docs.rs). A short label that references an imported item therefore
@@ -93,22 +95,18 @@
 //! ```
 //!
 //! ```no_run
-//! use std::path::Path;
 //! use neural_amp_modeler_rs::prelude::*;
 //!
 //! fn main() -> Result<(), Box<dyn std::error::Error>> {
-//!     // 1. Capture the host hardware capabilities (SIMD features, CPU topology).
-//!     let sys = SystemSnapshot::capture();
-//!
-//!     // 2. Load a `.nam` (JSON) or `.namb` (binary) model in mono.
-//!     let mut model_pair = ModelLoader::from_path(Path::new("path/to/model.nam"))
+//!     // 1. Load a `.nam` (JSON) or `.namb` (binary) model in mono.
+//!     let mut model_pair = ModelLoader::from_path("path/to/model.nam")
 //!         .channel_mode(ChannelMode::Mono)
-//!         .load(&sys)?;
+//!         .load_with_system_capture()?;
 //!
-//!     // 3. Process an audio block on the real-time thread (zero allocations, zero locks).
+//!     // 2. Process an audio block on the real-time thread (zero allocations, zero locks).
 //!     let input_buffer = [0.0_f32; 64];
 //!     let mut output_buffer = [0.0_f32; 64];
-//!     if let Some(ref mut model) = model_pair.model_l {
+//!     if let Some(model) = model_pair.left_mut() {
 //!         model.process(&input_buffer, &mut output_buffer);
 //!     }
 //!
@@ -155,8 +153,10 @@
 //! LSE atomics) has **Experimental Verifiable** support (`rt-hardening` is a
 //! Linux/macOS-only feature and compiles as a no-op on Windows). Unsupported
 //! architectures are rejected at compile time via `compile_error!`. When
-//! building documentation locally without the full feature set, prefer
-//! `cargo doc --lib`.
+//! building documentation locally (with `.cargo/config.toml` configured for
+//! `x86-64-v3`), run
+//! `cargo doc --lib --no-deps --features testing,heap-audit,fft-radix4-planner,rt-hardening,avx512`
+//! (prefix with `DOCS_RS=1` if building on `x86_64` without `-Ctarget-cpu=x86-64-v3`).
 //!
 //! ## Further documentation
 //!
@@ -229,10 +229,10 @@ pub use common::diagnostics::NamErrorCode;
 /// Stereo cab-sim pair and its IR loader (Tier 1).
 pub use dsp::cabsim::adapter::{CabSimPair, CabSimPairError};
 pub use dsp::cabsim::loader::CabSimLoadedIr;
-/// Strongly-typed error returned by model loading operations.
-pub use loader::LoadError;
 /// Fluent model loader and its typed channel and prewarm policies (Tier 1).
 pub use loader::{ChannelMode, ModelLoader, PrewarmPolicy};
+/// Strongly-typed errors returned by model loading operations.
+pub use loader::{LoadError, LoadFailure};
 /// Typed model construction and geometry errors (Tier 1).
 pub use models::{ModelError, ModelGeometryError};
 /// Mathematical primitives: SIMD kernels, activations, GEMM, FFT, DSP utilities.
@@ -258,14 +258,16 @@ pub mod rt_hardening;
 /// Host applications can `use neural_amp_modeler_rs::prelude::*;` to bring the
 /// core inference and signal processing types into scope without deep paths:
 ///
-/// - **Diagnostics & Telemetry**: [`crate::SystemSnapshot`], [`crate::DiagnosticBundle`], [`crate::install_panic_hook`], [`crate::common::diagnostics::NamErrorCode`]
-/// - **Processing Parameters**: [`crate::ActivationPrecision`], [`crate::ProcessingParams`], [`crate::RtProcessingParams`], [`crate::AdaptiveComputeMode`], [`crate::SlimOverride`]
-/// - **Model Loading & Errors**: [`crate::loader::ModelLoader`], [`crate::loader::ChannelMode`], [`crate::loader::PrewarmPolicy`], [`crate::loader::load_and_build_model`], [`crate::loader::LoadOptions`], [`crate::loader::LoadError`], [`crate::loader::NambError`], [`crate::loader::JsonError`], [`crate::loader::LoadedModelPair`]
+/// - **Diagnostics & Telemetry**: [`crate::SystemSnapshot`], [`crate::DiagnosticBundle`], [`crate::install_panic_hook`], [`crate::common::diagnostics::NamErrorCode`], [`crate::common::diagnostics::NamDiagnostic`], [`crate::common::diagnostics::ModelInfo`]
+/// - **Processing Parameters**: [`crate::ActivationPrecision`], [`crate::ProcessingParams`], [`crate::RtProcessingParams`], [`crate::AdaptiveComputeMode`], [`crate::SlimOverride`], [`crate::dsp::adaptive::AdaptiveCompute`]
+/// - **Model Loading & Errors**: [`crate::loader::ModelLoader`], [`crate::loader::ChannelMode`], [`crate::loader::PrewarmPolicy`], [`crate::loader::LoadOptions`], [`crate::loader::LoadError`], [`crate::loader::LoadFailure`], [`crate::loader::NambError`], [`crate::loader::JsonError`], [`crate::loader::LoadedModelPair`], [`crate::loader::load_and_build_model`], [`crate::loader::load_and_build_model_from_bytes`], [`crate::loader::load_and_build_model_from_bytes_named`]
 /// - **Neural Models**: [`crate::models::NamModel`], [`crate::models::StaticModel`], [`crate::models::ModelError`], [`crate::models::ModelGeometryError`]
-/// - **Noise Gate**: [`crate::dsp::gate::GateParams`], [`crate::dsp::gate::GateParamsBuilder`], [`crate::dsp::noise_gate::UnifiedNoiseGate`], [`crate::dsp::noise_gate::NoiseGateMode`]
-/// - **Cabinet Simulation**: [`crate::dsp::cabsim::adapter::CabSimAdapter`], [`crate::dsp::cabsim::adapter::CabSimPair`], [`crate::dsp::cabsim::conv::ConvEngine`], [`crate::dsp::cabsim::loader::CabSimLoadedIr`]
-/// - **Oversampling Engine**: [`crate::dsp::oversample::OversampleEngine`], [`crate::dsp::oversample::OversampleFactor`]
+/// - **Noise Gate**: [`crate::dsp::gate::GateParams`], [`crate::dsp::gate::GateParamsBuilder`], [`crate::dsp::noise_gate::UnifiedNoiseGate`], [`crate::dsp::noise_gate::NoiseGateMode`], [`crate::dsp::musical_gate::MusicalNoiseGate`]
+/// - **Cabinet Simulation**: [`crate::dsp::cabsim::adapter::CabSimAdapter`], [`crate::dsp::cabsim::adapter::CabSimPair`], [`crate::dsp::cabsim::adapter::CabSimPairError`], [`crate::dsp::cabsim::conv::ConvEngine`], [`crate::dsp::cabsim::level_policy::IrLevelPolicy`], [`crate::dsp::cabsim::loader::CabSimLoadedIr`], [`crate::dsp::cabsim::resample_ir_aligned`]
+/// - **Calibration**: [`crate::dsp::calibration::CalibrationConfig`], [`crate::dsp::calibration::CalibrationGains`], [`crate::dsp::calibration::CalibrationResolved`], [`crate::dsp::calibration::ModelCalibrationMeta`], [`crate::dsp::calibration::OutputMode`], [`crate::dsp::calibration::compute_calibration_gains`], [`crate::dsp::calibration::resolve_calibration`], [`crate::dsp::calibration::sanitize_calibration_level_dbu`]
+/// - **Oversampling Engine**: [`crate::dsp::oversample::OversampleEngine`], [`crate::dsp::oversample::OversampleFactor`], [`crate::dsp::oversample::SriModelBank`]
 /// - **Sample-Rate Resampling**: [`crate::dsp::resampler::NamResampler`], [`crate::dsp::resampling::StreamingResampleBuffer`]
+/// - **Output Conditioning & Protection**: [`crate::dsp::dc_blocker::DcBlocker`], [`crate::dsp::limiter::OutputLimitPolicy`], [`crate::dsp::limiter::OutputLimiter`]
 /// - **Generic DSP Utilities**: [`crate::dsp::utils::DelayLine`], [`crate::dsp::smoother::ParamSmoother`]
 ///
 /// The deep module paths remain available and unchanged; this module is purely additive.
@@ -317,9 +319,10 @@ pub mod rt_hardening;
 /// use neural_amp_modeler_rs::prelude::*;
 ///
 /// fn load(bytes: &[u8]) -> Result<LoadedModelPair, Box<dyn std::error::Error>> {
-///     let sys = SystemSnapshot::capture();
 ///     // `LoadError` is converted into the boxed trait object by `?`.
-///     let pair = load_and_build_model_from_bytes(bytes, &sys, false, LoadOptions::default())?;
+///     let pair = ModelLoader::from_bytes_named(bytes, "inline.nam")
+///         .channel_mode(ChannelMode::Mono)
+///         .load_with_system_capture()?;
 ///     Ok(pair)
 /// }
 ///
@@ -328,12 +331,15 @@ pub mod rt_hardening;
 /// assert!(load(b"not a model").is_err());
 /// ```
 pub mod prelude {
-    pub use crate::common::diagnostics::{DiagnosticBundle, NamErrorCode, SystemSnapshot};
+    pub use crate::common::diagnostics::{
+        DiagnosticBundle, ModelInfo, NamDiagnostic, NamErrorCode, SystemSnapshot,
+    };
     pub use crate::common::panic_hook::install_panic_hook;
     pub use crate::common::params::{
         ActivationPrecision, AdaptiveComputeMode, ProcessingParams, RtProcessingParams,
         SlimOverride,
     };
+    pub use crate::dsp::adaptive::AdaptiveCompute;
     pub use crate::dsp::cabsim::adapter::{CabSimAdapter, CabSimPair, CabSimPairError};
     pub use crate::dsp::cabsim::conv::ConvEngine;
     pub use crate::dsp::cabsim::level_policy::IrLevelPolicy;

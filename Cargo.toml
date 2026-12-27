@@ -9,11 +9,11 @@ autobins = false
 license = "Apache-2.0"
 repository = "https://github.com/fabiohl/NeuralAmpModeler-rs"
 documentation = "https://docs.rs/NeuralAmpModeler-rs"
-description = "NeuralAmpModeler-rs is a high-performance, real-time neural inference DSP library written in pure Rust. It provides the core engine for loading, building, and executing Neural Amp Modeler (NAM) models."
+description = "Pure-Rust, zero-allocation real-time neural inference DSP engine for loading and executing Neural Amp Modeler (NAM) models with cab IR and resampling."
 readme = "README.md"
 authors = ["Fábio Henrique de Lima Silva <fhl.bsb@gmail.com>"]
 keywords = ["audio", "dsp", "nam", "neural-amp-modeler", "guitar"]
-categories = ["multimedia::audio", "multimedia"]
+categories = ["multimedia::audio", "algorithms", "science"]
 include = [
     "/benches/",
     "/examples/",
@@ -257,6 +257,11 @@ path = "examples/synthetic_model.rs"
 required-features = []
 
 [[example]]
+name = "full_chain"
+path = "examples/full_chain.rs"
+required-features = []
+
+[[example]]
 name = "dsp_algorithm_metrics"
 path = "examples/dsp_algorithm_metrics.rs"
 required-features = ["testing"]
@@ -305,12 +310,14 @@ split-debuginfo = "unpacked"
 
 [package.metadata.docs.rs]
 # docs.rs builds with the nightly toolchain, where `--cfg docsrs` enables
-# `#![feature(doc_cfg)]` and the `doc(cfg(...))` feature seals. `all-features`
-# keeps every additive feature documented. The `avx512` feature is x86_64-only:
+# `#![feature(doc_cfg)]` and the `doc(cfg(...))` feature seals. List only the
+# public additive features so internal features (`pinned`, `on-demand`) stay
+# out of the docs.rs feature selector. The `avx512` feature is x86_64-only:
 # build.rs emits the `nam_avx512` cfg only for x86_64 targets, so the aarch64
 # targets document the same surface without the AVX-512 modules. x86_64 is the
 # landing target; the aarch64 targets are documented alongside it.
-all-features = true
+# Keep `features` on a single line for `utils/docsrs-check.sh`.
+features = ["testing", "heap-audit", "fft-radix4-planner", "rt-hardening", "avx512"]
 targets = [
     "x86_64-unknown-linux-gnu",
     "x86_64-pc-windows-msvc",

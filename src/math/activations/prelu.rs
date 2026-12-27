@@ -28,7 +28,7 @@ pub unsafe fn simd_prelu_avx2(x: __m256, alpha: __m256) -> __m256 {
 /// # Safety
 /// Requires AVX-512F and AVX-512VL support.
 #[cfg(nam_avx512)]
-#[cfg_attr(docsrs, doc(cfg(feature = "avx512")))]
+#[cfg_attr(docsrs, doc(cfg(all(feature = "avx512", target_arch = "x86_64"))))]
 #[target_feature(enable = "avx512f,avx512vl")]
 pub unsafe fn simd_prelu_avx512(x: __m512, alpha: __m512) -> __m512 {
     let zero = _mm512_setzero_ps();
@@ -139,7 +139,7 @@ fn prelu_slice_tail(slice: &mut [f32], slopes: &[f32], start: usize) {
 /// # Safety
 /// Requires AVX-512F and AVX-512VL support.
 #[cfg(nam_avx512)]
-#[cfg_attr(docsrs, doc(cfg(feature = "avx512")))]
+#[cfg_attr(docsrs, doc(cfg(all(feature = "avx512", target_arch = "x86_64"))))]
 #[target_feature(enable = "avx512f,avx512vl")]
 pub unsafe fn prelu_slice_avx512(slice: &mut [f32], slopes: &[f32]) {
     let mut i = 0;

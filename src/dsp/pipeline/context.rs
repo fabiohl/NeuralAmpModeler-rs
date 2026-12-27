@@ -66,7 +66,7 @@ pub struct DspPipelineContext<'a> {
     /// both are attached, `conv_pair` takes precedence and `conv` is ignored.
     pub conv: Option<&'a mut CabSimAdapter>,
     /// Active stereo-decoupled cab-sim pair (`None` = not attached, zero
-    /// cost). Independent L/R adapters guarantee no convolucional state is
+    /// cost). Independent L/R adapters guarantee no convolutional state is
     /// shared between channels.
     pub conv_pair: Option<&'a mut CabSimPair>,
     /// Optional polyphase oversampling bank for the left channel.
@@ -453,5 +453,29 @@ impl<'a> From<StreamingDspBuffers<'a>> for DspBuffers<'a> {
             crossfade_scratch_l: s.crossfade_scratch_l,
             crossfade_scratch_r: s.crossfade_scratch_r,
         }
+    }
+}
+
+impl std::fmt::Debug for DspPipelineContext<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DspPipelineContext")
+            .field("resampler", &self.resampler)
+            .field("os_l", &self.os_l)
+            .field("os_r", &self.os_r)
+            .field("active_model_l", &self.active_model_l.as_deref())
+            .field("active_model_r", &self.active_model_r.as_deref())
+            .field("input_gain_mult", &self.input_gain_mult)
+            .field("output_gain_mult", &self.output_gain_mult)
+            .field("gate_params", &self.gate_params)
+            .field("threshold_open_sq", &self.threshold_open_sq)
+            .field("threshold_close_sq", &self.threshold_close_sq)
+            .field("process_mono", &*self.process_mono)
+            .field("channel_mode", &self.channel_mode)
+            .field("has_bridge_writer", &self.bridge_writer.is_some())
+            .field("has_conv", &self.conv.is_some())
+            .field("has_conv_pair", &self.conv_pair.is_some())
+            .field("has_sri_l", &self.sri_l.is_some())
+            .field("has_sri_r", &self.sri_r.is_some())
+            .finish()
     }
 }

@@ -120,6 +120,8 @@ fn check_x86_64_v3() {
                 .to_string(),
             "[target.'cfg(target_arch = \"x86_64\")']".to_string(),
             "rustflags = [\"-Ctarget-cpu=x86-64-v3\"]".to_string(),
+            "To build documentation only without target flags, prefix cargo doc with DOCS_RS=1."
+                .to_string(),
         ];
         if !is_primary_build() {
             msg_lines

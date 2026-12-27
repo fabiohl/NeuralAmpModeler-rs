@@ -39,7 +39,9 @@ const TP_CENTER: usize = 8;
 
 /// Output protection policy.
 #[non_exhaustive]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize,
+)]
 pub enum OutputLimitPolicy {
     /// No processing.
     #[default]
@@ -383,6 +385,18 @@ impl OutputLimiter {
             self.tp_gain += (target - self.tp_gain) * (1.0 - self.tp_env_decay);
         }
         self.tp_gain.clamp(0.0, 1.0)
+    }
+}
+
+impl std::fmt::Debug for OutputLimiter {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OutputLimiter")
+            .field("policy", &self.policy)
+            .field("sample_rate", &self.sample_rate)
+            .field("tp_delay", &self.tp_delay)
+            .field("tp_env", &self.tp_env)
+            .field("tp_gain", &self.tp_gain)
+            .finish()
     }
 }
 

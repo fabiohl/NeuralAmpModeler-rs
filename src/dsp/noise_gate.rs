@@ -68,7 +68,9 @@ const PI: f64 = core::f64::consts::PI;
 
 /// Noise gate operating personality.
 #[non_exhaustive]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize,
+)]
 pub enum NoiseGateMode {
     /// Log-domain musical expander with linked stereo and aligned latency.
     #[default]
@@ -872,6 +874,20 @@ fn apply_channel_gain(out: &mut [f32], gains: &[f32], valid_gain: usize, n_out: 
     // SAFETY: x86-64-v3 (AVX2) / aarch64 (NEON) baseline guarantees SIMD.
     unsafe {
         apply_channel_gain_simd(out, gains, valid_gain, n_out);
+    }
+}
+
+impl std::fmt::Debug for UnifiedNoiseGate {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("UnifiedNoiseGate")
+            .field("mode", &self.mode)
+            .field("sample_rate", &self.sample_rate)
+            .field("threshold_db", &self.threshold_db)
+            .field("enabled", &self.enabled)
+            .field("latency_align_samples", &self.latency_align_samples)
+            .field("valid_gains", &self.valid_gains)
+            .field("last_gr_db", &self.last_gr_db)
+            .finish()
     }
 }
 

@@ -102,7 +102,7 @@ pub unsafe fn dot_product_avx2(a: &[f32], b: &[f32]) -> f32 {
 ///
 /// The caller must ensure that the CPU supports AVX-512F and AVX-512VL.
 #[cfg(nam_avx512)]
-#[cfg_attr(docsrs, doc(cfg(feature = "avx512")))]
+#[cfg_attr(docsrs, doc(cfg(all(feature = "avx512", target_arch = "x86_64"))))]
 #[target_feature(enable = "avx512f,avx512vl")]
 pub unsafe fn dot_product_avx512(a: &[f32], b: &[f32]) -> f32 {
     let len = core::cmp::min(a.len(), b.len());

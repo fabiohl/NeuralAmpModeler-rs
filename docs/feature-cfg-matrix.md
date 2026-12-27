@@ -50,8 +50,8 @@ compiles AVX-512 code, never enables `rt-hardening`, and never exposes test hook
 3. All AVX-512 kernels, dispatch tables and test hooks are gated on
    `#[cfg(nam_avx512)]` (242 `nam_avx512` occurrences in `src/`, including test sources), never on
    `#[cfg(feature = "avx512")]` alone. On `aarch64` the AVX-512 surface does not exist.
-4. Rustdoc badges use `#[cfg_attr(docsrs, doc(cfg(feature = "avx512")))]` so docs.rs
-   renders "This is supported on crate feature `avx512` only" on the gated items.
+4. Rustdoc badges use `#[cfg_attr(docsrs, doc(cfg(all(feature = "avx512", target_arch = "x86_64"))))]` so docs.rs
+   renders the badge with both the `avx512` feature and `x86_64` architecture on gated items.
    Badges never gate compilation.
 5. The capability is **experimental**: it is not in `default`, not recommended for
    production, receives no performance certification, and its absence in a default
@@ -71,13 +71,13 @@ share the same gates.
 
 | Item                                                                                                   | Path                                                                | Gate                                                     |
 |:------------------------------------------------------------------------------------------------------ |:------------------------------------------------------------------- |:-------------------------------------------------------- |
-| `testing` module (`doc(hidden)`)                                                                       | `src/lib.rs`, `src/testing/mod.rs`                                  | `any(test, feature = "testing")`                         |
-| `testing::qa` module                                                                                   | `src/testing/mod.rs`, `src/testing/qa/`                             | `testing`                                                |
-| `arch` module (SIMD surface re-export, `doc(hidden)`)                                                  | `src/lib.rs`                                                        | `testing` (else private)                                 |
-| `dsp::mirror_buf::set_simulate_fail`                                                                   | `src/dsp/mirror_buf.rs`                                             | `testing`                                                |
-| `dsp::oversample::sri::process_oversampled`                                                            | `src/dsp/oversample/sri.rs`                                         | `testing`                                                |
-| `dsp::telemetry::ExactLatencyReservoir` (shared with `heap-audit`)                                     | `src/dsp/telemetry.rs`                                              | `any(test, feature = "testing", feature = "heap-audit")` |
-| `testing::pipeline_test_util`                                                                          | `src/testing/pipeline_test_util.rs`                                 | `testing`                                                |
+| `testing` module (public utilities; QA/automation submodules `fixtures`, `freshness`, `host`, `pipeline_test_util`, `qa`, `receipt`, `skip` and re-exports `report_skip`, `require_or_skip_cpp_oracle` are `#[doc(hidden)]`) | `src/lib.rs`, `src/testing/mod.rs` | `any(test, feature = "testing")` |
+| `testing::qa` module (`#[doc(hidden)]`)                                                                                                                                                                                                                         | `src/testing/mod.rs`, `src/testing/qa/` | `testing` |
+| `arch` module (SIMD surface re-export, `doc(hidden)`)                                                                                                                                                                                                          | `src/lib.rs` | `testing` (else private) |
+| `dsp::mirror_buf::set_simulate_fail`                                                                                                                                                                                                                           | `src/dsp/mirror_buf.rs` | `testing` |
+| `dsp::oversample::sri::process_oversampled`                                                                                                                                                                                                                    | `src/dsp/oversample/sri.rs` | `testing` |
+| `dsp::telemetry::ExactLatencyReservoir` (shared with `heap-audit`)                                                                                                                                                                                             | `src/dsp/telemetry.rs` | `any(test, feature = "testing", feature = "heap-audit")` |
+| `testing::pipeline_test_util` (`#[doc(hidden)]`)                                                                                                                                                                                                               | `src/testing/pipeline_test_util.rs` | `testing` |
 | `dsp::pipeline::DISABLE_GATE`                                                                          | `src/dsp/pipeline/mod.rs`, `src/dsp/pipeline/stages/{mod,input}.rs` | `testing`                                                |
 | `math::common::{set_test_isa_override, clear_test_isa_override}` & `math::common::dispatch` re-exports | `src/math/common/{mod.rs,dispatch/{mod,detect}.rs}`                 | `testing`                                                |
 | `models::a2::model::dynamic::{DiagnosticState::{config,dump}, enable_diagnostics, take_diagnostics}`   | `src/models/a2/model/dynamic/mod.rs`                                | `testing`                                                |
@@ -88,13 +88,13 @@ share the same gates.
 The hooks are inert until explicitly armed; `tests/feature_surface.rs` pins that a
 `testing` build keeps the production crash directory and never pre-arms `DISABLE_GATE`.
 
-### 3.2 `nam_avx512` (x86_64 + `avx512`): 66 `doc(cfg(feature = "avx512"))` attributes
+### 3.2 `nam_avx512` (x86_64 + `avx512`): 66 `doc(cfg(all(feature = "avx512", target_arch = "x86_64")))` attributes
 
 Concentrated in SIMD kernels (`math::activations::*`, `math::gemm::*`,
 `math::lstm::gates`, `math::dsp::stereo::*`, `math::common::{ops,utility,detect}`,
 `math::wavenet`), `models::wavenet::prewarm_avx512`, and
 `testing::isa_guard::ForceAvx512Guard` (testing builds). Every public
-`#[cfg(nam_avx512)]` item carries the `doc(cfg(feature = "avx512"))` badge
+`#[cfg(nam_avx512)]` item carries the `doc(cfg(all(feature = "avx512", target_arch = "x86_64")))` badge
 (verified mechanically; test files excluded). AVX-512 modules/items are **absent**
 from aarch64 builds entirely — not present-but-inert.
 
@@ -152,7 +152,7 @@ and `ModelLoader::channel_mode`.
 
 ## 4. docs.rs / rustdoc badges
 
-- `[package.metadata.docs.rs]`: `all-features = true`, `rustdoc-args = ["--cfg", "docsrs"]`,
+- `[package.metadata.docs.rs]`: `features = ["testing", "heap-audit", "fft-radix4-planner", "rt-hardening", "avx512"]` (internal `pinned` and `on-demand` features excluded), `rustdoc-args = ["--cfg", "docsrs"]`,
   targets = the five production targets.
 - Badges are emitted only under `docsrs`; the stable `cargo doc` gate in `utils/lints.sh`
   (§2.1 phase 5) builds with `--all-features` on stable and therefore shows **no** badges
@@ -181,13 +181,13 @@ docs.rs publication evidence is unavailable until the next crates.io release.
 ### Open GAPs (not evidence of conformance)
 
 - **GAP-docs-1:** docs.rs rendering of the published crate is unverified (release pending).
-- **GAP-docs-2 (partially closed):** `utils/docsrs-check.sh` (nightly, five targets)
-  was recorded on 2026-12-15 against commit `1833318`: PASS on
-  `x86_64-unknown-linux-gnu`, `aarch64-apple-darwin` and `aarch64-unknown-linux-gnu`;
-  GAP `target-not-installed` on `x86_64-pc-windows-msvc` and
-  `aarch64-pc-windows-msvc`. Those two Windows targets still need a native nightly
-  run; the script covers intra-doc-link/doc(cfg) diagnostics that stable rustdoc does
-  not report.
+- **GAP-docs-2 (partially closed):** `utils/docsrs-check.sh` (nightly, five targets,
+  explicit `[package.metadata.docs.rs]` features) was recorded on 2026-12-26 against
+  commit `a57a17e`: PASS on `x86_64-unknown-linux-gnu`, `aarch64-apple-darwin` and
+  `aarch64-unknown-linux-gnu` (1445 HTML files total, 225 in `testing/`); GAP
+  `target-not-installed` on `x86_64-pc-windows-msvc` and `aarch64-pc-windows-msvc`.
+  Those two Windows targets still need a native nightly run; the script covers
+  intra-doc-link/doc(cfg) diagnostics that stable rustdoc does not report.
 - **GAP-docs-3:** CI stable rustdoc coverage is per-target through the two Linux
   lints jobs, the native macOS ARM64 step, and the Windows MSVC step (the last runs
   only when `WIN_HOST_READY=1`, so job presence does not prove execution). CI does
@@ -203,7 +203,7 @@ docs.rs publication evidence is unavailable until the next crates.io release.
 ## 6. Rules for new gated public items
 
 1. Gate AVX-512 compilation on `nam_avx512` (never bare `feature = "avx512"`).
-2. Add `#[cfg_attr(docsrs, doc(cfg(feature = "avx512")))]` to every public gated item.
+2. Add `#[cfg_attr(docsrs, doc(cfg(all(feature = "avx512", target_arch = "x86_64"))))]` to every public gated item.
 3. Badge target/OS gates with `doc(cfg(target_os = "…"))` / `doc(cfg(target_os = "linux"))`
    etc., matching the module gate.
 4. Experimental features (`avx512`) never become default and never merge into

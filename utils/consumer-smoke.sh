@@ -72,6 +72,7 @@ rc=0
   done
   RUSTFLAGS="$host_f" cargo build --target "$host_t" || { echo "consumer link ($host_t): FAIL" >&2; exit 1; }
   cd "$crate_dir"
+  RUSTFLAGS="$host_f" cargo check --locked --benches
   RUSTFLAGS="$host_f" cargo build --locked --examples
   RUSTFLAGS="$host_f" cargo run --locked --example synthetic_model
   RUSTFLAGS="$host_f" cargo run --locked --example cabsim

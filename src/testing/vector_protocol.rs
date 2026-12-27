@@ -37,10 +37,11 @@ pub enum DspMode {
     Hq,
 }
 
-/// Channel layout mode.
+/// Channel layout mode for parity vectors.
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum ChannelMode {
+pub enum VectorChannelMode {
     /// Single-channel mono processing.
     Mono,
     /// Dual-mono processing (two independent inference chains).
@@ -81,7 +82,7 @@ pub struct ParityVectorHeader {
     /// DSP operational mode (Live or HQ).
     pub dsp_mode: DspMode,
     /// Audio channel layout mode (Mono or DualMono).
-    pub channel_mode: ChannelMode,
+    pub channel_mode: VectorChannelMode,
     /// Audio sample rate in Hertz (e.g. 48000).
     pub sample_rate: u32,
     /// Audio block quantum in samples (e.g. 64).
@@ -218,9 +219,9 @@ pub enum VectorIncompatibilityReason {
     #[error("Channel mode mismatch: ref={ref_val:?}, test={test_val:?}")]
     MismatchedChannelMode {
         /// Reference channel mode.
-        ref_val: ChannelMode,
+        ref_val: VectorChannelMode,
         /// Test channel mode.
-        test_val: ChannelMode,
+        test_val: VectorChannelMode,
     },
     /// Total channel counts differ.
     #[error("Channel count mismatch: ref={ref_val}, test={test_val}")]

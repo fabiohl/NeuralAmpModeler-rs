@@ -452,7 +452,7 @@ impl CabSimAdapter {
 /// Stereo pair of independent cab-sim convolution adapters.
 ///
 /// One [`CabSimAdapter`] per channel so that the L and R streams never share
-/// convolucional state (input FIFO, FDL partitions, accumulators). Each
+/// convolutional state (input FIFO, FDL partitions, accumulators). Each
 /// channel's impulse response evolves strictly along its own time axis;
 /// running a single stateful adapter over L and then R would process R as a
 /// temporal continuation of L, corrupting the impulse response and creating
@@ -573,7 +573,7 @@ impl CabSimPair {
 
     /// Loads a mono or stereo WAV IR from `path` and builds the pair off-RT.
     pub fn from_path(
-        path: &Path,
+        path: impl AsRef<Path>,
         target_rate: u32,
         policy: IrLevelPolicy,
         partition_size: usize,
@@ -609,7 +609,7 @@ impl CabSimPair {
     /// directly, saving the per-callback copy of the copy-based API. Each
     /// slice is modified in place by its own adapter (`samples_l` through
     /// [`l`](CabSimPair::l), `samples_r` through [`r`](CabSimPair::r)); the
-    /// two adapters never share convolucional state, so each channel's
+    /// two adapters never share convolutional state, so each channel's
     /// impulse response evolves strictly along its own time axis.
     ///
     /// `rt_status` is optional telemetry plumbing (contract-violation
@@ -644,7 +644,7 @@ impl CabSimPair {
     /// has no partition cap and is chunked internally by its own adapter, so
     /// the pair's IR latency is decoupled from the host quantum. Channel
     /// state remains fully independent — the two adapters never share
-    /// convolucional state.
+    /// convolutional state.
     ///
     /// `rt_status` is optional telemetry plumbing (the driver never raises
     /// [`RT_STATUS_CABSIM_CONTRACT_VIOLATION`]; it chunks by construction).
@@ -713,6 +713,32 @@ impl CabSimPair {
     ) {
         self.l.drain_tail(out_l, rt_status);
         self.r.drain_tail(out_r, rt_status);
+    }
+}
+
+impl std::fmt::Debug for CabSimAdapter {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CabSimAdapter")
+            .field("partition", &self.partition)
+            .field("input_count", &self.input_count)
+            .field("output_read", &self.output_read)
+            .field("output_write", &self.output_write)
+            .field("tail_pending", &self.tail_pending)
+            .field("is_passthrough", &self.is_passthrough())
+            .field("num_partitions", &self.num_partitions())
+            .finish()
+    }
+}
+
+impl std::fmt::Debug for CabSimPair {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CabSimPair")
+            .field("sample_rate", &self.sample_rate)
+            .field("ir_is_mono", &self.ir_is_mono)
+            .field("partition_size", &self.partition_size())
+            .field("l", &self.l)
+            .field("r", &self.r)
+            .finish()
     }
 }
 

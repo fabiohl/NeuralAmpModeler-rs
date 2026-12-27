@@ -31,7 +31,9 @@ pub const MAX_LOUDNESS_DB: f32 = 60.0;
 ///
 /// `#[non_exhaustive]`: match with a wildcard arm. Unknown numeric values
 /// resolve through [`OutputMode::from_u32`] to [`OutputMode::Normalized`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize,
+)]
 #[repr(u32)]
 #[non_exhaustive]
 pub enum OutputMode {

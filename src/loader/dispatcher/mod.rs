@@ -59,18 +59,19 @@ pub(crate) fn build_model_with_prewarm(
 /// Checked arithmetic helpers (F2 — DoS/OOM prevention)
 pub(crate) mod checked_arith;
 /// SlimmableContainer model builder module
-pub mod container;
+pub(crate) mod container;
 /// ConvNet model builder module
-pub mod convnet;
+pub(crate) mod convnet;
 /// Linear model builder module
-pub mod linear;
+pub(crate) mod linear;
 /// LSTM model builder module
-pub mod lstm;
+pub(crate) mod lstm;
 /// Sequential model builder module
-pub mod sequential;
+pub(crate) mod sequential;
 /// WaveNet model builder module
+#[doc(hidden)]
 pub mod wavenet;
 /// WeightCursor — Deterministic sequential reading of flattened weights
-pub mod weight_cursor;
+pub(crate) mod weight_cursor;
 
 pub(crate) use weight_cursor::WeightCursor;

@@ -517,8 +517,7 @@ fn test_s06_wavenet_gating_legacy_and_precedence_cpp_and_f64_parity() {
         48000.0,
     );
     let p2_err = load_rust_model(&a1_tanh_gated)
-        .err()
-        .expect("P2 guardrail must reject Tanh WaveNet with gated=true");
+        .expect_err("P2 guardrail must reject Tanh WaveNet with gated=true");
     assert_eq!(p2_err.code(), NamErrorCode::InvalidModelTopology);
 
     // Legacy `gated: false`
@@ -1219,9 +1218,7 @@ fn test_s06_wavenet_config_in_channels_vs_layers0_and_dynamic_a1_routes() {
         48000.0,
     );
     mismatch["config"]["layers"][0]["input_size"] = json!(1);
-    let err = load_rust_model(&mismatch)
-        .err()
-        .expect("mismatched in_channels must fail");
+    let err = load_rust_model(&mismatch).expect_err("mismatched in_channels must fail");
     assert_eq!(err.code(), NamErrorCode::InvalidModelTopology);
 
     // 2. PostStackHead PReLU wrong slope dimension in dynamic WaveNet (no A2 features -> A1 dyn path)
@@ -1255,8 +1252,7 @@ fn test_s06_wavenet_config_in_channels_vs_layers0_and_dynamic_a1_routes() {
         "sample_rate": 48000.0
     });
     let err = load_rust_model(&a1_dyn_bad_head_prelu)
-        .err()
-        .expect("PostStackHead PReLU dimension mismatch must fail closed");
+        .expect_err("PostStackHead PReLU dimension mismatch must fail closed");
     assert_eq!(
         err.code(),
         NamErrorCode::InvalidModelTopology,
@@ -1292,8 +1288,7 @@ fn test_s06_wavenet_config_in_channels_vs_layers0_and_dynamic_a1_routes() {
         "sample_rate": 48000.0
     });
     let err = load_rust_model(&a1_dyn_bad_cond_in)
-        .err()
-        .expect("WaveNet A1 dynamic condition_dsp 2->1 on mono parent must fail");
+        .expect_err("WaveNet A1 dynamic condition_dsp 2->1 on mono parent must fail");
     assert_eq!(err.code(), NamErrorCode::InvalidModelTopology);
 
     // 4. WaveNet A1 guardrail: Tanh WaveNet with `conv_post_film: {}` or `"bad"` must fail closed
@@ -1311,8 +1306,7 @@ fn test_s06_wavenet_config_in_channels_vs_layers0_and_dynamic_a1_routes() {
             48000.0,
         );
         let err = load_rust_model(&a1_film)
-            .err()
-            .expect("WaveNet A1 guardrail must reject FiLM `{}` or invalid FiLM");
+            .expect_err("WaveNet A1 guardrail must reject FiLM `{}` or invalid FiLM");
         assert_eq!(err.code(), NamErrorCode::InvalidModelTopology);
     }
 
@@ -1330,8 +1324,7 @@ fn test_s06_wavenet_config_in_channels_vs_layers0_and_dynamic_a1_routes() {
         48000.0,
     );
     let err = load_rust_model(&invalid_l1x1_film)
-        .err()
-        .expect("layer1x1_post_film:{} when layer1x1.active==false must fail");
+        .expect_err("layer1x1_post_film:{} when layer1x1.active==false must fail");
     assert_eq!(err.code(), NamErrorCode::InvalidModelTopology);
 
     // 6. 2-array A2 cascade where array[1] has `condition_size: 1` < `condition_dsp` out_channels=2
@@ -1361,8 +1354,7 @@ fn test_s06_wavenet_config_in_channels_vs_layers0_and_dynamic_a1_routes() {
     // Exact cascade weights: arr0(2+10+4+6+3+1=26) + arr1(4+10+2+6+3+1=26) = 52
     cascade_bad_cond["weights"] = json!(vec![0.1f32; 52]);
     let err = load_rust_model(&cascade_bad_cond)
-        .err()
-        .expect("2-array cascade array[1].condition_size < cond_out must fail closed");
+        .expect_err("2-array cascade array[1].condition_size < cond_out must fail closed");
     assert_eq!(
         err.code(),
         NamErrorCode::InvalidModelTopology,

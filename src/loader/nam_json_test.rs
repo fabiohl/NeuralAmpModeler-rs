@@ -3107,8 +3107,7 @@ fn test_sequential_rejects_child_channel_mismatch() {
     );
     let parsed = parse_nam_json(&json).expect("parse");
     let err = crate::loader::dispatcher::build_model(&parsed)
-        .err()
-        .expect("channel link mismatch must reject");
+        .expect_err("channel link mismatch must reject");
     match err.code() {
         crate::common::diagnostics::NamErrorCode::SequentialChannelMismatch => {}
         other => panic!("expected SequentialChannelMismatch, got {other:?}"),
@@ -3125,8 +3124,7 @@ fn test_sequential_rejects_child_channel_mismatch() {
     );
     let parsed = parse_nam_json(&json).expect("parse");
     let err = crate::loader::dispatcher::build_model(&parsed)
-        .err()
-        .expect("channel link mismatch must reject");
+        .expect_err("channel link mismatch must reject");
     match err.code() {
         crate::common::diagnostics::NamErrorCode::SequentialChannelMismatch => {}
         other => panic!("expected SequentialChannelMismatch, got {other:?}"),
@@ -3147,8 +3145,7 @@ fn test_sequential_rejects_sample_rate_mismatch() {
     );
     let parsed = parse_nam_json(&json).expect("parse");
     let err = crate::loader::dispatcher::build_model(&parsed)
-        .err()
-        .expect("child rate conflict must reject");
+        .expect_err("child rate conflict must reject");
     match err.code() {
         crate::common::diagnostics::NamErrorCode::SequentialSampleRateMismatch => {}
         other => panic!("expected SequentialSampleRateMismatch, got {other:?}"),
@@ -3169,8 +3166,7 @@ fn test_sequential_rejects_top_level_sample_rate_mismatch() {
     );
     let parsed = parse_nam_json(&json).expect("parse");
     let err = crate::loader::dispatcher::build_model(&parsed)
-        .err()
-        .expect("top-vs-child rate conflict must reject");
+        .expect_err("top-vs-child rate conflict must reject");
     match err.code() {
         crate::common::diagnostics::NamErrorCode::SequentialSampleRateMismatch => {}
         other => panic!("expected SequentialSampleRateMismatch, got {other:?}"),

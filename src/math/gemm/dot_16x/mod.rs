@@ -11,14 +11,14 @@
 pub mod dot_f32_avx2;
 /// AVX-512 16x dot-product kernels using native `f32` weights.
 #[cfg(nam_avx512)]
-#[cfg_attr(docsrs, doc(cfg(feature = "avx512")))]
+#[cfg_attr(docsrs, doc(cfg(all(feature = "avx512", target_arch = "x86_64"))))]
 pub mod dot_f32_avx512;
 /// Scalar reference 16x dot-product kernels.
 pub mod scalar;
 
 pub use dot_f32_avx2::*;
 #[cfg(nam_avx512)]
-#[cfg_attr(docsrs, doc(cfg(feature = "avx512")))]
+#[cfg_attr(docsrs, doc(cfg(all(feature = "avx512", target_arch = "x86_64"))))]
 #[cfg(nam_avx512)]
 pub use dot_f32_avx512::dot_product_16x_f32_avx512;
 #[cfg(nam_avx512)]

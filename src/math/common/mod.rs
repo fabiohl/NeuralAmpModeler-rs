@@ -29,7 +29,7 @@ pub use huge_alloc::HugePageVec;
 ///
 /// **Notice:** AVX-512 is discouraged in production. See `docs/audio_fidelity_map.md` and `docs/architecture.md`.
 #[cfg(nam_avx512)]
-#[cfg_attr(docsrs, doc(cfg(feature = "avx512")))]
+#[cfg_attr(docsrs, doc(cfg(all(feature = "avx512", target_arch = "x86_64"))))]
 pub mod avx512;
 /// Unit tests for the common math infrastructure.
 #[cfg(test)]
@@ -58,7 +58,7 @@ pub use avx2_impl::Avx2Math;
 #[cfg_attr(docsrs, doc(cfg(target_arch = "aarch64")))]
 pub type NeonMath = Avx2Math;
 #[cfg(nam_avx512)]
-#[cfg_attr(docsrs, doc(cfg(feature = "avx512")))]
+#[cfg_attr(docsrs, doc(cfg(all(feature = "avx512", target_arch = "x86_64"))))]
 pub use avx512::Avx512Math;
 pub use dispatch::{InstructionSet, SIMD_MATH, SimdMathConfig};
 pub use dispatch::{
@@ -69,7 +69,7 @@ pub use dispatch::{
 #[cfg_attr(docsrs, doc(cfg(feature = "testing")))]
 pub use dispatch::{clear_test_isa_override, set_test_isa_override};
 #[cfg(nam_avx512)]
-#[cfg_attr(docsrs, doc(cfg(feature = "avx512")))]
+#[cfg_attr(docsrs, doc(cfg(all(feature = "avx512", target_arch = "x86_64"))))]
 pub use dispatch::{has_full_avx512, missing_avx512_features};
 /// Kahan compensated summation types and accumulator.
 pub use kahan::{Kahan4F32, KahanF32, kahan_add};

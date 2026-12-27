@@ -9,20 +9,14 @@
 //!
 //! ## Usage
 //! ```no_run
-//! use std::path::Path;
-//! use neural_amp_modeler_rs::loader::{load_and_build_model, LoadOptions};
+//! use neural_amp_modeler_rs::loader::{ChannelMode, ModelLoader};
 //! use neural_amp_modeler_rs::models::StaticModel;
 //! use neural_amp_modeler_rs::testing::diagnostics::DiagnosticConfig;
-//! use neural_amp_modeler_rs::SystemSnapshot;
 //!
 //! # fn main() -> Result<(), Box<dyn std::error::Error>> {
-//! let sys = SystemSnapshot::capture();
-//! let pair = load_and_build_model(
-//!     Path::new("models/amp.nam"),
-//!     &sys,
-//!     false,
-//!     LoadOptions::default(),
-//! )?;
+//! let pair = ModelLoader::from_path("models/amp.nam")
+//!     .channel_mode(ChannelMode::Mono)
+//!     .load_with_system_capture()?;
 //!
 //! if let Some(model_box) = pair.model_l {
 //!     if let StaticModel::WavenetA2Dyn(mut model) = *model_box {

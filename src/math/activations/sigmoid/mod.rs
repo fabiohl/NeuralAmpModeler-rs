@@ -15,13 +15,13 @@
 //!   (`simd_sigmoid_poly_avx2`).
 
 /// Polynomial exp-based sigmoid kernels (degree-6 Taylor, ≤ 2.1e-7 error).
-pub mod high_fidelity;
+pub(crate) mod high_fidelity;
 /// AVX-512 polynomial exp/sigmoid kernels (re-exported by `high_fidelity`).
 #[cfg(nam_avx512)]
-#[cfg_attr(docsrs, doc(cfg(feature = "avx512")))]
-pub mod high_fidelity_avx512;
+#[cfg_attr(docsrs, doc(cfg(all(feature = "avx512", target_arch = "x86_64"))))]
+pub(crate) mod high_fidelity_avx512;
 /// Production degree-17 minimax sigmoid kernels.
-pub mod production;
+pub(crate) mod production;
 
 pub use high_fidelity::*;
 pub use production::*;

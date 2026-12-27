@@ -293,9 +293,8 @@ fn a2_dynamic_weight_count(groups_input: u64) -> usize {
 fn test_hostile_a2_groups_input_non_divisor_rejected() {
     let json = a2_dynamic_groups_json(7, 1, 1, None);
     let parsed = parse_nam_json(&json).expect("JSON syntax is valid");
-    let build_res = build_model(&parsed)
-        .err()
-        .expect("non-divisor groups_input must be rejected, not panic");
+    let build_res =
+        build_model(&parsed).expect_err("non-divisor groups_input must be rejected, not panic");
     let err = build_res.to_string();
     assert!(
         err.contains("groups_input (7)"),
@@ -335,8 +334,7 @@ fn test_hostile_a2_mixin_groups_non_divisor_rejected() {
     let json = a2_dynamic_groups_json(1, 3, 1, None);
     let parsed = parse_nam_json(&json).expect("JSON syntax is valid");
     let err = build_model(&parsed)
-        .err()
-        .expect("non-divisor groups_input_mixin must be rejected")
+        .expect_err("non-divisor groups_input_mixin must be rejected")
         .to_string();
     assert!(
         err.contains("groups_input_mixin (3)"),
@@ -351,8 +349,7 @@ fn test_hostile_a2_l1x1_groups_non_divisor_rejected() {
     let json = a2_dynamic_groups_json(1, 1, 5, None);
     let parsed = parse_nam_json(&json).expect("JSON syntax is valid");
     let err = build_model(&parsed)
-        .err()
-        .expect("non-divisor layer1x1.groups must be rejected")
+        .expect_err("non-divisor layer1x1.groups must be rejected")
         .to_string();
     assert!(
         err.contains("layer1x1.groups (5)"),
@@ -367,8 +364,7 @@ fn test_hostile_a2_head1x1_groups_non_divisor_rejected() {
     let json = a2_dynamic_groups_json(1, 1, 1, Some(7));
     let parsed = parse_nam_json(&json).expect("JSON syntax is valid");
     let err = build_model(&parsed)
-        .err()
-        .expect("non-divisor head1x1.groups must be rejected")
+        .expect_err("non-divisor head1x1.groups must be rejected")
         .to_string();
     assert!(
         err.contains("head1x1.groups (7)"),

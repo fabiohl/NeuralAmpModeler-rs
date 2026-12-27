@@ -48,9 +48,8 @@ fn test_condition_dsp_version_below_minimum_rejected() {
     let data: NamModelData =
         serde_json::from_value(root).expect("Root model must still deserialize");
 
-    let err = build_model(&data)
-        .err()
-        .expect("Sub-model version below minimum 0.5.0 must be rejected");
+    let err =
+        build_model(&data).expect_err("Sub-model version below minimum 0.5.0 must be rejected");
     let msg = err.to_string();
     assert!(
         msg.contains("below minimum supported 0.5.0"),
@@ -79,9 +78,8 @@ fn test_condition_dsp_version_above_maximum_rejected_a2_dynamic() {
     let data: NamModelData =
         serde_json::from_value(root).expect("Grafted model must still deserialize");
 
-    let err = build_model(&data)
-        .err()
-        .expect("Sub-model version above maximum 0.7.x must be rejected");
+    let err =
+        build_model(&data).expect_err("Sub-model version above maximum 0.7.x must be rejected");
     let msg = err.to_string();
     assert!(
         msg.contains("exceeds maximum supported 0.7.x"),
@@ -108,9 +106,8 @@ fn test_wavenet_condition_lstm_policy_and_compatible_composition() {
     // (`condition_size == NumOutputChannels()` per layer array).
     let mismatch_json = fs::read_to_string(mismatch_path).expect("read mismatch fixture");
     let mismatch_data = parse_nam_json(&mismatch_json).expect("parse mismatch fixture");
-    let mismatch_err = build_model(&mismatch_data)
-        .err()
-        .expect("incompatible condition_dsp LSTM must fail closed");
+    let mismatch_err =
+        build_model(&mismatch_data).expect_err("incompatible condition_dsp LSTM must fail closed");
     let mismatch_msg = mismatch_err.to_string();
     assert!(
         mismatch_msg.contains("LSTM condition_dsp output channels (1)"),
@@ -242,8 +239,7 @@ fn test_wavenet_condition_lstm_exact_geometry_enforced() {
     let superset_json = serde_json::to_string(&superset).unwrap();
     let superset_data = parse_nam_json(&superset_json).expect("parse superset mutant");
     let err = build_model(&superset_data)
-        .err()
-        .expect("LSTM condition_dsp with out_channels=4 must be rejected");
+        .expect_err("LSTM condition_dsp with out_channels=4 must be rejected");
     let msg = err.to_string();
     assert!(
         msg.contains("condition_size") && msg.contains('4'),
@@ -264,8 +260,7 @@ fn test_wavenet_condition_lstm_exact_geometry_enforced() {
     let subset_json = serde_json::to_string(&subset).unwrap();
     let subset_data = parse_nam_json(&subset_json).expect("parse subset mutant");
     let err = build_model(&subset_data)
-        .err()
-        .expect("LSTM condition_dsp with out_channels=2 must be rejected");
+        .expect_err("LSTM condition_dsp with out_channels=2 must be rejected");
     let msg = err.to_string();
     assert!(msg.contains("condition_size"), "unexpected error: {msg}");
 }

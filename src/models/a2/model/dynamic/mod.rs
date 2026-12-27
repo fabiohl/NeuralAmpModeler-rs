@@ -40,17 +40,17 @@ pub struct DiagnosticState {
 }
 
 /// Weight-loading routines (`set_weights` and helpers).
-pub mod build;
+pub(crate) mod build;
 #[cfg(target_arch = "aarch64")]
 pub(crate) mod post_conv_neon;
 /// Pre-warm implementation (fills receptive field with silence).
-pub mod prewarm;
+pub(crate) mod prewarm;
 /// Forward-pass methods (`process`, `process_internal`, per-frame loops).
-pub mod process;
+pub(crate) mod process;
 /// Cascade pipeline methods (shared with `WaveNetA2Cascade` orchestrator).
-pub mod process_cascade;
+pub(crate) mod process_cascade;
 /// Per-frame dynamic processing kernel (`process_frame_dyn`).
-pub mod process_frame;
+pub(crate) mod process_frame;
 mod update_weights;
 
 /// Maximum channel width the zero-allocation split prewarm feed can service
@@ -966,7 +966,7 @@ impl WaveNetA2Dyn {
     /// `WAVENET_MAX_NUM_FRAMES` (64), propagating the capped block size to
     /// `condition_dsp` if present.
     ///
-    /// Any block size is accepted by [`process`]: processing is internally
+    /// Any block size is accepted by [`Self::process`]: processing is internally
     /// chunked into sub-blocks of ≤ `WAVENET_MAX_NUM_FRAMES` (64), so the
     /// per-layer `MirroredBuffer`s and scratch buffers never need capacity above
     /// `max_lookback + WAVENET_MAX_NUM_FRAMES + 1`.

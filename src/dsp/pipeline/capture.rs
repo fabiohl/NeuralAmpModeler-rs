@@ -212,7 +212,7 @@ unsafe fn capture_dsp_pipeline_inner<M: SimdMath>(
     // algorithmic latency no longer tracks the host block size.
     //
     // Stereo decoupling: the stereo-decoupled pair path runs independent L/R
-    // adapters so no convolucional state is shared between channels. In mono
+    // adapters so no convolutional state is shared between channels. In mono
     // mode only the left adapter advances; the output stage mirrors the final
     // processed left signal into R afterwards.
     if let Some(ref mut pair) = ctx.conv_pair {

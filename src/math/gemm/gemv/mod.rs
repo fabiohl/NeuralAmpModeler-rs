@@ -15,21 +15,21 @@
 //! - Cache-resident vector-matrix multiply with unrolled FMA accumulators.
 
 #[doc = "GEMV kernels using AVX2 (fused_add_gemv_avx2, gemv_overwrite_avx2)."]
-pub mod f16_avx2;
+pub(crate) mod f16_avx2;
 #[doc = "fused_add_gemv AVX2 specialized kernels (1×4, 4×4, 4×6, 8×4, 8×6, 8×8)."]
-pub mod f16_avx2_fused;
+pub(crate) mod f16_avx2_fused;
 #[doc = "gemv_overwrite AVX2 specialized kernels (1×4, 4×4, 4×6, 8×4, 8×6, 8×8)."]
-pub mod f16_avx2_overwrite;
+pub(crate) mod f16_avx2_overwrite;
 #[doc = "GEMV AVX2 specialized kernels for fixed dimensions (1×4, 4×4, 4×6, 8×4, 8×6, 8×8)."]
-pub mod f16_avx2_specialized;
+pub(crate) mod f16_avx2_specialized;
 #[cfg(nam_avx512)]
-#[cfg_attr(docsrs, doc(cfg(feature = "avx512")))]
+#[cfg_attr(docsrs, doc(cfg(all(feature = "avx512", target_arch = "x86_64"))))]
 #[doc = "GEMV kernels using AVX-512 (small, general, batch, fused variants)."]
 pub mod f16_avx512;
 #[doc = "f32 batched GEMV kernels using AVX2 (with_bias, no_bias)."]
 pub mod f32_avx2;
 #[cfg(nam_avx512)]
-#[cfg_attr(docsrs, doc(cfg(feature = "avx512")))]
+#[cfg_attr(docsrs, doc(cfg(all(feature = "avx512", target_arch = "x86_64"))))]
 #[doc = "f32 batched GEMV kernels using AVX-512 (with_bias, no_bias)."]
 pub mod f32_avx512;
 #[doc = "Internal: the `gemv_f32_inner_loop` macro for batched f32 GEMV."]
@@ -39,11 +39,11 @@ mod kernel_macro;
 
 pub use f16_avx2::*;
 #[cfg(nam_avx512)]
-#[cfg_attr(docsrs, doc(cfg(feature = "avx512")))]
+#[cfg_attr(docsrs, doc(cfg(all(feature = "avx512", target_arch = "x86_64"))))]
 pub use f16_avx512::*;
 pub use f32_avx2::*;
 #[cfg(nam_avx512)]
-#[cfg_attr(docsrs, doc(cfg(feature = "avx512")))]
+#[cfg_attr(docsrs, doc(cfg(all(feature = "avx512", target_arch = "x86_64"))))]
 pub use f32_avx512::*;
 
 #[cfg(test)]

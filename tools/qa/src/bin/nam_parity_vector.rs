@@ -24,8 +24,8 @@ use neural_amp_modeler_rs::testing::stress::{
     generate_stress_signal_v1, generate_stress_signal_v2,
 };
 use neural_amp_modeler_rs::testing::vector_protocol::{
-    ChannelMode, DspMode, InitialState, PARITY_VECTOR_MAGIC, PARITY_VECTOR_VERSION, ParityVector,
-    ParityVectorHeader, compare_vectors,
+    DspMode, InitialState, PARITY_VECTOR_MAGIC, PARITY_VECTOR_VERSION, ParityVector,
+    ParityVectorHeader, VectorChannelMode, compare_vectors,
 };
 
 fn bytes_to_hex(bytes: &[u8]) -> String {
@@ -100,7 +100,7 @@ fn cmd_generate(args: &[String]) -> ExitCode {
     let mut sample_rate: u32 = 48000;
     let mut block_size: u32 = 64;
     let mut dsp_mode = DspMode::Live;
-    let mut channel_mode = ChannelMode::Mono;
+    let mut channel_mode = VectorChannelMode::Mono;
     let mut prewarm_samples: usize = 4096;
     let mut run_id = std::env::var("NAM_RUN_ID").ok();
 
@@ -150,8 +150,8 @@ fn cmd_generate(args: &[String]) -> ExitCode {
                 i += 1;
                 if i < args.len() {
                     channel_mode = match args[i].to_lowercase().as_str() {
-                        "dual" | "dual-mono" | "dual_mono" => ChannelMode::DualMono,
-                        _ => ChannelMode::Mono,
+                        "dual" | "dual-mono" | "dual_mono" => VectorChannelMode::DualMono,
+                        _ => VectorChannelMode::Mono,
                     };
                 }
             }
@@ -264,13 +264,17 @@ fn cmd_generate(args: &[String]) -> ExitCode {
     let signal_sha256 = bytes_to_hex(&sig_hasher.finalize());
 
     let num_channels: u16 = match channel_mode {
-        ChannelMode::Mono => 1,
-        ChannelMode::DualMono => 2,
+        VectorChannelMode::Mono => 1,
+        VectorChannelMode::DualMono => 2,
+        other => {
+            eprintln!("Erro: VectorChannelMode não suportado: {other:?}");
+            return ExitCode::from(2);
+        }
     };
     let num_samples_per_channel = input_signal.len() as u64;
 
     let mut output_samples = match channel_mode {
-        ChannelMode::Mono => {
+        VectorChannelMode::Mono => {
             let mut out = vec![0.0f32; input_signal.len()];
             let bs = block_size as usize;
             for (in_chunk, out_chunk) in input_signal.chunks(bs).zip(out.chunks_mut(bs)) {
@@ -278,7 +282,7 @@ fn cmd_generate(args: &[String]) -> ExitCode {
             }
             out
         }
-        ChannelMode::DualMono => {
+        VectorChannelMode::DualMono => {
             let n = input_signal.len();
             let mut out_l = vec![0.0f32; n];
             let bs = block_size as usize;
@@ -292,6 +296,10 @@ fn cmd_generate(args: &[String]) -> ExitCode {
                 interleaved.push(sample);
             }
             interleaved
+        }
+        other => {
+            eprintln!("Erro: VectorChannelMode não suportado: {other:?}");
+            return ExitCode::from(2);
         }
     };
 

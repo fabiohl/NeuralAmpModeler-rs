@@ -47,6 +47,7 @@ use crate::math::common::AlignedVec;
 use crate::math::dsp::fft::FftPlanner;
 
 /// Phase type of the polyphase bank.
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum PhaseType {
     /// Linear-phase FIR: symmetric impulse, constant group delay = TAPS_PER_PHASE/2.

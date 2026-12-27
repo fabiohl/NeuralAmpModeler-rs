@@ -1057,6 +1057,19 @@ pub struct SriBankPair {
     pub r: Option<Box<SriModelBank>>,
 }
 
+impl std::fmt::Debug for SriModelBank {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SriModelBank")
+            .field("configured_factor", &self.configured_factor)
+            .field("effective_factor", &self.effective_factor)
+            .field("linear_bypass", &self.linear_bypass)
+            .field("out_channels", &self.out_channels)
+            .field("num_phases", &self.phases.len())
+            .field("max_block", &self.max_block)
+            .finish()
+    }
+}
+
 #[cfg(test)]
 #[path = "sri_test.rs"]
 mod sri_test;

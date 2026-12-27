@@ -261,3 +261,47 @@ fn test_src_paths_in_docs_exist() {
 
     eprintln!("  ✓ source paths: {} references, all exist.", refs.len());
 }
+
+#[test]
+fn test_readme_has_no_relative_links() {
+    let readme_path = manifest_dir().join("README.md");
+    let content = fs::read_to_string(&readme_path).expect("Failed to read README.md");
+    let mut relative = Vec::new();
+    let mut in_fence = false;
+
+    for (idx, line) in content.lines().enumerate() {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("```") {
+            in_fence = !in_fence;
+            continue;
+        }
+        if in_fence {
+            continue;
+        }
+        let mut rest = line;
+        while let Some(pos) = rest.find("](") {
+            let after = &rest[pos + 2..];
+            if let Some(end) = after.find(')') {
+                let target = after[..end].trim();
+                let is_absolute = target.starts_with("http://")
+                    || target.starts_with("https://")
+                    || target.starts_with('#');
+                if !target.is_empty() && !is_absolute {
+                    relative.push(format!("line {}: {}", idx + 1, target));
+                }
+                rest = &after[end + 1..];
+            } else {
+                break;
+            }
+        }
+    }
+
+    if !relative.is_empty() {
+        panic!(
+            "README.md contains {} relative Markdown link(s) that break on crates.io:\n  {}\n\
+             Use absolute https://github.com/fabiohl/NeuralAmpModeler-rs/... or https://docs.rs/... URLs.",
+            relative.len(),
+            relative.join("\n  "),
+        );
+    }
+}

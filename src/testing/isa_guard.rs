@@ -49,14 +49,14 @@ impl Drop for ForceAvx2Guard {
 ///
 /// On [`Drop::drop`], the previous instruction set override setting is restored.
 #[cfg(nam_avx512)]
-#[cfg_attr(docsrs, doc(cfg(feature = "avx512")))]
+#[cfg_attr(docsrs, doc(cfg(all(feature = "avx512", target_arch = "x86_64"))))]
 #[derive(Debug)]
 pub struct ForceAvx512Guard {
     prev_override: u8,
 }
 
 #[cfg(nam_avx512)]
-#[cfg_attr(docsrs, doc(cfg(feature = "avx512")))]
+#[cfg_attr(docsrs, doc(cfg(all(feature = "avx512", target_arch = "x86_64"))))]
 impl ForceAvx512Guard {
     /// Fallibly creates a new guard, forcing [`InstructionSet::Avx512`] SIMD
     /// dispatch — but ONLY after validating that the host CPU supports the
@@ -101,7 +101,7 @@ impl ForceAvx512Guard {
 }
 
 #[cfg(nam_avx512)]
-#[cfg_attr(docsrs, doc(cfg(feature = "avx512")))]
+#[cfg_attr(docsrs, doc(cfg(all(feature = "avx512", target_arch = "x86_64"))))]
 impl Default for ForceAvx512Guard {
     fn default() -> Self {
         Self::try_new()
@@ -110,7 +110,7 @@ impl Default for ForceAvx512Guard {
 }
 
 #[cfg(nam_avx512)]
-#[cfg_attr(docsrs, doc(cfg(feature = "avx512")))]
+#[cfg_attr(docsrs, doc(cfg(all(feature = "avx512", target_arch = "x86_64"))))]
 impl Drop for ForceAvx512Guard {
     fn drop(&mut self) {
         TEST_ISA_OVERRIDE.store(self.prev_override, Ordering::SeqCst);

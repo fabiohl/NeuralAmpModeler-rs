@@ -1564,8 +1564,7 @@ fn pair_from_bytes_stereo_wav_keeps_channels_independent() {
 #[test]
 fn pair_from_bytes_rejects_non_wav_input_with_ir_error() {
     let err = CabSimPair::from_bytes(b"not a wav", 0, IrLevelPolicy::Preserved, 32)
-        .err()
-        .expect("garbage must fail");
+        .expect_err("garbage must fail");
     assert!(matches!(err, CabSimPairError::Ir(_)));
 }
 
@@ -1577,15 +1576,13 @@ fn pair_from_path_missing_file_reports_ir_error() {
         IrLevelPolicy::Preserved,
         32,
     )
-    .err()
-    .expect("missing file must fail");
+    .expect_err("missing file must fail");
     assert!(matches!(err, CabSimPairError::Ir(_)));
 }
 
 #[test]
 fn pair_from_samples_zero_partition_reports_build_error() {
-    let err = CabSimPair::from_samples(&[1.0], None, 48000, 0)
-        .err()
-        .expect("zero partition must fail");
+    let err =
+        CabSimPair::from_samples(&[1.0], None, 48000, 0).expect_err("zero partition must fail");
     assert_eq!(err, NamErrorCode::InvalidCabsimPartitionSize);
 }

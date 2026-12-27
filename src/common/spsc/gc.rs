@@ -40,7 +40,11 @@ macro_rules! define_gc_item {
         ),+ $(,)?
     ) => {
         /// Represents an item that should be safely disposed outside the audio thread.
-        /// Dropping these items may involve heavy memory deallocations.
+        ///
+        /// Dropping any variant may involve heavy memory deallocations and must
+        /// always occur off the real-time audio thread (for example via
+        /// [`drain_gc_channels`]).
+        #[non_exhaustive]
         #[expect(missing_docs, reason = "Docs for generated enum variants are provided by the macro invocation site — repeating would duplicate the doc contract")]
         pub enum GcItem {
             $(
@@ -619,4 +623,23 @@ pub fn try_push_with_gc_backpressure<T>(
             rejected,
         )
     })
+}
+
+// Off-RT diagnostic summary using `Ordering::Relaxed` loads only.
+// Do not format from the real-time audio callback.
+impl std::fmt::Debug for GcOverflowBuffer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GcOverflowBuffer")
+            .field("capacity", &self.slots.len())
+            .field("write_idx", &self.write_idx.load(Ordering::Relaxed))
+            .field(
+                "overwritten_total",
+                &self.overwritten_total.load(Ordering::Relaxed),
+            )
+            .field(
+                "discarded_total",
+                &self.discarded_total.load(Ordering::Relaxed),
+            )
+            .finish()
+    }
 }

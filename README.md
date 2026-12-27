@@ -11,17 +11,17 @@ Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights 
 
 Built to embed in audio plugins, standalone real-time hosts, offline renderers and embedded audio pipelines, its **real-time audio processing paths** guarantee **zero heap allocations**, **zero mutex locks**, and **zero blocking system calls**; model loading, building, hot-swap preparation, and resource disposal run **off the real-time thread**.
 
-Built from the ground up, it leverages modern Rust to deliver clean, idiomatic, and relentlessly optimized code. It achieves verified parity with the reference C++ NAMCore across the topologies listed in [`docs/cpp_parity_map.md`](docs/cpp_parity_map.md) (with its verified parity and policy ledger in §7), unlocking capabilities well beyond standard `.nam` A1 and A2 models.
+Built from the ground up, it leverages modern Rust to deliver clean, idiomatic, and relentlessly optimized code. It achieves verified parity with the reference C++ NAMCore across the topologies listed in [`docs/cpp_parity_map.md`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/docs/cpp_parity_map.md) (with its verified parity and policy ledger in §7), unlocking capabilities well beyond standard `.nam` A1 and A2 models.
 
 The crate is host-agnostic, standalone, and general-purpose: its public API does not depend on any plugin wrapper or audio server, so downstream applications can drop the engine into any audio processing graph.
 
-> **New in 5.0 (breaking):** `ModelLoader` fluent loading with typed `ChannelMode` and `PrewarmPolicy`, `CabSimPair` constructors, typed `ModelError` across the public API (no `anyhow` or `String` errors), `#[non_exhaustive]` payload and configuration types with `ParamPayload::discard_off_rt`, and the `dual-mono` Cargo feature replaced by runtime `ChannelMode` dispatch. The [CHANGELOG](CHANGELOG.md) lists every `4.x → 5.0` change with its migration path.
+> **New in 5.0 (breaking):** `ModelLoader` fluent loading with typed `ChannelMode` and `PrewarmPolicy`, `CabSimPair` constructors, typed `ModelError` across the public API (no `anyhow` or `String` errors), `#[non_exhaustive]` payload and configuration types with `ParamPayload::discard_off_rt`, and the `dual-mono` Cargo feature replaced by runtime `ChannelMode` dispatch. The [CHANGELOG](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/CHANGELOG.md) lists every `4.x → 5.0` change with its migration path.
 >
 > **New in 5.0:** Allocation-free runtime A2 weight updates (`WaveNetA2::update_weights`, `WaveNetA2Dyn::update_weights`, `WaveNetA2Cascade::update_weights`, `runtime_weight_count`) and host-precomputed FiLM modulation (`FiLMLayer::set_precomputed_modulation`, `WaveNetA2*::set_activation_modulation`, `resume_activation_conditioning`) for block-rate control networks.
 >
-> **New in 4.0:** **Windows 11** (`x86_64` & `aarch64`) support with `0 ULP` cross-platform bitwise parity, `MirroredBuffer<T>` aliasing soundness & zero-`drop_glue` real-time hardening, fallible `A2Layer::try_process_single_frame`, reference-compatible input calibration (`OutputMode`) & branchless `MusicalNoiseGate`, canonical WaveNet A1 multi-stage `PostStackHead` & per-layer `kernel_sizes`, plus faster verified latency baselines (`WaveNet Standard` `41.26 µs`, `WaveNet Feather` `14.63 µs`, `LSTM 1×16` `6.44 µs`). See the [CHANGELOG](CHANGELOG.md) for migration notes from `2.0.0`.
+> **New in 4.0:** **Windows 11** (`x86_64` & `aarch64`) support with `0 ULP` cross-platform bitwise parity, `MirroredBuffer<T>` aliasing soundness & zero-`drop_glue` real-time hardening, fallible `A2Layer::try_process_single_frame`, reference-compatible input calibration (`OutputMode`) & branchless `MusicalNoiseGate`, canonical WaveNet A1 multi-stage `PostStackHead` & per-layer `kernel_sizes`, plus faster verified latency baselines (`WaveNet Standard` `41.26 µs`, `WaveNet Feather` `14.63 µs`, `LSTM 1×16` `6.44 µs`). See the [CHANGELOG](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/CHANGELOG.md) for migration notes from `2.0.0`.
 >
-> **New in 2.0:** native **Apple Silicon** and **aarch64 Linux** support through a NEON backend that matches the x86_64 path numerically, fail-closed public APIs, and a leaner published package. See the [CHANGELOG](CHANGELOG.md) for migration notes.
+> **New in 2.0:** native **Apple Silicon** and **aarch64 Linux** support through a NEON backend that matches the x86_64 path numerically, fail-closed public APIs, and a leaner published package. See the [CHANGELOG](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/CHANGELOG.md) for migration notes.
 
 ---
 
@@ -50,7 +50,7 @@ The crate is host-agnostic, standalone, and general-purpose: its public API does
 | **Cabinet IR Convolution**       | Uniform-Partitioned Overlap-Save (UPOLS) FFT convolution engine (.wav IRs)                                                                                        | Ultra-low-overhead speaker cabinet simulation (1.27 µs for 2048-sample IRs)                                                                                                                    |
 | **Oversampling & Anti-Aliasing** | Half-band polyphase FIR filters (`Off`, `2x`, `4x`, >100 dB stopband)                                                                                             | Attenuates non-linear high-frequency foldover/aliasing in high-gain amp models                                                                                                                 |
 | **Calibration & Musical Gate**   | dBu input calibration (`OutputMode`: `Raw`, `Normalized`, `Calibrated`) + branchless quadratic downward expander (`MusicalNoiseGate`)                             | Reference-compatible gain staging and zero-`libm` real-time noise gating                                                                                                                       |
-| **Signal Conditioning & Safety** | Per-sample `ParamSmoother` gain ramps, 5 Hz `f64` DC blocker, stereo-aware IR level policies (loudness/RMS/peak), and `Off`/`Clamp`/`SoftClip`/`TruePeak` limiter | Click-free automation/model swaps and consistent protection in every host (see [`docs/gain-staging.md`](docs/gain-staging.md), [`docs/output-protection.md`](docs/output-protection.md))       |
+| **Signal Conditioning & Safety** | Per-sample `ParamSmoother` gain ramps, 5 Hz `f64` DC blocker, stereo-aware IR level policies (loudness/RMS/peak), and `Off`/`Clamp`/`SoftClip`/`TruePeak` limiter | Click-free automation/model swaps and consistent protection in every host (see [`docs/gain-staging.md`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/docs/gain-staging.md), [`docs/output-protection.md`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/docs/output-protection.md))       |
 | **Activation Math Modes**        | `Standard` (exact precision Taylor minimax) vs `Fast` (Padé polynomial minimax)                                                                                   | User-selectable trade-off between floating-point precision (+89.5 dB SNR) and CPU cycles                                                                                                       |
 | **Adaptive Compute Container**   | Multi-profile `.namb` bundle support with runtime fallback switching                                                                                              | Prevents audio dropouts by dynamically adjusting compute complexity under CPU spikes                                                                                                           |
 | **Binary `.namb` v2 Format**     | Pre-transposed memory layout (Gate-Major LSTM, Interleaved-4 WaveNet) with CRC32                                                                                  | Reduces model loading / hot-swap time from ~50 ms to < 1 ms                                                                                                                                    |
@@ -85,11 +85,11 @@ The crate is host-agnostic, standalone, and general-purpose: its public API does
 
 > **MSRV Policy:** `rust-version = "1.99.0"` in `Cargo.toml` is the guaranteed public MSRV promise. The project builds and validates on stable Rust.
 >
-> **Consumers and libm:** the libm symbol-interposition guard (`.cargo/hide-libm-shadow.map`) applies only to this crate's own link targets. A downstream binary is not covered and must add an equivalent linker version script if it links a same-named libm shadow. See [the postmortem](docs/postmortem-libm-symbol-interposition.md).
+> **Consumers and libm:** the libm symbol-interposition guard (`.cargo/hide-libm-shadow.map`) applies only to this crate's own link targets. A downstream binary is not covered and must add an equivalent linker version script if it links a same-named libm shadow. See [the postmortem](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/docs/postmortem-libm-symbol-interposition.md).
 
 ### Supported Platforms
 
-Ubuntu Linux `x86_64` with `x86-64-v3` is the primary reference platform. Other platforms must not weaken its correctness, real-time, numerical, compatibility, or performance contracts. Platform-specific evidence gaps require an explicit experimental designation; see the [platform priority and evidence policy](docs/architecture.md#platform-priority-and-evidence-policy).
+Ubuntu Linux `x86_64` with `x86-64-v3` is the primary reference platform. Other platforms must not weaken its correctness, real-time, numerical, compatibility, or performance contracts. Platform-specific evidence gaps require an explicit experimental designation; see the [platform priority and evidence policy](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/docs/architecture.md#platform-priority-and-evidence-policy).
 
 NeuralAmpModeler-rs officially supports (production):
 
@@ -113,7 +113,7 @@ The crate enforces these architectural baselines at compile time:
 * Unsupported architectures (targets other than `x86_64` or `aarch64`) are rejected by design via `compile_error!` — there is no scalar fallback.
 * `x86_64` targets lacking any `x86-64-v3` feature fail the build with a clear, actionable message.
 * `aarch64` targets lacking NEON fail the build with a compile-time assertion.
-* When building documentation locally, use `cargo doc --all-features` (matching the `utils/lints.sh` doc gate).
+* When building documentation locally (with `.cargo/config.toml` configured for `x86-64-v3`), run `cargo doc --lib --no-deps --features testing,heap-audit,fft-radix4-planner,rt-hardening,avx512` (prefix with `DOCS_RS=1` if building on `x86_64` without `-Ctarget-cpu=x86-64-v3`).
 
 ### Installation of Build Dependencies (Contributors)
 
@@ -175,7 +175,7 @@ No flags are needed: NEON is part of every aarch64 target (`aarch64-apple-darwin
 * **Denormals:** FPCR.FZ replaces MXCSR DAZ/FTZ.
 * **Cycle clock:** `common::tsc` reads the generic timer (`CNTVCT_EL0`), calibrated exactly from `CNTFRQ_EL0`.
 * **Page size:** delay rings are rounded to the kernel page size (16 KiB on macOS; 4/16/64 KiB on aarch64 Linux depending on the kernel).
-* **macOS:** the mirrored delay buffer is backed by unlinked POSIX shared memory (Linux uses `memfd`); huge pages are Linux-only, while `rt-hardening` on macOS provides interactive QoS, `THREAD_TIME_CONSTRAINT_POLICY`, per-buffer `mlock_region` and optional Audio Workgroups (see [`docs/rt-macos-adr.md`](docs/rt-macos-adr.md)). The QA scripts need bash ≥ 4 (`brew install bash`), e.g. `/opt/homebrew/bin/bash utils/tests-quick.sh`.
+* **macOS:** the mirrored delay buffer is backed by unlinked POSIX shared memory (Linux uses `memfd`); huge pages are Linux-only, while `rt-hardening` on macOS provides interactive QoS, `THREAD_TIME_CONSTRAINT_POLICY`, per-buffer `mlock_region` and optional Audio Workgroups (see [`docs/rt-macos-adr.md`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/docs/rt-macos-adr.md)). The QA scripts need bash ≥ 4 (`brew install bash`), e.g. `/opt/homebrew/bin/bash utils/tests-quick.sh`.
 * **Windows 11:** `MirroredBuffer` uses Win32 placeholders (`VirtualAlloc2` + `MapViewOfFile3`) rounded to the 64 KiB allocation granularity (`dwAllocationGranularity`); `common::tsc` probes `CNTFRQ_EL0`/`CNTVCT_EL0` under a Vectored Exception Handler (`VEH`) with automatic fallback to `std::time::Instant`; and `HugePageVec` routes to a 64-byte aligned heap fallback without requiring `SeLockMemoryPrivilege`.
 
 #### Windows 11 Experimental Status, Evidence & Known Gaps
@@ -204,7 +204,7 @@ cargo test --locked --test rt_constraints --test cabsim_stereo --test models --f
 cargo run --locked --release -p nam-qa --bin nam_parity_vector -- generate --model tests/fixtures/models/BossWN-standard.nam --out target/parity.bin
 ```
 
-`DiagnosticBundle` and diagnostic logs automatically redact `USERPROFILE`, `LOCALAPPDATA`, `C:\...` drive paths, and UNC paths before writing or exporting reports. See [`docs/testing.md`](docs/testing.md#310-windows-11-experimental-validation-explicit-gaps--community-audit-protocol) for the full audit protocol.
+`DiagnosticBundle` and diagnostic logs automatically redact `USERPROFILE`, `LOCALAPPDATA`, `C:\...` drive paths, and UNC paths before writing or exporting reports. See [`docs/testing.md`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/docs/testing.md#310-windows-11-experimental-validation-explicit-gaps--community-audit-protocol) for the full audit protocol.
 
 #### Post-Install Verification (`simd_probe`)
 
@@ -228,7 +228,7 @@ The output is informational only; `simd_probe` does not issue a compliance verdi
 
 ### Add Dependency
 
-> **Which version?** Check the [crates.io page](https://crates.io/crates/NeuralAmpModeler-rs) for the latest published release; the in-development version in this repository may be newer than anything on crates.io. If the version in `Cargo.toml` is not published yet, depend on this repository by path or git revision, and review the breaking changes and migration notes in [CHANGELOG.md](CHANGELOG.md) before upgrading. The `2.0.0` release remains available on crates.io; `3.0.0` was yanked.
+> **Which version?** Check the [crates.io page](https://crates.io/crates/NeuralAmpModeler-rs) for the latest published release; the in-development version in this repository may be newer than anything on crates.io. If the version in `Cargo.toml` is not published yet, depend on this repository by path or git revision, and review the breaking changes and migration notes in [CHANGELOG.md](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/CHANGELOG.md) before upgrading. The `4.0.0` release is the current published baseline on crates.io (`2.0.0` remains available; `3.0.0` was yanked).
 
 Add `NeuralAmpModeler-rs` to your `Cargo.toml`:
 
@@ -275,23 +275,19 @@ cargo run --example synthetic_model
 ### Minimal Code Example: Load & Process Audio
 
 ```rust,no_run
-use std::path::Path;
 use neural_amp_modeler_rs::prelude::*;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    // 1. Capture system hardware capabilities (SIMD features, CPU topology)
-    let sys = SystemSnapshot::capture();
+    // 1. Load a .nam (JSON) or .namb (binary) model in mono
+    let mut model_pair = ModelLoader::from_path("path/to/model.nam")
+        .channel_mode(ChannelMode::Mono)
+        .load_with_system_capture()?;
 
-    // 2. Load a .nam (JSON) or .namb (binary) model
-    let mut model_pair = ModelLoader::from_path(Path::new("path/to/model.nam"))
-        .channel_mode(ChannelMode::Mono) // Mono = left-channel model only
-        .load(&sys)?;
-
-    // 3. Process an audio block on the real-time thread (zero allocations, zero locks)
+    // 2. Process an audio block on the real-time thread (zero allocations, zero locks)
     let input_buffer = [0.0_f32; 64];
     let mut output_buffer = [0.0_f32; 64];
 
-    if let Some(ref mut model) = model_pair.model_l {
+    if let Some(model) = model_pair.left_mut() {
         model.process(&input_buffer, &mut output_buffer);
     }
 
@@ -301,7 +297,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ### HQ Offline Rendering (4× Oversampling)
 
-For an offline rendering loop — feeding a synthetic 48 kHz test signal through 4× half-band anti-aliasing oversampling (`OversampleEngine` / `OversampleFactor::X4`), neural amp model inference, and downsampling back to 48 kHz — see [`examples/offline_render.rs`](examples/offline_render.rs) (this example assumes a 48 kHz model and omits cabinet IR convolution; use [`examples/cabsim.rs`](examples/cabsim.rs) for CabSim IR convolution and `StreamingResampleBuffer` / `NamResampler` when converting sample rates):
+For an offline rendering loop — feeding a synthetic 48 kHz test signal through 4× half-band anti-aliasing oversampling (`OversampleEngine` / `OversampleFactor::X4`), neural amp model inference, and downsampling back to 48 kHz — see [`examples/offline_render.rs`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/examples/offline_render.rs) (this example assumes a 48 kHz model and omits cabinet IR convolution; use [`examples/cabsim.rs`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/examples/cabsim.rs) for CabSim IR convolution and `StreamingResampleBuffer` / `NamResampler` when converting sample rates):
 
 ```bash
 # Run from a repository checkout (or pass your own .nam/.namb file path):
@@ -314,14 +310,16 @@ The crate ships runnable examples in `examples/`. If you added `NeuralAmpModeler
 
 | Example                                              | Description                                                                                    | Command (from repository checkout)                                                |
 |:---------------------------------------------------- |:---------------------------------------------------------------------------------------------- |:--------------------------------------------------------------------------------- |
-| [`load_model`](examples/load_model.rs)               | Off-RT model file loading (`.nam`/`.namb`) and SIMD state prewarming                           | `cargo run --example load_model -- tests/fixtures/models/BossWN-standard.nam`     |
-| [`inspect_model`](examples/inspect_model.rs)         | Inspects metadata, architecture, weights, and sample rates (Text/JSON)                         | `cargo run --example inspect_model -- tests/fixtures/models/BossWN-standard.nam`  |
-| [`offline_render`](examples/offline_render.rs)       | Offline 4× half-band oversampled rendering of a synthetic 48 kHz signal (no CabSim/resampling) | `cargo run --example offline_render -- tests/fixtures/models/BossWN-standard.nam` |
-| [`streaming_partial`](examples/streaming_partial.rs) | Partial-progress and zero-progress underflow handling in `StreamingResampleBuffer`             | `cargo run --example streaming_partial`                                           |
-| [`cabsim`](examples/cabsim.rs)                       | Standalone cabinet impulse response (IR) convolution and IR-rate resampling                    | `cargo run --example cabsim`                                                      |
-| [`diagnostics`](examples/diagnostics.rs)             | Diagnostic bundle (`DiagnosticBundle`) and log buffer (`LogBuffer`) export                     | `cargo run --example diagnostics`                                                 |
-| [`math_activations`](examples/math_activations.rs)   | Precision vs speed benchmarks for SIMD activations (`Standard` vs `Fast`)                      | `cargo run --example math_activations`                                            |
-| [`synthetic_model`](examples/synthetic_model.rs)     | In-memory `StaticModel` construction without external files                                    | `cargo run --example synthetic_model`                                             |
+| [`load_model`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/examples/load_model.rs)               | Off-RT model file loading (`.nam`/`.namb`) and SIMD state prewarming                           | `cargo run --example load_model -- tests/fixtures/models/BossWN-standard.nam`     |
+| [`inspect_model`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/examples/inspect_model.rs)         | Inspects metadata, architecture, weights, and sample rates (Text/JSON)                         | `cargo run --example inspect_model -- tests/fixtures/models/BossWN-standard.nam`  |
+| [`offline_render`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/examples/offline_render.rs)       | Offline 4× half-band oversampled rendering of a synthetic 48 kHz signal (no CabSim/resampling) | `cargo run --example offline_render -- tests/fixtures/models/BossWN-standard.nam` |
+| [`streaming_partial`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/examples/streaming_partial.rs) | Partial-progress and zero-progress underflow handling in `StreamingResampleBuffer`             | `cargo run --example streaming_partial`                                           |
+| [`cabsim`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/examples/cabsim.rs)                       | Standalone cabinet impulse response (IR) convolution and IR-rate resampling                    | `cargo run --example cabsim`                                                      |
+| [`diagnostics`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/examples/diagnostics.rs)             | Diagnostic bundle (`DiagnosticBundle`) and log buffer (`LogBuffer`) export                     | `cargo run --example diagnostics`                                                 |
+| [`math_activations`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/examples/math_activations.rs)   | Precision vs speed benchmarks for SIMD activations (`Standard` vs `Fast`)                      | `cargo run --example math_activations`                                            |
+| [`synthetic_model`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/examples/synthetic_model.rs)     | In-memory `StaticModel` construction without external files                                    | `cargo run --example synthetic_model`                                             |
+| [`full_chain`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/examples/full_chain.rs)               | End-to-end synthetic chain: resampler, gate, amp model, cab sim, DC blocker, and limiter       | `cargo run --example full_chain`                                                  |
+| [`dsp_algorithm_metrics`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/examples/dsp_algorithm_metrics.rs) | Computes spectral, aliasing, and perceptual metrics over synthetic DSP signals (`--features testing`) | `cargo run --example dsp_algorithm_metrics --features testing`                    |
 
 **Running the examples from the packaged crate.** The `.crate` ships the `examples/` directory but not `tests/fixtures/` — no model files are distributed (they are community-owned assets; see the official Neural Amp Modeler site and TONE3000). After downloading or unpacking the published package, run the examples from the unpacked directory and pass your own `.nam`/`.namb`/IR paths, for example:
 
@@ -331,7 +329,9 @@ cargo run --example load_model -- /path/to/your/model.nam
 cargo run --example cabsim -- /path/to/your/ir.wav   # omit the path to use a synthetic IR
 ```
 
-`streaming_partial`, `diagnostics`, `math_activations`, and `synthetic_model` need no external files. The commands in the table above reference `tests/fixtures/models/BossWN-standard.nam`, which exists only in a repository checkout — replace the path with your own model file when working from the packaged crate. Compiling an example (or this crate as a dependency) does not imply that any particular model file is present or loadable on your machine; loading always requires a model file you supply.
+`streaming_partial`, `diagnostics`, `math_activations`, `synthetic_model`, and `full_chain` need no external files. The commands in the table above reference `tests/fixtures/models/BossWN-standard.nam`, which exists only in a repository checkout — replace the path with your own model file when working from the packaged crate. Compiling an example (or this crate as a dependency) does not imply that any particular model file is present or loadable on your machine; loading always requires a model file you supply.
+
+**Packaged benchmarks.** The `.crate` also ships `benches/` so compilation can be checked against the published manifest (`cargo check --locked --benches`). Benchmarks that read `tests/fixtures/` run only from a repository checkout because community fixtures are excluded from the package.
 
 ---
 
@@ -339,19 +339,19 @@ cargo run --example cabsim -- /path/to/your/ir.wav   # omit the path to use a sy
 
 | Module                  | Purpose                                                                                             |
 |:----------------------- |:--------------------------------------------------------------------------------------------------- |
-| [`loader`](src/loader)  | Model deserialization and construction (`.nam`, `.namb`)                                            |
-| [`math`](src/math)      | SIMD math primitives, activation approximations, GEMV/FFT kernels                                   |
-| [`models`](src/models)  | Neural network architectures and `StaticModel` dispatch                                             |
-| [`dsp`](src/dsp)        | Complete DSP engine: polyphase resampler, noise gates, calibration, oversampling, cabsim, pipelines |
-| [`common`](src/common)  | System telemetry, diagnostics, lock-free SPSC channels                                              |
-| [`prelude`](src/lib.rs) | Convenience re-exports for the common inference and DSP pipeline                                    |
+| [`loader`](https://docs.rs/NeuralAmpModeler-rs/latest/neural_amp_modeler_rs/loader/)  | Model deserialization and construction (`.nam`, `.namb`)                                            |
+| [`math`](https://docs.rs/NeuralAmpModeler-rs/latest/neural_amp_modeler_rs/math/)      | SIMD math primitives, activation approximations, GEMV/FFT kernels                                   |
+| [`models`](https://docs.rs/NeuralAmpModeler-rs/latest/neural_amp_modeler_rs/models/)  | Neural network architectures and `StaticModel` dispatch                                             |
+| [`dsp`](https://docs.rs/NeuralAmpModeler-rs/latest/neural_amp_modeler_rs/dsp/)        | Complete DSP engine: polyphase resampler, noise gates, calibration, oversampling, cabsim, pipelines |
+| [`common`](https://docs.rs/NeuralAmpModeler-rs/latest/neural_amp_modeler_rs/common/)  | System telemetry, diagnostics, lock-free SPSC channels                                              |
+| [`prelude`](https://docs.rs/NeuralAmpModeler-rs/latest/neural_amp_modeler_rs/prelude/index.html) | Convenience re-exports for the common inference and DSP pipeline                                    |
 | `rt_hardening`          | Real-time host hardening (Linux and macOS, opt-in `rt-hardening` feature)                           |
 | `testing`               | Off-RT testing utilities, perceptual metrics, and test fixtures (feature-gated)                     |
 
 API Documentation:
 
 * **Online:** [docs.rs/NeuralAmpModeler-rs](https://docs.rs/NeuralAmpModeler-rs)
-* **Local:** `cargo doc --lib --open`
+* **Local:** `cargo doc --lib --no-deps --features testing,heap-audit,fft-radix4-planner,rt-hardening,avx512 --open` (prefix with `DOCS_RS=1` on `x86_64` without `-Ctarget-cpu=x86-64-v3`)
 
 ---
 
@@ -369,7 +369,7 @@ NeuralAmpModeler-rs provides modular Cargo feature flags to tailor capabilities,
 
 > **Internal features:** `pinned` and `on-demand` exist only for this repository's long-test harness and developer diagnostics. They are not public API.
 >
-> **Note on `avx512`:** Production builds target the `x86-64-v3` (AVX2 + FMA) baseline. Benchmarks demonstrate that AVX2 delivers lower latency and higher throughput across canonical NAM channel geometries (C ≤ 16). The opt-in `avx512` feature is maintained for research, hardware benchmarking, and architectural exploration. See [`docs/architecture.md`](docs/architecture.md) and [`docs/benchmarks.md`](docs/benchmarks.md).
+> **Note on `avx512`:** Production builds target the `x86-64-v3` (AVX2 + FMA) baseline. Benchmarks demonstrate that AVX2 delivers lower latency and higher throughput across canonical NAM channel geometries (C ≤ 16). The opt-in `avx512` feature is maintained for research, hardware benchmarking, and architectural exploration. See [`docs/architecture.md`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/docs/architecture.md) and [`docs/benchmarks.md`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/docs/benchmarks.md).
 
 ---
 
@@ -380,7 +380,7 @@ NeuralAmpModeler-rs provides modular Cargo feature flags to tailor capabilities,
 The engine's numerical accuracy is strictly enforced through continuous baseline regression testing (`docs/quality-contract_x86_zen3_laptop.json`), tracking 35 model baseline envelopes against both the C++ NAMCore reference and a double-precision f64 mathematical oracle:
 
 * **Dual-Oracle Parity:** WaveNet Standard models maintain an ESR of 2.31 × 10⁻¹⁴ against NAMCore and 9.05 × 10⁻¹⁵ against the f64 oracle (136.4 dB SNR). ConvNet ReLU achieves 9.33 × 10⁻¹⁶ ESR (150.3 dB SNR).
-* **Perceptual Validation:** Every baseline also tracks multi-resolution STFT distance (WaveNet Standard: MR-STFT 6.5 × 10⁻⁶), spectral convergence and LUFS loudness constancy. See [`docs/perceptual_validation.md`](docs/perceptual_validation.md).
+* **Perceptual Validation:** Every baseline also tracks multi-resolution STFT distance (WaveNet Standard: MR-STFT 6.5 × 10⁻⁶), spectral convergence and LUFS loudness constancy. See [`docs/perceptual_validation.md`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/docs/perceptual_validation.md).
 
 ### Measured CPU Headroom (Quality Contract SLA Baselines)
 
@@ -406,11 +406,11 @@ Execution times measured per 64-sample block at 48 kHz (1.33 ms real-time deadli
 | **Full Pipeline Dual-Mono (L+R Model + Stereo Cab)** | **89.34 µs**   | 6.70%                   |
 | **Full Pipeline HQ (Model + 4× OS)**                 | **172.32 µs**  | 12.92%                  |
 
-> **vs. C++ NAMCore (historical snapshot at `05010fca7cdf`):** The last recorded `utils/compare_namcore_bench.py` run measured a **2.24×** geometric-mean speedup across 23 matched targets, with C++ faster on `RT_A2_FiLM_Full_CH8` and `RT_A2_Max_CH4` at that snapshot. See [`docs/benchmarks.md`](docs/benchmarks.md#33-rust-vs-c-namcore-comparison-05010fc) for the full breakdown. The bare-metal contract has since been refreshed at commit `ed97533` after A2 FiLM block batching; a fresh C++ comparison has not been rerun.
+> **vs. C++ NAMCore (historical snapshot at `05010fca7cdf`):** The last recorded `utils/compare_namcore_bench.py` run measured a **2.24×** geometric-mean speedup across 23 matched targets, with C++ faster on `RT_A2_FiLM_Full_CH8` and `RT_A2_Max_CH4` at that snapshot. See [`docs/benchmarks.md`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/docs/benchmarks.md#33-rust-vs-c-namcore-comparison-05010fc) for the full breakdown. The bare-metal contract has since been refreshed at commit `ed97533` after A2 FiLM block batching; a fresh C++ comparison has not been rerun.
 >
-> Detailed benchmarking methodologies, throughput curves, and regression envelopes are documented in [`docs/benchmarks.md`](docs/benchmarks.md).
+> Detailed benchmarking methodologies, throughput curves, and regression envelopes are documented in [`docs/benchmarks.md`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/docs/benchmarks.md).
 >
-> **Toolchain calibration note:** the SLA baseline timings above are verified against [`docs/quality-contract_x86_zen3_laptop.json`](docs/quality-contract_x86_zen3_laptop.json) (provenance `ed97533`) and were measured on `rustc 1.100.1` on an AMD Ryzen 7 5700U with an isolated CPU core (`core 8`, `performance` governor), while the crate preserves its guaranteed public MSRV of `1.99.0`.
+> **Toolchain calibration note:** the SLA baseline timings above are verified against [`docs/quality-contract_x86_zen3_laptop.json`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/docs/quality-contract_x86_zen3_laptop.json) (provenance `ed97533`) and were measured on `rustc 1.100.1` on an AMD Ryzen 7 5700U with an isolated CPU core (`core 8`, `performance` governor), while the crate preserves its guaranteed public MSRV of `1.99.0`.
 
 #### Cross-Architecture Cloud VM Baselines (`c8i.4xlarge` & `c8g.4xlarge`)
 
@@ -425,7 +425,7 @@ Beyond the bare-metal development reference, the repository tracks dedicated AWS
 | **Full Pipeline HQ (4× OS)**    | **144.61 µs** (10.85%)                                 | **267.26 µs** (20.04%)               |
 
 * **Numerical parity across ISAs:** Audio fidelity holds across `x86-64-v3` and `aarch64` NEON (`worst_esr_parity = 9.995e-12` on `x86` and `8.412e-12` on `c8g` NEON, `110–150 dB` SNR).
-* **Observed bottlenecks & headroom:** Even on 128-bit NEON (`c8g.4xlarge`), the heaviest 4× oversampled pipeline uses `20.04%` of the real-time deadline budget (~5.0× headroom), while in the recorded cloud snapshot Graviton4 outperforms `c8i` AVX2 on `A2-FiLM Full` (`-39.8%`), `A2-Max` (`-26.4%`), and `A2-Lite` (`-20.0%`); WaveNet Standard `CH=16` (+83.8% vs `c8i`) and static LSTM (+62.5–101.2% vs `c8i`) remain the primary targets for native `aarch64` tuning. See [`docs/benchmarks.md#31-cross-architecture-cloud-vm-baselines-c8i4xlarge--c8g4xlarge`](docs/benchmarks.md#31-cross-architecture-cloud-vm-baselines-c8i4xlarge--c8g4xlarge) for all 30 targets.
+* **Observed bottlenecks & headroom:** Even on 128-bit NEON (`c8g.4xlarge`), the heaviest 4× oversampled pipeline uses `20.04%` of the real-time deadline budget (~5.0× headroom), while in the recorded cloud snapshot Graviton4 outperforms `c8i` AVX2 on `A2-FiLM Full` (`-39.8%`), `A2-Max` (`-26.4%`), and `A2-Lite` (`-20.0%`); WaveNet Standard `CH=16` (+83.8% vs `c8i`) and static LSTM (+62.5–101.2% vs `c8i`) remain the primary targets for native `aarch64` tuning. See [`docs/benchmarks.md#31-cross-architecture-cloud-vm-baselines-c8i4xlarge--c8g4xlarge`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/docs/benchmarks.md#31-cross-architecture-cloud-vm-baselines-c8i4xlarge--c8g4xlarge) for all 30 targets.
 
 ---
 
@@ -450,7 +450,7 @@ The automation suite provides deterministic formatting, static analysis, parity 
 | [`utils/lints.sh`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/utils/lints.sh)                         | **Static Analysis Gate:** Runs `cargo fmt`, `cargo check`, and strict `clippy` (four feature configs plus cross-target clippy), `cargo doc` (`-D warnings`), SPDX header verification, policy checks, and script line budgets. |
 | [`utils/tests-quick.sh`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/utils/tests-quick.sh)             | **Agile QA Suite:** Runs freshness checks and non-ignored tests with the `testing,pinned,rt-hardening` features; ignored live C++ parity tests require a separate parity discipline.                                           |
 | [`utils/quality-dashboard.sh`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/utils/quality-dashboard.sh) | **Quality & Regression Gate:** Verifies benchmark timings and audio fidelity against `docs/quality-contract_x86_zen3_laptop.json`.                                                                                             |
-| [`nam_perf_gate`](tools/qa/src/bin/nam_perf_gate.rs)                                                                | **Performance Regression Gate:** Validates runtime execution headroom and detects latency regressions against calibrated baselines (`cargo run -p nam-qa --bin nam_perf_gate`).                                                |
+| [`nam_perf_gate`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tools/qa/src/bin/nam_perf_gate.rs)                                                                | **Performance Regression Gate:** Validates runtime execution headroom and detects latency regressions against calibrated baselines (`cargo run -p nam-qa --bin nam_perf_gate`).                                                |
 | [`utils/check-model.sh`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/utils/check-model.sh)             | **Model Inspector CLI:** Inspects `.nam` and `.namb` files, outputting detailed reports, JSON, or manifest arrays.                                                                                                             |
 | [`utils/tests-long.sh`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/utils/tests-long.sh)               | **Pre-Release Audit:** Exhaustive suite including soak tests, full proptest/fuzzing, cross-ISA, and heap audits (run by maintainers).                                                                                          |
 | [`utils/dynamic-audit.sh`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/utils/dynamic-audit.sh)           | **Dynamic Safety Audit (opt-in, nightly):** Runs Miri (UB/aliasing/provenance), ASan/LSan, TSan, and `cargo-fuzz` libFuzzer targets (`--only`, `--fuzz-seconds`).                                                               |
@@ -471,35 +471,35 @@ Standard verification workflow:
 
 ## 📚 Architecture & Technical Documentation
 
-Comprehensive architectural specifications and engineering guides are available in the [`docs/`](docs/) directory:
+Comprehensive architectural specifications and engineering guides are available in the [`docs/`](https://github.com/fabiohl/NeuralAmpModeler-rs/tree/main/docs/) directory:
 
 | Document                                                                                               | Topic                                                                                         |
 |:------------------------------------------------------------------------------------------------------ |:--------------------------------------------------------------------------------------------- |
-| [`docs/architecture.md`](docs/architecture.md)                                                         | Engine architecture, SIMD kernels, memory layout, and DSP pipelines                           |
-| [`docs/a2-runtime-weight-updates.md`](docs/a2-runtime-weight-updates.md)                               | Runtime A2 weight updates, validated direct loading, and crossfaded updates                   |
-| [`docs/precomputed-film.md`](docs/precomputed-film.md)                                                 | Host-precomputed block-rate FiLM modulation contract                                          |
-| [`docs/hyperwavenet-spec.md`](docs/hyperwavenet-spec.md)                                               | Parametric model support scope (HyperWaveNet is out of scope)                                 |
-| [`docs/semver-evolution.md`](docs/semver-evolution.md)                                                 | Public API stability plan, SemVer baseline, and breaking-change inventory                     |
-| [`docs/lstm-192khz-namb-golden-diagnostics.md`](docs/lstm-192khz-namb-golden-diagnostics.md)           | LSTM 192 kHz, `.namb` v1/v2, and multi-rate golden diagnostics                                |
-| [`docs/audio_fidelity_map.md`](docs/audio_fidelity_map.md)                                             | Audio fidelity decisions, frequency response, and quality modes (Live vs HQ)                  |
-| [`docs/fastmath-approximations.md`](docs/fastmath-approximations.md)                                   | Activation approximations (Padé/minimax), polynomial error bounds, and SNR                    |
-| [`docs/namb-spec.md`](docs/namb-spec.md)                                                               | Binary `.namb` v2 container specification, metadata schema, and memory layout                 |
-| [`docs/cpp_parity_map.md`](docs/cpp_parity_map.md)                                                     | Bit/float-exact parity verification against canonical C++ NeuralAmpModelerCore                |
-| [`docs/perceptual_validation.md`](docs/perceptual_validation.md)                                       | Perceptual audio metrics: ESR, MR-STFT, Spectral Convergence, and LUFS                        |
-| [`docs/benchmarks.md`](docs/benchmarks.md)                                                             | Criterion benchmarks, throughput profiles, and performance regression gates                   |
-| [`docs/testing.md`](docs/testing.md)                                                                   | Test suite organization, oracle hierarchy, and verification policies                          |
-| [`docs/feature-cfg-matrix.md`](docs/feature-cfg-matrix.md)                                             | Feature & `cfg` gates (incl. AVX-512 two-level gate), docs.rs badges, per-target doc evidence |
-| [`docs/fixtures.md`](docs/fixtures.md)                                                                 | Golden vector formats, stress signal generation, and fixture discovery                        |
-| [`docs/functional-tests.md`](docs/functional-tests.md)                                                 | Functional test matrix, execution protocols, and certification checklists                     |
-| [`docs/research-references.md`](docs/research-references.md)                                           | Scientific literature, DSP bibliography, and neural audio modeling research                   |
-| [`docs/postmortem-libm-symbol-interposition.md`](docs/postmortem-libm-symbol-interposition.md)         | Symbol collision postmortem: compiler-rt `__expf` vs dynamic `libm.so`                        |
-| [`docs/rt-structural-scheduler.md`](docs/rt-structural-scheduler.md)                                   | Lock-free scheduler topology and real-time execution bounds                                   |
-| [`docs/rt-macos-adr.md`](docs/rt-macos-adr.md)                                                         | Architecture Decision Record: Real-time host hardening on macOS (Apple Silicon)               |
-| [`docs/gain-staging.md`](docs/gain-staging.md)                                                         | Gain order, smoothing, calibration resolution and per-host range contracts                    |
-| [`docs/output-protection.md`](docs/output-protection.md)                                               | DC blocker and output limiter policies, latency/PDC and recording invariants                  |
-| [`docs/quality-contract_x86_zen3_laptop.json`](docs/quality-contract_x86_zen3_laptop.json)             | Bare-metal regression baseline: audio fidelity and benchmark SLA envelopes (Zen 3 AVX2)       |
-| [`docs/quality-contract_x86_avx2_c8i.json`](docs/quality-contract_x86_avx2_c8i.json)                   | Cloud VM baseline: AWS EC2 `c8i.4xlarge` (Intel Xeon `6975P-C`, AVX2 without `avx512`)        |
-| [`docs/quality-contract_aarch64_graviton4_c8g.json`](docs/quality-contract_aarch64_graviton4_c8g.json) | Cloud VM baseline: AWS EC2 `c8g.4xlarge` (ARM Graviton4 Neoverse-V2, `aarch64` NEON)          |
+| [`docs/architecture.md`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/docs/architecture.md)                                                         | Engine architecture, SIMD kernels, memory layout, and DSP pipelines                           |
+| [`docs/a2-runtime-weight-updates.md`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/docs/a2-runtime-weight-updates.md)                               | Runtime A2 weight updates, validated direct loading, and crossfaded updates                   |
+| [`docs/precomputed-film.md`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/docs/precomputed-film.md)                                                 | Host-precomputed block-rate FiLM modulation contract                                          |
+| [`docs/hyperwavenet-spec.md`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/docs/hyperwavenet-spec.md)                                               | Parametric model support scope (HyperWaveNet is out of scope)                                 |
+| [`docs/semver-evolution.md`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/docs/semver-evolution.md)                                                 | Public API stability plan, SemVer baseline, and breaking-change inventory                     |
+| [`docs/lstm-192khz-namb-golden-diagnostics.md`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/docs/lstm-192khz-namb-golden-diagnostics.md)           | LSTM 192 kHz, `.namb` v1/v2, and multi-rate golden diagnostics                                |
+| [`docs/audio_fidelity_map.md`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/docs/audio_fidelity_map.md)                                             | Audio fidelity decisions, frequency response, and quality modes (Live vs HQ)                  |
+| [`docs/fastmath-approximations.md`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/docs/fastmath-approximations.md)                                   | Activation approximations (Padé/minimax), polynomial error bounds, and SNR                    |
+| [`docs/namb-spec.md`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/docs/namb-spec.md)                                                               | Binary `.namb` v2 container specification, metadata schema, and memory layout                 |
+| [`docs/cpp_parity_map.md`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/docs/cpp_parity_map.md)                                                     | Bit/float-exact parity verification against canonical C++ NeuralAmpModelerCore                |
+| [`docs/perceptual_validation.md`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/docs/perceptual_validation.md)                                       | Perceptual audio metrics: ESR, MR-STFT, Spectral Convergence, and LUFS                        |
+| [`docs/benchmarks.md`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/docs/benchmarks.md)                                                             | Criterion benchmarks, throughput profiles, and performance regression gates                   |
+| [`docs/testing.md`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/docs/testing.md)                                                                   | Test suite organization, oracle hierarchy, and verification policies                          |
+| [`docs/feature-cfg-matrix.md`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/docs/feature-cfg-matrix.md)                                             | Feature & `cfg` gates (incl. AVX-512 two-level gate), docs.rs badges, per-target doc evidence |
+| [`docs/fixtures.md`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/docs/fixtures.md)                                                                 | Golden vector formats, stress signal generation, and fixture discovery                        |
+| [`docs/functional-tests.md`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/docs/functional-tests.md)                                                 | Functional test matrix, execution protocols, and certification checklists                     |
+| [`docs/research-references.md`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/docs/research-references.md)                                           | Scientific literature, DSP bibliography, and neural audio modeling research                   |
+| [`docs/postmortem-libm-symbol-interposition.md`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/docs/postmortem-libm-symbol-interposition.md)         | Symbol collision postmortem: compiler-rt `__expf` vs dynamic `libm.so`                        |
+| [`docs/rt-structural-scheduler.md`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/docs/rt-structural-scheduler.md)                                   | Lock-free scheduler topology and real-time execution bounds                                   |
+| [`docs/rt-macos-adr.md`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/docs/rt-macos-adr.md)                                                         | Architecture Decision Record: Real-time host hardening on macOS (Apple Silicon)               |
+| [`docs/gain-staging.md`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/docs/gain-staging.md)                                                         | Gain order, smoothing, calibration resolution and per-host range contracts                    |
+| [`docs/output-protection.md`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/docs/output-protection.md)                                               | DC blocker and output limiter policies, latency/PDC and recording invariants                  |
+| [`docs/quality-contract_x86_zen3_laptop.json`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/docs/quality-contract_x86_zen3_laptop.json)             | Bare-metal regression baseline: audio fidelity and benchmark SLA envelopes (Zen 3 AVX2)       |
+| [`docs/quality-contract_x86_avx2_c8i.json`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/docs/quality-contract_x86_avx2_c8i.json)                   | Cloud VM baseline: AWS EC2 `c8i.4xlarge` (Intel Xeon `6975P-C`, AVX2 without `avx512`)        |
+| [`docs/quality-contract_aarch64_graviton4_c8g.json`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/docs/quality-contract_aarch64_graviton4_c8g.json) | Cloud VM baseline: AWS EC2 `c8g.4xlarge` (ARM Graviton4 Neoverse-V2, `aarch64` NEON)          |
 
 ---
 
@@ -527,4 +527,4 @@ The system architecture, DSP design decisions, mathematical verification framewo
 
 ### License
 
-This project is licensed under the **Apache License, Version 2.0**. See [LICENSE.txt](LICENSE.txt) for details.
+This project is licensed under the **Apache License, Version 2.0**. See [LICENSE.txt](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/LICENSE.txt) for details.

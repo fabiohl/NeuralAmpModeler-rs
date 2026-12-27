@@ -31,7 +31,7 @@ pub(crate) const MAX_PLAUSIBLE_HEAD_SCALE: f32 = 100.0;
 
 /// Typed error for hostile metadata floats rejected by post-parse validation.
 ///
-/// [`load_and_build_model`](crate::loader::load_and_build_model) validates
+/// [`ModelLoader`](crate::loader::ModelLoader) validates
 /// `input_level_dbu`, `output_level_dbu`, `loudness`, and `head_scale` after
 /// parsing — for both `.nam` (JSON) and `.namb` (binary) paths. Non-finite or
 /// implausible values are rejected so they can never contaminate gain staging
@@ -143,10 +143,11 @@ pub(crate) fn validate_metadata_floats(
 /// ```
 /// use neural_amp_modeler_rs::prelude::*;
 ///
-/// let sys = SystemSnapshot::capture();
 /// let json = br#"{"version":"0.7.0","architecture":"Linear",
 ///     "config":{"receptive_field":1,"bias":false},"weights":[1.0]}"#;
-/// let pair = load_and_build_model_from_bytes(json, &sys, false, LoadOptions::default())?;
+/// let pair = ModelLoader::from_bytes_named(json, "inline.nam")
+///     .channel_mode(ChannelMode::Mono)
+///     .load_with_system_capture()?;
 ///
 /// assert!(pair.mono().is_some());
 /// // The synthetic model carries no metadata, so calibration reads are absent.
@@ -236,7 +237,8 @@ impl LoadedModelPair {
     }
 
     /// Builds a [`ModelInfo`] snapshot from this loaded pair and the source file path.
-    pub fn model_info(&self, path: &Path) -> ModelInfo {
+    pub fn model_info(&self, path: impl AsRef<Path>) -> ModelInfo {
+        let path = path.as_ref();
         ModelInfo {
             arch_label: self.architecture.clone(),
             topology: self.topology.clone(),

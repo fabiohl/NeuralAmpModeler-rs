@@ -25,7 +25,9 @@ pub(crate) const DEFAULT_MAX_BUFFER_SIZE: usize = crate::dsp::pipeline::MAX_RESA
 /// both outputs, so the loader never builds a redundant right replica for it,
 /// regardless of the requested mode.
 #[non_exhaustive]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize,
+)]
 pub enum ChannelMode {
     /// Left channel only (`model_r` is `None`).
     #[default]
@@ -51,7 +53,9 @@ impl ChannelMode {
 /// the first audio block. The model's persistent `prewarm_on_reset` flag is
 /// restored afterwards in every variant, so host resets still stabilize.
 #[non_exhaustive]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize,
+)]
 pub enum PrewarmPolicy {
     /// Run the initial prewarm pass.
     #[default]
@@ -212,5 +216,10 @@ impl<'a> ModelLoader<'a> {
     /// Captures the host snapshot and loads the model pair.
     pub fn load_with_system_capture(self) -> Result<LoadedModelPair, LoadError> {
         self.load(&SystemSnapshot::capture())
+    }
+
+    /// Captures the host snapshot and loads the model pair, keeping the typed cause of a failure.
+    pub fn load_detailed_with_system_capture(self) -> Result<LoadedModelPair, LoadFailure> {
+        self.load_detailed(&SystemSnapshot::capture())
     }
 }

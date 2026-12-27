@@ -186,7 +186,7 @@ fn test_reject_ir_extreme_sample_rate() {
     let (_dir_min, path_min) = temp_wav_path("nam_rs_test_rate_1.wav");
     std::fs::write(&path_min, &buf).unwrap();
     match CabSimLoadedIr::load_from_path(&path_min, 0, IrLevelPolicy::Preserved) {
-        Err(err) => {
+        Err(CabSimPairError::Ir(err)) => {
             assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
             assert!(
                 err.to_string().contains("out of range"),
@@ -194,6 +194,7 @@ fn test_reject_ir_extreme_sample_rate() {
                 err
             );
         }
+        Err(other) => panic!("expected CabSimPairError::Ir, got: {other}"),
         Ok(_) => panic!("should reject 1 Hz sample rate"),
     }
 
@@ -202,7 +203,7 @@ fn test_reject_ir_extreme_sample_rate() {
     let (_dir_over, path_over) = temp_wav_path("nam_rs_test_rate_384001.wav");
     std::fs::write(&path_over, &buf_over).unwrap();
     match CabSimLoadedIr::load_from_path(&path_over, 0, IrLevelPolicy::Preserved) {
-        Err(err) => {
+        Err(CabSimPairError::Ir(err)) => {
             assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
             assert!(
                 err.to_string().contains("out of range"),
@@ -210,6 +211,7 @@ fn test_reject_ir_extreme_sample_rate() {
                 err
             );
         }
+        Err(other) => panic!("expected CabSimPairError::Ir, got: {other}"),
         Ok(_) => panic!("should reject 384_001 Hz sample rate"),
     }
 
@@ -218,7 +220,7 @@ fn test_reject_ir_extreme_sample_rate() {
     let (_dir_max, path_max) = temp_wav_path("nam_rs_test_rate_max.wav");
     std::fs::write(&path_max, &buf).unwrap();
     match CabSimLoadedIr::load_from_path(&path_max, 0, IrLevelPolicy::Preserved) {
-        Err(err) => {
+        Err(CabSimPairError::Ir(err)) => {
             assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
             let msg = err.to_string();
             assert!(
@@ -227,6 +229,7 @@ fn test_reject_ir_extreme_sample_rate() {
                 msg
             );
         }
+        Err(other) => panic!("expected CabSimPairError::Ir, got: {other}"),
         Ok(_) => panic!("should reject u32::MAX sample rate"),
     }
 }

@@ -539,6 +539,19 @@ impl MusicalNoiseGate {
     }
 }
 
+impl std::fmt::Debug for MusicalNoiseGate {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MusicalNoiseGate")
+            .field("sample_rate", &self.sample_rate)
+            .field("threshold_db", &self.threshold_db)
+            .field("max_gain_reduction_db", &self.max_gain_reduction_db)
+            .field("enabled", &self.enabled)
+            .field("valid_gain_l", &self.valid_gain_l)
+            .field("valid_gain_r", &self.valid_gain_r)
+            .finish()
+    }
+}
+
 #[cfg(test)]
 #[path = "musical_gate_test.rs"]
 mod tests;

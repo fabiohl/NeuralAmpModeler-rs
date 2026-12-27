@@ -54,7 +54,7 @@ pub unsafe fn hsum_avx2(v: __m256) -> f32 {
 /// test override permits it; `#[target_feature]` does not itself check the CPU.
 /// No pointers are dereferenced.
 #[cfg(nam_avx512)]
-#[cfg_attr(docsrs, doc(cfg(feature = "avx512")))]
+#[cfg_attr(docsrs, doc(cfg(all(feature = "avx512", target_arch = "x86_64"))))]
 #[inline]
 #[target_feature(enable = "avx512f")]
 pub unsafe fn hsum_avx512(v: __m512) -> f32 {
@@ -107,7 +107,7 @@ pub unsafe fn horizontal_sum_avx2(ptr: *const f32, len: usize) -> f32 {
 /// CPU supports AVX-512F; reachable dispatch is gated by `has_full_avx512()`
 /// (F+VL+BW+DQ) or a validated test override, not by `#[target_feature]`.
 #[cfg(nam_avx512)]
-#[cfg_attr(docsrs, doc(cfg(feature = "avx512")))]
+#[cfg_attr(docsrs, doc(cfg(all(feature = "avx512", target_arch = "x86_64"))))]
 #[target_feature(enable = "avx512f")]
 pub unsafe fn horizontal_sum_avx512(ptr: *const f32, len: usize) -> f32 {
     let mut i = 0;

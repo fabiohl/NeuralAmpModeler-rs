@@ -206,8 +206,7 @@ mod tests {
         let data = parse_nam_json(&container_with_submodel(&linear_submodel("0.4.0")))
             .expect("root container must parse");
         let err = super::build_container(&data, false)
-            .err()
-            .expect("submodel 0.4.0 must be rejected before build_model");
+            .expect_err("submodel 0.4.0 must be rejected before build_model");
         assert_eq!(
             err.code(),
             NamErrorCode::NamJsonUnsupportedVersion,
@@ -226,8 +225,7 @@ mod tests {
         let data =
             parse_nam_json(&container_with_submodel(&wavenet)).expect("root container must parse");
         let err = super::build_container(&data, false)
-            .err()
-            .expect("submodel above MAX_LAYERS must be rejected before build_model");
+            .expect_err("submodel above MAX_LAYERS must be rejected before build_model");
         assert_eq!(
             err.code(),
             NamErrorCode::NamJsonUnsupportedTopology,

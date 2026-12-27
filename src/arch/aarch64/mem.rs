@@ -10,6 +10,8 @@
 use super::{__m128, __m128i, __m256, __m256i, f32x4_from_array, i32x4_to_array};
 use core::arch::aarch64::*;
 
+/// # Safety
+/// `mem_addr` must be valid for reading 8 `f32` values (no alignment required on NEON).
 #[inline]
 #[target_feature(enable = "neon")]
 pub unsafe fn _mm256_loadu_ps(mem_addr: *const f32) -> __m256 {
@@ -18,6 +20,8 @@ pub unsafe fn _mm256_loadu_ps(mem_addr: *const f32) -> __m256 {
     unsafe { __m256(vld1q_f32(mem_addr), vld1q_f32(mem_addr.add(4))) }
 }
 
+/// # Safety
+/// `mem_addr` must be valid for reading 8 `f32` values (aligned on x86; no alignment required on NEON).
 #[inline]
 #[target_feature(enable = "neon")]
 pub unsafe fn _mm256_load_ps(mem_addr: *const f32) -> __m256 {
@@ -26,6 +30,8 @@ pub unsafe fn _mm256_load_ps(mem_addr: *const f32) -> __m256 {
     unsafe { _mm256_loadu_ps(mem_addr) }
 }
 
+/// # Safety
+/// `mem_addr` must be valid for writing 8 `f32` values (no alignment required on NEON).
 #[inline]
 #[target_feature(enable = "neon")]
 pub unsafe fn _mm256_storeu_ps(mem_addr: *mut f32, a: __m256) {
@@ -37,6 +43,8 @@ pub unsafe fn _mm256_storeu_ps(mem_addr: *mut f32, a: __m256) {
     }
 }
 
+/// # Safety
+/// `mem_addr` must be valid for writing 8 `f32` values (aligned on x86; no alignment required on NEON).
 #[inline]
 #[target_feature(enable = "neon")]
 pub unsafe fn _mm256_store_ps(mem_addr: *mut f32, a: __m256) {
@@ -59,6 +67,8 @@ pub fn _mm256_broadcast_ps(a: &__m128) -> __m256 {
     __m256(*a, *a)
 }
 
+/// # Safety
+/// `mem_addr` must be valid for reading 4 `f32` values (no alignment required on NEON).
 #[inline]
 #[target_feature(enable = "neon")]
 pub unsafe fn _mm_loadu_ps(mem_addr: *const f32) -> __m128 {
@@ -67,6 +77,8 @@ pub unsafe fn _mm_loadu_ps(mem_addr: *const f32) -> __m128 {
     unsafe { vld1q_f32(mem_addr) }
 }
 
+/// # Safety
+/// `mem_addr` must be valid for writing 4 `f32` values (no alignment required on NEON).
 #[inline]
 #[target_feature(enable = "neon")]
 pub unsafe fn _mm_storeu_ps(mem_addr: *mut f32, a: __m128) {
@@ -75,6 +87,8 @@ pub unsafe fn _mm_storeu_ps(mem_addr: *mut f32, a: __m128) {
     unsafe { vst1q_f32(mem_addr, a) }
 }
 
+/// # Safety
+/// `mem_addr` must be valid for reading 1 `f32` value (no alignment required on NEON).
 #[inline]
 #[target_feature(enable = "neon")]
 pub unsafe fn _mm_load1_ps(mem_addr: *const f32) -> __m128 {
@@ -84,6 +98,9 @@ pub unsafe fn _mm_load1_ps(mem_addr: *const f32) -> __m128 {
 }
 
 /// Stores lane 0 only.
+///
+/// # Safety
+/// `mem_addr` must be valid for writing 1 `f32` value (no alignment required on NEON).
 #[inline]
 #[target_feature(enable = "neon")]
 pub unsafe fn _mm_store_ss(mem_addr: *mut f32, a: __m128) {
@@ -92,6 +109,8 @@ pub unsafe fn _mm_store_ss(mem_addr: *mut f32, a: __m128) {
     unsafe { vst1q_lane_f32::<0>(mem_addr, a) }
 }
 
+/// # Safety
+/// `mem_addr` must be valid for reading 32 bytes (no alignment required on NEON).
 #[inline]
 #[target_feature(enable = "neon")]
 pub unsafe fn _mm256_loadu_si256(mem_addr: *const __m256i) -> __m256i {
@@ -101,6 +120,8 @@ pub unsafe fn _mm256_loadu_si256(mem_addr: *const __m256i) -> __m256i {
     unsafe { __m256i(vld1q_s32(p), vld1q_s32(p.add(4))) }
 }
 
+/// # Safety
+/// `mem_addr` must be valid for reading 16 bytes (no alignment required on NEON).
 #[inline]
 #[target_feature(enable = "neon")]
 pub unsafe fn _mm_loadu_si128(mem_addr: *const __m128i) -> __m128i {
@@ -109,6 +130,8 @@ pub unsafe fn _mm_loadu_si128(mem_addr: *const __m128i) -> __m128i {
     unsafe { vld1q_s32(mem_addr as *const i32) }
 }
 
+/// # Safety
+/// `mem_addr` must be valid for writing 16 bytes (no alignment required on NEON).
 #[inline]
 #[target_feature(enable = "neon")]
 pub unsafe fn _mm_storeu_si128(mem_addr: *mut __m128i, a: __m128i) {
@@ -118,6 +141,9 @@ pub unsafe fn _mm_storeu_si128(mem_addr: *mut __m128i, a: __m128i) {
 }
 
 /// Loads 64 bits into the low half; the high half is zero.
+///
+/// # Safety
+/// `mem_addr` must be valid for reading 8 bytes (no alignment required on NEON).
 #[inline]
 #[target_feature(enable = "neon")]
 pub unsafe fn _mm_loadu_si64(mem_addr: *const u8) -> __m128i {
@@ -129,6 +155,9 @@ pub unsafe fn _mm_loadu_si64(mem_addr: *const u8) -> __m128i {
 /// Loads lane `i` from `mem_addr + i` where the sign bit of `mask` lane `i` is
 /// set, else 0. Masked-off lanes are never read, so the access may end before
 /// the full 8-lane span (the x86 fault-suppression contract).
+///
+/// # Safety
+/// For every lane `i` whose sign bit in `mask` is set, `mem_addr.add(i)` must be valid for reading an `f32`.
 #[inline]
 #[target_feature(enable = "neon")]
 pub unsafe fn _mm256_maskload_ps(mem_addr: *const f32, mask: __m256i) -> __m256 {
@@ -162,6 +191,9 @@ pub unsafe fn _mm256_maskload_ps(mem_addr: *const f32, mask: __m256i) -> __m256 
 
 /// Stores lane `i` to `mem_addr + i` where the sign bit of `mask` lane `i` is
 /// set; masked-off addresses are never written.
+///
+/// # Safety
+/// For every lane `i` whose sign bit in `mask` is set, `mem_addr.add(i)` must be valid for writing an `f32`.
 #[inline]
 #[target_feature(enable = "neon")]
 pub unsafe fn _mm256_maskstore_ps(mem_addr: *mut f32, mask: __m256i, a: __m256) {
@@ -181,6 +213,9 @@ pub unsafe fn _mm256_maskstore_ps(mem_addr: *mut f32, mask: __m256i, a: __m256) 
 }
 
 /// Lane `i` = `*(base_addr as *const u8).offset(vindex[i] * scale)` as `f32`.
+///
+/// # Safety
+/// For every lane `i`, `(base_addr as *const u8).offset(vindex[i] as isize * scale as isize)` must be valid for reading an `f32`.
 #[inline]
 #[target_feature(enable = "neon")]
 pub unsafe fn _mm256_i32gather_ps(base_addr: *const f32, vindex: __m256i, scale: i32) -> __m256 {

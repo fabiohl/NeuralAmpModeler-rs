@@ -16,7 +16,7 @@ fn sample_header() -> ParityVectorHeader {
         signal_seed: 42,
         signal_len: 128,
         dsp_mode: DspMode::Live,
-        channel_mode: ChannelMode::Mono,
+        channel_mode: VectorChannelMode::Mono,
         sample_rate: 48000,
         block_size: 64,
         initial_state: InitialState::Prewarmed,

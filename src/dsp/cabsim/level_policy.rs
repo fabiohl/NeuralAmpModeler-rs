@@ -30,7 +30,9 @@ pub const IR_LEVEL_REFERENCE_BANDWIDTH_HZ: f64 = 48_000.0;
 
 /// Level policy applied to a cabinet impulse response before convolution.
 #[non_exhaustive]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize,
+)]
 #[serde(rename_all = "kebab-case")]
 pub enum IrLevelPolicy {
     /// Continuous K-weighted loudness normalization (ITU-R BS.1770-4).

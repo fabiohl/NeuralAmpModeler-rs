@@ -49,7 +49,7 @@ pub(crate) const WAVENET_CROSSFADE_MAX_STATES: usize = 1024;
 
 /// Manual slim override — forces a fixed quality level, bypassing the FSM.
 #[non_exhaustive]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[repr(u8)]
 pub enum SlimOverride {
     /// FSM decides quality level automatically.
@@ -74,7 +74,7 @@ impl SlimOverride {
 
 /// Adaptive compute mode — user-facing parameter.
 #[non_exhaustive]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[repr(u8)]
 pub enum AdaptiveComputeMode {
     /// Adaptive compute disabled (passthrough).
@@ -1019,6 +1019,24 @@ impl AdaptiveCompute {
         let skip = (total_layers as f32 * self.wavenet_skip_fraction_for_state(state_to_use))
             .round() as usize;
         total_layers.saturating_sub(skip).max(1)
+    }
+}
+
+impl std::fmt::Debug for AdaptiveCompute {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AdaptiveCompute")
+            .field("state", &self.state)
+            .field("prev_state", &self.prev_state)
+            .field("mode", &self.mode)
+            .field("slim_override", &self.slim_override)
+            .field("crossfade", &self.crossfade)
+            .field("overload_counter", &self.overload_counter)
+            .field("recovery_counter", &self.recovery_counter)
+            .field("wavenet_full_ch", &self.wavenet_full_ch)
+            .field("wavenet_slimmable_capable", &self.wavenet_slimmable_capable)
+            .field("wavenet_mono_rt", &self.wavenet_mono_rt)
+            .field("wavenet_rt_target_ch", &self.wavenet_rt_target_ch)
+            .finish()
     }
 }
 

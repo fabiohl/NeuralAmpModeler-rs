@@ -7,6 +7,7 @@
 //! The resulting [`CabSimLoadedIr`](crate::dsp::cabsim::loader::CabSimLoadedIr) is transferred to the RT callback via lock-free SPSC,
 //! following the same pattern as `NamResampler` swapping.
 
+use super::adapter::CabSimPairError;
 use super::ir_parse;
 use super::ir_resample;
 use super::level_policy::{
@@ -14,12 +15,12 @@ use super::level_policy::{
 };
 use log::info;
 
-use std::io;
 use std::path::Path;
 
 /// A mono or stereo WAV IR with physical sample-rate resampling and level policy applied.
 ///
 /// All operations are strictly off-RT.
+#[derive(Clone)]
 #[non_exhaustive]
 pub struct CabSimLoadedIr {
     /// Deinterleaved left (or mono) channel at `sample_rate`.
@@ -40,10 +41,11 @@ impl CabSimLoadedIr {
     /// Loads a mono or stereo WAV IR from `path` (off-RT only).
     #[cold]
     pub fn load_from_path(
-        path: &Path,
+        path: impl AsRef<Path>,
         target_rate: u32,
         policy: IrLevelPolicy,
-    ) -> io::Result<Box<Self>> {
+    ) -> Result<Self, CabSimPairError> {
+        let path = path.as_ref();
         let data = ir_parse::read_file(path)?;
         info!(
             "[Loader] Loading policy-aware IR from \"{}\" ({} bytes, target_rate={} Hz, policy={})",
@@ -69,7 +71,7 @@ impl CabSimLoadedIr {
         data: &[u8],
         target_rate: u32,
         policy: IrLevelPolicy,
-    ) -> io::Result<Box<Self>> {
+    ) -> Result<Self, CabSimPairError> {
         let (mut left, right, original_rate) = ir_parse::parse_wav_stereo(data)?;
         let needs_resample = target_rate != 0 && target_rate != original_rate;
         let effective_rate = if needs_resample {
@@ -118,14 +120,27 @@ impl CabSimLoadedIr {
             applied_gain_db
         );
 
-        Ok(Box::new(Self {
+        Ok(Self {
             samples_l: left,
             samples_r: right,
             sample_rate: effective_rate,
             original_rate,
             policy,
             applied_gain_db,
-        }))
+        })
+    }
+}
+
+impl std::fmt::Debug for CabSimLoadedIr {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CabSimLoadedIr")
+            .field("samples_l_len", &self.samples_l.len())
+            .field("samples_r_len", &self.samples_r.as_ref().map(Vec::len))
+            .field("sample_rate", &self.sample_rate)
+            .field("original_rate", &self.original_rate)
+            .field("policy", &self.policy)
+            .field("applied_gain_db", &self.applied_gain_db)
+            .finish()
     }
 }
 

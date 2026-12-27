@@ -26,27 +26,27 @@
 /// Fundamental constants and shared state types (`WaveNetLayerState`, `WavenetProcessContext`).
 pub mod common;
 /// Static causal dilated 1D convolution (`Conv1d`).
-pub mod conv1d;
+pub(crate) mod conv1d;
 /// Dual-frame temporal-tiling kernel for static `Conv1d`.
-pub mod conv1d_dual;
+pub(crate) mod conv1d_dual;
 /// Runtime-dimensional causal dilated 1D convolution (`Conv1dDyn`).
-pub mod conv1d_dyn;
+pub(crate) mod conv1d_dyn;
 /// Dual-frame kernel for Conv1dDyn (Temporal-Tiling dual-frame processing).
-pub mod conv1d_dyn_dual;
+pub(crate) mod conv1d_dyn_dual;
 /// F32-native dot-product helpers (standalone functions).
-pub mod conv_input;
+pub(crate) mod conv_input;
 /// Static 1x1 dense layer (`DenseLayer<IN, OUT>`).
-pub mod dense;
+pub(crate) mod dense;
 /// Runtime-dimensional 1x1 dense layer (`DenseLayerDyn`).
-pub mod dense_dyn;
+pub(crate) mod dense_dyn;
 /// Static WaveNet layer (`WaveNetLayer<COND, CH, K>`).
-pub mod layer;
+pub(crate) mod layer;
 /// Static WaveNet layer array (`WaveNetLayerArray<IN, COND, CH, K, HEAD>`).
-pub mod layer_array;
+pub(crate) mod layer_array;
 /// Runtime-dimensional WaveNet layer array (`WaveNetLayerArrayDyn`).
-pub mod layer_array_dyn;
+pub(crate) mod layer_array_dyn;
 /// Runtime-dimensional WaveNet layer (`WaveNetLayerDyn`).
-pub mod layer_dyn;
+pub(crate) mod layer_dyn;
 /// Static model (`WaveNetModel<CH, K, HEAD>`).
 pub mod model;
 /// Runtime-dimensional model (`WaveNetModelDyn`).

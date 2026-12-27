@@ -273,7 +273,7 @@ pub fn compute_energy_stereo_avx2(l: &[f32], r: &[f32]) -> (f32, bool) {
 /// inlining) is an unsafe operation and requires an `unsafe` block; the caller
 /// must guarantee the CPU supports AVX-512F.
 #[cfg(nam_avx512)]
-#[cfg_attr(docsrs, doc(cfg(feature = "avx512")))]
+#[cfg_attr(docsrs, doc(cfg(all(feature = "avx512", target_arch = "x86_64"))))]
 #[target_feature(enable = "avx512f")]
 pub fn compute_energy_stereo_avx512(l: &[f32], r: &[f32]) -> (f32, bool) {
     let len = core::cmp::min(l.len(), r.len());
@@ -357,7 +357,7 @@ pub fn compute_energy_stereo_avx512(l: &[f32], r: &[f32]) -> (f32, bool) {
 /// inlining) is an unsafe operation and requires an `unsafe` block; the caller
 /// must guarantee the CPU supports AVX-512F.
 #[cfg(nam_avx512)]
-#[cfg_attr(docsrs, doc(cfg(feature = "avx512")))]
+#[cfg_attr(docsrs, doc(cfg(all(feature = "avx512", target_arch = "x86_64"))))]
 #[target_feature(enable = "avx512f")]
 pub fn compute_energy_avx512(data: &[f32]) -> (f32, bool) {
     let len = data.len();

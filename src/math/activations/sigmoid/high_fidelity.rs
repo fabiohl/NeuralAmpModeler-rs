@@ -16,7 +16,7 @@
 //! Coefficients in `crate::math::constants` (`POLY_*`).
 
 #[cfg(nam_avx512)]
-#[cfg_attr(docsrs, doc(cfg(feature = "avx512")))]
+#[cfg_attr(docsrs, doc(cfg(all(feature = "avx512", target_arch = "x86_64"))))]
 pub use super::high_fidelity_avx512::*;
 use crate::arch::simd::*;
 use crate::math::constants::*;

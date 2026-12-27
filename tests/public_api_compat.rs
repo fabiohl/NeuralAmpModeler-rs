@@ -303,3 +303,141 @@ fn load_failure_is_send_sync_error() {
     assert_bounds::<neural_amp_modeler_rs::loader::LoadFailure>();
     assert_bounds::<neural_amp_modeler_rs::loader::LoadError>();
 }
+
+#[cfg(feature = "testing")]
+#[test]
+fn prelude_and_testing_channel_mode_do_not_collide() {
+    use neural_amp_modeler_rs::prelude::*;
+    use neural_amp_modeler_rs::testing::*;
+
+    let loader_mode = ChannelMode::Mono;
+    let vector_mode = VectorChannelMode::Mono;
+    assert_eq!(
+        loader_mode,
+        neural_amp_modeler_rs::loader::ChannelMode::Mono
+    );
+    assert_eq!(
+        vector_mode,
+        neural_amp_modeler_rs::testing::vector_protocol::VectorChannelMode::Mono
+    );
+}
+
+#[test]
+fn prelude_and_tier2_types_implement_debug() {
+    use neural_amp_modeler_rs::common::spsc::{
+        CabSimSwapPayload, GcOverflowBuffer, ParamPayload, ResamplerSwapPayload, RtStatusFlags,
+        SlimModelPair,
+    };
+    use neural_amp_modeler_rs::dsp::pipeline::DspPipelineContext;
+    use neural_amp_modeler_rs::dsp::telemetry::LatencyHistogram;
+    use neural_amp_modeler_rs::prelude::*;
+
+    fn assert_debug<T: std::fmt::Debug>() {}
+
+    // Tier 1 / prelude
+    assert_debug::<StaticModel>();
+    assert_debug::<CabSimPair>();
+    assert_debug::<CabSimAdapter>();
+    assert_debug::<CabSimLoadedIr>();
+    assert_debug::<ConvEngine>();
+    assert_debug::<NamResampler>();
+    assert_debug::<StreamingResampleBuffer>();
+    assert_debug::<OversampleEngine>();
+    assert_debug::<SriModelBank>();
+    assert_debug::<UnifiedNoiseGate>();
+    assert_debug::<MusicalNoiseGate>();
+    assert_debug::<OutputLimiter>();
+
+    // Tier 2
+    assert_debug::<ParamPayload>();
+    assert_debug::<ResamplerSwapPayload>();
+    assert_debug::<CabSimSwapPayload>();
+    assert_debug::<SlimModelPair>();
+    assert_debug::<RtStatusFlags>();
+    assert_debug::<AdaptiveCompute>();
+    assert_debug::<DspPipelineContext<'_>>();
+    assert_debug::<GcOverflowBuffer>();
+    assert_debug::<LatencyHistogram>();
+}
+
+#[test]
+fn enums_implement_hash_serde_and_cabsim_ir_is_clone() {
+    use neural_amp_modeler_rs::prelude::*;
+    use std::hash::Hash;
+
+    fn assert_hash<T: Hash>() {}
+    fn assert_serde<T: serde::Serialize + for<'de> serde::Deserialize<'de>>() {}
+    fn assert_clone<T: Clone>() {}
+
+    assert_hash::<NamErrorCode>();
+    assert_hash::<OversampleFactor>();
+    assert_hash::<OutputLimitPolicy>();
+    assert_hash::<SlimOverride>();
+    assert_hash::<AdaptiveComputeMode>();
+    assert_hash::<NoiseGateMode>();
+    assert_hash::<IrLevelPolicy>();
+    assert_hash::<OutputMode>();
+    assert_hash::<ChannelMode>();
+    assert_hash::<PrewarmPolicy>();
+    assert_hash::<GatingMode>();
+    assert_hash::<ActivationPrecision>();
+
+    assert_serde::<NoiseGateMode>();
+    assert_serde::<OutputMode>();
+    assert_serde::<ChannelMode>();
+    assert_serde::<PrewarmPolicy>();
+
+    assert_clone::<CabSimLoadedIr>();
+
+    let mode_json = serde_json::to_string(&ChannelMode::DualMono).unwrap();
+    assert_eq!(
+        serde_json::from_str::<ChannelMode>(&mode_json).unwrap(),
+        ChannelMode::DualMono
+    );
+    let prewarm_json = serde_json::to_string(&PrewarmPolicy::SkipInitial).unwrap();
+    assert_eq!(
+        serde_json::from_str::<PrewarmPolicy>(&prewarm_json).unwrap(),
+        PrewarmPolicy::SkipInitial
+    );
+    let gate_json = serde_json::to_string(&NoiseGateMode::EcoSilence).unwrap();
+    assert_eq!(
+        serde_json::from_str::<NoiseGateMode>(&gate_json).unwrap(),
+        NoiseGateMode::EcoSilence
+    );
+    let out_json = serde_json::to_string(&OutputMode::Calibrated).unwrap();
+    assert_eq!(
+        serde_json::from_str::<OutputMode>(&out_json).unwrap(),
+        OutputMode::Calibrated
+    );
+}
+
+#[test]
+fn onboarding_ergonomics_and_prelude_exports_compile() {
+    use neural_amp_modeler_rs::LoadFailure as RootLoadFailure;
+    use neural_amp_modeler_rs::prelude::*;
+
+    // Prelude re-exports
+    let _: Option<AdaptiveCompute> = None;
+    let _: Option<NamDiagnostic> = None;
+    let _: Option<ModelInfo> = None;
+    let _: Option<RootLoadFailure> = None;
+
+    // `impl AsRef<Path>` on `CabSimPair::from_path` accepts `&str`.
+    let err = CabSimPair::from_path(
+        "/nonexistent/missing_ir.wav",
+        48_000,
+        IrLevelPolicy::LoudnessNormalized,
+        128,
+    );
+    assert!(err.is_err());
+
+    // `load_detailed_with_system_capture` returns `LoadFailure`, and
+    // `LoadedModelPair::model_info` accepts `&str`.
+    let json = br#"{"version":"0.7.0","architecture":"Linear",
+        "config":{"receptive_field":1,"bias":false},"weights":[1.0]}"#;
+    let pair = ModelLoader::from_bytes_named(json, "unit.nam")
+        .load_detailed_with_system_capture()
+        .expect("synthetic linear model should load");
+    let info = pair.model_info("models/unit.nam");
+    assert_eq!(info.path_basename, "unit.nam");
+}

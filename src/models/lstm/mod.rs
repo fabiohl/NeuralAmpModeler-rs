@@ -25,15 +25,15 @@ use super::NamModel;
 use super::sealed;
 
 /// Head linear projection helpers for LSTM hidden states.
-pub mod head_projection;
+pub(crate) mod head_projection;
 /// Const-generic single LSTM layer (`LstmLayer`).
-pub mod layer;
+pub(crate) mod layer;
 /// Runtime-dimensioned LSTM layer (`LstmLayerDyn`).
-pub mod layer_dyn;
+pub(crate) mod layer_dyn;
 /// SIMD and scalar inner kernels for dynamic LSTM layers.
-pub mod layer_dyn_kernels;
+pub(crate) mod layer_dyn_kernels;
 /// Const-generic SIMD and scalar inner kernels for static LSTM layers.
-pub mod layer_kernels;
+pub(crate) mod layer_kernels;
 /// Single-layer const-generic LSTM model (`LstmModel1`).
 pub mod model1;
 /// Two-layer pipelined const-generic LSTM model (`LstmModel2`).
@@ -41,7 +41,7 @@ pub mod model2;
 /// Runtime-dimensioned multi-layer LSTM model (`LstmModelDyn`).
 pub mod model_dyn;
 /// LSTM zero-input stabilization (`LstmLike` and split prewarm helpers).
-pub mod prewarm;
+pub(crate) mod prewarm;
 
 // =============================================================================
 // Re-exports — Public Structs

@@ -65,7 +65,9 @@ pub(crate) const HB_DELAY: usize = HB_TAPS / 2;
 
 /// Oversampling factor.
 #[non_exhaustive]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize,
+)]
 pub enum OversampleFactor {
     /// No oversampling — pass-through with zero overhead.
     #[default]
@@ -536,6 +538,17 @@ impl OsEnginePair {
     pub fn with_sri(mut self, sri: SriBankPair) -> Self {
         self.sri = Some(sri);
         self
+    }
+}
+
+impl std::fmt::Debug for OversampleEngine {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OversampleEngine")
+            .field("factor", &self.factor)
+            .field("max_samples", &self.max_samples)
+            .field("latency_samples", &self.latency_samples())
+            .field("is_bypass", &self.is_bypass())
+            .finish()
     }
 }
 

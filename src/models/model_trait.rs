@@ -41,7 +41,7 @@ const STACK_CHANNEL_PTRS: usize = 16;
 /// # Lifecycle & Execution Flow
 ///
 /// 1. **Off-RT Instantiation & Prewarming:**
-///    Models are constructed outside the real-time audio thread via [`loader::load_and_build_model`](crate::loader::load_and_build_model)
+///    Models are constructed outside the real-time audio thread via [`ModelLoader`](crate::loader::ModelLoader)
 ///    or concrete architecture constructors. During instantiation, weights are packed into
 ///    64-byte aligned SIMD structures (`AlignedVec<f32>`), internal history state buffers are
 ///    allocated, and [`prewarm`](NamModel::prewarm) is executed to prime dilated convolution
@@ -112,7 +112,7 @@ pub trait NamModel: Send + Sync + sealed::Sealed {
     ///
     /// # Examples
     ///
-    /// A model obtained from [`load_and_build_model`](crate::loader::load_and_build_model)
+    /// A model obtained from [`ModelLoader`](crate::loader::ModelLoader)
     /// is driven block by block. This builds a deterministic synthetic
     /// `Lstm1x3` in memory (no file on disk), primes it with
     /// [`reset`](Self::reset), and runs a 64-sample block:

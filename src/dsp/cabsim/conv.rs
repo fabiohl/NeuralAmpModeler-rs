@@ -441,6 +441,18 @@ impl ConvEngine {
     }
 }
 
+impl std::fmt::Debug for ConvEngine {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ConvEngine")
+            .field("fft_size", &self.fft_size)
+            .field("n_bins", &self.n_bins)
+            .field("partition_size", &self.partition_size)
+            .field("num_partitions", &self.num_partitions)
+            .field("fdl_idx", &self.fdl_idx)
+            .finish()
+    }
+}
+
 #[cfg(test)]
 #[path = "conv_test.rs"]
 mod conv_test;

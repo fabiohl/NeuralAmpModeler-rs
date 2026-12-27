@@ -77,7 +77,7 @@ pub unsafe fn leaky_hard_tanh_slice_avx2(
 /// # Safety
 /// Requires AVX-512F, AVX-512VL, and FMA support.
 #[cfg(nam_avx512)]
-#[cfg_attr(docsrs, doc(cfg(feature = "avx512")))]
+#[cfg_attr(docsrs, doc(cfg(all(feature = "avx512", target_arch = "x86_64"))))]
 #[cfg_attr(
     target_arch = "x86_64",
     target_feature(enable = "avx512f,avx512vl,fma")

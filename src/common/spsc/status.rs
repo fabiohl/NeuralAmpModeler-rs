@@ -596,6 +596,66 @@ impl RtStatusFlags {
     }
 }
 
+// Off-RT diagnostic summary using `Ordering::Relaxed` loads only.
+// Do not format from the real-time audio callback.
+impl std::fmt::Debug for RtStatusFlags {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RtStatusFlags")
+            .field("status_bits", &self.status_bits.load(Ordering::Relaxed))
+            .field("flags_seen", &self.flags_seen.load(Ordering::Relaxed))
+            .field(
+                "dsp_cycle_time",
+                &self.dsp_cycle_time.load(Ordering::Relaxed),
+            )
+            .field(
+                "last_n_samples",
+                &self.last_n_samples.load(Ordering::Relaxed),
+            )
+            .field("dsp_overloads", &self.dsp_overloads.load(Ordering::Relaxed))
+            .field("xruns", &self.xruns.load(Ordering::Relaxed))
+            .field("drains", &self.drains.load(Ordering::Relaxed))
+            .field("active_rate", &self.active_rate.load(Ordering::Relaxed))
+            .field(
+                "requested_host_rate",
+                &self.requested_host_rate.load(Ordering::Relaxed),
+            )
+            .field(
+                "requested_nam_rate",
+                &self.requested_nam_rate.load(Ordering::Relaxed),
+            )
+            .field(
+                "requested_rate_generation",
+                &self.requested_rate_generation.load(Ordering::Relaxed),
+            )
+            .field(
+                "applied_rate_generation",
+                &self.applied_rate_generation.load(Ordering::Relaxed),
+            )
+            .field(
+                "requested_cabsim_generation",
+                &self.requested_cabsim_generation.load(Ordering::Relaxed),
+            )
+            .field(
+                "applied_cabsim_generation",
+                &self.applied_cabsim_generation.load(Ordering::Relaxed),
+            )
+            .field(
+                "requested_slimmable_generation",
+                &self.requested_slimmable_generation.load(Ordering::Relaxed),
+            )
+            .field(
+                "requested_os_generation",
+                &self.requested_os_generation.load(Ordering::Relaxed),
+            )
+            .field(
+                "applied_os_generation",
+                &self.applied_os_generation.load(Ordering::Relaxed),
+            )
+            .field("latency_hist", &self.latency_hist)
+            .finish()
+    }
+}
+
 impl Default for RtStatusFlags {
     fn default() -> Self {
         Self::new()

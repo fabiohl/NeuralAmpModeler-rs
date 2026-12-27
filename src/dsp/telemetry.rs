@@ -105,6 +105,24 @@ pub struct LatencyHistogram {
     sum_ns: AtomicU64,
 }
 
+// Off-RT diagnostic summary using `Ordering::Relaxed` loads only.
+// Do not format from the real-time audio callback.
+impl std::fmt::Debug for LatencyHistogram {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let total = self
+            .bins
+            .iter()
+            .map(|b| b.load(Ordering::Relaxed))
+            .sum::<u64>();
+        f.debug_struct("LatencyHistogram")
+            .field("total_count", &total)
+            .field("exact_max_ns", &self.exact_max.load(Ordering::Relaxed))
+            .field("exact_min_ns", &self.exact_min.load(Ordering::Relaxed))
+            .field("sum_ns", &self.sum_ns.load(Ordering::Relaxed))
+            .finish()
+    }
+}
+
 impl Default for LatencyHistogram {
     fn default() -> Self {
         Self::new()

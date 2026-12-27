@@ -55,6 +55,7 @@ use core::ResamplerCore;
 
 pub use core::ResamplerProgress;
 
+#[derive(Debug)]
 enum PhaseType {
     Minimum,
     Linear,
@@ -608,6 +609,17 @@ impl NamResampler {
             };
         };
         core.process_static_mono(in_l, out_l, out_r)
+    }
+}
+
+impl std::fmt::Debug for NamResampler {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("NamResampler")
+            .field("host_rate", &self.host_rate)
+            .field("nam_rate", &self.nam_rate)
+            .field("phase", &self.phase)
+            .field("is_bypass", &self.is_bypass())
+            .finish()
     }
 }
 

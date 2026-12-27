@@ -17,16 +17,16 @@
 
 /// Polynomial exp-based tanh kernels (degree-6 Taylor, ≤ 2.4e-7 error).
 /// Also exports the `simd_tanh_sigmoid_dual_poly_*` gated fusion.
-pub mod high_fidelity;
+pub(crate) mod high_fidelity;
 /// AVX-512 polynomial exp/tanh kernels (re-exported by `high_fidelity`).
 #[cfg(nam_avx512)]
-#[cfg_attr(docsrs, doc(cfg(feature = "avx512")))]
-pub mod high_fidelity_avx512;
+#[cfg_attr(docsrs, doc(cfg(all(feature = "avx512", target_arch = "x86_64"))))]
+pub(crate) mod high_fidelity_avx512;
 /// Production Padé \[5,4\] rational tanh kernels.
-pub mod production;
+pub(crate) mod production;
 
 /// Experimental / reference Padé NR2 variants retained for benchmarking.
-pub mod reference;
+pub(crate) mod reference;
 
 pub use high_fidelity::*;
 pub use production::*;

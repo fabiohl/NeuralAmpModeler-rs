@@ -140,7 +140,7 @@ pub unsafe fn simd_tanh_pade_nr1_dual_avx2(x1: __m256, x2: __m256) -> (__m256, _
 /// # Safety
 /// The caller must guarantee AVX-512F, AVX-512VL, and AVX-512DQ support.
 #[cfg(nam_avx512)]
-#[cfg_attr(docsrs, doc(cfg(feature = "avx512")))]
+#[cfg_attr(docsrs, doc(cfg(all(feature = "avx512", target_arch = "x86_64"))))]
 #[inline]
 #[cfg_attr(
     target_arch = "x86_64",
@@ -232,7 +232,7 @@ pub unsafe fn simd_tanh_pade_nr2_avx2(x: __m256) -> __m256 {
 /// # Safety
 /// The caller must guarantee AVX-512F, AVX-512VL, and AVX-512DQ support.
 #[cfg(nam_avx512)]
-#[cfg_attr(docsrs, doc(cfg(feature = "avx512")))]
+#[cfg_attr(docsrs, doc(cfg(all(feature = "avx512", target_arch = "x86_64"))))]
 #[inline]
 #[cfg_attr(
     target_arch = "x86_64",
