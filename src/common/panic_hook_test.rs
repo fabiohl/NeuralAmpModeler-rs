@@ -340,9 +340,16 @@ fn test_deferred_slots_saturate_and_flush_persists_once() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+fn env_flag_is_true(key: &str) -> bool {
+    std::env::var(key).is_ok_and(|v| {
+        let v = v.trim();
+        v == "1" || v.eq_ignore_ascii_case("true")
+    })
+}
+
 #[test]
 fn test_rt_thread_panic_defers_disk_io_until_flush() {
-    if std::env::var_os("NAM_PANIC_RT_CHILD").is_some() {
+    if env_flag_is_true("NAM_PANIC_RT_CHILD") {
         rt_panic_child_body();
         return;
     }
@@ -400,7 +407,7 @@ fn rt_panic_child_body() {
 
 #[test]
 fn test_rt_panic_skips_previous_hook_and_defers() {
-    if std::env::var_os("NAM_PANIC_RT_HOOK_CHILD").is_some() {
+    if env_flag_is_true("NAM_PANIC_RT_HOOK_CHILD") {
         rt_hook_skip_child_body();
         return;
     }

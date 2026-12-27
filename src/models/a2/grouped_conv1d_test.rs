@@ -1220,7 +1220,7 @@ fn new_rejects_long_bias_when_do_bias_true() {
 
 #[test]
 fn new_accepts_exact_bias_and_matches_reference() {
-    // R-18: bias exato com do_bias=true constrói e mantém paridade com referência
+    // R-18: exact bias with do_bias=true builds and preserves parity with the reference.
     let in_ch = 8;
     let out_ch = 4;
     let kernel = 3;

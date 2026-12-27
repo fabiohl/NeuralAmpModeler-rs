@@ -421,8 +421,6 @@ pub enum LinearImplementation {
     Fft,
 }
 
-impl LinearImplementation {}
-
 impl std::str::FromStr for LinearImplementation {
     type Err = ();
 

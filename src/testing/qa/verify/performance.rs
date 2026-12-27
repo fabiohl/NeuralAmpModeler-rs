@@ -12,8 +12,11 @@ use super::{REGRESSION_GATE_PHASE, phase_status};
 fn isa_family_incompatible(contract_isa: &str, report_isa: &str) -> bool {
     let c = contract_isa.to_ascii_lowercase();
     let r = report_isa.to_ascii_lowercase();
-    if c.is_empty() || r.is_empty() || r == "unknown" || c == "unknown" {
+    if c.is_empty() || c == "unknown" {
         return false;
+    }
+    if r.is_empty() || r == "unknown" {
+        return true;
     }
     let arch_mismatch = (c.contains("x86") && r.contains("aarch64"))
         || (c.contains("aarch64") && r.contains("x86"));
@@ -80,20 +83,28 @@ pub(super) fn verify_performance_domain(
             };
             let is_engine_backend_incompatible =
                 match (&contract.provenance.engine_backend, &meta.engine_backend) {
-                    (Some(cb), Some(rb)) => !cb.trim().eq_ignore_ascii_case(rb.trim()),
-                    _ => false,
+                    (Some(cb), Some(rb)) => {
+                        let rb_trim = rb.trim();
+                        rb_trim.is_empty()
+                            || rb_trim.eq_ignore_ascii_case("unknown")
+                            || !cb.trim().eq_ignore_ascii_case(rb_trim)
+                    }
+                    (Some(_), None) => true,
+                    (None, _) => false,
                 };
             let is_rustc_incompatible = {
                 let contract_rustc = contract.provenance.rustc.trim();
+                let contract_has_rustc =
+                    !contract_rustc.is_empty() && !contract_rustc.eq_ignore_ascii_case("unknown");
                 match meta.rustc_version.as_deref().map(str::trim) {
                     Some(report_rustc)
-                        if !contract_rustc.is_empty()
-                            && !contract_rustc.eq_ignore_ascii_case("unknown")
+                        if contract_has_rustc
                             && !report_rustc.is_empty()
                             && !report_rustc.eq_ignore_ascii_case("unknown") =>
                     {
                         contract_rustc != report_rustc
                     }
+                    _ if contract_has_rustc => true,
                     _ => false,
                 }
             };
@@ -151,8 +162,9 @@ pub(super) fn verify_performance_domain(
             continue;
         };
         let baseline_us = entry.median_latency_us;
-        let limit_us =
-            (baseline_us * envelopes.latency_mult).max(baseline_us + envelopes.latency_floor_us);
+        let batch_div = entry.batch_factor.unwrap_or(1).max(1) as f64;
+        let effective_floor_us = envelopes.latency_floor_us / batch_div;
+        let limit_us = (baseline_us * envelopes.latency_mult).max(baseline_us + effective_floor_us);
         if record.median_latency_us > limit_us {
             perf_violations += 1;
             perf_checks.push(PerfCheck {
@@ -370,6 +382,42 @@ mod tests {
             PerformanceVerdict::NotVerified
         );
 
+        // Missing engine_backend when contract specifies one -> fail-closed NotVerified.
+        let mut missing_backend = base_report("PASS");
+        let meta = missing_backend.build_metadata.as_mut().unwrap();
+        meta.cpu_model = Some("AMD Ryzen 7 5700U".into());
+        meta.effective_isa = "x86-64-v3 (AVX2/FMA/F16C/BMI)".into();
+        meta.engine_backend = None;
+        meta.rustc_version = Some("rustc 1.100.1 (20ddd0171 2026-11-25)".into());
+        assert_eq!(
+            verify_performance_domain(&contract, &missing_backend).1,
+            PerformanceVerdict::NotVerified
+        );
+
+        // Missing/unknown rustc_version when contract specifies one -> fail-closed NotVerified.
+        let mut missing_rustc = base_report("PASS");
+        let meta = missing_rustc.build_metadata.as_mut().unwrap();
+        meta.cpu_model = Some("AMD Ryzen 7 5700U".into());
+        meta.effective_isa = "x86-64-v3 (AVX2/FMA/F16C/BMI)".into();
+        meta.engine_backend = Some("AVX2".into());
+        meta.rustc_version = Some("unknown".into());
+        assert_eq!(
+            verify_performance_domain(&contract, &missing_rustc).1,
+            PerformanceVerdict::NotVerified
+        );
+
+        // Unknown effective_isa when contract specifies one -> fail-closed NotVerified.
+        let mut unknown_isa = base_report("PASS");
+        let meta = unknown_isa.build_metadata.as_mut().unwrap();
+        meta.cpu_model = Some("AMD Ryzen 7 5700U".into());
+        meta.effective_isa = "unknown".into();
+        meta.engine_backend = Some("AVX2".into());
+        meta.rustc_version = Some("rustc 1.100.1 (20ddd0171 2026-11-25)".into());
+        assert_eq!(
+            verify_performance_domain(&contract, &unknown_isa).1,
+            PerformanceVerdict::NotVerified
+        );
+
         // Matching provenance passes.
         let mut ok_report = base_report("PASS");
         let meta = ok_report.build_metadata.as_mut().unwrap();
@@ -381,5 +429,20 @@ mod tests {
             verify_performance_domain(&contract, &ok_report).1,
             PerformanceVerdict::Ok
         );
+    }
+
+    #[test]
+    fn batched_microbench_scales_latency_floor_by_batch_factor() {
+        let mut contract = sample_contract();
+        contract.performance[0].median_latency_us = 0.03;
+        contract.performance[0].batch_factor = Some(64);
+        let mut report = base_report("PASS");
+        report.latency[0].median_latency_us = 0.06; // 2x regression, previously masked by +0.05 floor
+        let (checks, verdict) = verify_performance_domain(&contract, &report);
+        assert!(matches!(
+            verdict,
+            PerformanceVerdict::Fail { violations: 1 }
+        ));
+        assert!(matches!(checks[0].result, PerfResult::Regressed { .. }));
     }
 }

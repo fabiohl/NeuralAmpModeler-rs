@@ -155,7 +155,8 @@ impl ActivationType {
     /// the CPU ISA capabilities (guaranteed by the top-level `dispatch_simd!`).
     #[inline(always)]
     pub unsafe fn apply_simd<M: SimdMath>(&self, data: &mut [f32]) {
-        // activation_precision() lida uma vez por bloco para evitar leitura de TLS por frame — padrão adotado do caminho LSTM (layer_kernels.rs:36-42).
+        // Read `activation_precision()` once per call to avoid per-frame TLS reads,
+        // mirroring the hoisting pattern in LSTM `layer_kernels.rs:36-42`.
         let is_hf = crate::math::activations::activation_precision()
             == crate::math::activations::ActivationPrecision::Standard;
         // SAFETY: `data` is a valid mutable slice from the caller of this

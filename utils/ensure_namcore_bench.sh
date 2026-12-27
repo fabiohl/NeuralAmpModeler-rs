@@ -60,12 +60,13 @@ ensure_namcore_bench() {
 
 lib_init >&2
 phase bench >&2
-if dir=$(ensure_namcore_bench); then
+rc=0; set +e
+dir=$(ensure_namcore_bench); rc=$?; set -e
+if [ "$rc" -eq 0 ]; then
   emit "PHASE: bench PASS" >&2
   printf '%s\n' "$dir"
   finish >&2 || exit 1
 else
-  rc=$?
   FAILS+=(bench); emit "PHASE: bench FAIL rc=$rc" >&2
   finish >&2 || true
   exit "$rc"

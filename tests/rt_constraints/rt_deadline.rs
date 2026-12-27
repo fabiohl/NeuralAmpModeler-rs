@@ -190,10 +190,9 @@ fn emit_and_assert(label: &str, stats: &DeadlineStats) {
                  reason=\"debug_build_assertions_disabled\" violations={}/{} max={}μs",
                 stats.violations, stats.total_blocks, stats.exact_max_us,
             );
-            let strict = std::env::var("NAM_RT_STRICT").is_ok_and(|v| {
-                let v = v.trim();
-                v == "1" || v.eq_ignore_ascii_case("true")
-            });
+            let strict = super::rt_jitter_gate::parse_rt_strict(
+                std::env::var("NAM_RT_STRICT").ok().as_deref(),
+            );
             if strict {
                 panic!(
                     "[STRICT] [{label}] RT deadline assertions disabled in debug build under NAM_RT_STRICT=1 — \
@@ -224,10 +223,8 @@ fn emit_and_assert(label: &str, stats: &DeadlineStats) {
             "[{label}] INCONCLUSIVE_ENVIRONMENT — tail/max values not certified \
              (environment preconditions not met)"
         );
-        let strict = std::env::var("NAM_RT_STRICT").is_ok_and(|v| {
-            let v = v.trim();
-            v == "1" || v.eq_ignore_ascii_case("true")
-        });
+        let strict =
+            super::rt_jitter_gate::parse_rt_strict(std::env::var("NAM_RT_STRICT").ok().as_deref());
         if strict {
             panic!(
                 "[STRICT] [{label}] RT preflight failed in strict mode (NAM_RT_STRICT=1) — \

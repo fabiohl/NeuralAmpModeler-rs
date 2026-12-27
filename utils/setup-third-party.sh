@@ -95,7 +95,7 @@ for sub in eigen AudioDSPTools; do
         (cd "$CORE_DIR" && git submodule update --init "Dependencies/$sub")
     fi
 done
-ok "NeuralAmpModelerCore submodules ready."
+ok "NeuralAmpModelerCore submodules ready."; emit "PHASE: $PHASE_NAME PASS"
 
 # 2. NeuralAmpModelerPlugin
 phase "Syncing NeuralAmpModelerPlugin mirror..."
@@ -106,9 +106,9 @@ sub_plugin_path="$PLUGIN_DIR/AudioDSPTools"
 if [ ! -d "$sub_plugin_path" ] || [ ! -d "$sub_plugin_path/Dependencies/eigen/Eigen" ]; then
     echo -e "  Initializing submodule AudioDSPTools for NeuralAmpModelerPlugin..."
     (cd "$PLUGIN_DIR" && git submodule update --init --recursive AudioDSPTools)
-    ok "NeuralAmpModelerPlugin submodules ready."
+    ok "NeuralAmpModelerPlugin submodules ready."; emit "PHASE: $PHASE_NAME PASS"
 else
-    ok "NeuralAmpModelerPlugin submodules already present."
+    ok "NeuralAmpModelerPlugin submodules already present."; emit "PHASE: $PHASE_NAME PASS"
 fi
 
 # 3. community_models (optional local symlink — never fetched from git)
@@ -117,16 +117,16 @@ COMMUNITY_LINK="$THIRD_PARTY_DIR/community_models"
 if [ -e "$COMMUNITY_LINK" ] || [ -L "$COMMUNITY_LINK" ]; then
     if [ -L "$COMMUNITY_LINK" ]; then
         target="$(readlink -f "$COMMUNITY_LINK" 2>/dev/null || readlink "$COMMUNITY_LINK")"
-        ok "community_models → $target"
+        ok "community_models → $target"; emit "PHASE: $PHASE_NAME PASS"
     else
-        ok "community_models present at $COMMUNITY_LINK"
+        ok "community_models present at $COMMUNITY_LINK"; emit "PHASE: $PHASE_NAME PASS"
     fi
 elif [ -n "${NAM_COMMUNITY_MODELS_SRC:-}" ]; then
     if [ ! -d "$NAM_COMMUNITY_MODELS_SRC" ]; then
         die "NAM_COMMUNITY_MODELS_SRC is not a directory: $NAM_COMMUNITY_MODELS_SRC"
     fi
     ln -s "$NAM_COMMUNITY_MODELS_SRC" "$COMMUNITY_LINK"
-    ok "Linked community_models → $NAM_COMMUNITY_MODELS_SRC"
+    ok "Linked community_models → $NAM_COMMUNITY_MODELS_SRC"; emit "PHASE: $PHASE_NAME PASS"
 else
     warn "community_models not configured (optional)."; gap "community-models-unconfigured"
     echo "  For local non-distributable test models, create a symlink:"

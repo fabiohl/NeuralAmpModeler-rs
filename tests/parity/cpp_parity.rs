@@ -122,10 +122,7 @@ enum ParityOutcome {
 /// True when the caller requires the optional C++ oracle to be available.
 /// `utils/tests-long.sh --strict` exports `NAM_REQUIRE_CPP_ORACLE=1`.
 fn cpp_oracle_required() -> bool {
-    std::env::var("NAM_REQUIRE_CPP_ORACLE").is_ok_and(|v| {
-        let v = v.trim();
-        v == "1" || v.eq_ignore_ascii_case("true")
-    })
+    common::env_flag_is_true("NAM_REQUIRE_CPP_ORACLE")
 }
 
 /// Completion gate for the optional live C++ matrix.

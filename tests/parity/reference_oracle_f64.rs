@@ -555,10 +555,7 @@ fn run_oracle_esr_paired(model_filename: &str, label: &str) -> f64 {
 
     let esr = try_compute_esr_f64(oracle_last, &prod_last_f64)
         .expect("prewarm-paired ESR: oracle tail vs production tail");
-    let verbose = std::env::var("NAM_ORACLE_VERBOSE").is_ok_and(|v| {
-        let v = v.trim();
-        v == "1" || v.eq_ignore_ascii_case("true")
-    });
+    let verbose = common::env_flag_is_true("NAM_ORACLE_VERBOSE");
     if verbose {
         println!(
             "PROD FIRST 10: {:?}",

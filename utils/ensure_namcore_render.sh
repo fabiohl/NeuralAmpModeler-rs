@@ -17,12 +17,13 @@ esac
 T0=$SECONDS
 lib_init >&2
 phase render >&2
-if path=$(ensure_namcore_render "$@"); then
+rc=0; set +e
+path=$(ensure_namcore_render); rc=$?; set -e
+if [ "$rc" -eq 0 ]; then
     emit "PHASE: render PASS" >&2
     printf '%s\n' "$path"
     finish >&2 || exit 1
 else
-    rc=$?
     FAILS+=(render); emit "PHASE: render FAIL rc=$rc" >&2
     finish >&2 || true
     exit "$rc"

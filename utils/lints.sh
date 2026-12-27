@@ -82,9 +82,10 @@ run_step doc phase_doc
 
 phase_spdx() {
   local files f rc missing=()
-  files=$(git ls-files '*.rs' '*.sh' '*.py' 'build.rs' 'Cargo.toml') || { echo "ERROR: git ls-files failed" >&2; exit 1; }
+  files=$(git ls-files --cached --others --exclude-standard '*.rs' '*.sh' '*.py' 'build.rs' 'Cargo.toml') || { echo "ERROR: git ls-files failed" >&2; exit 1; }
   [ -n "$files" ] || { echo "ERROR: SPDX enumeration returned no files" >&2; exit 1; }
   while IFS= read -r f; do
+    [ -f "$f" ] || continue
     rc=0; grep -qE "SPDX-License-Identifier: (Apache-2\.0|MIT)" "$f" || rc=$?
     case "$rc" in 0) ;; 1) missing+=("$f") ;; *) echo "ERROR: grep failed (rc=$rc) on $f" >&2; exit 1 ;; esac
   done <<< "$files"
@@ -111,14 +112,15 @@ phase_policies() {
   for feat in $(grep -o -E 'feature = "[^"]+"' <<<"$doc_cfg" | sed -E 's/.*"([^"]+)".*/\1/' | sort -u); do
     grep -qE "^$feat\s*=" Cargo.toml || { echo "Unknown doc(cfg) feature: $feat" >&2; rc=1; }
   done
-  git ls-files '*.rs' | xargs awk '
+  local rs=(); while IFS= read -r -d '' f; do if [ -f "$f" ]; then rs+=("$f"); fi; done < <(git ls-files -z --cached --others --exclude-standard '*.rs')
+  [ "${#rs[@]}" -eq 0 ] || awk '
     FNR == 1 { prev = 0 }
     { s = $0; sub(/^[ \t]+/, "", s); sub(/[ \t]+$/, "", s) }
     s ~ /^#!?\[allow\(/ { if (!prev) { print FILENAME ":" FNR ": " s; bad = 1 }; next }
     s ~ /^(\/\/ SPDX|\/\/ Copyright|\/\/\/|\/\/!)/ { prev = 0; next }
     s ~ /^(\/\/([^\/!]|$)|\/\*)/ { prev = 1; next }
     s != "" { prev = 0 }
-    END { exit bad }' || rc=1
+    END { exit bad }' "${rs[@]}" || rc=1
   if git grep -nE '\[STATUS\] SKIP_' -- tests/ src/ ':!src/testing/' >/dev/null 2>&1; then
     echo "ERROR: literal [STATUS] SKIP_ outside src/testing/ (use report_skip)" >&2; rc=1
   fi

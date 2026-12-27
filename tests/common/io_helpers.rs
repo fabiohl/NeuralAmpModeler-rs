@@ -489,9 +489,19 @@ pub fn namcore_render_bin() -> Option<PathBuf> {
     candidates.into_iter().find(|p| p.exists() && p.is_file())
 }
 
+/// Returns `true` when environment variable `key` is explicitly set to `"1"`
+/// or `"true"` (ASCII case-insensitive, trimmed). Mere presence is never
+/// treated as truthy.
+pub fn env_flag_is_true(key: &str) -> bool {
+    std::env::var(key).is_ok_and(|v| {
+        let v = v.trim();
+        v == "1" || v.eq_ignore_ascii_case("true")
+    })
+}
+
 /// Returns the NAMcore `render` binary, or skips a C++ parity test with a typed
 /// status — **promoting the skip to a hard failure under `NAM_REQUIRE_CPP_ORACLE=1`**
-/// (`a evidência falta = falha`; ativado por `utils/tests-long.sh --strict`).
+/// (`missing evidence fails closed`; enabled by `utils/tests-long.sh --strict`).
 ///
 /// Usage:
 /// ```ignore
@@ -501,11 +511,7 @@ pub fn require_render_or_skip(context: &str) -> Option<PathBuf> {
     match namcore_render_bin() {
         Some(bin) => Some(bin),
         None => {
-            let require_oracle = std::env::var("NAM_REQUIRE_CPP_ORACLE").is_ok_and(|v| {
-                let v = v.trim();
-                v == "1" || v.eq_ignore_ascii_case("true")
-            });
-            if require_oracle {
+            if env_flag_is_true("NAM_REQUIRE_CPP_ORACLE") {
                 panic!(
                     "[STRICT] {context}: namcore_render binary unavailable — missing C++ \
                      parity evidence is a failure under NAM_REQUIRE_CPP_ORACLE=1 \

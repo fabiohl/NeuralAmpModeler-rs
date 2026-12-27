@@ -224,18 +224,16 @@ fn check_snr(snr_baseline: f64, record: &FidelityRecord, snr_db_drop: f64) -> Me
         MetricValue::Null => {
             // A null SNR represents positive non-finite SNR — bit-identical
             // perfect parity (`+∞` dB), which is above any floor (P0.T3).
-            // However, SNR = +∞ is mathematically consistent only if ESR == 0.
-            // If ESR is present and strictly positive, `null` SNR is inconsistent (Malformed).
-            let esr_is_positive = match &record.esr {
-                MetricValue::Raw(raw) if is_finite_num(raw) => parse_finite(raw) > 0.0,
-                _ => false,
-            };
-            if esr_is_positive {
-                MetricOutcome::Malformed(MalformedReason::Inconsistent(
+            // Require ESR to actually be present and equal to zero so a missing
+            // or non-finite ESR cannot pass silently with `snr == null`.
+            match parse_metric_non_negative(&record.esr, "ESR") {
+                Ok(0.0) => MetricOutcome::Ok,
+                Ok(_) => MetricOutcome::Malformed(MalformedReason::Inconsistent(
                     "esr > 0 with snr == null".to_string(),
-                ))
-            } else {
-                MetricOutcome::Ok
+                )),
+                Err(reason) => MetricOutcome::Malformed(MalformedReason::Inconsistent(format!(
+                    "snr == null without zero esr ({reason:?})"
+                ))),
             }
         }
         MetricValue::Na => MetricOutcome::Malformed(MalformedReason::Missing),

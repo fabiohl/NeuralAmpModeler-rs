@@ -86,7 +86,8 @@ impl GatingActivationConfig {
     /// `buf` must be valid and `M` must match the CPU ISA capabilities.
     #[inline(always)]
     pub unsafe fn apply_gating_simd<M: SimdMath>(&self, buf: &mut [f32]) {
-        // activation_precision() lida uma vez por bloco para evitar leitura de TLS por frame — padrão adotado do caminho LSTM (layer_kernels.rs:36-42).
+        // Read `activation_precision()` once per call to avoid per-frame TLS reads,
+        // mirroring the hoisting pattern in LSTM `layer_kernels.rs:36-42`.
         let is_hf = crate::math::activations::activation_precision()
             == crate::math::activations::ActivationPrecision::Standard;
         // SAFETY: same contract as `apply_gating_simd_with_precision` below;
@@ -232,7 +233,8 @@ impl BlendingActivationConfig {
     /// Panics in debug if `buf.len()` exceeds scratch capacity.
     #[inline(always)]
     pub unsafe fn apply_blending_simd<M: SimdMath>(&mut self, buf: &mut [f32]) {
-        // activation_precision() lida uma vez por bloco para evitar leitura de TLS por frame — padrão adotado do caminho LSTM (layer_kernels.rs:36-42).
+        // Read `activation_precision()` once per call to avoid per-frame TLS reads,
+        // mirroring the hoisting pattern in LSTM `layer_kernels.rs:36-42`.
         let is_hf = crate::math::activations::activation_precision()
             == crate::math::activations::ActivationPrecision::Standard;
         // SAFETY: same contract as `apply_blending_simd_with_precision` below;
