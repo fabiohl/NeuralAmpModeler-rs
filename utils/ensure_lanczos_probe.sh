@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
 # ensure_lanczos_probe.sh — compila o probe Lanczos C++ de comparação a partir do espelho vendor. Classe D: stdout é apenas o caminho do binário; RESULT: vai para stderr.
-# Uso: utils/ensure_lanczos_probe.sh [flags canônicas]
+# Uso: utils/ensure_lanczos_probe.sh [-h|--help]
 # Orçamento: 66        # +11: fingerprint com espelho plugin/NAMCore + receipt .build_provenance + captura segura sem pipe head
 set -x; PS4='+ ${BASH_SOURCE##*/}:${LINENO}: '
 set -euo pipefail

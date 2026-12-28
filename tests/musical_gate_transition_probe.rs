@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
 
+//! Diagnostic probe comparing step-like threshold jumps (`current_path`) against a synthetic
+//! 480-sample linear crossfade ramp (`o1_path`, C1/M1 click characterization) at both
+//! block-aligned (`9600`) and misaligned (`9613`) transition boundaries via `excess_ratio`.
+
 use neural_amp_modeler_rs::dsp::musical_gate::MusicalNoiseGate;
 
 const FS: u32 = 48_000;
@@ -40,6 +44,7 @@ fn trace_segment(
     }
 }
 
+// Exercises direct step changes in gate threshold (`set_threshold` at t0 and t1).
 fn current_path(x: &[f32], t0: usize, t1: usize) -> Vec<f32> {
     let n = x.len();
     let mut g = vec![1.0f32; n];
@@ -52,6 +57,7 @@ fn current_path(x: &[f32], t0: usize, t1: usize) -> Vec<f32> {
     g
 }
 
+// Candidate 10 ms linear crossfade ramp over RAMP (480) samples between bypass and profiled gate.
 fn o1_path(x: &[f32], t0: usize, t1: usize) -> Vec<f32> {
     let n = x.len();
     let mut track = vec![1.0f32; n];
@@ -174,7 +180,7 @@ fn gate_profile_transition_bounds_and_continuity() {
 }
 
 #[test]
-#[ignore = "long: C1 gate profile transition measurement probe; run explicitly"]
+#[ignore = "long: gate profile transition measurement probe; run explicitly"]
 fn gate_profile_transition_probe() {
     let amps: [(&str, f32); 4] = [
         ("-100dBFS", 1e-5),
@@ -191,6 +197,7 @@ fn gate_profile_transition_probe() {
     let mut worst_ref_step = 0.0f64;
     let mut worst_o1_step_above = 0.0f64;
 
+    // Pair block-aligned (9600 = 150*64) and unaligned (9613) transition indices against the steady-state baseline.
     for &(label, amp) in &amps {
         for &freq in &[100.0f64, 1000.0] {
             let x = sine(freq, amp);

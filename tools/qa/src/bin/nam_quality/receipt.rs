@@ -12,9 +12,8 @@ use serde::Serialize;
 
 use crate::cli::{HELP_REQUEST, parse_flags, parse_u32, required, run_error, usage_error};
 
-/// Status values accepted by `receipt append` — the documented receipt schema
-/// (`utils/_lib.sh:80`) plus `NOT_VERIFIED`, which the dashboard writes for
-/// `regression_gate` (`quality-dashboard.sh:502`).
+/// Status values accepted by `receipt append` (matching the dashboard receipt
+/// schema plus `NOT_VERIFIED`, written for `regression_gate`).
 pub(crate) const RECEIPT_STATUSES: [&str; 6] = [
     "PASS",
     "FAIL",
@@ -24,10 +23,8 @@ pub(crate) const RECEIPT_STATUSES: [&str; 6] = [
     "NOT_VERIFIED",
 ];
 
-/// Phase receipt record — serde serializes fields in declaration order, which
-/// reproduces the bash `printf` schema of `dashboard_phase_receipt`
-/// (`utils/_lib.sh:96`): `phase_id, status, exit_code, observed_records,
-/// expected_records, reason, run_id`.
+/// Phase receipt record — serde serializes fields in declaration order:
+/// `phase_id, status, exit_code, observed_records, expected_records, reason, run_id`.
 #[derive(Debug, Serialize)]
 pub(crate) struct PhaseReceiptRecord<'a> {
     pub(crate) phase_id: &'a str,

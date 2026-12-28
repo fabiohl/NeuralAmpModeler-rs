@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
 # _lib.sh — helpers locais de NeuralAmpModeler-rs. Sem cópia pinada, sem hash.
-# Orçamento: 230          # +25: Windows MSVC support in ensure_namcore_render (-Wno-error wrapper, --config, .exe)
+# Orçamento: 275          # +70: Windows MSVC support in ensure_namcore_render (-Wno-error wrapper, exception stderr wrapper, --config, .exe)
 
 LOG_DIR=target/logs
 NAM_RUN_ID="${NAM_RUN_ID:-}"
@@ -171,22 +171,62 @@ ensure_namcore_render() {
   local _cmake_out
   _cmake_out=$(cmake --version 2>/dev/null) || _cmake_out=""
   cmake_ver="${_cmake_out%%$'\n'*}"
-  local fingerprint="$cxx:$build_type:$flags:std=20:a2=ON:core=$core_commit:cc=$cxx_ver:cmake=$cmake_ver"
+  local fingerprint="$cxx:$build_type:$flags:std=20:a2=ON:compat=v3:core=$core_commit:cc=$cxx_ver:cmake=$cmake_ver"
   if [ -n "$bin" ] && [ -f "$config_file" ] && [ "$(cat "$config_file" 2>/dev/null)" = "$fingerprint" ]; then echo "$bin"; return 0; fi
   rm -rf "$build_dir"; mkdir -p "$build_dir" "$logs_dir"
-  # CMake 4.5+ rejects NAMCore v0.6.0's IDE-only `source_group(NAM ${CMAKE_CURRENT_SOURCE_DIR} ...)` and MSVC rejects `-Wno-error` in tools/CMakeLists.txt.
+  # CMake 4.5+ rejects pinned NAMCore's IDE-only `source_group(NAM ${CMAKE_CURRENT_SOURCE_DIR} ...)` and MSVC rejects `-Wno-error` in tools/CMakeLists.txt.
   cat > "$build_dir/cmake_compat.cmake" <<'EOF'
 macro(source_group)
 endmacro()
 if(MSVC)
   function(set_source_files_properties)
-    set(_args "")
+    set(_sources "")
+    set(_props "")
+    set(_in_props FALSE)
+    set(_expect_val FALSE)
+    set(_cur_prop "")
     foreach(_a IN LISTS ARGV)
-      string(REGEX REPLACE "(^|[ \t]+)-Wno-error([ \t]+|$)" "\\1\\2" _a "${_a}")
-      string(STRIP "${_a}" _a)
-      list(APPEND _args "${_a}")
+      if(NOT _in_props)
+        if(_a STREQUAL "PROPERTIES")
+          set(_in_props TRUE)
+        else()
+          list(APPEND _sources "${_a}")
+        endif()
+      elseif(NOT _expect_val)
+        set(_cur_prop "${_a}")
+        set(_expect_val TRUE)
+      else()
+        set(_expect_val FALSE)
+        if(_cur_prop MATCHES "^(COMPILE_FLAGS|COMPILE_OPTIONS)$")
+          while(_a MATCHES "(^|[ \t;])-Wno-error([ \t;]|$)")
+            string(REGEX REPLACE "(^|[ \t;])-Wno-error([ \t;]|$)" "\\1\\2" _a "${_a}")
+          endwhile()
+          string(REGEX REPLACE "[ \t]+" " " _a "${_a}")
+          string(STRIP "${_a}" _a)
+        endif()
+        if(NOT (_cur_prop MATCHES "^(COMPILE_FLAGS|COMPILE_OPTIONS)$" AND _a STREQUAL ""))
+          list(APPEND _props "${_cur_prop}" "${_a}")
+        endif()
+      endif()
     endforeach()
-    _set_source_files_properties(${_args})
+    if(_props)
+      _set_source_files_properties(${_sources} PROPERTIES ${_props})
+    endif()
+  endfunction()
+  function(add_executable _t)
+    set(_srcs "")
+    foreach(_s IN LISTS ARGN)
+      if(_t STREQUAL "render" AND _s STREQUAL "render.cpp")
+        file(WRITE "${CMAKE_BINARY_DIR}/msvc_wrap/render.cpp" "#include <algorithm>\n#include <cmath>\n#include <cstdint>\n#include <cstring>\n#include <cstdlib>\n#include <exception>\n#include <filesystem>\n#include <fstream>\n#include <iostream>\n#include <string>\n#include <vector>\n#include \"NAM/dsp.h\"\n#include \"NAM/get_dsp.h\"\n#include \"NAM/slimmable.h\"\n#include \"wav.h\"\n#define main nam_core_render_main\n#include \"${CMAKE_CURRENT_SOURCE_DIR}/render.cpp\"\n#undef main\nint main(int argc, char* argv[]) {\n  try { return nam_core_render_main(argc, argv); }\n  catch (const std::exception& e) { std::cerr << \"terminate called after throwing an instance of 'std::exception'\\n  what():  \" << e.what() << \"\\n\"; return 1; }\n  catch (...) { std::cerr << \"terminate called after throwing an unknown exception\\n\"; return 1; }\n}\n")
+        list(APPEND _srcs "${CMAKE_BINARY_DIR}/msvc_wrap/render.cpp")
+      else()
+        list(APPEND _srcs "${_s}")
+      endif()
+    endforeach()
+    _add_executable(${_t} ${_srcs})
+    if(_t STREQUAL "render")
+      target_include_directories(render PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    endif()
   endfunction()
 endif()
 EOF

@@ -144,10 +144,11 @@ impl LstmLayerDyn {
         }
     }
 
-    /// Processes a sample through the dynamic LSTM layer using AVX2+FMA+F16C.
+    /// Processes a sample through the dynamic LSTM layer using AVX2+FMA+F16C (x86_64) or NEON (aarch64).
     ///
     /// # Safety
-    /// The caller must have verified AVX2+FMA+F16C CPU support.
+    /// Caller must ensure `input.len() >= self.input_size` and CPU support
+    /// for AVX2+FMA+F16C on `x86_64` or NEON on `aarch64`.
     #[cfg_attr(target_arch = "x86_64", target_feature(enable = "avx2,fma,f16c"))]
     #[cfg_attr(target_arch = "aarch64", target_feature(enable = "neon"))]
     pub unsafe fn process_sample_avx2(&mut self, input: &[f32]) {
@@ -166,9 +167,8 @@ impl LstmLayerDyn {
 
         // 3. Compute the 4 LSTM gates via the AVX2 GEMV kernel.
         // SAFETY: this `unsafe fn` is `#[target_feature]` (AVX2+FMA+F16C on x86_64, NEON on aarch64)
-        // and only reachable under its documented precondition (caller verified
-        // AVX2+FMA+F16C). The slices are the layer's own `ih`/`stride`/`4h` sized
-        // buffers, matching the `gemv_4gate_avx2` length contract.
+        // and only reachable under its documented ISA precondition. The slices are
+        // the layer's own `ih`/`stride`/`4h` sized buffers, matching `gemv_4gate_avx2`.
         unsafe {
             crate::math::gemm::gemv_4gate_avx2(
                 &self.state[..ih],
@@ -210,8 +210,9 @@ impl LstmLayerDyn {
 impl LstmLayerDyn {
     /// Processes a sample through the dynamic LSTM layer.
     ///
-    /// Routes to the baseline x86-64-v3 AVX2 kernel (dynamic LSTM is a fallback
-    /// topology where AVX-512 duplication has low ROI).
+    /// Routes to the baseline SIMD kernel (`x86-64-v3` AVX2+FMA+F16C on `x86_64`,
+    /// NEON on `aarch64`; dynamic LSTM is a fallback topology where AVX-512 duplication
+    /// has low ROI).
     #[inline]
     pub fn process(&mut self, input: &[f32]) {
         assert!(
@@ -220,9 +221,9 @@ impl LstmLayerDyn {
             input.len(),
             self.input_size
         );
-        // SAFETY: `process_sample_avx2` requires AVX2+FMA+F16C, guaranteed by the
-        // crate's x86-64-v3 build baseline (`-Ctarget-cpu=x86-64-v3` in
-        // `.cargo/config.toml`), and `input.len() >= self.input_size` was asserted above.
+        // SAFETY: `process_sample_avx2` requires AVX2+FMA+F16C on `x86_64` (guaranteed
+        // by `-Ctarget-cpu=x86-64-v3` in `.cargo/config.toml`) or baseline NEON on
+        // `aarch64`, and `input.len() >= self.input_size` was asserted above.
         unsafe {
             self.process_sample_avx2(input);
         }

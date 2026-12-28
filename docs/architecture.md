@@ -414,7 +414,7 @@ graph LR
 
 1. **Tier 1 — SPSC Channel:** Fast-path lock-free ring (`rtrb`).
 2. **Tier 2 — Parking Lot:** Fixed 16-slot array (`[Option<GcItem>; 16]`) owned by the RT producer. Automatically flushed to Tier 1 whenever capacity frees up.
-3. **Tier 3 — Overflow Buffer:** Overwrite ring of packed atomic words setting `RT_STATUS_GC_TIER3` (and `RT_STATUS_GC_OVERFLOW` on overwrite).
+3. **Tier 3 — Overflow Buffer:** Fixed slot pool of inline `UnsafeCell<MaybeUninit<GcItem>>` entries synchronized by atomic state (`SLOT_EMPTY`..`SLOT_DRAINING`) without overwriting occupied slots, setting `RT_STATUS_GC_TIER3` (and `RT_STATUS_GC_OVERFLOW` + `discarded_total` when full).
 
 The shared [`flush_gc_parking_lot()`](../src/common/spsc/gc.rs) helper bounds each callback sweep to the 16 slots, retries parked items while the SPSC has capacity, and clears the conservative dirty latch once the lot is empty. It never drops an item on the real-time thread.
 
@@ -595,7 +595,7 @@ input → trim → calibration → gate → model → cabinet/IR → DC blocker
       → output calibration → output trim → output limiter
 ```
 
-- **`ParamSmoother` (`dsp::smoother`):** one-pole, `f64` accumulator, 20 Hz default, with snap-below-threshold. Hosts use four instances (`input_gain`, `output_gain`, `cal_in`, `cal_out`) so runtime automation and model swaps are click-free. The gate detector is always placed after the user trim and before calibration.
+- **`ParamSmoother` (`dsp::smoother`):** one-pole, `f64` accumulator, configured explicitly per caller (`ParamSmoother::new`, ~20 Hz recommended for gains), with snap-below-threshold. Hosts use four instances (`input_gain`, `output_gain`, `cal_in`, `cal_out`) so runtime automation and model swaps are click-free. The gate detector is always placed after the user trim and before calibration.
 - **`DcBlocker` (`dsp::dc_blocker`):** 5 Hz TDF-II high-pass in `f64`. It is allocation-free and state-resettable; hosts insert it after the cabinet/IR and before output calibration so the limiter never spends headroom on DC.
 - **`OutputLimiter` (`dsp::limiter`):** zero-latency `Clamp` and residual-ADAA `SoftClip`, plus a 4× look-ahead `TruePeak` policy. `TruePeak` is the only policy with latency (`latency_samples()`), and hosts that enable it must add that value to their published PDC. `Off` is a true no-op for bit-exact reference playback.
 - **`db_to_linear_fast` (`math::dsp::gain_lut`):** polynomial dB→linear conversion used on the hot path. No lookup table is used.
@@ -905,7 +905,7 @@ contract) and the loader tests that pin the returned variants.
 
 ### Crash Diagnostics & Cache Retention
 
-In the event of an unhandled panic, the engine's panic hook ([`src/common/panic_hook.rs`](../src/common/panic_hook.rs)) generates a zero-allocation diagnostic dump using a stack-allocated buffer (`[u8; 16384]`) and writes it to `~/.cache/neural-amp-modeler-rs/crash-<timestamp>-<component>.txt` on POSIX, or `%LOCALAPPDATA%\neural-amp-modeler-rs\crashes\crash-<timestamp>-<component>.txt` (falling back to `%USERPROFILE%\.cache\neural-amp-modeler-rs`) on Windows. On a thread marked with `set_current_thread_realtime(true)` the hook performs no file I/O: it stores the rendered report in one of four pre-allocated slots (a full table is counted by `deferred_panic_reports_dropped`), and the host persists it with `flush_deferred_panic_reports()` from a non-RT thread. On a thread marked as real-time (`set_current_thread_realtime(true)`), the hook never invokes the previous hook in the chain; the host obtains the report via `flush_deferred_panic_reports()` from a non-RT thread. Off the RT thread, the previous hook runs unchanged.
+In the event of an unhandled panic, the engine's panic hook ([`src/common/panic_hook.rs`](../src/common/panic_hook.rs)) generates a zero-allocation diagnostic dump using a stack-allocated buffer (`[u8; 4096]`) and writes it to `~/.cache/neural-amp-modeler-rs/crash-<timestamp>-<component>.txt` on POSIX, or `%LOCALAPPDATA%\neural-amp-modeler-rs\crashes\crash-<timestamp>-<component>.txt` (falling back to `%USERPROFILE%\.cache\neural-amp-modeler-rs`) on Windows. On a thread marked with `set_current_thread_realtime(true)` the hook performs no file I/O: it stores the rendered report in one of four pre-allocated slots (a full table is counted by `deferred_panic_reports_dropped`), and the host persists it with `flush_deferred_panic_reports()` from a non-RT thread. On a thread marked as real-time (`set_current_thread_realtime(true)`), the hook never invokes the previous hook in the chain; the host obtains the report via `flush_deferred_panic_reports()` from a non-RT thread. Off the RT thread, the previous hook runs unchanged.
 
 - **PII & Path Redaction:** `ModelInfo::path_basename` uses `sanitize_model_basename` ([`src/common/diagnostics/format.rs`](../src/common/diagnostics/format.rs)) to strip directory prefixes across both `/` and `\` separators, and diagnostic formatting automatically redacts `USERPROFILE`, `LOCALAPPDATA`, drive-letter paths (`C:\...`), extended-length prefixes (`\\?\...`), and UNC shares (`\\server\share\...`).
 

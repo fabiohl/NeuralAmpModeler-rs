@@ -62,6 +62,7 @@ unsafe fn fused_lstm_gates_neon_std(
         )
     };
 
+    // Kahan compensated cell-state recurrence: new_cs = sig_f * cs + sig_i * tanh_g with tracked error term.
     let f_cs = vmulq_f32(sig_f, cs);
     let f_err = vmulq_f32(sig_f, cs_err);
     let i_g = vmulq_f32(sig_i, tanh_g);
@@ -112,6 +113,7 @@ unsafe fn simd_tanh_poly_neon_x2(
     let c6 = vdupq_n_f32(POLY_EXP_C6);
     let bias = vdupq_n_s32(127);
 
+    // Clamp inputs to avoid exp overflow, then range-reduce e^(2x) via k = round(x * log2(e)) and r = x - k * ln(2).
     let a0 = vmaxq_f32(lo, vminq_f32(hi, x0));
     let a1 = vmaxq_f32(lo, vminq_f32(hi, x1));
 
@@ -121,6 +123,7 @@ unsafe fn simd_tanh_poly_neon_x2(
     let r0 = vfmsq_f32(a0, k0, ln2);
     let r1 = vfmsq_f32(a1, k1, ln2);
 
+    // Evaluate exp(r) via degree-6 Taylor polynomial in Estrin form (1 + r + c2 r^2 + ... + c6 r^6).
     let r2_0 = vmulq_f32(r0, r0);
     let r2_1 = vmulq_f32(r1, r1);
 
@@ -142,6 +145,7 @@ unsafe fn simd_tanh_poly_neon_x2(
     let p0 = vfmaq_f32(p0123_0, p456_0, r4_0);
     let p1 = vfmaq_f32(p0123_1, p456_1, r4_1);
 
+    // Reconstruct exp(x) and exp(2x) via IEEE-754 biased exponent shift, then form (u^2 - 1)/(u^2 + 1).
     let s0 = vreinterpretq_f32_s32(vshlq_n_s32::<23>(vaddq_s32(vcvtq_s32_f32(k0), bias)));
     let s1 = vreinterpretq_f32_s32(vshlq_n_s32::<23>(vaddq_s32(vcvtq_s32_f32(k1), bias)));
 
@@ -156,6 +160,7 @@ unsafe fn simd_tanh_poly_neon_x2(
     let n0 = vsubq_f32(u2_0, one);
     let n1 = vsubq_f32(u2_1, one);
 
+    // Two Newton-Raphson reciprocal steps hit full f32 precision without vdivq_f32 stalls; clamp to [-1, 1].
     let mut rec0 = vrecpeq_f32(d0);
     let mut rec1 = vrecpeq_f32(d1);
     rec0 = vmulq_f32(rec0, vrecpsq_f32(d0, rec0));
@@ -210,11 +215,13 @@ unsafe fn fused_lstm_gates_neon_hf_cell(
     let zero = vdupq_n_f32(0.0);
     let neg_one = vdupq_n_f32(-1.0);
 
+    // Negate sigmoid gates (f, i, o) to compute 1/(1 + exp(-x)), leaving cell gate g unnegated for tanh(g).
     let af = vnegq_f32(vmaxq_f32(clamp_lo, vminq_f32(clamp_hi, gf)));
     let ai = vnegq_f32(vmaxq_f32(clamp_lo, vminq_f32(clamp_hi, gi)));
     let ao = vnegq_f32(vmaxq_f32(clamp_lo, vminq_f32(clamp_hi, go)));
     let ag = vmaxq_f32(clamp_lo, vminq_f32(clamp_hi, gg));
 
+    // Interleave 4-gate range reduction and Estrin degree-6 exp evaluation across independent NEON lanes.
     let kf = vrndnq_f32(vmulq_f32(af, log2e));
     let ki = vrndnq_f32(vmulq_f32(ai, log2e));
     let ko = vrndnq_f32(vmulq_f32(ao, log2e));
@@ -282,6 +289,7 @@ unsafe fn fused_lstm_gates_neon_hf_cell(
     let dg = vaddq_f32(u2g, one);
     let num_g = vsubq_f32(u2g, one);
 
+    // Two Newton-Raphson reciprocal steps approximate 1/(1 + exp(-x)) and tanh(g) = (exp(2g) - 1)/(exp(2g) + 1).
     let mut rec_f = vrecpeq_f32(df);
     let mut rec_i = vrecpeq_f32(di);
     let mut rec_o = vrecpeq_f32(do_);
@@ -302,6 +310,7 @@ unsafe fn fused_lstm_gates_neon_hf_cell(
     let sig_o = vmaxq_f32(zero, vminq_f32(one, rec_o));
     let tanh_g = vmaxq_f32(neg_one, vminq_f32(one, vmulq_f32(num_g, rec_g)));
 
+    // Kahan compensated cell-state recurrence: new_cs = sig_f * cs + sig_i * tanh_g with tracked error term.
     let f_cs = vmulq_f32(sig_f, cs);
     let f_err = vmulq_f32(sig_f, cs_err);
     let i_g = vmulq_f32(sig_i, tanh_g);

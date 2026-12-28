@@ -4,8 +4,8 @@
 //! AVX2 (x86-64-v3) dispatch macro for GEMV/GEMM/dot-product kernels.
 //!
 //! Covers scalar `dot_product`, interleaved 4× and 1× dot products,
-//! dual-frame interleaved, `gemm_vec` (row-major column batch), bf16
-//! fallback stubs, and transpose helpers. Delegates to
+//! dual-frame interleaved, `gemm_vec` (row-major column batch),
+//! and transpose helpers. Delegates to
 //! [`crate::math::gemm`] AVX2 kernels. Invoked by [`dispatch_simd!`].
 
 macro_rules! impl_avx2_gemv {

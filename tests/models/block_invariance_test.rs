@@ -91,9 +91,8 @@ fn test_block_size_invariance_across_supported_catalog() {
 }
 
 /// Fixtures whose A2 `process` clamps to the negotiated `max_buffer_size`.
-/// F-01 evidence: the A2 inference bench never calls `set_max_buffer_size`, so
-/// block sizes above the constructor default (64) were silently truncated to 64
-/// frames — the measured time went flat from 64..512 samples.
+/// Guards that A2 callers negotiate `set_max_buffer_size` instead of silently
+/// clamping block sizes above the constructor default (64) to 64 frames.
 const A2_FIXTURES: &[&str] = &[
     "tests/fixtures/models/wavenet_a2_full.nam",
     "tests/fixtures/models/wavenet_a2_lite.nam",
@@ -101,7 +100,7 @@ const A2_FIXTURES: &[&str] = &[
     "tests/fixtures/models/a2_dynamic_blended_ch3.nam",
 ];
 
-/// F-01 regression guard for A2 (static Full/Lite and free-geometry dynamic).
+/// Block-size invariance regression guard for A2 (static Full/Lite and free-geometry dynamic).
 ///
 /// Feeds a 512-frame signal as one block and as 8×64 / 16×32 partitions after
 /// negotiating `set_max_buffer_size(512)`, asserting:

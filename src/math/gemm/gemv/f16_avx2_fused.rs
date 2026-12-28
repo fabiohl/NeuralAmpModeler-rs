@@ -14,6 +14,11 @@ use crate::arch::simd::*;
 // ═════════════════════════════════════════════════════════════════════════════════
 
 /// Specialized fused GEMV for: 1 input × 4 outputs.
+///
+/// # Safety
+/// Caller must ensure `in_frame.len() >= 1`, `weights.len() >= 4`,
+/// `out_frame.len() >= 4`, `bias.len() >= 4` when `do_bias`, and CPU supports
+/// AVX2+FMA (`x86_64`) or NEON (`aarch64`).
 #[cfg_attr(target_arch = "x86_64", target_feature(enable = "avx2,fma"))]
 #[cfg_attr(target_arch = "aarch64", target_feature(enable = "neon"))]
 pub unsafe fn fused_add_gemv_avx2_1x4(
@@ -42,6 +47,11 @@ pub unsafe fn fused_add_gemv_avx2_1x4(
 }
 
 /// Specialized fused GEMV for: 4 inputs × 4 outputs.
+///
+/// # Safety
+/// Caller must ensure `in_frame.len() >= 4`, `weights.len() >= 16`,
+/// `out_frame.len() >= 4`, `bias.len() >= 4` when `do_bias`, and CPU supports
+/// AVX2+FMA (`x86_64`) or NEON (`aarch64`).
 #[cfg_attr(target_arch = "x86_64", target_feature(enable = "avx2,fma"))]
 #[cfg_attr(target_arch = "aarch64", target_feature(enable = "neon"))]
 pub unsafe fn fused_add_gemv_avx2_4x4(
@@ -87,6 +97,11 @@ pub unsafe fn fused_add_gemv_avx2_4x4(
 ///
 /// Lanes 0..3 are processed via SIMD; lanes 4..5 via scalar to avoid
 /// over-reading weight rows with only 6 f32 entries.
+///
+/// # Safety
+/// Caller must ensure `in_frame.len() >= 4`, `weights.len() >= 24`,
+/// `out_frame.len() >= 6`, `bias.len() >= 6` when `do_bias`, and CPU supports
+/// AVX2+FMA (`x86_64`) or NEON (`aarch64`).
 #[cfg_attr(target_arch = "x86_64", target_feature(enable = "avx2,fma"))]
 #[cfg_attr(target_arch = "aarch64", target_feature(enable = "neon"))]
 pub unsafe fn fused_add_gemv_avx2_4x6(
@@ -150,6 +165,11 @@ pub unsafe fn fused_add_gemv_avx2_4x6(
 }
 
 /// Specialized fused GEMV for: 8 inputs × 4 outputs.
+///
+/// # Safety
+/// Caller must ensure `in_frame.len() >= 8`, `weights.len() >= 32`,
+/// `out_frame.len() >= 4`, `bias.len() >= 4` when `do_bias`, and CPU supports
+/// AVX2+FMA (`x86_64`) or NEON (`aarch64`).
 #[cfg_attr(target_arch = "x86_64", target_feature(enable = "avx2,fma"))]
 #[cfg_attr(target_arch = "aarch64", target_feature(enable = "neon"))]
 pub unsafe fn fused_add_gemv_avx2_8x4(
@@ -210,6 +230,11 @@ pub unsafe fn fused_add_gemv_avx2_8x4(
 /// Specialized fused GEMV for: 8 inputs × 6 outputs.
 ///
 /// Lanes 0..3 processed via SIMD; lanes 4..5 via 8-unrolled scalar for each input.
+///
+/// # Safety
+/// Caller must ensure `in_frame.len() >= 8`, `weights.len() >= 48`,
+/// `out_frame.len() >= 6`, `bias.len() >= 6` when `do_bias`, and CPU supports
+/// AVX2+FMA (`x86_64`) or NEON (`aarch64`).
 #[cfg_attr(target_arch = "x86_64", target_feature(enable = "avx2,fma"))]
 #[cfg_attr(target_arch = "aarch64", target_feature(enable = "neon"))]
 pub unsafe fn fused_add_gemv_avx2_8x6(
@@ -260,6 +285,11 @@ pub unsafe fn fused_add_gemv_avx2_8x6(
 /// Specialized fused GEMV for: 8 inputs × 8 outputs.
 ///
 /// Full 8 accumulators, fully unrolled — no loop branching.
+///
+/// # Safety
+/// Caller must ensure `in_frame.len() >= 8`, `weights.len() >= 64`,
+/// `out_frame.len() >= 8`, `bias.len() >= 8` when `do_bias`, and CPU supports
+/// AVX2+FMA (`x86_64`) or NEON (`aarch64`).
 #[cfg_attr(target_arch = "x86_64", target_feature(enable = "avx2,fma"))]
 #[cfg_attr(target_arch = "aarch64", target_feature(enable = "neon"))]
 pub unsafe fn fused_add_gemv_avx2_8x8(

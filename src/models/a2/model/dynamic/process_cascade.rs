@@ -15,7 +15,7 @@ use super::WaveNetA2Dyn;
 /// per frame (`output[f * head_size + oc]`), applying the `head_rechannel`
 /// Conv1D over `channels`, the per-channel bias and the per-channel scale.
 ///
-/// Shared by the single-array [`WaveNetA2Dyn::head_finalize`](super::process::WaveNetA2Dyn)
+/// Shared by the single-array [`WaveNetA2Dyn::head_finalize`]
 /// path and the cascade [`WaveNetA2Dyn::cascade_head_finalize`] path so both
 /// geometries scale identically (single source of truth for the multi-output
 /// head projection).

@@ -3,9 +3,10 @@
 # Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
 """Generate tiny multichannel LSTM fixtures and their f64 oracle anchors.
 
-Anchor provenance policy (see docs/cpp_parity_map.md §4.5.1): anchors are
-produced by the independent NumPy f64 reference in
-`tests/fixtures/scripts/validate_oracle_f64.py`, never by the Rust oracle.
+Anchor provenance policy (Gate Calibration Policy Rule 6 in
+docs/perceptual_validation.md): anchors are produced by the independent NumPy
+f64 reference in `tests/fixtures/scripts/validate_oracle_f64.py`, never by the
+Rust oracle.
 
 Fixtures (weights are seeded and written verbatim into the .nam JSON, so the
 fixtures are self-describing; this script exists to reproduce them exactly):

@@ -4,7 +4,7 @@
 //! Weight loading for WaveNet A2 models.
 //!
 //! Parses a flat f32 weight stream in NAM JSON order and populates the
-//! model layers with quantized weights and col-major-per-tap layouts.
+//! model layers with native `f32` weights and col-major-per-tap layouts.
 //!
 //! When the layer JSON contains active FiLM entries, FiLM weights are read
 //! from the stream after each layer's standard weights.

@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
 
-//! Single environment probe (R-09) — the one place that classifies the host
+//! Single environment probe — the one place that classifies the host
 //! for QA receipts and fingerprints.
 //!
-//! Ports the duplicated heuristics of `quality-dashboard.sh:103-130` and
-//! o script de performance legado (removido) into one `EnvProbe`: cpuinfo
-//! (`model name`, `flags` → canonical ISA string, `cpu cores`), toolchain
-//! (`rustc --version`, host triple, `RUSTFLAGS`), frequency governor and git
-//! state (`rev-parse HEAD`, dirty). S3 reuses this type for the fingerprint.
+//! Consolidates the host environment heuristics (cpuinfo `model name`, `flags` →
+//! canonical ISA string, `cpu cores`, toolchain `rustc --version`, host triple,
+//! `RUSTFLAGS`, frequency governor, and git state `rev-parse HEAD` / dirty)
+//! into one `EnvProbe` reused by QA receipts and fingerprints.
 //!
 //! CPU parsing is pure (`parse_cpuinfo`, `classify_isa`); only `EnvProbe::probe()`
 //! touches the live system.
@@ -25,7 +24,7 @@ pub const ISA_AVX512: &str = "AVX-512";
 /// Canonical ISA string — full x86-64-v3 feature set.
 pub const ISA_X86_64_V3: &str = "x86-64-v3 (AVX2/FMA/F16C/BMI)";
 /// Canonical ISA string — AVX2 present but the v3 set incomplete.
-pub const ISA_AVX2_INCOMPLETE: &str = "AVX2 (incompleto / unsupported)";
+pub const ISA_AVX2_INCOMPLETE: &str = "AVX2 (incomplete / unsupported)";
 /// Canonical ISA string — no AVX2.
 pub const ISA_X86_64_BASE: &str = "x86-64 (base)";
 /// Canonical ISA string — 64-bit ARM NEON baseline.
@@ -35,7 +34,7 @@ pub const ISA_AARCH64_APPLE_SILICON: &str = "aarch64 (Apple Silicon NEON)";
 /// Canonical ISA string — unknown or unverified architecture.
 pub const ISA_UNKNOWN: &str = "unknown";
 
-/// Canonical hardware classes for performance benchmarking and baseline comparability (R-12, R-23, S6-T03).
+/// Canonical hardware classes for performance benchmarking and baseline comparability.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum HardwareClass {
@@ -276,8 +275,7 @@ pub fn classify_arm_features(features_line: &str) -> &'static str {
 
 /// Classifies a cpuinfo `flags` line into the one canonical ISA string.
 ///
-/// Literal port of `detect_isa` (`quality-dashboard.sh:103-123`, mirrored at
-/// o script de performance legado (removido)): `avx512f` wins; the full v3 set
+/// Matches whole flags: `avx512f`+`vl`+`bw`+`dq` selects AVX-512; the full v3 set
 /// (`avx`, `avx2`, `bmi1`, `bmi2`, `f16c`, `fma`, `lzcnt`|`abm`, `movbe`)
 /// yields the v3 label; any bare `avx2` yields the incomplete label; else
 /// base. Matching is whole-word, like `grep -w`.
@@ -310,7 +308,7 @@ pub struct EnvProbe {
     pub cpu_model: String,
     /// Canonical ISA string — the single string of future receipts (R-09).
     pub effective_isa: &'static str,
-    /// Canonical hardware class for baseline comparability (R-12, R-23, S6-T03).
+    /// Canonical hardware class for baseline comparability.
     pub hardware_class: HardwareClass,
     /// Physical cores (`cpu cores`), falling back to `nproc`, then 1.
     pub physical_cores: u32,

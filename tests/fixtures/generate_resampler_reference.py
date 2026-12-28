@@ -5,13 +5,14 @@
 
 Algorithm
 ---------
-1. Generates a linear chirp from 20 Hz to 0.45×Nyquist (min of input/output rates).
-2. Fades in/out 10% to avoid spectral leakage from hard edges.
+1. Generates a 10-tone log-spaced multitone from 100 Hz to 0.45×Nyquist
+   (minimum of the input/output rate pair).
+2. Fades in/out 10% (raised cosine) to avoid spectral leakage from hard edges.
 3. Resamples with ffmpeg's libsoxr engine at maximum quality (precision=33 bits,
    Chebyshev passband).
 
-External reference engine: libsoxr 0.1.x via ffmpeg (SoX Resampler library).
-Settings documented in the shell wrapper script.
+External reference engine: libsoxr 0.1.x via ffmpeg (SoX Resampler library;
+run directly with ffmpeg in PATH).
 
 Output
 ------
@@ -161,11 +162,11 @@ def main() -> None:
     rate_pairs: list[tuple[int, int]] = [
         (44100, 48000),
         (48000, 44100),
-        (48000, 96000),  # output path (nam→pw with upsampling)
-        (96000, 48000),  # input path (pw→nam with downsampling)
+        (48000, 96000),  # 2x upsampling path (model -> host)
+        (96000, 48000),  # 2x downsampling path (host -> model)
     ]
 
-    # Collect unique input rates to avoid generating the same chirp twice
+    # Collect unique input rates to avoid generating the same multitone twice
     input_rates: set[int] = {from_rate for from_rate, _ in rate_pairs}
 
     # Duration: 0.5 s (~24k samples @ 48k, ~96 KB per fixture).

@@ -1261,9 +1261,9 @@ fn test_a2_max_weight_budget_818_1052() {
 ///
 /// ## How to run
 /// ```sh
-/// cargo test --test models test_a2_max_film_slot_budget -- --ignored --exact --nocapture
+/// cargo test --features on-demand --test models test_a2_max_film_slot_budget -- --ignored --exact --nocapture
 /// ```
-// on-demand: A2-Max FiLM slot budget diagnostic (TR2b.3/H6); not a nightly gate
+// on-demand: A2-Max FiLM slot budget diagnostic; not a nightly gate
 #[test]
 #[cfg(feature = "on-demand")]
 #[ignore = "on-demand: FiLM budget check"]
@@ -2693,9 +2693,9 @@ fn test_poly_regression_gate_wavenet_a2_full() {
 }
 
 // =============================================================================
-// WaveNet A2 Dynamic Golden Tests (Golden Vectors e C++ Parity)
+// WaveNet A2 Dynamic Golden Tests (Golden Vectors and C++ Parity)
 //
-// NOTE (2026-06-21): v2 multi-SR goldens (`golden_a2_dynamic_*_v2_<sr>.bin`)
+// NOTE: v2 multi-SR goldens (`golden_a2_dynamic_*_v2_<sr>.bin`)
 // do not exist for the A2 dynamic geometries (gated/blended/FiLM). These
 // engines are forward-compat parser surface only and not part of the v2 golden
 // pipeline. The A2 fixed fast-path models (`wavenet_a2_full`, `wavenet_a2_lite`)
@@ -2707,7 +2707,7 @@ fn test_poly_regression_gate_wavenet_a2_full() {
 /// Validates the `WaveNetA2Dyn` engine with gating active on 3 layers
 /// (early/mid/late) against the C++ generic WaveNet reference.
 ///
-/// The C++ v0.5.3 `is_a2_shape()` rejects this model (gating detected) and
+/// The C++ `is_a2_shape()` rejects this model (gating detected) and
 /// routes it to the generic WaveNet path. The Rust dispatcher classifies it
 /// as `A2TopologyResult::Dynamic` and routes to `WaveNetA2Dyn`.
 ///
@@ -2763,7 +2763,7 @@ fn test_golden_vectors_a2_dynamic_gated_ch8() {
 /// Validates the `WaveNetA2Dyn` engine with blending active on 2 layers
 /// against the C++ generic WaveNet reference.
 ///
-/// The C++ v0.5.3 `is_a2_shape()` rejects this model (blending detected) and
+/// The C++ `is_a2_shape()` rejects this model (blending detected) and
 /// routes it to the generic WaveNet path. The Rust dispatcher classifies it
 /// as `A2TopologyResult::Dynamic` and routes to `WaveNetA2Dyn`.
 ///
@@ -3001,13 +3001,12 @@ fn test_golden_vectors_wavenet_a2_film_chaos_stress() {
 // =============================================================================
 // Dynamic Model Golden Vector Tests
 //
-// NOTE (2026-06-21): v2 multi-SR goldens for `wavenet_dyn_free` and
+// NOTE: v2 multi-SR goldens for `wavenet_dyn_free` and
 // `lstm_dyn_test` are intentionally limited to 48 kHz (v1 only). Dynamic
 // engines handle arbitrary free geometries — geometry variance subsumes
-// sample-rate variance. Live cross-validation (`tests/cpp_parity.rs` lines
-// 667, 678) exercises multi-SR parity via the C++ toolchain for these
-// geometries without committing large v2 golden files. See `docs/cpp_parity_map.md`
-// §3.3.
+// sample-rate variance. Live cross-validation (`tests/parity/cpp_parity.rs`)
+// exercises multi-SR parity via the C++ toolchain for these
+// geometries without committing large v2 golden files.
 // =============================================================================
 
 /// Test 10a: Golden Vectors — WaveNetDyn Free-Shape (CH=7→4)
@@ -3441,11 +3440,11 @@ fn measure_a2_max_snr_vs_golden(golden_filename: &str) {
 ///   3. C++ golden output — from `golden_wavenet_a2_max.bin`
 ///
 /// Emits SNR/ESR table for prod×C++, prod×f64, f64×C++ and classifies
-/// the divergence pattern as Case A/B/C/D (see `docs/cpp_parity_map.md` §4.4.2).
+/// the divergence pattern as Case A/B/C/D (see `docs/cpp_parity_map.md` §4.3).
 ///
 /// ## How to run
 /// ```sh
-/// cargo test --test models test_h0_triple_decomposition -- --ignored --exact --nocapture
+/// cargo test --features on-demand --test models test_h0_triple_decomposition -- --ignored --exact --nocapture
 /// ```
 ///
 /// ## Invariants
@@ -3453,7 +3452,7 @@ fn measure_a2_max_snr_vs_golden(golden_filename: &str) {
 /// - Numbers annotated with `// Measured:` for machine-readable consumption.
 /// - No production code change; only measurement + documentation.
 /// - Case A gate: all three legs ≥ 90 dB.
-// on-demand: KB-A2-MAX H0 triple-decomposition harness; not a nightly gate
+// on-demand: A2-Max H0 triple-decomposition harness; not a nightly gate
 #[test]
 #[cfg(feature = "on-demand")]
 #[ignore = "on-demand: KB-A2-MAX H0 triple-decomposition harness"]
@@ -3693,9 +3692,9 @@ fn test_h0_triple_decomposition() {
 ///
 /// ## How to run
 /// ```sh
-/// cargo test --test models test_tr2b2_condition_dsp_contract -- --ignored --exact --nocapture
+/// cargo test --features on-demand --test models test_tr2b2_condition_dsp_contract -- --ignored --exact --nocapture
 /// ```
-// on-demand: KB-A2-MAX condition_dsp contract harness (TR2b.2/H5+H7); not a nightly gate
+// on-demand: A2-Max condition_dsp contract harness; not a nightly gate
 #[test]
 #[cfg(feature = "on-demand")]
 #[ignore = "on-demand: KB-A2-MAX condition_dsp contract harness"]

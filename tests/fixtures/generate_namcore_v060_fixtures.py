@@ -39,7 +39,7 @@ def gen_floats(n: int, rng: random.Random, scale: float = 0.2) -> List[float]:
 
 
 # =============================================================================
-# 1. Multichannel Linear Models (GAP-02)
+# 1. Multichannel Linear Models
 # =============================================================================
 
 def make_linear_nam(
@@ -83,7 +83,7 @@ def make_linear_nam(
 
 
 # =============================================================================
-# 2. Sequential Models (GAP-01)
+# 2. Sequential Models
 # =============================================================================
 
 def make_sequential_nam(
@@ -109,7 +109,7 @@ def make_sequential_nam(
 
 
 # =============================================================================
-# 3. Sequential parity harnesses (GAP-01 / NC-3.4)
+# 3. Sequential parity harnesses
 #
 # `make_linear_nam`/`make_sequential_nam` above already carry the chain
 # variants of the audited envelope; the builders below add the two
@@ -135,8 +135,8 @@ def make_wavenet_simple_nam(rng: random.Random, model_name: str = "WaveNet Stage
     The two-array shape (array1 out CH=3 → array2 in CH=3, head out 1) is the
     one the shared f64 oracle composes canonically for A1 models: single-layer
     WaveNets route into the A2 oracle branch, and the A1 branch requires at
-    least two arrays (`oracle_wavenet_forward_inner` bails to zeros for
-    `layers.len() < 2`). The pair must see the same topology, hence:
+    least two arrays (`oracle_wavenet_forward_inner` rejects `layers.len() < 2`
+    with `UnsupportedTopology`, converted to zeros by `oracle_forward`). The pair must see the same topology, hence:
       array1: input_size=1, head_size=3 (array2's input_size), head_bias=False
       array2: input_size=3, head_size=1 (final), head_bias=True
       root:   head_scale=1.0
@@ -245,7 +245,7 @@ def make_lstm_nam(
 
 
 # =============================================================================
-# 4. WaveNet with head_dilation and nested head.kernel_size (GAP-03)
+# 4. WaveNet with head_dilation and nested head.kernel_size
 # =============================================================================
 
 def make_wavenet_head_dilation_nam(
@@ -329,7 +329,7 @@ def write_json(path: Path, data: Dict[str, Any]) -> None:
 def main() -> None:
     rng = random.Random(42)
 
-    # 1. Multichannel Linear (GAP-02 / NC-2.3)
+    # 1. Multichannel Linear
     # 1.1 Direct (short RF = 8)
     l1x2 = make_linear_nam(1, 2, 8, True, rng, model_name="Linear 1->2")
     write_json(OUTPUT_DIR / "linear_1x2.nam", l1x2)
@@ -403,11 +403,11 @@ def main() -> None:
 
     # 4. WaveNet with head_dilation (continues the shared stream, exactly as
     # before; new fixtures below use independent streams so existing committed
-    # fixture bytes can never churn from adding/removing NC-3.4 instruments)
+    # fixture bytes never churn from adding or removing sequential parity fixtures)
     wn_head = make_wavenet_head_dilation_nam(rng, sample_rate=48000.0)
     write_json(OUTPUT_DIR / "wavenet_head_dilation.nam", wn_head)
 
-    # 5. Sequential parity harnesses NC-3.4 (each fixture on its own seed)
+    # 5. Sequential parity harnesses (each fixture on its own seed)
     # Linear 1->1 into Linear 1->1 with the sample rate absent at the root and
     # in every child: the all-unknown DEC-01 branch, the multi-rate sweep
     # instrument (C++ render accepts any input WAV rate for it).

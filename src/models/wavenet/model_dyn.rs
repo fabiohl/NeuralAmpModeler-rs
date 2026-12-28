@@ -16,7 +16,7 @@ use crate::models::{NamModel, StaticModel};
 /// at runtime, enabling arbitrary geometry loading without compile-time
 /// specialization.
 ///
-/// # Performance Characteristics — Dynamic vs. Static Path (2026-06-24)
+/// # Performance Characteristics — Dynamic vs. Static Path
 ///
 /// The dynamic path has a **structural performance gap** relative to the static
 /// const-generic path (`WaveNetModel<CH, K, HEAD>`). This gap was characterized and
@@ -63,7 +63,7 @@ use crate::models::{NamModel, StaticModel};
 ///
 /// Head scale is the **last** f32 read from the weights file
 /// (`model.cpp:623-644`). The f32-native head_rechannel path is preserved
-/// (`layer_array.rs:220`) for mixed-precision head projection fidelity.
+/// (`WaveNetLayerArray::head_rechannel`) for native f32 precision across both backbone and head.
 ///
 /// ## Array Topology
 ///
@@ -486,12 +486,6 @@ impl WaveNetModelDyn {
         }
     }
 
-    /// Creates a new `WaveNetModelDyn` with all internal channels reduced to
-    /// `new_ch`. Delegates to [`crate::models::slimmable::slice_wavenet_model`].
-    ///
-    /// This is the entry point for the SPSC GC swap pipeline: the async thread
-    /// calls this to produce a lightweight copy that can be atomically swapped
-    /// in via `gc_cascade`.
     /// Returns a new `WaveNetModelDyn` with per-array target channel counts.
     ///
     /// Delegates to [`crate::models::slimmable::slice_wavenet_model_per_array`].

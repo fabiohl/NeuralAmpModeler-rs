@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
 
+//! Structure-aware libFuzzer target exercising core DSP primitives (`DynamicHysteresis`,
+//! `OutputLimiter`, `ParamSmoother`, `DelayLine`, `NamResampler`, and `OversampleEngine`)
+//! against extreme IEEE-754 sample values, varying block sizes, and edge-case parameters.
+
 #![no_main]
 
 use std::cell::RefCell;
@@ -212,6 +216,8 @@ fuzz_target!(|input: DspInput| {
         cache.lim_mono.resize(block_size, 0.0);
         cache.lim_mono.copy_from_slice(&cache.signal);
         limiter.process_block_mono(&mut cache.lim_mono);
+        // OutputLimitPolicy::Off intentionally passes input straight through (including
+        // non-finite or out-of-range fuzzer samples), so only bounded policies are asserted.
         if !matches!(policy, OutputLimitPolicy::Off) {
             for &s in &cache.lim_mono {
                 assert!(s.is_finite(), "limiter produced non-finite sample: {s}");
@@ -267,6 +273,8 @@ fuzz_target!(|input: DspInput| {
             input.resampler_arbitrary_in,
             input.resampler_arbitrary_out,
         );
+        // Alternate periodically (arbitrary byte 0xAA) between reusing cached engines via reset()
+        // and constructing fresh instances so both lifecycle paths get fuzz coverage.
         let recreate = input.recreate_engines == 0xAA;
         let in_rate = input.resampler_in.hz();
         let out_rate = input.resampler_out.hz();
@@ -320,6 +328,7 @@ fuzz_target!(|input: DspInput| {
         }
         if let Some(os) = os_slot.as_mut() {
             let n_up = os.upsample(signal, up_buf, None);
+            // Probe truncated and oversized downsample slices around `n_up` without overflowing `up_buf`.
             let down_len = (n_up as isize + input.os_downsample_len_delta as isize)
                 .clamp(0, up_buf.len() as isize) as usize;
             let _ = os.downsample(&up_buf[..down_len], down_buf, None);

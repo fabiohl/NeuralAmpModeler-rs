@@ -21,7 +21,7 @@ use neural_amp_modeler_rs::models::lstm::LstmModelDyn;
 /// Fills a `LstmModelDyn` with deterministic (non-zero) weights, biases, and
 /// head values so that numeric parity tests are stable and reproducible.
 ///
-/// Uses the same pattern as `fill_dyn_layer` in `src/models/lstm/tests.rs`.
+/// Uses the same pattern as `fill_dyn_layer` in `src/models/lstm/lstm_test.rs`.
 fn fill_model_dyn(model: &mut LstmModelDyn) {
     let hidden_size = model.layers()[0].hidden_size();
     let num_layers = model.layers().len();

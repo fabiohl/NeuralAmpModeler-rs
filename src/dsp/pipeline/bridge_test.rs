@@ -98,7 +98,7 @@ fn test_bridge_reset_to_silence_teardown_only() {
     );
 }
 
-/// F-PR-11 / S6-T4: off-RT `prime_silence` pre-rolls one real silence block so
+/// Verifies off-RT `prime_silence` pre-rolls one real silence block so
 /// a fresh reader's first `read_block` returns through the normal wet path
 /// (never the starvation path) and consumes the primed generation. The write is
 /// skipped (no drop) when a previous block is still unconsumed.
@@ -218,7 +218,7 @@ fn test_dsp_bridge_alignment_and_cache_isolation() {
     );
 }
 
-/// S1-T01 / R-15 regression suite: verifies that `DspBridgeWriter::write_block` validates source slice
+/// Bounds regression test: verifies that `DspBridgeWriter::write_block` validates source slice
 /// lengths defensively across all builds (debug and release), preventing out-of-bounds reads or panics
 /// on 0, 1, n-1, n, short-origin and max-capacity buffer lengths in both mono and stereo.
 #[test]

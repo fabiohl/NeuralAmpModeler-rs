@@ -5,7 +5,7 @@
 //!
 //! The hook minimizes allocations during the crash path: `SystemSnapshot` is
 //! pre-captured at `install_panic_hook` time, the report is formatted into a
-//! stack-allocated `[u8; 16384]` buffer via `LimitWriter`, and `RwLock` reads
+//! stack-allocated `[u8; 4096]` buffer via `LimitWriter`, and `RwLock` reads
 //! use `try_read()` with fallback to avoid deadlocks. If the snapshot is
 //! missing (hook invoked without `install_panic_hook`), a minimal report is
 //! emitted instead of panicking — a panic hook must never panic. Remaining heap

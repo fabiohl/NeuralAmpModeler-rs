@@ -10,7 +10,7 @@
 //!   stages arrive already built; the constructor derives
 //!   `get_input_channels` / `get_output_channels` (first/last stage, L64-80),
 //!   resolves the expected sample rate (`resolve_expected_sample_rate`,
-//!   L36-62, DEC-01 in [`docs/cpp_parity_map.md`](docs/cpp_parity_map.md) §5.1)
+//!   L36-62, DEC-01 in `docs/cpp_parity_map.md` §5.1)
 //!   and validates the stage channel links (`validate_channel_links`,
 //!   L82-93: `output_channels(i) == input_channels(i+1)`).
 //! - **Reset** (`SequentialModel::Reset`, L152-180): the child

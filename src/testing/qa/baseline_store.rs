@@ -1,18 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
 
-//! Performance-baseline persistence — literal port of
-//! `list_top_level_baselines` / `sanitize_nested_baselines` /
-//! `replace_copy_dir` / `persist_baseline` / `restore_baseline`
-//! (o script de performance legado (removido)).
+//! Performance-baseline persistence — Rust implementation replacing the
+//! legacy shell baseline helpers (`list_top_level_baselines`,
+//! `sanitize_nested_baselines`, `replace_copy_dir`, `persist_baseline`,
+//! `restore_baseline`).
 //!
 //! Criterion's `target/criterion/` is a **transient** working area: the
 //! persisted store (`.performance-baselines/`, gitignored) holds only the
 //! top-level `…/<bench>/<baseline>/` series. Persist/restore use
 //! replace-copy of top-level series only; nested
 //! `<baseline>/<baseline>/…` paths (historical `cp -a` into an existing
-//! dest) are sanitized and never re-copied — the same semantics the bash
-//! tests in `tests/scripts/test_regression_guard.sh` scenario 4 exercise.
+//! dest) are sanitized and never re-copied.
 //!
 //! The Rust implementation replaces the fragile `cp -a` tree dance: every
 //! copy is recursive and explicit, and nested series are removed after each

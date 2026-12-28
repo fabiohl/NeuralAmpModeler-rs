@@ -31,8 +31,8 @@ use crate::third_party::{
 use crate::verify::{execute_verify, load_contract};
 
 pub(crate) fn cmd_dashboard(args: &[String]) {
-    // `--check` without a value means the canonical contract, so the shell
-    // wrapper stays a pure `exec` (constitution §4.1).
+    // `--check` without a value means the canonical contract, so `utils/quality-dashboard.sh`
+    // stays a pure single-command `exec` wrapper.
     let mut args = args.to_vec();
     if let Some(i) = args.iter().position(|a| a == "--check")
         && args.get(i + 1).is_none_or(|v| v.starts_with("--"))

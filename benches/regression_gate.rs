@@ -237,8 +237,7 @@ fn bench_block32_lstm_1x16(c: &mut Criterion) {
 // ── DSP Infrastructure ───────────────────────────────────────────────────────
 
 // Sub-µs kernels need batched work per Criterion sample; the batch size is
-// the canonical `DSP_MICRO_BATCH` from `benches/constants.rs` (exported to
-// `target/bench_constants.env` by `build.rs` for the quality dashboard).
+// the canonical `DSP_MICRO_BATCH` from `benches/constants.rs`.
 
 fn bench_dsp_resampler_44k1_to_48k(c: &mut Criterion) {
     let mut rs =

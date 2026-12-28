@@ -183,10 +183,10 @@ fn generate_synthetic_cab_ir(sample_rate: u32, length: usize) -> Vec<f32> {
 
     for i in 0..length {
         let t = i as f32 * dt;
-        // Primary speaker cone resonance ~90 Hz + 4.5 kHz high-frequency roll-off dampening
+        // Synthetic speaker impulse: 90 Hz cone resonance + 220 Hz body harmonic with exponential decay.
         let resonance = (2.0 * PI * 90.0 * t).sin();
         let body = (2.0 * PI * 220.0 * t).sin() * 0.5;
-        let decay = (-t * 80.0).exp(); // ~50ms T60 decay
+        let decay = (-t * 80.0).exp(); // ~86ms T60 decay (ln(1000) / 80)
         let sample = (resonance + body) * decay;
         ir.push(sample);
     }

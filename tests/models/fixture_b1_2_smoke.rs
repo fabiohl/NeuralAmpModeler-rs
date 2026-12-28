@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
 
-//  Smoke tests for B.1.2 fixtures — verifies ConvNet, WaveNetDyn, and LstmDyn
-//  models parse and load correctly as their expected StaticModel variants.
+//  Smoke tests for synthetic ConvNet, WaveNetDyn, and LstmDyn fixtures —
+//  verifies models parse and load correctly as their expected StaticModel variants.
 
 use neural_amp_modeler_rs::loader::dispatcher::build_model;
 use neural_amp_modeler_rs::loader::nam_json::NamModelData;

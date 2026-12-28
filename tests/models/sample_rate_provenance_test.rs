@@ -98,7 +98,7 @@ fn all_unknown_falls_back_to_default() {
 
 #[test]
 fn container_unknown_adopts_submodel_rate() {
-    // F-16: an unknown-rate container with a 44.1k submodel must be accepted.
+    // An unknown-rate container with a 44.1k submodel must be accepted.
     let root = container_json(None, &linear_json(Some(44100.0)));
     let pair = load(&root).expect("unknown container + 44.1k submodel must be accepted");
     assert_eq!(pair.sample_rate, 44100);

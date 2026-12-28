@@ -55,9 +55,9 @@ struct VerdictJsonFinding {
 }
 
 /// Prints the machine regression verdict over Criterion's persisted
-/// `change/estimates.json` artifacts (R-3/B2).
+/// `change/estimates.json` artifacts.
 ///
-/// Exit codes (Section 4):
+/// Exit codes:
 /// - 0: SUCCESS (no regressions, sub-threshold noise ignored, clean run);
 /// - 1: REGRESSION_DETECTED (at least one machine regression above noise & floor);
 /// - 2: UNSTABLE_BASELINE (mean improvement exceeds stability band under --strict-stability);
@@ -102,8 +102,7 @@ pub(crate) fn cmd_verdict(args: &[String]) {
     let confirm_regressions = flags.get_bool("confirm-regressions");
     let json_output = flags.get_bool("json");
 
-    // An absent/unreadable log maps to empty text — the same blind gate as
-    // the bash `grep` on a missing file (fail-closed, R-3).
+    // An absent/unreadable log maps to empty text and fails closed on missing IDs/estimates.
     let log_text = fs::read_to_string(log_path).unwrap_or_default();
 
     let expected_ids = if let Some(suite) = flags.get("suite") {

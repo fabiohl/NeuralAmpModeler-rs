@@ -18,7 +18,7 @@
 //!   the phase/gap evidence (never a substring search). `--strict` additionally
 //!   rejects any declared gap or failure.
 //! - `count-log`: print how many tests/benchmarks a phase log proves executed
-//!   (F-21 counter behind `_lib.sh::assert_ran_tests`).
+//!   (counter behind `_lib.sh::ran_tests`).
 //!
 //! Exit codes:
 //! - 0: success.
@@ -375,9 +375,8 @@ fn cmd_summary(args: &[String]) {
         overall.gaps.len(),
         overall.optional_gaps.len()
     );
-    // S5: the human summary — WARNING/ERROR alarms + verdict lines, echoed
-    // verbatim by utils/tests-long.sh (which maps `OVERALL:` to its exit
-    // code). The forensic data stays in the JSONL.
+    // Human summary — WARNING/ERROR alarms + verdict lines echoed verbatim
+    // by utils/tests-long.sh (which validates the JSONL receipt via `validate`).
     for line in audit.human_summary_lines_with_only(None, only_list.as_deref()) {
         println!("{line}");
     }

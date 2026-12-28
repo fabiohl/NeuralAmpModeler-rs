@@ -308,7 +308,7 @@ pub trait SimdMath {
         do_bias: bool,
     );
 
-    /// GEMV kernel with overwrite (f16c-quantized weights).
+    /// GEMV kernel with overwrite (`f32` weights).
     ///
     /// Computes `out = weights^T * in [+ bias]` (no accumulation).
     /// No alignment required.
@@ -343,8 +343,7 @@ pub trait SimdMath {
 
     /// GEMV overwrite in batch using native f32 weights (always adds bias).
     ///
-    /// Used for mixed-precision head projection where the final stage requires
-    /// full FP32 precision while the backbone runs quantized.
+    /// Used for full FP32 head projections (`head_rechannel`, `head_weights`).
     /// No alignment required. Shape-dependent dispatch selects an optimized
     /// path based on `out_len` (1, ≤4, or ≥8).
     ///
@@ -364,8 +363,7 @@ pub trait SimdMath {
 
     /// GEMV overwrite in batch using native f32 weights (no bias).
     ///
-    /// Used for mixed-precision head projection where the final stage requires
-    /// full FP32 precision while the backbone runs quantized.
+    /// Used for full FP32 head projections (`head_rechannel`, `head_weights`).
     /// Overwrites without adding bias. No alignment required.
     ///
     /// # Safety

@@ -13,7 +13,7 @@
 //
 //  ESR threshold: **1e-3** (relaxed from the 1e-5 internal golden threshold)
 //  due to FFT arithmetic differences between direct time-domain convolution
-//  (C++) and frequency-domain UPOLS (Rust).  See `docs/cpp_parity_map.md` §13.
+//  (C++) and frequency-domain UPOLS (Rust).  See `docs/cpp_parity_map.md` §6.4.
 
 use super::common;
 use common::conv_helpers::process_full_signal;
@@ -225,5 +225,5 @@ fn cross_validate_cabsim_cpp_long() {
 // (`mMaxLength`).  The stress IR (32768 samples) exceeds this limit and
 // the C++ engine truncates it, making cross-validation meaningless.
 // The stress scenario is validated against direct convolution in
-// `tests/cabsim_golden.rs::test_cabsim_golden_stress` (ESR < 1e-5).
-// See `docs/cpp_parity_map.md` §13.1.3 divergence #5.
+// `tests/models/cabsim_golden.rs::test_cabsim_golden_stress` (ESR < 1e-5).
+// See `docs/cpp_parity_map.md` §6.4.

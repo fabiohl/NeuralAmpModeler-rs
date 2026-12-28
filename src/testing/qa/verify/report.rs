@@ -49,7 +49,7 @@ pub struct BuildMetadataRecord {
     pub run_id: String,
     /// Cargo profile used during execution.
     pub cargo_profile: String,
-    /// Hardware class for baseline comparability (R-12, R-23, S6-T03).
+    /// Hardware class for baseline comparability (`HardwareClass`).
     pub hardware_class: Option<String>,
     /// CPU model name reported by the host, when present.
     pub cpu_model: Option<String>,

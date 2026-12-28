@@ -6,7 +6,7 @@
 //  Evaluates the full DSP pipeline context (Capture -> DSP -> Bridge -> Playback)
 //  under prolonged load of 10M frames with alternating white noise and silence.
 //
-//  Run manually via: `cargo test --release --test pipeline_soak -- --ignored --nocapture`
+//  Run manually via: `cargo test --release --features testing,pinned --test soak_pinned pipeline_soak:: -- --ignored --nocapture`
 
 mod tests {
     use std::fs;
@@ -322,21 +322,21 @@ mod tests {
 
     /// Integration Soak Test for the integrated DSP pipeline (A1 Nano).
     #[test]
-    #[ignore = "long: soak / estresse de pipeline"]
+    #[ignore = "long: soak / pipeline stress"]
     fn test_pipeline_soak_integrated() {
         run_pipeline_soak_core("BossWN-nano.nam", 10_000_000, 2.5, "A1-Nano");
     }
 
     /// Integration Soak Test for A2-Full (CH=8) through the full DSP pipeline.
     #[test]
-    #[ignore = "long: soak / estresse de pipeline"]
+    #[ignore = "long: soak / pipeline stress"]
     fn test_pipeline_soak_a2_full() {
         run_pipeline_soak_core("wavenet_a2_full.nam", 2_000_000, 10.0, "A2-Full");
     }
 
     /// Integration Soak Test for A2-Lite (CH=3) through the full DSP pipeline.
     #[test]
-    #[ignore = "long: soak / estresse de pipeline"]
+    #[ignore = "long: soak / pipeline stress"]
     fn test_pipeline_soak_a2_lite() {
         run_pipeline_soak_core("wavenet_a2_lite.nam", 5_000_000, 5.0, "A2-Lite");
     }

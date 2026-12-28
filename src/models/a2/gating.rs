@@ -89,7 +89,7 @@ impl GatingActivationConfig {
     #[inline(always)]
     pub unsafe fn apply_gating_simd<M: SimdMath>(&self, buf: &mut [f32]) {
         // Read `activation_precision()` once per call to avoid per-frame TLS reads,
-        // mirroring the hoisting pattern in LSTM `layer_kernels.rs:36-42`.
+        // mirroring the hoisting pattern in LSTM `layer_kernels.rs:43-55`.
         let is_hf = crate::math::activations::activation_precision()
             == crate::math::activations::ActivationPrecision::Standard;
         // SAFETY: same contract as `apply_gating_simd_with_precision` below;
@@ -236,7 +236,7 @@ impl BlendingActivationConfig {
     #[inline(always)]
     pub unsafe fn apply_blending_simd<M: SimdMath>(&mut self, buf: &mut [f32]) {
         // Read `activation_precision()` once per call to avoid per-frame TLS reads,
-        // mirroring the hoisting pattern in LSTM `layer_kernels.rs:36-42`.
+        // mirroring the hoisting pattern in LSTM `layer_kernels.rs:43-55`.
         let is_hf = crate::math::activations::activation_precision()
             == crate::math::activations::ActivationPrecision::Standard;
         // SAFETY: same contract as `apply_blending_simd_with_precision` below;

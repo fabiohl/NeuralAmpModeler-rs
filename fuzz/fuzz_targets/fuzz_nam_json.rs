@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
 
+//! libFuzzer target for `.nam` JSON parsing, model building, and one-block multichannel
+//! inference (capped at `MAX_FUZZ_CHANNELS = 16` to avoid OOM on adversarial headers).
+
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;

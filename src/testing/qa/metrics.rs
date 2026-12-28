@@ -1,20 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
 
-//! JSONL fidelity metrics ingest (F-27) — `FidelityRecord` + canonical parser.
+//! JSONL fidelity metrics ingest — `FidelityRecord` + canonical parser.
 //!
-//! Ports the canonical JSONL fidelity stream semantics of
-//! `parse_jsonl_fidelity` (`utils/quality-dashboard.sh:530-579`) and the
-//! `_is_finite_num` numeric gate (`:217-225`, findings F-01/F-28) to Rust,
-//! jq-free.
-//!
-//! The stream shape matches the sink emitted by
-//! `tests/common/validation.rs:567-575`: one JSON object per line with
+//! Reads the JSONL fidelity stream matching the schema emitted by
+//! `tests/common/validation.rs`: one JSON object per line with
 //! `label`, `kind`, and the metric fields `esr`, `esr_db`, `snr_db`, `mse`,
 //! `mrstft`. Metrics arrive either as numbers or as explicit string
 //! sentinels (`"inf"`, `"-inf"`, `"nan"`) — except the fidelity `snr_db`,
-//! whose non-finite (perfect-parity) state the sink writes as JSON `null`
-//! (P0.T3). On read, `null` normalizes to `MetricValue::Null` and absent
+//! whose non-finite (perfect-parity) state the sink writes as JSON `null`. On read, `null` normalizes to `MetricValue::Null` and absent
 //! fields/empty strings to `MetricValue::Na`, exactly like the bash
 //! `canon` helper plus the distinct-null refinement.
 //!

@@ -19,7 +19,7 @@ use crate::math::activations::kernel_macro::activation_simd_avx512;
 /// Applies Sigmoid followed by ReLU (fused).
 ///
 /// # Safety
-/// Requires AVX2 and FMA support.
+/// Requires AVX2+FMA on `x86_64` or NEON on `aarch64`.
 #[cfg_attr(target_arch = "x86_64", target_feature(enable = "avx2,fma"))]
 #[cfg_attr(target_arch = "aarch64", target_feature(enable = "neon"))]
 pub unsafe fn simd_fused_sigmoid_relu_avx2(x: __m256) -> __m256 {
@@ -34,7 +34,7 @@ pub unsafe fn simd_fused_sigmoid_relu_avx2(x: __m256) -> __m256 {
 /// Applies Sigmoid followed by ReLU (Dual, 16 floats).
 ///
 /// # Safety
-/// Requires AVX2 and FMA support.
+/// Requires AVX2+FMA on `x86_64` or NEON on `aarch64`.
 #[cfg_attr(target_arch = "x86_64", target_feature(enable = "avx2,fma"))]
 #[cfg_attr(target_arch = "aarch64", target_feature(enable = "neon"))]
 pub unsafe fn simd_fused_sigmoid_relu_dual_avx2(x1: __m256, x2: __m256) -> (__m256, __m256) {
@@ -66,7 +66,7 @@ pub unsafe fn simd_fused_sigmoid_relu_avx512(x: __m512) -> __m512 {
 /// Applies fused Sigmoid+ReLU activation to a slice using AVX2.
 ///
 /// # Safety
-/// Requires AVX2 and FMA support.
+/// Requires AVX2+FMA on `x86_64` or NEON on `aarch64`.
 #[cfg_attr(target_arch = "x86_64", target_feature(enable = "avx2,fma"))]
 #[cfg_attr(target_arch = "aarch64", target_feature(enable = "neon"))]
 pub unsafe fn fused_sigmoid_relu_slice_avx2(slice: &mut [f32]) {

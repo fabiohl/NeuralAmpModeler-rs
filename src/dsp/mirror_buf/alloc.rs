@@ -80,6 +80,7 @@ impl<T: MirrorSafe> MirroredBuffer<T> {
     /// (or `lcm(2 MiB, ...)` for Linux explicit huge pages) during cold model load.
     #[cold]
     pub fn new_aligned(requested_size: usize, elem_multiple: usize) -> std::io::Result<Self> {
+        // Mirrored views require element alignment not exceeding the OS page granularity.
         const {
             assert!(
                 std::mem::align_of::<T>() <= 64,
@@ -118,6 +119,7 @@ impl<T: MirrorSafe> MirroredBuffer<T> {
             .checked_mul(element_size)
             .ok_or_else(|| invalid_input("elem_multiple * element_size overflowed"))?;
 
+        // Prefer Linux 2 MiB explicit huge pages once 2x ring footprint reaches HUGE_PAGE_2M (skip under Miri/override).
         #[cfg(target_os = "linux")]
         if !cfg!(miri)
             && !granularity_overridden
@@ -136,6 +138,7 @@ impl<T: MirrorSafe> MirroredBuffer<T> {
         #[cfg(not(target_os = "linux"))]
         let _ = (granularity_overridden, total_chunk);
 
+        // Align mirrored virtual span to lcm(page_size, elem_stride) so wrap-around aliases stay page- and element-aligned.
         let align_bytes = lcm(page_size, elem_stride)
             .ok_or_else(|| invalid_input("lcm(page_size, elem_stride) overflowed"))?;
         let size_bytes = round_up_to_multiple(requested_bytes, align_bytes)

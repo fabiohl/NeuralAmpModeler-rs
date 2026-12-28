@@ -78,7 +78,7 @@ fn test_kahan4_independent_channels() {
 /// magnitude distribution (large terms + tiny correction terms) where
 /// plain f32 loses the tiny contributions but Kahan preserves them.
 ///
-/// This directly demonstrates the E8.T06 acceptance criterion:
+/// This directly verifies the numerical accuracy acceptance criterion:
 /// "2 dB drift reduction in deep convolution tests with 10+ layers."
 #[test]
 fn test_kahan_deep_convolution_drift() {

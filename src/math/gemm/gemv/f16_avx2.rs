@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
 
-//! AVX2 + F16C half-precision weight GEMV kernels (dispatched for benchmark/experimental use).
+//! AVX2 + FMA `f32` GEMV kernels.
 
 use super::f16_avx2_fused as fused;
 use super::f16_avx2_overwrite as overwrite;
@@ -19,6 +19,11 @@ use crate::math::gemm::gemv::kernel_macro::gemv_kernel;
 ///
 /// Uses 8 independent accumulators to break the FMA pipeline dependency chain,
 /// allowing the processor to execute up to 8 FMAs in parallel.
+///
+/// # Safety
+/// Let `in_len = in_frame.len()`, `out_len = out_frame.len()`. Caller must ensure
+/// `weights.len() >= in_len * out_len`, `bias.len() >= out_len` when `do_bias` is
+/// `true`, and CPU supports AVX2+FMA (`x86_64`) or NEON (`aarch64`).
 #[cfg_attr(target_arch = "x86_64", target_feature(enable = "avx2,fma"))]
 #[cfg_attr(target_arch = "aarch64", target_feature(enable = "neon"))]
 pub unsafe fn fused_add_gemv_avx2(
@@ -97,6 +102,11 @@ pub unsafe fn fused_add_gemv_avx2(
 /// Performs a linear projection (Y = Bias + W * Z), replacing the previous content.
 ///
 /// Uses 8 independent accumulators to break the FMA pipeline dependency chain.
+///
+/// # Safety
+/// Let `in_len = in_frame.len()`, `out_len = out_frame.len()`. Caller must ensure
+/// `weights.len() >= in_len * out_len`, `bias.len() >= out_len` when `do_bias` is
+/// `true`, and CPU supports AVX2+FMA (`x86_64`) or NEON (`aarch64`).
 #[cfg_attr(target_arch = "x86_64", target_feature(enable = "avx2,fma"))]
 #[cfg_attr(target_arch = "aarch64", target_feature(enable = "neon"))]
 pub unsafe fn gemv_overwrite_avx2(

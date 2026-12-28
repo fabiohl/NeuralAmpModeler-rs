@@ -31,7 +31,7 @@
 //  These tests manipulate a process-wide ISA override. They must run serially:
 //
 //  ```sh
-//  cargo test --release --test isa_parity -- --test-threads=1 --nocapture
+//  cargo test --release --features testing --test parity isa_parity:: -- --test-threads=1 --nocapture
 //  ```
 //
 //  Tests requiring AVX-512 hardware are `#[ignore]` and only execute in
@@ -581,7 +581,7 @@ fn isa_self_consistency_a2_lite_avx2() {
 
 #[cfg(nam_avx512)]
 #[test]
-#[ignore = "long: paridade ISA (requer hardware AVX-512)"]
+#[ignore = "long: ISA parity (requires AVX-512 hardware)"]
 fn isa_parity_wavenet_standard_avx2_vs_avx512() {
     let _lock = ISA_LOCK.lock().unwrap();
     run_mandatory_avx512_case("wn-standard-fast");
@@ -589,7 +589,7 @@ fn isa_parity_wavenet_standard_avx2_vs_avx512() {
 
 #[cfg(nam_avx512)]
 #[test]
-#[ignore = "long: paridade ISA (requer hardware AVX-512)"]
+#[ignore = "long: ISA parity (requires AVX-512 hardware)"]
 fn isa_parity_wavenet_feather_avx2_vs_avx512() {
     let _lock = ISA_LOCK.lock().unwrap();
     run_mandatory_avx512_case("wn-feather-fast");
@@ -597,7 +597,7 @@ fn isa_parity_wavenet_feather_avx2_vs_avx512() {
 
 #[cfg(nam_avx512)]
 #[test]
-#[ignore = "long: paridade ISA (requer hardware AVX-512)"]
+#[ignore = "long: ISA parity (requires AVX-512 hardware)"]
 fn isa_parity_wavenet_nano_avx2_vs_avx512() {
     let _lock = ISA_LOCK.lock().unwrap();
     run_mandatory_avx512_case("wn-nano-fast");
@@ -605,7 +605,7 @@ fn isa_parity_wavenet_nano_avx2_vs_avx512() {
 
 #[cfg(nam_avx512)]
 #[test]
-#[ignore = "long: paridade ISA (requer hardware AVX-512)"]
+#[ignore = "long: ISA parity (requires AVX-512 hardware)"]
 fn isa_parity_lstm_1x16_avx2_vs_avx512() {
     let _lock = ISA_LOCK.lock().unwrap();
     run_mandatory_avx512_case("lstm-1x16-fast");
@@ -613,7 +613,7 @@ fn isa_parity_lstm_1x16_avx2_vs_avx512() {
 
 #[cfg(nam_avx512)]
 #[test]
-#[ignore = "long: paridade ISA (requer hardware AVX-512)"]
+#[ignore = "long: ISA parity (requires AVX-512 hardware)"]
 fn isa_parity_lstm_2x8_avx2_vs_avx512() {
     let _lock = ISA_LOCK.lock().unwrap();
     run_mandatory_avx512_case("lstm-2x8-fast");
@@ -621,7 +621,7 @@ fn isa_parity_lstm_2x8_avx2_vs_avx512() {
 
 #[cfg(nam_avx512)]
 #[test]
-#[ignore = "long: paridade ISA (requer hardware AVX-512)"]
+#[ignore = "long: ISA parity (requires AVX-512 hardware)"]
 fn isa_parity_a2_full_avx2_vs_avx512() {
     let _lock = ISA_LOCK.lock().unwrap();
     run_mandatory_avx512_case("a2-full-fast");
@@ -629,7 +629,7 @@ fn isa_parity_a2_full_avx2_vs_avx512() {
 
 #[cfg(nam_avx512)]
 #[test]
-#[ignore = "long: paridade ISA (requer hardware AVX-512)"]
+#[ignore = "long: ISA parity (requires AVX-512 hardware)"]
 fn isa_parity_a2_lite_avx2_vs_avx512() {
     let _lock = ISA_LOCK.lock().unwrap();
     run_mandatory_avx512_case("a2-lite-fast");
@@ -689,7 +689,7 @@ fn isa_hf_self_consistency_lstm_2x8_avx2() {
 
 #[cfg(nam_avx512)]
 #[test]
-#[ignore = "long: paridade ISA (requer hardware AVX-512)"]
+#[ignore = "long: ISA parity (requires AVX-512 hardware)"]
 fn isa_parity_hf_lstm_1x16_avx2_vs_avx512() {
     let _lock = ISA_LOCK.lock().unwrap();
     run_mandatory_avx512_case("lstm-1x16-standard");
@@ -697,7 +697,7 @@ fn isa_parity_hf_lstm_1x16_avx2_vs_avx512() {
 
 #[cfg(nam_avx512)]
 #[test]
-#[ignore = "long: paridade ISA (requer hardware AVX-512)"]
+#[ignore = "long: ISA parity (requires AVX-512 hardware)"]
 fn isa_parity_hf_lstm_2x8_avx2_vs_avx512() {
     let _lock = ISA_LOCK.lock().unwrap();
     run_mandatory_avx512_case("lstm-2x8-standard");
@@ -705,7 +705,7 @@ fn isa_parity_hf_lstm_2x8_avx2_vs_avx512() {
 
 #[cfg(nam_avx512)]
 #[test]
-#[ignore = "long: paridade ISA (requer hardware AVX-512)"]
+#[ignore = "long: ISA parity (requires AVX-512 hardware)"]
 fn isa_parity_hf_wavenet_standard_avx2_vs_avx512() {
     let _lock = ISA_LOCK.lock().unwrap();
     run_mandatory_avx512_case("wn-standard-standard");

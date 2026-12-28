@@ -22,7 +22,7 @@ env:
 jobs:
   # x86_64 is the reference platform: canonical lints discipline.
   # Quick QA and parity vectors live in a separate job so a documentation-only
-  # lint failure cannot suppress functional evidence (see AI-24).
+  # lint failure cannot suppress functional evidence.
   x86_64-linux:
     runs-on: ubuntu-26.04
     timeout-minutes: 25
@@ -143,7 +143,7 @@ jobs:
           path: target/logs/**
           retention-days: 14
 
-  # Linux ARM64 canonical lints live in a dedicated job for the same AI-24
+  # Linux ARM64 canonical lints live in a dedicated job for the same
   # isolation as x86_64: a doc/policy failure must not suppress ARM64 quick QA
   # or cross-platform parity vector generation.
   linux-arm64-lints:

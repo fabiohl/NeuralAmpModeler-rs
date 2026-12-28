@@ -27,9 +27,8 @@ pub(crate) fn default_criterion_root() -> String {
 /// Regression phase receipt (bash `REGRESSION_RECEIPT`).
 pub(crate) const DEFAULT_RECEIPT: &str = "target/logs/regression_phase_receipt.jsonl";
 
-/// Status values accepted by `receipt append` — the documented receipt
-/// schema (`utils/_lib.sh:80`) plus `NOT_VERIFIED` (dashboard writes it for
-/// `regression_gate`); mirrors `nam_quality`.
+/// Status values accepted by `receipt append` (matching the dashboard receipt
+/// schema plus `NOT_VERIFIED`, matching `nam_quality`).
 pub(crate) const RECEIPT_STATUSES: [&str; 6] = [
     "PASS",
     "FAIL",
@@ -45,9 +44,9 @@ pub(crate) const HELP_REQUEST: &str = "__help__";
 pub(crate) fn print_help() {
     println!("NeuralAmpModeler-rs Performance Gate");
     println!();
-    println!("Rust engine of the performance regression gate: fingerprint, coverage");
-    println!("and baseline persistence are serde JSON — the shell wrapper only");
-    println!("orchestrates taskset/cargo bench and calls this binary.");
+    println!("Rust engine of the performance regression gate: core pinning,");
+    println!("benchmark execution, fingerprint comparison, coverage, and baseline");
+    println!("persistence live directly in this binary.");
     println!();
     println!("Usage:");
     println!(

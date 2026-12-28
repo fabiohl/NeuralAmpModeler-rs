@@ -121,7 +121,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     println!("  Adaptive Compute    : Disabled (100% deterministic output)");
 
-    // 5. Generate a synthetic audio input signal (1 kHz sine sweep + harmonics).
+    // 5. Generate a synthetic audio input signal (440 Hz + 880 Hz with amplitude envelope).
     let total_blocks = (SAMPLE_RATE as f32 * DURATION_SECS / BLOCK_SIZE as f32).ceil() as usize;
     let total_samples = total_blocks * BLOCK_SIZE;
     let actual_duration = total_samples as f32 / SAMPLE_RATE as f32;

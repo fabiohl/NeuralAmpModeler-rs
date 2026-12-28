@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
 # remote-simd-gate.sh — remote AVX-512 parity and benchmarking tool. Classe D.
-# Uso: utils/remote-simd-gate.sh [flags canônicas]
+# Uso: utils/remote-simd-gate.sh [--sde] [--check-only] [--skip-bench] [--out <arquivo>] [-h|--help]
 # Orçamento: 110
 set -x; PS4='+ ${BASH_SOURCE##*/}:${LINENO}: '
 set -euo pipefail

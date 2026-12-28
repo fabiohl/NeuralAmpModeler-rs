@@ -298,6 +298,7 @@ impl PlanarRoute {
             return Ok(0);
         }
 
+        // Direct 1x path: dual-mono stereo if model_r is present, otherwise model_l on L + dry passthru on R.
         if self.os_factor == OversampleFactor::Off {
             for (slot, plane) in self.in_ptrs.iter_mut().zip(inputs[..in_ch].iter()) {
                 *slot = plane.as_ptr() as usize;
@@ -412,6 +413,7 @@ impl PlanarRoute {
             return Ok(0);
         }
 
+        // Direct 1x path: dual-mono stereo if model_r is present, otherwise model_l on L + dry passthru on R.
         if self.os_factor == OversampleFactor::Off {
             for (slot, plane) in self.in_ptrs.iter_mut().zip(planes[..in_ch].iter()) {
                 *slot = plane.as_ptr() as usize;
@@ -499,6 +501,7 @@ impl PlanarRoute {
         process_mono: bool,
         rt_status: Option<&RtStatusFlags>,
     ) -> Result<usize, NamErrorCode> {
+        // Fail closed and mute outputs if either model slot rejects the 1->1 dual-mono channel contract.
         if model_l.in_channels() != 1 || model_l.num_output_channels() != 1 {
             out_l.fill(0.0);
             out_r.fill(0.0);
@@ -518,6 +521,7 @@ impl PlanarRoute {
             return Err(NamErrorCode::InvalidModelTopology);
         }
 
+        // Enforce configured buffer and per-model oversampled block bounds before processing.
         let frames = if process_mono {
             in_l.len().min(out_l.len()).min(out_r.len())
         } else {
@@ -558,6 +562,7 @@ impl PlanarRoute {
             return Ok(0);
         }
 
+        // Direct 1x path: dual-mono stereo if model_r is present, otherwise model_l on L + dry passthru on R.
         if self.os_factor == OversampleFactor::Off {
             model_l.process(&in_l[..frames], &mut out_l[..frames]);
             if process_mono {
@@ -570,6 +575,7 @@ impl PlanarRoute {
             return Ok(frames);
         }
 
+        // Oversampled path requires initialized per-lane resamplers and scratch planes.
         if self.os_in_engines.is_empty()
             || self.os_out_engines.is_empty()
             || self.os_in_planes.is_empty()
@@ -583,6 +589,7 @@ impl PlanarRoute {
             return Err(NamErrorCode::HostFormatContractViolation);
         }
 
+        // Execute lane 0 (upsample -> model -> downsample), mirroring L->R in mono or processing/bypassing lane 1 in stereo.
         let n_os_l =
             self.os_in_engines[0].upsample(&in_l[..frames], &mut self.os_in_planes[0], rt_status);
         model_l.process(

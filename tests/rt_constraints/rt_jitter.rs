@@ -33,10 +33,10 @@
 //  ## Running
 //
 //  ```sh
-//  cargo test --release --test rt_constraints rt_jitter -- --ignored --nocapture
+//  cargo test --release --features testing,pinned --test rt_pinned rt_jitter:: -- --ignored --nocapture
 //  ```
 //
-//  ## Pinning & Contention Architecture (F4)
+//  ## Pinning & Contention Architecture
 //
 //  Jitter characterization runs in two distinct modes:
 //
@@ -628,7 +628,7 @@ fn test_jitter_characterization_baseline_wavenet_standard() {
     let mut total_measured_blocks = baseline.total_blocks;
 
     // Emit typed receipt with percentiles as completion marker.
-    // `status=CHARACTERIZED` (S5-T2): jitter telemetry never asserts a
+    // `status=CHARACTERIZED`: jitter telemetry never asserts a
     // deadline, so the token must not read as a gate approval.
     emit_receipt("WaveNet-Std-char-baseline", 0, &baseline);
 

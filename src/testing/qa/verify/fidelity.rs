@@ -173,7 +173,7 @@ fn verify_fidelity_entry(
     // A JSON `null` SNR is **not** a violation: the canonical sink
     // (`tests/common/validation.rs::json_snr_db`) emits `null` for
     // the positive non-finite SNR — bit-identical perfect parity
-    // (`+∞` dB), which is above any floor (P0.T3). An *absent* or
+    // (`+∞` dB), which is above any floor. An *absent* or
     // empty `snr_db` (the `N/A` state) still fails closed, and the
     // non-finite string sentinels (`"-inf"`, `"nan"`) stay
     // malformed — the sink never writes them for a positive SNR, so
@@ -223,7 +223,7 @@ fn check_snr(snr_baseline: f64, record: &FidelityRecord, snr_db_drop: f64) -> Me
     match &record.snr_db {
         MetricValue::Null => {
             // A null SNR represents positive non-finite SNR — bit-identical
-            // perfect parity (`+∞` dB), which is above any floor (P0.T3).
+            // perfect parity (`+∞` dB), which is above any floor.
             // Require ESR to actually be present and equal to zero so a missing
             // or non-finite ESR cannot pass silently with `snr == null`.
             match parse_metric_non_negative(&record.esr, "ESR") {

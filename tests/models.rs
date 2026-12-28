@@ -11,7 +11,7 @@ mod common;
 use common::alloc_audit::CountingAllocator;
 
 // Global allocator fixture unconditionally installed so the `heap-audit`
-// configuration (diagnostic-bundle audit, `tests-long` phase 3) actually
+// configuration (diagnostic-bundle audit, `tests-long` phase 4) actually
 // counts through `TrackingGuard`: the previous
 // `cfg_attr(not(feature = "heap-audit"), ...)` gating stripped the attribute
 // exactly in the audited configuration and left the System allocator blind.

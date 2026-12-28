@@ -40,7 +40,7 @@ struct StructuralBudget {
 }
 
 /// Returns whether `rate` is losslessly representable by the public
-/// [`LoadedModelPair::sample_rate`](crate::loader::LoadedModelPair) `u32`
+/// [`LoadedModelPair`](crate::loader::LoadedModelPair) (`sample_rate` field) `u32`
 /// contract.
 ///
 /// Positive fractional values are rejected instead of truncated (0.5 would

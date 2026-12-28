@@ -48,13 +48,13 @@ pub fn apply_input_stage(
         };
         match effective_instruction_set() {
             InstructionSet::Avx512 => {
-                // SAFETY: inner invariants upheld by caller.
+                // SAFETY: `effective_instruction_set()` verified AVX-512 support; slice borrows are valid for `&mut [f32]`.
                 unsafe {
                     apply_input_stage_inner::<Avx512Math>(samples_l, samples_r, n_samples, ctx)
                 }
             }
             InstructionSet::Avx2 => {
-                // SAFETY: inner invariants upheld by caller.
+                // SAFETY: x86-64-v3 (AVX2+FMA) is enabled by the crate build target and slices are valid borrows.
                 unsafe { apply_input_stage_inner::<Avx2Math>(samples_l, samples_r, n_samples, ctx) }
             }
         }
@@ -62,7 +62,7 @@ pub fn apply_input_stage(
     #[cfg(not(nam_avx512))]
     {
         use crate::math::common::Avx2Math;
-        // SAFETY: inner invariants upheld by caller.
+        // SAFETY: baseline SIMD ISA (`x86-64-v3` or `aarch64` NEON) is enabled by target configuration and slices are valid borrows.
         unsafe { apply_input_stage_inner::<Avx2Math>(samples_l, samples_r, n_samples, ctx) }
     }
 }
@@ -84,11 +84,11 @@ pub fn apply_input_stage_mono(
         };
         match effective_instruction_set() {
             InstructionSet::Avx512 => {
-                // SAFETY: inner invariants upheld by caller.
+                // SAFETY: `effective_instruction_set()` verified AVX-512 support and `samples_l` is a valid mutable slice.
                 unsafe { apply_input_stage_mono_inner::<Avx512Math>(samples_l, n_samples, ctx) }
             }
             InstructionSet::Avx2 => {
-                // SAFETY: inner invariants upheld by caller.
+                // SAFETY: x86-64-v3 (AVX2+FMA) is enabled by the crate build target and `samples_l` is a valid mutable slice.
                 unsafe { apply_input_stage_mono_inner::<Avx2Math>(samples_l, n_samples, ctx) }
             }
         }
@@ -96,7 +96,7 @@ pub fn apply_input_stage_mono(
     #[cfg(not(nam_avx512))]
     {
         use crate::math::common::Avx2Math;
-        // SAFETY: inner invariants upheld by caller.
+        // SAFETY: baseline SIMD ISA (`x86-64-v3` or `aarch64` NEON) is enabled by target configuration and `samples_l` is a valid mutable slice.
         unsafe { apply_input_stage_mono_inner::<Avx2Math>(samples_l, n_samples, ctx) }
     }
 }
@@ -122,7 +122,7 @@ pub(crate) unsafe fn apply_input_stage_mono_inner<M: SimdMath>(
     };
 
     let (mut energy_ms, non_finite_energy) = {
-        // SAFETY: slice is valid.
+        // SAFETY: `samples_l[..n_samples]` is a valid slice and caller upholds `M: SimdMath` CPU ISA support.
         unsafe { M::compute_energy(&samples_l[..n_samples]) }
     };
 
@@ -154,7 +154,7 @@ pub(crate) unsafe fn apply_input_stage_mono_inner<M: SimdMath>(
     *ctx.process_mono = true;
 
     if (ctx.input_gain_mult - 1.0).abs() >= 1e-6 {
-        // SAFETY: slice is valid and gain is finite.
+        // SAFETY: `samples_l[..n_samples]` is a valid mutable slice and caller upholds `M: SimdMath` CPU ISA support.
         unsafe { M::apply_gain(&mut samples_l[..n_samples], ctx.input_gain_mult) };
     }
 
@@ -188,10 +188,10 @@ pub(crate) unsafe fn apply_input_stage_inner<M: SimdMath>(
     };
 
     let (mut energy_ms, non_finite_energy) = if dual {
-        // SAFETY: both slices are valid references of identical length.
+        // SAFETY: both sub-slices have length `n_samples <= max_len` and caller upholds `M: SimdMath` CPU ISA support.
         unsafe { M::compute_energy_stereo(&samples_l[..n_samples], &samples_r[..n_samples]) }
     } else {
-        // SAFETY: slice is valid.
+        // SAFETY: `samples_l[..n_samples]` is in bounds and caller upholds `M: SimdMath` CPU ISA support.
         unsafe { M::compute_energy(&samples_l[..n_samples]) }
     };
 

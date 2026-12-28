@@ -369,9 +369,9 @@ impl ContainerModel {
         }
         // The construction-time stabilization pass is governed by the
         // loader's `LoadOptions.prewarm` (threaded through
-        // `ContainerModel::new_with_prewarm`, `build.rs`). `new`/`new_typed`
-        // keep the historical prewarm for direct builders and C++ golden
-        // references; `prewarm == false` (from `LoadOptions::Some(false)`)
+        // `ContainerModel::new_with_prewarm` via `src/loader/dispatcher/mod.rs`).
+        // `new`/`new_typed` keep the historical prewarm for direct builders and
+        // C++ golden references; `PrewarmPolicy::SkipInitial` (`prewarm == false`)
         // skips it so the raw cleared state is observable.
         if prewarm {
             container.prewarm(4096);

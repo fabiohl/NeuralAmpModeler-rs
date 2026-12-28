@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
 
+//! Property-based scalar vs SIMD LSTM parity verification across saturating weight extremes.
+
 use neural_amp_modeler_rs::models::lstm::LstmModel1;
 use proptest::prelude::*;
 
@@ -49,7 +51,7 @@ proptest! {
     })]
 
     #[test]
-    #[ignore = "long: paridade escalar vs SIMD LSTM"]
+    #[ignore = "long: scalar vs SIMD LSTM parity"]
     fn test_lstm_scalar_vs_simd_parity((inputs, weights, bias, head_weights, head_bias) in lstm_parity_strategy()) {
         let scale = f32::MAX / 4.0;
 
@@ -112,7 +114,7 @@ proptest! {
     }
 
     #[test]
-    #[ignore = "long: paridade escalar vs SIMD LSTM"]
+    #[ignore = "long: scalar vs SIMD LSTM parity"]
     fn test_lstm_1x40_scalar_simd_parity((inputs, weights, bias, head_weights, head_bias) in lstm_1x40_parity_strategy()) {
         let mut model_simd = LstmModel1::<40, 41, 160>::new();
         let mut model_scalar = LstmModel1::<40, 41, 160>::new();
@@ -172,7 +174,7 @@ proptest! {
     }
 
     #[test]
-    #[ignore = "long: paridade escalar vs SIMD LSTM"]
+    #[ignore = "long: scalar vs SIMD LSTM parity"]
     fn test_lstm_2x24_scalar_simd_parity((inputs, w1, w2, b1, b2, head_weights, head_bias) in lstm_2x24_parity_strategy()) {
         use neural_amp_modeler_rs::models::lstm::LstmModel2;
 

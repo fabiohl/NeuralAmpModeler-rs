@@ -7,7 +7,7 @@
 Deterministic fixture generator for dynamic models — ConvNet, WaveNetDyn, LstmDyn.
 
 Produces:
-  convnet_test.nam     — 2-block ConvNet (CH=8,4; Tanh; no post-stack head)
+  convnet_test.nam     — 1-block ConvNet (CH=8, K=2, dilations [1..32], Tanh, batchnorm)
   wavenet_dyn_free.nam — Free-shape WaveNet (CH=7,4; non-catalog geometry)
   lstm_dyn_test.nam    — LSTM 1x7 (uncatalogued hidden_size → dynamic path)
 
@@ -36,9 +36,9 @@ def gen_weights(n: int, rng: random.Random, scale: float) -> List[float]:
 
 
 # =============================================================================
-# 1. ConvNet — C++ flat format (F-A1)
+# 1. ConvNet — C++ flat format
 #
-# Compatible with NAM Core v0.5.3+ render tool.
+# Compatible with pinned NAMCore C++ render tool.
 # Format: scalar `channels`, global `dilations`, `batchnorm` bool,
 # fixed kernel_size=2. One block per dilation.
 # =============================================================================
@@ -374,7 +374,7 @@ def main() -> None:
         json.dump(doc, f, indent=2)
     print(f"Written {out}  ({len(w_lstm)} weights)")
 
-    print("Done. All B.1.2 fixtures generated.")
+    print("Done. All dynamic model fixtures generated.")
 
 
 if __name__ == "__main__":

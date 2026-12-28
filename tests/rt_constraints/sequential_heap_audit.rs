@@ -6,7 +6,7 @@
 //  Mirrors C++ `test_sequential.cpp:191 test_sequential_process_is_realtime_
 //  safe_after_warmup` (zero allocations after a warm process call) and
 //  extends the invariant to the multichannel `process_raw` pointer-table hot
-//  path (NC-2.2 geometries) and to the split chain-stabilization drain
+//  path and to the split chain-stabilization drain
 //  (`prewarm_step`), which runs between audio callbacks on the RT thread.
 //
 //  Invariant: zero alloc/realloc/free on the chain hot path, observed with
@@ -119,7 +119,7 @@ mod audit_tests {
     /// an analogous first-touch casing on the interior plane memory), then a
     /// sustained mixed-block audit window with the tracking guard active.
     #[test]
-    #[ignore = "long: heap audit da cadeia sequencial"]
+    #[ignore = "long: sequential chain heap audit"]
     fn test_sequential_process_heap_audit_after_warmup() {
         let mut chain = two_stage_mono_chain();
         chain.reset(48000, 64).expect("chain reset at 64 frames");
@@ -156,11 +156,11 @@ mod audit_tests {
 
     /// Extends the invariant to the multichannel pointer-table path (C++ ping-
     /// pong over `_stage_buffer_ptrs`): an asymmetric `1 -> 2 -> 2 -> 1` chain
-    /// (NC-2.2 geometries) driven through `process_raw` with stack channel
+    /// driven through `process_raw` with stack channel
     /// arrays — the exact invocation form the RT host uses for multichannel
     /// chains — over boundary planes sized by each stage's output channels.
     #[test]
-    #[ignore = "long: heap audit da cadeia sequencial"]
+    #[ignore = "long: sequential chain heap audit"]
     fn test_sequential_process_raw_multichannel_heap_audit() {
         let stages = vec![
             linear_stage(1, 2, &[0.75, -0.125]),
@@ -216,7 +216,7 @@ mod audit_tests {
     /// zero-feed chain pass between audio callbacks on the RT thread — it
     /// must drain strictly over preallocated planes with zero heap traffic.
     #[test]
-    #[ignore = "long: heap audit da cadeia sequencial"]
+    #[ignore = "long: sequential chain heap audit"]
     fn test_sequential_prewarm_step_split_heap_audit() {
         // LSTM child (24000-sample budget at 48 kHz) + FIR tail: the chain
         // budget is non-zero and the feed exercises the recurrent stage.
@@ -255,7 +255,7 @@ mod audit_tests {
     }
 
     #[test]
-    #[ignore = "long: heap audit da cadeia sequencial"]
+    #[ignore = "long: sequential chain heap audit"]
     fn test_planar_route_multichannel_and_os_heap_audit() {
         for &(in_ch, out_ch, os_factor) in &[
             (1usize, 2usize, OversampleFactor::Off),
@@ -330,7 +330,7 @@ mod audit_tests {
     }
 
     #[test]
-    #[ignore = "long: heap audit da cadeia sequencial"]
+    #[ignore = "long: sequential chain heap audit"]
     fn test_capture_pipeline_streaming_1to2_heap_audit() {
         const N: usize = 64;
         const BUF: usize = 8192;

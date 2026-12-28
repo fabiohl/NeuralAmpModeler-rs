@@ -39,33 +39,33 @@ fn bytes_to_hex(bytes: &[u8]) -> String {
 
 fn print_usage() {
     eprintln!(
-        r#"Uso: nam_parity_vector <comando> [opções]
+        r#"Usage: nam_parity_vector <command> [options]
 
-Comandos:
-  generate  Executa inferência real de produto e grava vetor binário NAMPARV1
-  compare   Compara dois vetores bit a bit e avalia ESR/SNR/mismatches
-  inspect   Exibe metadados e estatísticas de um vetor gravado
+Commands:
+  generate  Execute real product inference and write a NAMPARV1 binary vector
+  compare   Compare two vectors bit-for-bit and evaluate ESR/SNR/mismatches
+  inspect   Display metadata and statistics for a recorded vector
 
-Opções de 'generate':
-  --model <PATH>          Caminho para arquivo .nam (obrigatório)
-  --signal <v1|v2|sine>   Tipo de sinal de teste (default: v1)
-  --out <PATH>            Caminho do arquivo binário de saída (obrigatório)
-  --sample-rate <HZ>      Taxa de amostragem (default: 48000)
-  --block-size <SAMPLES>  Tamanho do bloco de processamento (default: 64)
-  --mode <live|hq>        Modo de processamento (default: live)
-  --channels <mono|dual>  Canais de processamento (default: mono)
-  --prewarm <SAMPLES>     Amostras de pré-aquecimento (default: 4096)
-  --run-id <ID>           Identificador de execução (opcional)
+Options for 'generate':
+  --model <PATH>          Path to .nam file (required)
+  --signal <v1|v2|sine>   Stimulus signal type (default: v1)
+  --out <PATH>            Output binary vector path (required)
+  --sample-rate <HZ>      Sample rate (default: 48000)
+  --block-size <SAMPLES>  Processing block size (default: 64)
+  --mode <live|hq>        Processing mode (default: live)
+  --channels <mono|dual>  Processing channels (default: mono)
+  --prewarm <SAMPLES>     Prewarm sample count (default: 4096)
+  --run-id <ID>           Execution run identifier (optional)
 
-Opções de 'compare':
-  <VETOR_REF> <VETOR_TEST>  Caminhos dos vetores a comparar (obrigatórios)
-  --json                    Exibe relatório detalhado em formato JSON no stdout
-  --report-out <PATH>       Grava relatório JSON em arquivo
-  --max-esr <f64>           Limiar máximo de ESR para aprovação cross-ISA
-  --min-snr-db <f64>        Limiar mínimo de SNR (dB) para aprovação cross-ISA
+Options for 'compare':
+  <VEC_REF> <VEC_TEST>      Paths of the two vectors to compare (required)
+  --json                    Print detailed JSON report to stdout
+  --report-out <PATH>       Write JSON report to a file
+  --max-esr <f64>           Maximum allowed ESR threshold for cross-ISA pass
+  --min-snr-db <f64>        Minimum allowed SNR (dB) threshold for cross-ISA pass
 
-Opções de 'inspect':
-  <VETOR>                   Caminho do arquivo de vetor a inspecionar
+Options for 'inspect':
+  <VECTOR>                  Path to the vector file to inspect
 "#
     );
 }
@@ -86,7 +86,7 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         unknown => {
-            eprintln!("Erro: comando desconhecido '{unknown}'");
+            eprintln!("Error: unknown command '{unknown}'");
             print_usage();
             ExitCode::from(2)
         }
@@ -168,7 +168,7 @@ fn cmd_generate(args: &[String]) -> ExitCode {
                 }
             }
             other => {
-                eprintln!("Erro: argumento desconhecido em 'generate': '{other}'");
+                eprintln!("Error: unknown argument in 'generate': '{other}'");
                 return ExitCode::from(2);
             }
         }
@@ -178,30 +178,27 @@ fn cmd_generate(args: &[String]) -> ExitCode {
     let model_path = match model_path {
         Some(p) => p,
         None => {
-            eprintln!("Erro: argumento obrigatório '--model <PATH>' não fornecido.");
+            eprintln!("Error: required argument '--model <PATH>' was not provided.");
             return ExitCode::from(2);
         }
     };
     let out_path = match out_path {
         Some(p) => p,
         None => {
-            eprintln!("Erro: argumento obrigatório '--out <PATH>' não fornecido.");
+            eprintln!("Error: required argument '--out <PATH>' was not provided.");
             return ExitCode::from(2);
         }
     };
 
     if !model_path.exists() {
-        eprintln!(
-            "Erro: arquivo de modelo não encontrado: {}",
-            model_path.display()
-        );
+        eprintln!("Error: model file not found: {}", model_path.display());
         return ExitCode::from(2);
     }
 
     let model_bytes = match std::fs::read(&model_path) {
         Ok(b) => b,
         Err(e) => {
-            eprintln!("Erro ao ler modelo {}: {e}", model_path.display());
+            eprintln!("Error reading model {}: {e}", model_path.display());
             return ExitCode::from(2);
         }
     };
@@ -267,7 +264,7 @@ fn cmd_generate(args: &[String]) -> ExitCode {
         VectorChannelMode::Mono => 1,
         VectorChannelMode::DualMono => 2,
         other => {
-            eprintln!("Erro: VectorChannelMode não suportado: {other:?}");
+            eprintln!("Error: unsupported VectorChannelMode: {other:?}");
             return ExitCode::from(2);
         }
     };
@@ -298,7 +295,7 @@ fn cmd_generate(args: &[String]) -> ExitCode {
             interleaved
         }
         other => {
-            eprintln!("Erro: VectorChannelMode não suportado: {other:?}");
+            eprintln!("Error: unsupported VectorChannelMode: {other:?}");
             return ExitCode::from(2);
         }
     };
@@ -361,14 +358,14 @@ fn cmd_generate(args: &[String]) -> ExitCode {
     let file = match File::create(&out_path) {
         Ok(f) => f,
         Err(e) => {
-            eprintln!("Erro ao criar arquivo de saída {}: {e}", out_path.display());
+            eprintln!("Error creating output file {}: {e}", out_path.display());
             return ExitCode::from(2);
         }
     };
     let mut writer = BufWriter::new(file);
 
     if let Err(e) = vector.write_to(&mut writer) {
-        eprintln!("Erro ao gravar vetor binário: {e}");
+        eprintln!("Error writing binary vector: {e}");
         return ExitCode::from(2);
     }
 
@@ -408,7 +405,7 @@ fn cmd_compare(args: &[String]) -> ExitCode {
                     match args[i].parse::<f64>() {
                         Ok(v) => max_esr = Some(v),
                         Err(e) => {
-                            eprintln!("Erro: valor inválido para --max-esr: {e}");
+                            eprintln!("Error: invalid value for --max-esr: {e}");
                             return ExitCode::from(2);
                         }
                     }
@@ -420,7 +417,7 @@ fn cmd_compare(args: &[String]) -> ExitCode {
                     match args[i].parse::<f64>() {
                         Ok(v) => min_snr_db = Some(v),
                         Err(e) => {
-                            eprintln!("Erro: valor inválido para --min-snr-db: {e}");
+                            eprintln!("Error: invalid value for --min-snr-db: {e}");
                             return ExitCode::from(2);
                         }
                     }
@@ -430,7 +427,7 @@ fn cmd_compare(args: &[String]) -> ExitCode {
                 paths.push(PathBuf::from(arg));
             }
             other => {
-                eprintln!("Erro: argumento desconhecido em 'compare': '{other}'");
+                eprintln!("Error: unknown argument in 'compare': '{other}'");
                 return ExitCode::from(2);
             }
         }
@@ -438,9 +435,9 @@ fn cmd_compare(args: &[String]) -> ExitCode {
     }
 
     if paths.len() < 2 {
-        eprintln!("Erro: compare requer exatamente 2 caminhos de vetores.");
+        eprintln!("Error: compare requires exactly 2 vector paths.");
         eprintln!(
-            "Uso: nam_parity_vector compare <VETOR_REF> <VETOR_TEST> [--json] [--report-out <PATH>]"
+            "Usage: nam_parity_vector compare <VEC_REF> <VEC_TEST> [--json] [--report-out <PATH>]"
         );
         return ExitCode::from(2);
     }
@@ -452,7 +449,7 @@ fn cmd_compare(args: &[String]) -> ExitCode {
         Ok(v) => v,
         Err(e) => {
             eprintln!(
-                "FAIL: não foi possível carregar vetor de referência '{}': {e}",
+                "FAIL: could not load reference vector '{}': {e}",
                 ref_path.display()
             );
             return ExitCode::from(2);
@@ -463,7 +460,7 @@ fn cmd_compare(args: &[String]) -> ExitCode {
         Ok(v) => v,
         Err(e) => {
             eprintln!(
-                "FAIL: não foi possível carregar vetor de teste '{}': {e}",
+                "FAIL: could not load test vector '{}': {e}",
                 test_path.display()
             );
             return ExitCode::from(2);
@@ -486,7 +483,7 @@ fn cmd_compare(args: &[String]) -> ExitCode {
         println!("{}", serde_json::to_string_pretty(&report).unwrap());
     } else {
         println!("============================================================");
-        println!("  PARITY VECTOR COMPARISON REPORT (R-07, R-13, S5-T02)      ");
+        println!("  PARITY VECTOR COMPARISON REPORT                           ");
         println!("============================================================");
         println!(
             "Reference:   {} (ISA: {})",
@@ -560,7 +557,7 @@ fn cmd_compare(args: &[String]) -> ExitCode {
             ExitCode::SUCCESS
         } else {
             eprintln!(
-                "FAIL: contrato numérico cross-ISA violado (ESR={:.6e} vs max={:.6e}, SNR={:.2} dB vs min={:.2} dB, NaNs={}/{}, Subnormals={}/{})",
+                "FAIL: cross-ISA numeric contract violated (ESR={:.6e} vs max={:.6e}, SNR={:.2} dB vs min={:.2} dB, NaNs={}/{}, Subnormals={}/{})",
                 report.esr,
                 max_e,
                 report.snr_db,
@@ -576,7 +573,7 @@ fn cmd_compare(args: &[String]) -> ExitCode {
         ExitCode::SUCCESS
     } else {
         eprintln!(
-            "FAIL: vetores divergem bit a bit ({} mismatches em {} amostras, max_abs_diff={:.6e})",
+            "FAIL: vectors diverge bit-for-bit ({} mismatches in {} samples, max_abs_diff={:.6e})",
             report.mismatch_count, report.total_samples_compared, report.max_abs_diff
         );
         ExitCode::from(1)
@@ -585,7 +582,7 @@ fn cmd_compare(args: &[String]) -> ExitCode {
 
 fn cmd_inspect(args: &[String]) -> ExitCode {
     if args.is_empty() {
-        eprintln!("Erro: inspect requer o caminho do arquivo de vetor.");
+        eprintln!("Error: inspect requires the vector file path.");
         return ExitCode::from(2);
     }
 
@@ -593,7 +590,7 @@ fn cmd_inspect(args: &[String]) -> ExitCode {
     let vector = match load_vector(path) {
         Ok(v) => v,
         Err(e) => {
-            eprintln!("Erro ao carregar vetor '{}': {e}", path.display());
+            eprintln!("Error loading vector '{}': {e}", path.display());
             return ExitCode::from(2);
         }
     };

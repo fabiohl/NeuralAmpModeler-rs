@@ -84,7 +84,7 @@ pub unsafe fn fused_lstm_gates_avx2_hf(
 /// Kahan compensated summation for the cell state.
 ///
 /// # Safety
-/// Requires AVX2 and FMA support.
+/// Requires AVX2+FMA on `x86_64` or NEON on `aarch64`.
 #[inline]
 #[cfg_attr(target_arch = "x86_64", target_feature(enable = "avx2,fma"))]
 #[cfg_attr(target_arch = "aarch64", target_feature(enable = "neon"))]

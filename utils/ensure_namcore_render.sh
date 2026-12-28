@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
 # ensure_namcore_render.sh — compila o renderizador C++ de referência. Classe D: stdout é apenas o caminho do binário; RESULT: vai para stderr (docs/testing.md §11.1).
-# Uso: utils/ensure_namcore_render.sh [flags canônicas]
+# Uso: utils/ensure_namcore_render.sh [-h|--help]
 # Orçamento: 32          # +5: lib_init/finish com RESULT em stderr
 set -x; PS4='+ ${BASH_SOURCE##*/}:${LINENO}: '
 set -euo pipefail
@@ -10,7 +10,7 @@ cd "$(dirname "$0")/.."
 . utils/_lib.sh
 case "$#:${1:-}" in
     0:) ;;
-    1:-h|1:--help) help_exit "Usage: utils/ensure_namcore_render.sh" >&2 ;;
+    1:-h|1:--help) help_exit "Uso: utils/ensure_namcore_render.sh [-h|--help]" >&2 ;;
     *) usage_fail "ensure_namcore_render.sh não aceita argumentos ($*)" >&2 ;;
 esac
 

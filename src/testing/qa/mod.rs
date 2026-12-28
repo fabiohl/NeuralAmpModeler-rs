@@ -141,7 +141,7 @@ pub struct Provenance {
     pub rustc: String,
     /// Cargo profile used for the measurement (e.g. `release`).
     pub cargo_profile: String,
-    /// Hardware class for baseline comparability (R-12, R-23, S6-T03).
+    /// Hardware class for baseline comparability (`HardwareClass`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hardware_class: Option<String>,
     /// Active SIMD math backend reported by `SIMD_MATH.name` (e.g. `AVX2`, `NEON (AVX2-compatible layer)`).
@@ -253,7 +253,7 @@ impl FidelityEntry {
     }
 }
 
-/// Trend-monitoring alerts for the long-suite (`pernoite.sh`) health metrics.
+/// Trend-monitoring alerts for the long-suite (`tests-long.sh`) health metrics.
 ///
 /// These values record the **worst observed** numbers of the most recent
 /// long-suite run next to their hard contract budget and the softer alert
@@ -267,7 +267,7 @@ pub struct MonitoringAlerts {
     /// What this section is (and is not): trend-monitoring aids, not
     /// blocking gates (JSON cannot carry comments, so the caveat lives here).
     pub notes: String,
-    /// Worst ESR parity of the last long-suite run vs. the NAMcore limiar
+    /// Worst ESR parity of the last long-suite run vs. the NAMCore threshold
     /// and the human-alert point.
     pub worst_esr_parity: MonitoringAlertF64,
     /// Worst RT P99.9 under CPU contention (µs) vs. the RT deadline budget

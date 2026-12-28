@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
 
-//! AVX-512 + F16C half-precision weight GEMV kernels.
+//! AVX-512 `f32` GEMV kernels.
 
 use crate::math::gemm::gemv::kernel_macro::gemv_kernel;
 use core::arch::x86_64::*;
@@ -13,6 +13,10 @@ use core::arch::x86_64::*;
 /// Uses 8 independent ZMM accumulators (8×16 = 128 lanes) with an inner loop
 /// step of 8, breaking the FMA dependency chain and saturating the AVX-512
 /// execution ports.
+///
+/// # Safety
+/// Caller must ensure `out_frame.len() == 16`, `weights.len() >= in_frame.len() * 16`,
+/// `bias.len() >= 16` when `do_bias` is `true`, and CPU supports AVX-512F+VL.
 #[target_feature(enable = "avx512f,avx512vl")]
 pub unsafe fn gemv_overwrite_avx512_small(
     in_frame: &[f32],
@@ -80,6 +84,10 @@ pub unsafe fn gemv_overwrite_avx512_small(
 /// Fused-Add-GEMV kernel AVX-512 specialized for Standard WaveNet (CH=16).
 ///
 /// 8 independent ZMM accumulators with step 8 in the inner loop.
+///
+/// # Safety
+/// Caller must ensure `out_frame.len() == 16`, `weights.len() >= in_frame.len() * 16`,
+/// `bias.len() >= 16` when `do_bias` is `true`, and CPU supports AVX-512F+VL.
 #[target_feature(enable = "avx512f,avx512vl")]
 pub unsafe fn fused_add_gemv_avx512_small(
     in_frame: &[f32],
@@ -121,6 +129,11 @@ pub unsafe fn fused_add_gemv_avx512_small(
 ///
 /// Uses 8 independent ZMM accumulators (8×16 = 128 lanes) with an inner loop
 /// step of 8 to break the FMA dependency chain.
+///
+/// # Safety
+/// Let `in_len = in_frame.len()`, `out_len = out_frame.len()`. Caller must ensure
+/// `weights.len() >= in_len * out_len`, `bias.len() >= out_len` when `do_bias` is
+/// `true`, and CPU supports AVX-512F+VL.
 #[target_feature(enable = "avx512f,avx512vl")]
 pub unsafe fn gemv_overwrite_avx512(
     in_frame: &[f32],
@@ -217,6 +230,11 @@ pub unsafe fn gemv_overwrite_batch_avx512(
 /// Performs the fused operation Y = X_res + Bias + W * Z (Broadcast GEMV) via AVX-512.
 ///
 /// 8 independent ZMM accumulators with step 8 in the inner loop.
+///
+/// # Safety
+/// Let `in_len = in_frame.len()`, `out_len = out_frame.len()`. Caller must ensure
+/// `weights.len() >= in_len * out_len`, `bias.len() >= out_len` when `do_bias` is
+/// `true`, and CPU supports AVX-512F+VL.
 #[target_feature(enable = "avx512f,avx512vl")]
 pub unsafe fn fused_add_gemv_avx512(
     in_frame: &[f32],

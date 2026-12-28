@@ -376,8 +376,8 @@ impl<const IN: usize, const COND: usize, const CH: usize, const K: usize, const 
             // [STEP 5: Dimensional Closure (Head Rechannel)]
             // The dense matrix funnels the accumulator (sum of skip-connections from all layers,
             // of size `CH`) into a smaller `HEAD` dimension (e.g., 16 -> 8 or 16 -> 1).
-            // Uses f32 native precision for this critical final projection (tonal fidelity),
-            // while the backbone runs quantized (BF16/F16) for performance.
+            // Uses native f32 precision across both the backbone and head rechannel
+            // to preserve C++ parity and tonal fidelity.
             self.head_rechannel.process_block::<M>(
                 &self.head_accum[0..num_frames * CH],
                 &mut self.head_outputs[0..num_frames * HEAD],

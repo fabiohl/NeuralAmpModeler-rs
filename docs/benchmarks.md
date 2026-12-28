@@ -177,8 +177,8 @@ Two dedicated AWS EC2 Nitro VM contracts — both refreshed at the **same commit
 | `RT_DSP_Resampler_44k1_to_48k` *(÷64)* | 1.29 (0.10%)              | 1.14 (0.09%)                | 1.27 (0.10%)                     | +11.4%         |
 | `RT_DSP_Resampler_96k_to_48k` *(÷64)*  | 0.65 (0.05%)              | 0.60 (0.05%)                | 0.68 (0.05%)                     | +13.4%         |
 | `RT_DSP_CabSim_IR_Medium` *(÷64)*      | 1.27 (0.10%)              | 1.09 (0.08%)                | 1.54 (0.12%)                     | +41.3%         |
-| `RT_DSP_Pipeline_DualMono_CabSim`      | 89.31 (6.70%)             | 70.95 (5.32%)               | 135.30 (10.15%)                  | +90.7%         |
-| `RT_DSP_Pipeline_HQ_4xOS`              | 172.30 (12.92%)           | 139.30 (10.45%)             | 270.80 (20.31%)                  | +94.4%         |
+| `RT_DSP_Pipeline_DualMono_CabSim`      | 89.31 (6.70%)             | 70.95 (5.32%)               | 135.32 (10.15%)                  | +90.7%         |
+| `RT_DSP_Pipeline_HQ_4xOS`              | 172.30 (12.92%)           | 139.30 (10.45%)             | 270.78 (20.31%)                  | +94.4%         |
 | `RT_DSP_Pipeline_AdaptiveOn`           | 30.02 (2.25%)             | 23.91 (1.79%)               | 48.15 (3.61%)                    | +101.4%        |
 | `RT_Block32_WaveNet_Standard`          | 21.69 (1.63%)             | 17.18 (1.29%)               | 34.79 (2.61%)                    | +102.5%        |
 | `RT_Block32_A2_Full`                   | 10.53 (0.79%)             | 9.94 (0.75%)                | 13.53 (1.01%)                    | +36.1%         |
@@ -199,7 +199,7 @@ Two dedicated AWS EC2 Nitro VM contracts — both refreshed at the **same commit
 
 ### 3.2 Planar multichannel route
 
-The canonical 26-target roster exercises the dual-mono `1→1` pipeline and does
+The canonical 30-target roster exercises the dual-mono `1→1` pipeline and does
 not cover the coupled geometries added by `PlanarRoute`.
 [`benches/planar_route_bench.rs`](../benches/planar_route_bench.rs) supplies
 per-block/per-channel evidence for the new route. Values below were measured at
@@ -316,10 +316,8 @@ never duplicates the logic, and the crate is not coupled to any consumer name.
    cargo build -p nam-qa --release --bin nam_perf_gate
    ```
 
-   Alternatively, point `NAM_PERF_GATE` at any pre-built `nam_perf_gate`
-   executable (an operator-provided binary skips the freshness build and is
-   used as-is). The downstream wrapper never reaches into the engine source
-   tree.
+   The downstream wrapper passes `--manifest` to `nam_perf_gate` and never reaches
+   into the engine source tree.
 
 2. **Horizontal coverage (any suite).** `coverage`, `expected-count` and
    `verdict` accept `--suite <name> --manifest <file>`: the manifest is a plain
@@ -368,7 +366,7 @@ never duplicates the logic, and the crate is not coupled to any consumer name.
 Because the DSP engine operates in a state of extreme micro-architectural optimization, latency measurements are highly sensitive to thermal throttling, DVFS transitions, and background operating system jitter.
 
 > [!WARNING]
-> **Risk of False Alarms:** In microsecond-scale benchmarks (e.g. `RT_Linear_Direct_RF4` at ~0.025–0.03 µs per block even with `64×` batching, or `RT_LSTM_1x16` at ~6.54 µs), small environmental variations, CPU thermal drift, or concurrent OS tasks can trigger false-positive regression alarms ($+2–4\%$ variation). Exercise caution and do not hastily bootstrap new baselines or revert code without verifying that the result is reproducible under isolated conditions.
+> **Risk of False Alarms:** In microsecond-scale benchmarks (e.g. `RT_Linear_Direct_RF4` at ~0.0256 µs per block even after dividing out `64×` batching, or `RT_LSTM_1x16` at ~6.52 µs), small environmental variations, CPU thermal drift, or concurrent OS tasks can trigger false-positive regression alarms ($+2–4\%$ variation). Exercise caution and do not hastily bootstrap new baselines or revert code without verifying that the result is reproducible under isolated conditions.
 
 #### Recommended Mitigation Measures
 
@@ -535,7 +533,7 @@ Local RFFT full-transform medians on the same core (f32, AVX2):
 | 512  | 1.708 µs | 1.493 µs |
 | 1024 | 3.510 µs | 3.031 µs |
 
-The end-to-end consumers on the same run were `RT_Linear_Fft_RF2048` = 5.14 µs, `RT_DSP_CabSim_IR_Medium` = 83.45 µs per 64-block batch (1.30 µs/block), and `RT_DSP_Pipeline_Base_NoOS` = 44.64 µs. No dispatch change was accepted: the AVX2 path has no measurable dispatch overhead, and the AVX-512 path is unmeasurable here.
+The historical end-to-end consumers on the same run were `RT_Linear_Fft_RF2048` = 5.14 µs, `RT_DSP_CabSim_IR_Medium` = 83.45 µs per 64-block batch (1.30 µs/block), and retired `RT_DSP_Pipeline_Base_NoOS` = 44.64 µs (later replaced by `RT_DSP_Pipeline_DualMono_CabSim`). No dispatch change was accepted: the AVX2 path has no measurable dispatch overhead, and the AVX-512 path is unmeasurable here.
 
 ### WaveNet Hot-Path Cycle Budget & Kernel Fusion
 
@@ -649,8 +647,8 @@ $$\text{step} = \text{dilation} \times \text{in\_ch} \le 16\text{ floats (64 byt
 
 The second-generation architecture (A2) features per-layer FiLM conditioning and flexible channel counts:
 
-* **A2-Full (CH=8):** Uses `A2Conv1dCh8` with f32 weights stored in column-major-per-tap layout (`w[k * 64 + in * 8 + out]`). Eight contiguous output channels load directly into YMM registers without in-flight transposition (~25.6 µs per block).
-* **A2-Lite (CH=3):** Uses `A2Conv1dCh3` with a fully unrolled GEMV kernel (18 FMAs for $K=6$, 45 FMAs for $K=15$) and AVX2-batched post-convolution stages (~22.6 µs per block).
+* **A2-Full (CH=8):** Uses `A2Conv1dCh8` with f32 weights stored in column-major-per-tap layout (`w[k * 64 + in * 8 + out]`). Eight contiguous output channels load directly into YMM registers without in-flight transposition (~19.51 µs per block in the quality contract).
+* **A2-Lite (CH=3):** Uses `A2Conv1dCh3` with a fully unrolled GEMV kernel (18 FMAs for $K=6$, 45 FMAs for $K=15$) and AVX2-batched post-convolution stages (~13.76 µs per block in the quality contract).
 * **A2 Dynamic (`WaveNetA2Dyn`):** Employs AVX2+FMA vectorization for runtime-dimensioned models:
   * Mixin GEMV weights are transposed from row-major to column-major during model loading (`set_weights`), enabling 8-wide broadcast-FMA in the hot-path.
   * Head 1×1 and L1×1 residual projections execute via 8-wide `_mm256_fmadd_ps` with exact sequential lane reduction to maintain bit-identical golden vector parity.
@@ -662,17 +660,17 @@ replicate-to-history backfill used by the A1 WaveNet family:
 
 * **WaveNet A1** (`wavenet/layer_array.rs::prewarm_internal`): feeds **one**
   frame with `PREWARM = true`; each layer backfills its entire receptive-field
-  window via `copy_within` (stationary replication, `layer_array.rs:103-124`).
+  window via `copy_within` (stationary replication, `WaveNetLayerArray::process_block_internal` / `WaveNetLayerArrayDyn::process_block_internal`).
   Cost is bounded by the per-layer `RF × CH` memcpy plus one frame of compute —
   constant and independent of the requested sample count
-  (`Prewarm_WaveNet_Standard` ≈ 165 µs).
+  (`Prewarm_WaveNet_Standard_2048samp` ≈ 165 µs in the DEC-05 measurement run).
 * **A2** (static and dynamic, `a2/model/*/prewarm.rs`): `prewarm_reset` zeroes
   every ring and arms a zero-feed of `receptive_field_size` frames; the feed
   then runs the **full 23-layer + dilated-head forward pass** in ≤ 64-frame
   chunks, discarding the output. The A2 receptive field is
   `Σ (kᵢ−1)·dᵢ + (16−1) = 6346` frames, so prewarm cost ≈ `RF × per-frame
   steady state` (≈ 0.30 µs/frame for CH=8, ≈ 0.24 µs/frame for CH=3):
-  `Prewarm_A2Full_CH8` ≈ 2.07 ms, `Prewarm_A2Lite_CH3` ≈ 1.51 ms.
+  `Prewarm_A2Full_CH8_2048samp` ≈ 2.07 ms, `Prewarm_A2Lite_CH3_2048samp` ≈ 1.51 ms (DEC-05 measurement run).
 
 The `num_samples` argument to `NamModel::prewarm` is **ignored** by both A1 and
 A2 (`fn prewarm(&mut self, _num_samples: usize)`): the workload is fixed by the
@@ -680,7 +678,7 @@ receptive field, not by the host block size. The `…_2048samp` suffix in the
 bench IDs labels the `prewarm(2048)` call, **not** the number of processed
 frames — A2 always feeds `receptive_field_size ≈ 6346` frames. Dividing the
 2.07 ms figure by 2048 (≈ 1.0 µs/sample) overstates the per-frame cost by
-~3.4×; the steady-state per-frame cost is ≈ 0.30 µs (19.75 µs / 64 frames).
+~3.4×; the steady-state per-frame cost is ≈ 0.30 µs (19.51 µs / 64 frames in the quality contract).
 
 Because the integral prewarm can exceed one 64-sample RT callback (1.33 ms), a
 host amortizes it across callbacks: the split primitives
@@ -719,17 +717,18 @@ standalone `prewarm(2048)` bench ID; the canonical 24000-sample budget is the
 `reset`/split column.
 
 Standalone cold-start `build + prewarm` benches (fresh model memory) remain the
-authority for activation latency: `Prewarm_WaveNet_Standard` ≈ 189 µs,
-`Prewarm_A2Full_CH8` ≈ 2.17 ms, `Prewarm_A2Lite_CH3` ≈ 1.57 ms on the same
-host. They are not directly comparable to the warm-reset columns.
+authority for activation latency (DEC-05 measurement run):
+`Prewarm_WaveNet_Standard_2048samp` ≈ 189 µs, `Prewarm_A2Full_CH8_2048samp` ≈ 2.17 ms,
+`Prewarm_A2Lite_CH3_2048samp` ≈ 1.57 ms on the same host. They are not directly
+comparable to the warm-reset columns.
 
 **Decision (DEC-05): do not adopt a pre-warm state cache.** The measurements
 show where a cache *could* help and why it is not justified now:
 
 * **A1 WaveNet:** Rust performs a one-shot stationary backfill
-  (`src/models/wavenet/layer_array.rs:159`,
-  `src/models/wavenet/layer_array_dyn.rs:211`) instead of replaying the
-  zero-feed that the C++ cache accelerates. Warm stabilization is 5.9 µs and
+  (`WaveNetLayerArray::prewarm_internal` at `src/models/wavenet/layer_array.rs:402`,
+  `WaveNetLayerArrayDyn::prewarm_internal` at `src/models/wavenet/layer_array_dyn.rs:536`)
+  instead of replaying the zero-feed that the C++ cache accelerates. Warm stabilization is 5.9 µs and
   the clear phase (35.3 µs) dominates the reset; a cache saves no meaningful
   reset latency.
 * **A2 and LSTM:** stabilization is measurable (1.4–1.9 ms and 9.0 ms), but an
@@ -762,7 +761,7 @@ The cabinet simulator uses Uniform-Partitioned Overlap-Save (UPOLS) convolution:
 
 * Partition FFTs are pre-computed during initialization.
 * `ConvEngine::process()` executes with **zero heap allocations**, operating entirely on pre-allocated aligned buffers.
-* Median processing latency for a 2048-tap impulse response (32 partitions of 64 samples) is **~1.22 µs per block** (~0.09% of RT budget).
+* Median processing latency for a 2048-tap impulse response (32 partitions of 64 samples) is **~1.27 µs per block** (~0.10% of RT budget).
 
 ### Mono and Cab-Sim Data Traffic
 
@@ -1554,7 +1553,7 @@ exactly like the Rust side; both count per emitted external sample.)
 
 ### 13.7 Anchor independence (f64/cross-rate) — quantified
 
-The cross-rate parity anchors of `cpp_parity.rs:298-332` are resampler-canceled
+The cross-rate parity anchors of `cpp_parity.rs::compare_against_cpp_render` (lines `428-466`, `547-557`) are resampler-canceled
 by construction (both comparison sides receive bit-identical Rust-resampled
 input; locked bit-exactly by `test_shared_resampler_cancellation_is_bit_exact`).
 The crossed-roundtrip measurements quantify what the anchors would look

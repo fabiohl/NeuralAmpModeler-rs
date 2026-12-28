@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
 
-//  Live C++ v0.6.2 cross-validation of the `Sequential` architecture (NC-3.4).
+//  Live C++ v0.6.2 cross-validation of the `Sequential` architecture.
 //
 //  ## What is validated
 //  1. Whole-chain engine parity: Rust `SequentialModel` vs the C++ NAMcore
 //     `render` tool (v0.6.2 vendor mirror, pinned commit in `variables.env`)
 //     over the committed deterministic
 //     fixtures — `sequential_linear2.nam` (Linear→Linear), `sequential_nested.nam`
-//     (recursion), `sequential_multichannel.nam` (1→2→1 interior, NC-2), and
-//     the WaveNet/Linear and double-LSTM chains of the NC-3.4 harness.
+//     (recursion), `sequential_multichannel.nam` (1→2→1 interior), and
+//     the WaveNet/Linear and double-LSTM chains of the test harness.
 //  2. The f64 ideal composition: the chain is replayed through the double
 //     precision per-child oracles (`oracle_forward`) with a single chain-wide
 //     zero-feed of the Rust-model stabilization count, mirroring the engines'
@@ -54,9 +54,9 @@
 //  - Transient window: max |diff| ≤ calibrated floor + windowed SNR gate.
 //
 //  ## Execution profiles
-//  - All tests are non-ignored: they run in targeted invocations and in the
-//    quick phase-2 measurement-oracle pass, compiling the C++ `render` tool
-//    on demand (idempotent, cached in `build/namcore_render`).
+//  - All 7 C++ cross-validation tests use `#[ignore]` and execute in targeted
+//    invocations (`-- --include-ignored`) and `tests-long.sh` phase1, compiling
+//    the C++ `render` tool on demand (idempotent, cached in `build/namcore_render`).
 //  - Multi-SR: all-unknown-rate fixtures sweep
 //    44.1/48/88.2/96/192 kHz; the declared-rate double-LSTM fixture is
 //    48k-only (the C++ render rejects other input rates by DEC-02 — covered
@@ -103,7 +103,7 @@ struct SequentialParityLimits {
 /// Mono Linear-chain floors: the chain kernel is the direct convolution in
 /// both engines, so parity sits at the f32 bit-neighborhood.
 ///
-/// Measured (NC-3.4 calibration run, release; see docs/cpp_parity_map.md §6.6):
+/// Measured (release calibration run; see `docs/cpp_parity_map.md` §6.6):
 /// - Rust vs C++ ESR ≤ 3.7e-15, SNR ≥ 144.3 dB (linear_chain/nested/1→2→1)
 ///   and ≤ 3.27e-16, SNR ≥ 154.9 dB (linear2 over the 5-rate sweep);
 /// - Rust vs f64 ≤ 3.9e-15, SNR ≥ 144.0 dB;
@@ -123,7 +123,7 @@ const MONO_LINEAR_LIMITS: SequentialParityLimits = SequentialParityLimits {
 /// standard A1 WaveNet accumulates activation-kernel f32 noise, settled by
 /// the chain warm (RF-count arithmetic in the module header).
 ///
-/// Measured (NC-3.4 calibration run, release): Rust vs C++ ESR ≈ 3.46e-15
+/// Measured (release calibration run): Rust vs C++ ESR ≈ 3.46e-15
 /// (all rates), SNR = 144.6 dB; Rust vs f64 ≈ 3.86e-15, 144.1 dB;
 /// C++ vs f64 ≈ 1.42e-15, 148.5 dB; transient[256] max |diff| =
 /// 2.328e-10, window SNR = inf (max_diff at the f32 ULP of the chain
@@ -142,7 +142,7 @@ const MONO_WAVENET_LIMITS: SequentialParityLimits = SequentialParityLimits {
 /// heavy trained state machines; the synthetic 1×8 chain carries much
 /// lighter state noise.
 ///
-/// Measured (NC-3.4 calibration run, release, v2 signal 5 s @ 48 kHz):
+/// Measured (release calibration run, v2 signal 5 s @ 48 kHz):
 /// Rust vs C++ ESR = 1.023e-14, SNR = 139.9 dB; Rust vs f64 =
 /// 1.022e-14, 139.9 dB; C++ vs f64 = 9.22e-16, 150.4 dB;
 /// transient[256] max |diff| = 7.451e-9, SNR = 140.0 dB.
@@ -530,7 +530,7 @@ fn run_sequential_mono_parity(
 // =============================================================================
 
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn test_sequential_linear2_multi_sr_cpp_parity() {
     // All-unknown rate chain (DEC-01): accepted by the C++ render at every
     // WAV input rate; windowed at the f32 kernel noise floor.
@@ -553,9 +553,9 @@ fn test_sequential_linear2_multi_sr_cpp_parity() {
 }
 
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn test_sequential_linear_chain_48k_cpp_parity() {
-    // Committed 48k-declared two-Linear chain (NC-3.1 reference fixture).
+    // Committed 48k-declared two-Linear chain reference fixture.
     //
     // Measured (release, v2 signal 5s): Rust vs C++ ESR=1.572e-15,
     // SNR=148.0 dB | Rust vs f64 ESR=1.997e-15, SNR=147.0 dB |
@@ -572,7 +572,7 @@ fn test_sequential_linear_chain_48k_cpp_parity() {
 }
 
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn test_sequential_nested_48k_cpp_parity() {
     // Recursive composition: root[Linear, Sequential[Linear]] — validates the
     // C++ `get_dsp` recursion and the Rust chain-of-chain equivalence.
@@ -592,11 +592,11 @@ fn test_sequential_nested_48k_cpp_parity() {
 }
 
 // =============================================================================
-// 1→2→1 interior multichannel chain (NC-2 geometries inside Sequential)
+// 1→2→1 interior multichannel chain (2-channel submodel inside Sequential)
 // =============================================================================
 
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn test_sequential_multichannel_interior_48k_cpp_parity() {
     // Exterior is mono (1 in → 1 out); the interior crosses a 2-channel 1→2
     // boundary and recombines 2→1: both engines' interior channel-pointer
@@ -622,7 +622,7 @@ fn test_sequential_multichannel_interior_48k_cpp_parity() {
 // =============================================================================
 
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn test_sequential_linear_wavenet_multi_sr_cpp_parity() {
     // The WaveNet child contributes 1 + ΣRF stabilization frames (count
     // arithmetic in the module header); the chain warm replays it exactly.
@@ -648,7 +648,7 @@ fn test_sequential_linear_wavenet_multi_sr_cpp_parity() {
 // =============================================================================
 
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn test_sequential_double_lstm_single_prewarm_cpp_parity() {
     // Declared 48 kHz chain (SR48kOnly live scope): the transient identity
     // pins the C++ Reset semantics — child flags disabled, ONE chain-wide
@@ -671,12 +671,12 @@ fn test_sequential_double_lstm_single_prewarm_cpp_parity() {
 }
 
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn test_sequential_double_lstm_cross_rate_rejection() {
-    // DEC-02 mirror (NC-5.3 pattern): the declared-rate chain leaves the C++
+    // DEC-02 mirror: the declared-rate chain leaves the C++
     // render exit 1 for a non-48k input WAV, while the Rust engine accepts
     // the reconfiguration and runs clean at the operational rate (48k wired
-    // behavior recorded in docs/cpp_parity_map.md §6.6 and NC-5.3).
+    // behavior recorded in docs/cpp_parity_map.md §6.6).
     if !cpp_render_available() {
         neural_amp_modeler_rs::testing::report_skip(
             "sequential_cpp_parity::test_sequential_double_lstm_cross_rate_rejection",

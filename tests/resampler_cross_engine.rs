@@ -1,56 +1,56 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
 
-//  Cross-engine resampler comparison and characterization.
-//
-//  ## Why this test exists
-//
-//  `tests/parity/cpp_parity.rs:298-332,391-400` resamples the stress signal
-//  with the **Rust** `NamResampler` on both sides of the cross-rate comparison;
-//  the resampler error therefore cancels and that suite measures model
-//  arithmetic parity at the model rate — it does **not** compare resamplers.
-//  This file builds the independent cross-engine comparison:
-//
-//  * **Rust production default** — `NamResampler::new` (minimum-phase
-//    polyphase sinc, `src/dsp/sinc_kernel.rs:25-39`), plus its linear-phase
-//    option (`new_linear`) as a documented alternative;
-//  * **C++ Lanczos** — the real vendor `dsp::ResamplingContainer<T,1,12>` of
-//    the C++ plugin (`AudioDSPTools/dsp/ResamplingContainer/
-//    ResamplingContainer.h:84`, `NeuralAmpModeler.h:187`; the plugin runs
-//    NAM_SAMPLE = double because NAM_SAMPLE_FLOAT is defined nowhere in its
-//    tree), driven via `tests/resampler_cxx/lanczos_probe.cpp` and
-//    `utils/ensure_lanczos_probe.sh`;
-//  * **High-quality reference** — libsoxr via ffmpeg, pinned as fixtures by
-//    `tests/fixtures/generate_resampler_reference.py` (host fingerprint
-//    recorded in `docs/benchmarks.md` §13).
-//
-//  ## Metric separation (criteria documented, never swapped)
-//
-//  * **Stopband rejection** is a filter-design property (≥ 105 dB by design —
-//    `sinc_kernel.rs`); measured here as image-band / OOB tone rejection.
-//  * **End-to-end multitone SNR vs. soxr** is a different, much lower figure
-//    for the production minimum-phase bank (~31 dB; gate ≥ 25 dB in
-//    `resampler_test.rs`). Both axes are reported side by side, never
-//    conflated.
-//  * Impulse, multitone, sweep and real-signal probes at 44.1/48/96 kHz in
-//    both directions report magnitude, phase, aliasing, delay, ESR/SNR and
-//    reported latency. A phase difference in isolation does not prove an
-//    audible defect.
-//  * Perceptual A/B per `docs/perceptual_validation.md` requires a human
-//    panel; where absent this is a **GAP**, not a pass.
-//
-//  ## Classification (A3)
-//
-//  * Quick, vendor-independent tests lock Rust-only structural guarantees
-//    (bit-exact shared-resampler cancellation, minimum-phase pre-ring floor,
-//    image-band rejection of the production default).
-//  * Cross-engine tables need the C++ probe and vendor mirrors → `#[ignore]`
-//    ("long: ...", long discipline; operator hosts / nightly).
-//
-//  All measurements run off-RT; nothing here is a release gate — the
-//  production default (minimum-phase) is frozen as the baseline and any
-//  substitution requires a demonstrated benefit plus the audio/performance
-//  gates.
+//! Cross-engine resampler comparison and characterization.
+//!
+//! ## Why this test exists
+//!
+//! `tests/parity/cpp_parity.rs::compare_against_cpp_render` resamples the stress signal
+//! with the **Rust** `NamResampler` on both sides of the cross-rate comparison;
+//! the resampler error therefore cancels and that suite measures model
+//! arithmetic parity at the model rate — it does **not** compare resamplers.
+//! This file builds the independent cross-engine comparison:
+//!
+//! * **Rust production default** — `NamResampler::new` (minimum-phase
+//!   polyphase sinc, `src/dsp/sinc_kernel.rs:25-39`), plus its linear-phase
+//!   option (`new_linear`) as a documented alternative;
+//! * **C++ Lanczos** — the real vendor `dsp::ResamplingContainer<T,1,12>` of
+//!   the C++ plugin (`AudioDSPTools/dsp/ResamplingContainer/
+//!   ResamplingContainer.h:84`, `NeuralAmpModeler.h:187`; the plugin runs
+//!   NAM_SAMPLE = double because NAM_SAMPLE_FLOAT is defined nowhere in its
+//!   tree), driven via `tests/resampler_cxx/lanczos_probe.cpp` and
+//!   `utils/ensure_lanczos_probe.sh`;
+//! * **High-quality reference** — libsoxr via ffmpeg, pinned as fixtures by
+//!   `tests/fixtures/generate_resampler_reference.py` (host fingerprint
+//!   recorded in `docs/benchmarks.md` §13).
+//!
+//! ## Metric separation (criteria documented, never swapped)
+//!
+//! * **Stopband rejection** is a filter-design property (≥ 105 dB by design —
+//!   `sinc_kernel.rs`); measured here as image-band / OOB tone rejection.
+//! * **End-to-end multitone SNR vs. soxr** is a different, much lower figure
+//!   for the production minimum-phase bank (~31 dB; gate ≥ 25 dB in
+//!   `resampler_test.rs`). Both axes are reported side by side, never
+//!   conflated.
+//! * Impulse, multitone, sweep and real-signal probes at 44.1/48/96 kHz in
+//!   both directions report magnitude, phase, aliasing, delay, ESR/SNR and
+//!   reported latency. A phase difference in isolation does not prove an
+//!   audible defect.
+//! * Perceptual A/B per `docs/perceptual_validation.md` requires a human
+//!   panel; where absent this is a **GAP**, not a pass.
+//!
+//! ## Classification
+//!
+//! * Quick, vendor-independent tests lock Rust-only structural guarantees
+//!   (bit-exact shared-resampler cancellation, minimum-phase pre-ring floor,
+//!   image-band rejection of the production default).
+//! * Cross-engine tables need the C++ probe and vendor mirrors → `#[ignore]`
+//!   ("long: ...", long discipline; operator hosts / nightly).
+//!
+//! All measurements run off-RT; nothing here is a release gate — the
+//! production default (minimum-phase) is frozen as the baseline and any
+//! substitution requires a demonstrated benefit plus the audio/performance
+//! gates.
 
 use neural_amp_modeler_rs::dsp::resampler::NamResampler;
 use neural_amp_modeler_rs::testing::{
@@ -191,7 +191,7 @@ fn rust_convert(in_rate: u32, out_rate: u32, mono: &[f32], linear: bool) -> Vec<
     out_l
 }
 
-/// Streaming conversion split into variable callback-sized blocks (blocos
+/// Streaming conversion split into variable callback-sized blocks (variable
 /// lengths), identical in shape to the production streaming path.
 fn rust_convert_blocked(in_rate: u32, out_rate: u32, mono: &[f32], linear: bool) -> Vec<f32> {
     let mut res = if linear {

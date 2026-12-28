@@ -134,7 +134,7 @@ fn main() {
     softsign_slice(&mut softsign_buf);
     println!("  Softsign([-2..2])   : {:?}", softsign_buf);
 
-    // 4. SIMD Throughput Benchmark (100k samples x 1000 iterations)
+    // 4. SIMD Throughput Benchmark (64K samples × 2,000 iterations)
     println!("\n[4/4] SIMD Throughput Benchmark");
     let bench_samples = 65_536; // 64k aligned buffer
     let iterations = 2_000;

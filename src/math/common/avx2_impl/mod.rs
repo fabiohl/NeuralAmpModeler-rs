@@ -10,8 +10,8 @@
 
 //! AVX2 implementations of the `SimdMath` trait.
 //!
-//! This module contains the `Avx2Math` struct.
-//! that implement the `SimdMath` trait using AVX2/FMA instructions.
+//! This module defines the [`Avx2Math`] struct implementing the [`SimdMath`] trait
+//! using AVX2/FMA instructions (with NEON fallbacks under AArch64).
 //! Methods delegate to kernel functions in `math::gemm`, `math::wavenet`,
 //! `math::lstm`, `math::dsp`, and `math::common::utility`.
 

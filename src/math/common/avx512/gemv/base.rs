@@ -11,7 +11,7 @@
 macro_rules! impl_avx512_gemv {
     () => {
         #[inline(always)]
-        // SAFETY: a and b are valid slices; CPU supports AVX-512F+VL+F16C (verified by dispatch).
+        // SAFETY: a and b are valid slices; CPU supports AVX-512F+VL (verified by dispatch).
         // Kernel uses min(a.len(), b.len()) as bound with unaligned 512-bit loads.
         unsafe fn dot_product(a: &[f32], b: &[f32]) -> f32 {
             crate::math::gemm::dot_basic::dot_product_avx512(a, b)
@@ -145,7 +145,7 @@ macro_rules! impl_avx512_gemv {
         #[inline(always)]
         // SAFETY: in_frame, weights, bias, out_frame are valid slices with
         // weights.len() >= in_frame.len() * out_frame.len(), bias.len() >= out_frame.len();
-        // CPU supports AVX-512F+VL+F16C (verified by dispatch).
+        // CPU supports AVX-512F+VL (verified by dispatch).
         unsafe fn fused_add_gemv(
             in_frame: &[f32],
             weights: &[f32],
@@ -163,7 +163,7 @@ macro_rules! impl_avx512_gemv {
         }
         #[inline(always)]
         // SAFETY: in_frames, weights, bias, out_frames are valid slices with lengths matching
-        // num_frames * dimensions; CPU supports AVX-512F+VL+F16C (verified by dispatch).
+        // num_frames * dimensions; CPU supports AVX-512F+VL (verified by dispatch).
         unsafe fn fused_add_gemm_batch(
             in_frames: &[f32],
             weights: &[f32],
@@ -181,7 +181,7 @@ macro_rules! impl_avx512_gemv {
         }
         #[inline(always)]
         // SAFETY: in_frames, weights, bias, residual, out_frames are valid slices with
-        // lengths matching num_frames * dimensions; CPU supports AVX-512F+VL+F16C.
+        // lengths matching num_frames * dimensions; CPU supports AVX-512F+VL.
         unsafe fn fused_gemm_residual_batch(
             in_frames: &[f32],
             weights: &[f32],
@@ -219,7 +219,7 @@ macro_rules! impl_avx512_gemv {
         }
         #[inline(always)]
         // SAFETY: in_frame, weights, bias, out_frame are valid slices with
-        // weights.len() >= in_frame.len() * out_frame.len(); CPU supports AVX-512F+VL+F16C.
+        // weights.len() >= in_frame.len() * out_frame.len(); CPU supports AVX-512F+VL.
         unsafe fn gemv_overwrite(
             in_frame: &[f32],
             weights: &[f32],
@@ -239,7 +239,7 @@ macro_rules! impl_avx512_gemv {
         // SAFETY: in_frame, weights (4*gate concatenated), bias, out_gates are valid slices
         // with weights.len() == 4 * in_frame.len() * hidden_size,
         // out_gates.len() == 4 * hidden_size, bias.len() == 4 * hidden_size;
-        // CPU supports AVX-512F+VL+F16C (verified by dispatch).
+        // CPU supports AVX-512F+VL (verified by dispatch).
         unsafe fn gemv_overwrite_4gate(
             _in_frame: &[f32],
             _weights: &[u16],
@@ -254,7 +254,7 @@ macro_rules! impl_avx512_gemv {
         }
         #[inline(always)]
         // SAFETY: in_frames, weights, bias, out_frames are valid slices with lengths
-        // matching num_frames * dimensions; CPU supports AVX-512F+VL+F16C.
+        // matching num_frames * dimensions; CPU supports AVX-512F+VL.
         unsafe fn gemv_overwrite_batch(
             in_frames: &[f32],
             weights: &[f32],

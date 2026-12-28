@@ -599,6 +599,7 @@ impl UnifiedNoiseGate {
         let mut gr = m.gr_db;
         let mut hold = m.hold_counter;
         let mut open = m.open;
+        // Sample-by-sample S-curve crossfade ramp during FadingIn / FadingOut transitions.
         let gains = &mut self.gains[..n];
 
         for (i, gain) in gains.iter_mut().enumerate() {
@@ -612,6 +613,7 @@ impl UnifiedNoiseGate {
             } else {
                 0.0
             };
+            // Sidechain key: stereo-link via max per-channel DC-blocked power.
             let hl = m.hp_l.process(xl);
             let hr = m.hp_r.process(xr);
             let key = if process_mono {
@@ -622,6 +624,7 @@ impl UnifiedNoiseGate {
             env = (m.alpha * env + m.beta * key).clamp(MIN_POWER, MAX_POWER);
             let level_db = DB_PER_LOG2_POWER * fast_log2_f32(env as f32);
 
+            // Schmitt-trigger hysteresis: remain open until below (threshold - hysteresis) for hold_samples.
             let hold_attached = if open {
                 let below_close = level_db < threshold - MODERN_HYSTERESIS_DB;
                 if below_close {
@@ -649,6 +652,7 @@ impl UnifiedNoiseGate {
                 expander_gr_db(level_db, threshold, ratio, MODERN_SOFT_KNEE_DB).max(m.max_gr_db)
             };
 
+            // Asymmetric attack/release gain slewing followed by look-ahead delay compensation.
             if target > gr {
                 gr = (gr + m.attack_step).min(target);
                 if gr > 0.0 {
@@ -679,6 +683,7 @@ impl UnifiedNoiseGate {
         trigger_scale: f32,
     ) {
         let scale = trigger_scale as f64;
+        // Evaluate block-average power across active channels for the coarse eco FSM.
         let mut sum = 0.0f64;
         for i in 0..n {
             let l = if in_l[i].is_finite() {
@@ -701,6 +706,7 @@ impl UnifiedNoiseGate {
         let level_db = DB_PER_LOG2_POWER * fast_log2_f32(energy as f32);
         let threshold = self.threshold_db;
 
+        // Block-level FSM transitions; Closed saturates up to cleanup_samples to arm just_reopened state resets.
         match self.eco.phase {
             EcoPhase::Open => {
                 if level_db < threshold - ECO_HYSTERESIS_DB {
@@ -737,8 +743,10 @@ impl UnifiedNoiseGate {
             }
         }
 
+        // Sample-by-sample S-curve crossfade ramp during FadingIn / FadingOut transitions.
         let gains = &mut self.gains[..n];
         for gain in gains.iter_mut() {
+            // Block-level FSM transitions; Closed saturates up to cleanup_samples to arm just_reopened state resets.
             match self.eco.phase {
                 EcoPhase::Open => {
                     self.eco.open_mult = 1.0;

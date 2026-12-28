@@ -16,7 +16,7 @@
 //! | `A2Lite_CH3_64samp_48kHz`               | A2-Lite (CH=3) inference                | f32 col-major/interleaved, CPU-efficient |
 //! | `WaveNet_Dynamic_CH5_64samp_48kHz`      | WaveNet Dynamic free-geom inference     | Fallback for non-cataloged WaveNet geom  |
 //! | `LSTM_Dynamic_1x7_64samp_48kHz`         | LSTM Dynamic 1×7 inference              | Fallback for non-cataloged LSTM geom     |
-//! | `ConvNet_Model_64samp_48kHz`            | ConvNet end-to-end model inference      | Full pipeline: 2 blocks CH=8→4 + head    |
+//! | `ConvNet_Model_64samp_48kHz`            | ConvNet end-to-end model inference      | Full pipeline: 1 block CH=8, K=2, dilations [1..32] |
 //! | `A2Dyn_Gated_64samp_48kHz`              | A2 Dynamic CH=4 gated inference         | Fallback for non-cataloged A2 geom       |
 //! | `A2Dyn_CondDsp_CH4_64samp_48kHz`        | A2 Dynamic CH=4 + condition_dsp (control) | Control twin of the grouped-FiLM target |
 //! | `A2Dyn_FiLM_Grouped_CH4_64samp_48kHz`   | A2 Dynamic CH=4 + grouped FiLM (G2×8)   | Grouped-FiLM hot path, 8 slots / layer   |

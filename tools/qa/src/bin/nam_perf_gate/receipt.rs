@@ -18,10 +18,9 @@ use crate::cli::{
 
 // ── receipt ──────────────────────────────────────────────────────────────────
 
-/// Phase receipt record — serde serializes fields in declaration order, which
-/// reproduces the bash `printf` schema of `dashboard_phase_receipt`
-/// (`utils/_lib.sh:96`): `phase_id, status, exit_code, observed_records,
-/// expected_records, reason, run_id` (byte-compatible with `nam_quality`).
+/// Phase receipt record — serde serializes fields in declaration order:
+/// `phase_id, status, exit_code, observed_records, expected_records, reason, run_id`
+/// (byte-compatible with `nam_quality`).
 #[derive(Debug, Serialize)]
 pub(crate) struct PhaseReceiptRecord<'a> {
     pub(crate) phase_id: &'a str,

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
 
+//! Parameterized heap allocation audit across combined cascade/FiLM/resampler topologies.
+
 #[cfg(feature = "heap-audit")]
 mod audit_tests {
     use neural_amp_modeler_rs::models::a2::{

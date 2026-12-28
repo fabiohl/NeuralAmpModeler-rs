@@ -3,14 +3,14 @@
 
 //! Shared data structures and flags for lock-free thread coordination.
 //!
-//! This module defines all the "invisible wiring" that connects the CLI interface (the
-//! musician's remote control) with the DSP audio engine (the neural amplifier running in real-time).
+//! This module defines all the lock-free control wiring that connects the host
+//! control thread with the real-time DSP audio engine.
 //!
 //! ## Main components
 //!
 //! - **`SHUTDOWN`**: global flag signaling all threads that the program should terminate.
 //! - **`ParamPayload`**: parameter "packets" (input/output gain, model swap)
-//!   that the CLI sends to the DSP without locking any thread (lock-free via SPSC ring buffer).
+//!   that the control thread sends to the DSP without locking any thread (lock-free via SPSC ring buffer).
 //! - **`RtStatusFlags`**: atomic flags for silent RT→Main communication (no I/O in callback).
 //!   Allows the DSP engine to report its status without ever calling `println!`.
 //! - **`NamResampler` SPSC channel**: the main thread builds the resampler (with memory
@@ -31,16 +31,16 @@ pub use swap::*;
 
 /// Default capacity for the main SPSC parameter channel.
 ///
-/// 64 was chosen empirically: it provides enough headroom for rapid CLI control
+/// 64 was chosen empirically: it provides enough headroom for rapid host control
 /// commands while keeping memory usage negligible (64 × sizeof(ParamPayload) ≈ 2 KiB).
 pub const SPSC_CAPACITY: usize = 64;
 
 /// SPSC initialization result: parameter channels, model GC,
 /// RT-safe resampler channel, cab-sim IR channel, and atomic status flags.
 pub struct SpscChannels {
-    /// CLI→DSP parameter producer.
+    /// Host→DSP parameter producer.
     pub param_producer: Producer<ParamPayload>,
-    /// CLI→DSP parameter consumer (moved to the RT callback).
+    /// Host→DSP parameter consumer (moved to the RT callback).
     pub param_consumer: Consumer<ParamPayload>,
     /// GC producer: DSP thread sends obsolete items for drop outside RT.
     pub gc_producer: Producer<GcItem>,
@@ -118,7 +118,7 @@ impl std::error::Error for SpscSetupError {}
 /// Creates and returns the complete lock-free SPSC mesh for the pipeline.
 ///
 /// Includes channels for:
-/// - CLI→DSP parameters (`ParamPayload`)
+/// - Host→DSP parameters (`ParamPayload`)
 /// - Obsolete model GC (Drop-Delegation)
 /// - Pre-built resamplers (Main→RT, zero allocation in callback)
 /// - RT→Main atomic status flags

@@ -33,7 +33,7 @@ pub(crate) fn host_library_version() -> Option<&'static str> {
 #[non_exhaustive]
 #[derive(Debug, Clone)]
 pub struct SystemSnapshot {
-    /// NeuralAmpModeler-rs version (e.g. "1.0.0").
+    /// NeuralAmpModeler-rs crate version (e.g. `"5.0.0"`).
     pub version: &'static str,
     /// CPU architecture (e.g. "x86_64").
     pub arch: &'static str,

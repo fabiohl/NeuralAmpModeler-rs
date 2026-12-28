@@ -3,10 +3,9 @@
 
 //! # NAM Model Inspector (`inspect_model`)
 //!
-//! Comprehensive inspection tool for Neural Amp Modeler files (`.nam` and `.namb`).
-//! This is the **canonical replacement** for `check-model.py`, implemented entirely
-//! via the official loader API — ensuring correctness, completeness, and automatic
-//! compatibility with future format updates.
+//! Comprehensive inspection tool for Neural Amp Modeler files (`.nam` and `.namb`),
+//! implemented entirely via the official loader API — ensuring correctness,
+//! completeness, and automatic compatibility with future format updates.
 //!
 //! ## Usage
 //!
@@ -32,7 +31,7 @@
 //! ## Output Sections (human-readable mode)
 //!
 //! - **File** — path, size, SHA-256, format, load time
-//! - **Architecture** — arch type, topology class, weights layout, weight count
+//! - **Architecture** — arch type, topology class, weights layout, channel counts
 //! - **DSP Profile** — sample rate, receptive field
 //! - **Gain Staging** — loudness, input/output dBu levels, multiplier adjustments
 //! - **Metadata** — name, author, gear make/model/type, tone type, training date
@@ -522,7 +521,9 @@ fn print_usage() {
     eprintln!();
     eprintln!("USAGE:");
     eprintln!("  cargo run --example inspect_model -- [OPTIONS] <file.nam|.namb> [...]");
-    eprintln!("  utils/check-model.sh [OPTIONS] <file.nam|.namb> [...]");
+    eprintln!(
+        "  utils/check-model.sh [-d|--dir <DIR>] [OPTIONS] [--release] <file.nam|.namb> [...]"
+    );
     eprintln!();
     eprintln!("OPTIONS:");
     eprintln!("  --json       Emit machine-readable JSON instead of human-readable text");

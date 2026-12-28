@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
 
-// Shared perceptual metric utilities compiled across integration test targets.
+//! Shared perceptual metric utilities compiled across integration test targets.
+
+// Multiple integration test binaries share this module without referencing every helper.
 #![allow(dead_code)]
 
 /// Mean Squared Error between two sample buffers.
@@ -78,7 +80,7 @@ pub struct BitwiseComparison {
     pub first_test_bits: Option<u32>,
 }
 
-/// Bitwise comparison of two f32 sample buffers (R-07, R-11).
+/// Bitwise comparison of two f32 sample buffers.
 ///
 /// Compares the IEEE-754 bit representation (`f32::to_bits()`) of every sample.
 /// Note that `+0.0` (`0x0000_0000`) and `-0.0` (`0x8000_0000`) have differing bit

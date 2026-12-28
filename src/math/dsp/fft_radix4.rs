@@ -94,6 +94,7 @@ impl<T: FftFloat> FftPlannerRadix4<T> {
         let num_stages_radix4 = (n.ilog2() / 2) as usize;
         let base4_digits = num_stages_radix4;
 
+        // Precompute base-4 digit-reversal permutation indices (2 bits per radix-4 stage).
         let mut bit_reverse = vec![0usize; n];
         #[expect(
             clippy::needless_range_loop,
@@ -109,6 +110,7 @@ impl<T: FftFloat> FftPlannerRadix4<T> {
             bit_reverse[i] = rev;
         }
 
+        // Tabulate half-spectrum roots of unity W_N^k for k in 0..N/2.
         let tau = T::tau();
         let n_t = T::from_usize(n);
         let twiddle_re: Vec<T> = (0..n_half)
@@ -133,6 +135,7 @@ impl<T: FftFloat> FftPlannerRadix4<T> {
         let mut stage_twiddle_im3 = Vec::with_capacity(total);
         let mut stage_l = Vec::with_capacity(num_stages_radix4);
 
+        // Flatten twiddles per stage by butterfly span; apply W_N^(k+N/2) = -W_N^k symmetry when w3 >= n_half.
         let mut len = 4;
         while len <= n {
             let l = len / 4;

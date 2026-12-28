@@ -153,7 +153,7 @@ pub unsafe fn conv1d_ch8_t8_avx2(
 ///
 /// # Safety
 /// Buffers must be sized appropriately. Caller ensures linear ring history
-/// includes lookback + block frames.
+/// includes lookback + block frames, and CPU supports AVX2+FMA (`x86_64`) or NEON (`aarch64`).
 #[expect(
     clippy::too_many_arguments,
     reason = "A2 CH=8 SIMD convolution kernel requiring many shape/stride parameters for optimized audio processing"
@@ -642,7 +642,9 @@ pub unsafe fn layer_forward_ch8_block_no_film(
 ///
 /// # Safety
 /// `z_conv` must hold `num_frames * 8` conv outputs; remaining buffers follow
-/// the `no_film` tail contract (same capacities as the caller-verified inputs).
+/// the `no_film` tail contract (same capacities as the caller-verified inputs),
+/// `head_col + num_frames` must be within `head_accum`, and CPU must support
+/// AVX2+FMA (`x86_64`) or NEON (`aarch64`).
 #[cfg_attr(target_arch = "x86_64", target_feature(enable = "avx2,fma"))]
 #[cfg_attr(target_arch = "aarch64", target_feature(enable = "neon"))]
 unsafe fn layer_forward_ch8_postconv_no_film(
@@ -670,6 +672,7 @@ unsafe fn layer_forward_ch8_postconv_no_film(
     let mut z_buf = [0.0f32; MAX_KERNEL_FRAMES * 8];
     z_buf[..num_frames * CH].copy_from_slice(&z_conv[..num_frames * CH]);
 
+    // Stage 1: add skip-in conditioning (`mixin_w * input_cond[f]`) and apply branchless LeakyReLU.
     {
         let z = z_buf.as_mut_ptr();
         let mixin_v = _mm256_loadu_ps(mixin_w.as_ptr());
@@ -689,6 +692,7 @@ unsafe fn layer_forward_ch8_postconv_no_film(
         }
     }
 
+    // Stage 2: write (first layer) or accumulate into the head rechannel ring at `head_col`.
     if is_first {
         let head = head_accum.as_mut_ptr();
         for f in 0..num_frames {
@@ -709,6 +713,7 @@ unsafe fn layer_forward_ch8_postconv_no_film(
         }
     }
 
+    // Stage 3: unless on the final layer, apply the 8x8 L1x1 residual projection into `layer_in`.
     if !is_last {
         let lin = layer_in.as_mut_ptr();
         let l1x1_b_v = _mm256_loadu_ps(l1x1_b.as_ptr());
@@ -739,7 +744,7 @@ unsafe fn layer_forward_ch8_postconv_no_film(
 ///
 /// # Safety
 /// Buffers must be sized appropriately. Caller ensures linear ring history
-/// includes lookback + block frames.
+/// includes lookback + block frames and CPU supports the `M: SimdMath` ISA.
 #[expect(
     clippy::too_many_arguments,
     reason = "A2 CH=8 SIMD convolution kernel requiring many shape/stride parameters for optimized audio processing"

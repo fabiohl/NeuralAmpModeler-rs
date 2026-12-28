@@ -3,7 +3,7 @@
 
 //  End-to-end SPSC pipeline, NAMB roundtrip, and rapid hot-swap tests.
 //
-//  Validates the CLI→SPSC→DSP chain: model loading via SPSC channel,
+//  Validates the control→SPSC→DSP chain: model loading via SPSC channel,
 //  NAMB binary parser → dispatcher → inference roundtrip, and rapid
 //  sequential model hot-swap via SPSC with ownership integrity.
 
@@ -16,10 +16,10 @@ use super::common;
 use common::*;
 
 // =============================================================================
-// End-to-End SPSC Pipeline Test (CLI → SPSC → DSP)
+// End-to-End SPSC Pipeline Test (control → SPSC → DSP)
 // =============================================================================
 
-/// Test 11: End-to-end SPSC pipeline — simulates CLI→SPSC→DSP.
+/// End-to-end SPSC pipeline — simulates control→SPSC→DSP.
 ///
 /// Loads and processes `BossWN-standard.nam` via SPSC and directly
 /// (no-SPSC reference). Validates:
@@ -119,7 +119,7 @@ fn test_end_to_end_spsc_pipeline() {
     );
 
     println!(
-        "E2E Pipeline OK — CLI→SPSC→DSP validated (64 samples, SPSC-transparent, {GAIN_LIMIT}× gate)."
+        "E2E Pipeline OK — control→SPSC→DSP validated (64 samples, SPSC-transparent, {GAIN_LIMIT}× gate)."
     );
 }
 

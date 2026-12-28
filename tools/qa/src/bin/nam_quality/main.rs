@@ -3,39 +3,37 @@
 
 //! `nam_quality` — the JSON-only quality gate engine.
 //!
-//! The dashboard bash wrapper only orchestrates phases and delegates all
-//! contract interpretation to this binary; there is **no** ASCII-contract
-//! loader and no `jq` anywhere in the pipeline. The contract authority is
-//! `docs/quality-contract_x86_zen3_laptop.json`.
+//! `utils/quality-dashboard.sh` delegates all phase execution and contract
+//! interpretation to this binary (`cmd_dashboard`); there is **no** ASCII
+//! contract loader and no `jq` anywhere in the pipeline. The contract authority
+//! is `docs/quality-contract_x86_zen3_laptop.json`.
 //!
 //! Subcommands:
+//! - `dashboard`: orchestrate the fidelity/latency verification phases cleanly
+//!   without a separate bash harness.
 //! - `ingest`: merge the dashboard artifacts (phase receipt, fidelity metrics
-//!   JSONL, latency JSONL) into one fail-closed verify report (JSONL). The
-//!   wrapper calls this once per run; `verify` consumes the result.
-//! - `verify --contract <path> --report <path>`: run the literal port of the
-//!   bash `verify_contract` and print the verdict lines
+//!   JSONL, latency JSONL) into one fail-closed verify report (JSONL); `verify`
+//!   consumes the result.
+//! - `verify --contract <path> --report <path>`: compare the ingested report
+//!   against the baseline contract and print the verdict lines
 //!   (`PROVENANCE: OK/FAIL/NOT_RUN`, `FIDELITY: OK/FAIL/NOT_VERIFIED`,
-//!   `PERFORMANCE: OK/FAIL/NOT_VERIFIED`, `CONTRACT VIOLATED`) mirroring the
-//!   dashboard text. Exit 0 only when both domains pass and no oracle review
-//!   is pending.
-//! - `receipt append`: append one phase receipt record (serde — replaces the
-//!   dashboard `printf '{`), byte-compatible with the old bash schema.
+//!   `PERFORMANCE: OK/FAIL/NOT_VERIFIED`, `CONTRACT VIOLATED`). Exit 0 only when
+//!   both domains pass and no oracle review is pending.
+//! - `receipt append`: append one serialized phase receipt record (serde JSONL).
 //! - `save --contract <path> --receipt <path>`: transactional promotion of a
 //!   validated contract JSON (temp file + atomic rename). Refuses when a
 //!   fidelity phase FAILed or the provenance phase failed — the performance
-//!   domain never blocks saving (PERF-006; `NOT_VERIFIED` performance must
-//!   not block, bash comment at `quality-dashboard.sh:2599-2602`).
+//!   domain never blocks saving (`NOT_VERIFIED` performance must not block).
 //!
 //! Fail-closed CLI contract:
 //! - exit 0: success;
 //! - exit 1: run-time failure (unreadable input, invalid contract/report,
 //!   violated gate, refused save);
 //! - exit 2: usage error (unknown subcommand, unknown flag, missing required
-//!   flag/value, malformed flag value). `--save`/`--check`-style wrappers
-//!   must therefore validate their path arguments both in bash and here.
+//!   flag/value, malformed flag value). `--save`/`--check`-style entry points
+//!   must therefore validate their path arguments.
 //!
-//! Available only with the `testing` feature (`required-features`); without
-//! it the binary does not exist — the public crate vocation stays intact.
+//! Defined in the workspace `nam-qa` package (`tools/qa/`, `publish = false`).
 
 mod cli;
 mod dashboard;
@@ -93,7 +91,9 @@ fn print_help() {
     );
     println!();
     println!("Usage:");
-    println!("  nam_quality dashboard [--check <contract>] [--save] [--contract <path>]");
+    println!(
+        "  nam_quality dashboard [--check [<contract>]] [--save [<contract>]] [--contract <path>]"
+    );
     println!("                          [--fidelity-only] [--bench-core <core>]");
     println!("                          [--run-id <id>] [--log-dir <dir>] [--criterion-dir <dir>]");
     println!("                          [--ansi | --plain]");

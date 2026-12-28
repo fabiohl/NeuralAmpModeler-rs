@@ -181,7 +181,7 @@ impl Default for CalibrationGains {
 ///
 /// The fields mirror the historical host adapters. The struct is
 /// `#[non_exhaustive]` so additional policies can be added without breaking
-/// SemVer `4.x`; construct it with [`CalibrationConfig::new`].
+/// SemVer `5.0`; construct it with [`CalibrationConfig::new`].
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CalibrationConfig {

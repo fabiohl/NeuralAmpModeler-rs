@@ -8,9 +8,9 @@
 //  real-time audio processing. The `CountingAllocator` tracks `malloc` calls
 //  per-thread via thread-local storage (TLS) and a `TrackingGuard` RAII gate.
 //
-//  When the `heap-audit` feature is active, the guard delegates
-//  to `neural_amp_modeler_rs::common::alloc_audit::TrackingGuard`. Otherwise, it uses the local
-//  `CountingAllocator` global allocator.
+//  All checks in `tests/models/` share `tests/models.rs`'s unconditional
+//  `CountingAllocator` global allocator and track thread-local allocations via
+//  `tests/common/alloc_audit.rs::TrackingGuard`.
 
 use neural_amp_modeler_rs::common::params::AdaptiveComputeMode;
 use neural_amp_modeler_rs::dsp::adaptive::AdaptiveCompute;

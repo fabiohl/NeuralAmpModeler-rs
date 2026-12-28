@@ -173,9 +173,7 @@ pub(crate) fn run_ingest(
 
     // Join the f64-oracle table (`kind: f64_table`) onto the fidelity
     // records: `verify_contract` reads `esr_f64` from the SAME record as the
-    // NAMCore metrics, so the fixture ESR has to land on the fidelity label
-    // (P0.T3 — the reference_oracle_f64 phase passed but its values never
-    // reached the verify key).
+    // NAMCore metrics, so the fixture ESR has to land on the fidelity label.
     let metrics = join_f64_oracle_esr(&metrics);
     let telemetry_summary = synthesize_governance_records(&phases, &metrics, &latency);
 
@@ -404,7 +402,7 @@ fn print_ingest_help() {
         "  --criterion-dir <path>        directory containing Criterion benchmarks (extracts median point estimates) — optional."
     );
     println!(
-        "  --bench-constants-env <path>  path to bench_constants.env for DSP_MICRO_BATCH factor — optional."
+        "  --bench-constants-env <path>  optional bench constants env override for DSP_MICRO_BATCH — optional."
     );
     println!(
         "  --contract <path>             quality contract for benchmark batch_factor resolution — optional."

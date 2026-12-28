@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
 
+//! libFuzzer target for WAV impulse-response parsing, cab-sim construction, and one-block
+//! multichannel convolution (capped at `MAX_FUZZ_CHANNELS = 4` to bound fuzzer memory).
+
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;

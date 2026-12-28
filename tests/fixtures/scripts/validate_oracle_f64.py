@@ -20,17 +20,17 @@ Validation requirement (NOT optional): after any change to the oracle or this
 script, the generated anchor must satisfy BOTH
   * ESR(anchor vs Rust oracle)      < 1e-12   (numerical agreement), AND
   * ESR(anchor vs production f32)    ≈ f32/f16c floor (independent agreement).
-Regenerate the checked-in anchors in tests/fixtures/f64_anchors/ and keep the
-three test_oracle_vs_python_anchor_* tests un-ignored.
+Regenerate the checked-in anchors in tests/fixtures/f64_anchors/ and keep all
+`test_oracle_vs_python_anchor_*` tests un-ignored.
 
-ANCHOR REGENERATION POLICY (docs/cpp_parity_map.md §4.5.1):
+ANCHOR REGENERATION POLICY (Gate Calibration Policy Rule 6, docs/perceptual_validation.md):
 A f64 anchor may only be regenerated when (a) a C++ golden exists AND
 test_summary_table passes before regeneration; OR (b) no C++ golden exists
 and the regeneration is documented in the commit with
 before/after numbers. Regenerating from the oracle itself is circular.
 
 Usage:
-    python3 validate_oracle_f64.py <model.nam> <input.bin> --architecture <WaveNet|LSTM|A2>
+    python3 validate_oracle_f64.py <model.nam> <input.bin> --architecture <WaveNet|LSTM|A2|ConvNet>
 """
 
 import argparse
@@ -1592,7 +1592,7 @@ def forward_dispatch(model: dict, x: np.ndarray) -> np.ndarray:
 
 def main():
     ap = argparse.ArgumentParser(
-        description="NAM f64 reference oracle — PyTorch/NumPy anchor"
+        description="NAM f64 reference oracle — NumPy anchor"
     )
     ap.add_argument("model", help="Path to .nam JSON model file")
     ap.add_argument("input", help="Binary input: [u32 N] [f64*N]")

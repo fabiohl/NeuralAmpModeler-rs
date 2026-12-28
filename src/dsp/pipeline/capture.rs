@@ -419,7 +419,7 @@ unsafe fn capture_dsp_pipeline_streaming_inner<M: SimdMath>(
     let output_mono = *ctx.process_mono && model_out_ch <= 1;
 
     // STAGE 1: INPUT AND CLEANUP
-    // SAFETY: Caller guarantees valid pointers and aligned slices within buffer lengths.
+    // SAFETY: `samples_l`/`samples_r` are valid mutable slices and the pipeline caller guarantees `M: SimdMath` CPU ISA support.
     let gate_state =
         unsafe { apply_input_stage_inner::<M>(samples_l, samples_r, n_samples, &mut ctx) };
 

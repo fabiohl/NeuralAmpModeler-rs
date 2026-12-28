@@ -88,8 +88,8 @@ impl<T: FftFloat> RfftPlanner<T> {
 
     /// Packs even and odd samples from a real input of size `N` into internal scratch arrays of size `N/2`.
     ///
-    /// Scalar de/interleave with stride 2. Measured rationale (F-PERF-28, 2026-09-19,
-    /// AVX2 Zen 2 5700U, paired Welch protocol): the former AVX2 shuffle kernels won
+    /// Scalar de/interleave with stride 2. Measured rationale (AVX2 Zen 2,
+    /// paired Welch protocol): the former AVX2 shuffle kernels won
     /// in isolation at small N (pack 64: −55%, 256: −16%) but are only ~2-5% of a full
     /// transform and conferred **zero end-to-end gain** (`RT_DSP_CabSim_IR_Medium`
     /// scalar 84.0 µs vs SIMD 85.4 µs) — the specialized kernels were removed

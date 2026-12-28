@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
 
+//! Recursive model discovery helper for integration test fixtures.
+
 use std::fs;
 use std::path::{Path, PathBuf};
 

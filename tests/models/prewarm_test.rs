@@ -5,7 +5,7 @@
 //
 //  Validates that:
 //  1. `PrewarmPolicy::SkipInitial` skips the *initial* prewarm during loading while
-//     restoring the persistent `prewarm_on_reset` flag (F-10).
+//     restoring the persistent `prewarm_on_reset` flag.
 //  2. `reset()` with `prewarm_on_reset == false` does not execute prewarm.
 //  3. `set_prewarm_on_reset(false)` propagates through ContainerModel submodels.
 //  4. LSTM `prewarm_samples()` returns values proportional to `expected_sample_rate`.
@@ -65,7 +65,7 @@ fn test_load_with_prewarm_skip() {
     assert!(
         model_skip.prewarm_on_reset(),
         "prewarm_on_reset must be restored to true after a load that skipped the \
-         initial prewarm (F-10)"
+         initial prewarm"
     );
 
     let pair_default = load_with_opts(&path, PrewarmPolicy::Default);
@@ -268,7 +268,7 @@ fn test_container_prewarm_propagation() {
 
 /// Verify that loading a slimmable_container.nam with `PrewarmPolicy::SkipInitial`
 /// skips the initial prewarm but restores the container's persistent
-/// `prewarm_on_reset` flag (F-10), for the container and its submodels.
+/// `prewarm_on_reset` flag, for the container and its submodels.
 #[test]
 fn test_container_load_skip_propagation() {
     let path = model_path("slimmable_container.nam");

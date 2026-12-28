@@ -464,11 +464,11 @@ pub fn bench_nondist_models(c: &mut Criterion) {
     }
 }
 
-/// Measures the end-to-end inference cost of a full ConvNet model (2 blocks, CH=8→4, K=3).
+/// Measures the steady-state inference cost of the `convnet_test.nam` fixture
+/// (1 block, CH=8, K=2, dilations `[1, 2, 4, 8, 16, 32]`).
 ///
-/// Unlike the ConvNetBlock-level benches (now in separate benches), this loads the
-/// `convnet_test.nam` fixture, exercises the full model pipeline (multi-block chaining
-/// + head_scale), and profiles the dispatcher build_model path.
+/// The model is loaded and prewarmed once before Criterion measurement begins,
+/// so `b.iter` isolates `model.process` (multi-layer ConvNet pass + `head_scale`).
 pub fn bench_convnet_model_process(c: &mut Criterion) {
     let mut model = match load_and_prewarm("convnet_test.nam") {
         Some(m) => m,

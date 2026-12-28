@@ -56,7 +56,7 @@ mod update_weights;
 /// Maximum channel width the zero-allocation split prewarm feed can service
 /// from its fixed stack scratch (`max(input_channels, head_size)`).
 ///
-/// This mirrors the loader's [`MAX_HEAD_SIZE`](crate::loader::nam_json) bound
+/// This mirrors the loader's [`crate::loader::nam_json`] `MAX_HEAD_SIZE` bound
 /// and is the real-time admissible prewarm geometry. Constructors reject
 /// wider models explicitly at the boundary instead of silently skipping the
 /// feed and reporting fictitious convergence.

@@ -156,7 +156,7 @@ impl ActivationType {
     #[inline(always)]
     pub unsafe fn apply_simd<M: SimdMath>(&self, data: &mut [f32]) {
         // Read `activation_precision()` once per call to avoid per-frame TLS reads,
-        // mirroring the hoisting pattern in LSTM `layer_kernels.rs:36-42`.
+        // mirroring the hoisting pattern in LSTM `layer_kernels.rs:43-55`.
         let is_hf = crate::math::activations::activation_precision()
             == crate::math::activations::ActivationPrecision::Standard;
         // SAFETY: `data` is a valid mutable slice from the caller of this

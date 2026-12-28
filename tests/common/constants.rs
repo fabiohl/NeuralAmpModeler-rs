@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
 
-// Shared test constants compiled across multiple integration test targets.
+//! Shared test constants compiled across multiple integration test targets.
+
+// Multiple integration test binaries share this module without referencing every constant.
 #![allow(dead_code)]
 
 /// Default number of samples for golden vector validation.
@@ -35,8 +37,8 @@ pub const V2_STRESS_DURATION_SECS: f64 = 5.0;
 //   LSTM:    ESR = 2.71e-12  →  LSTM_ESR_LIMIT    = 2.71e-12 × 2  →  1e-11 (conservative, post-Standard exact activations)
 //   A2:      ESR = 2.22e-14  →  A2_ESR_LIMIT      = 2.22e-14 × 2  →  1e-12 (numerical floor)
 //   ConvNet: ESR = 1.83e-14  →  CONVNET_ESR_LIMIT = 1e-12 (numerical floor)
-//   A2-FiLM-Lite:  ESR = 9.52e-15  →  A2_FILM_ESR_LIMIT = 1e-12 (numerical floor)
-//   A2-FiLM-Full:  ESR = 1.15e-14  →  A2_FILM_ESR_LIMIT = 1e-12 (numerical floor)
+//   A2-FiLM-Lite:  ESR = 9.52e-15  →  A2_FILM_ESR_LIMIT = 1e-9 (numerical ceiling)
+//   A2-FiLM-Full:  ESR = 1.15e-14  →  A2_FILM_ESR_LIMIT = 1e-9 (numerical ceiling)
 //   A2-Generic:    ESR = 2.57e-14  →  A2_GENERIC_ESR_LIMIT = 1e-11 (calibrated parity floor, ~389× margin)
 
 /// Calibrated ESR limit for WaveNet model oracle parity (see methodology above).

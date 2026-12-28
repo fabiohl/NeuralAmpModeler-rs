@@ -187,7 +187,7 @@ fn bench_gate_fsm(c: &mut Criterion) {
     group.finish();
 }
 
-/// Measures the isolated cost of X2Stage upsampling and downsampling (F-PERF-15.1).
+/// Measures the isolated cost of X2Stage upsampling and downsampling.
 ///
 /// Benchmarks half-band FIR polyphase filtering at typical audio buffer sizes
 /// (64, 128, 256 samples).
@@ -228,7 +228,7 @@ fn bench_x2stage_isolated(c: &mut Criterion) {
 }
 
 /// Measures isolated stages of the real-to-complex FFT across the effective FFT
-/// sizes of the production RFFT consumers (F-PERF-15.4, F-PERF-28).
+/// sizes of the production RFFT consumers.
 ///
 /// Effective sizes resolved from the planners on this codebase:
 /// - `linear_test.nam` (the `RT_Linear_Direct_RF4` bench fixture): receptive field 4 is below

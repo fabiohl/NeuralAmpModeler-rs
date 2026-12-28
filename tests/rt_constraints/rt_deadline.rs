@@ -11,13 +11,13 @@
 //  the deadline causes a hard test failure.
 //
 //  Telemetry per SKU: P50, P90, P99, P99.9, exact max, and exact count
-//  of blocks above the 1.330 µs deadline.
+//  of blocks above the 1,330 µs deadline.
 //
 //  ## Running
 //
 //  ```sh
-//  cargo test --release --test rt_deadline -- --nocapture
-//  taskset -c 0 cargo test --release --test rt_deadline -- --nocapture
+//  cargo test --release --features testing,pinned --test rt_pinned rt_deadline:: -- --include-ignored --nocapture
+//  taskset -c 0 cargo test --release --features testing,pinned --test rt_pinned rt_deadline:: -- --include-ignored --nocapture
 //  ```
 //
 //  ## Constants (single source: `super::budget`)

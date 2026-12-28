@@ -224,7 +224,7 @@ fn test_resampler_block_invariance_quick() {
 }
 
 #[test]
-#[ignore = "long: sweep / soak de reamostragem multirate"]
+#[ignore = "long: multirate resampling sweep / soak"]
 fn test_resampler_block_invariance() {
     run_block_invariance(
         SIGNAL_LEN,

@@ -48,7 +48,7 @@ set -euo pipefail
 #   golden_wavenet_standard.bin, golden_wavenet_lite.bin, golden_wavenet_feather.bin, golden_wavenet_nano.bin
 #   golden_lstm_1x16.bin, golden_lstm_2x8.bin, golden_lstm_official.bin
 #   golden_wavenet_a2_full.bin, golden_wavenet_a2_lite.bin
-#   (A2 goldens are cross-reference Rust↔C++ v0.6.0 via ESR/SNR scale-invariant
+#   (A2 goldens are cross-reference Rust↔C++ v0.6.2 via ESR/SNR scale-invariant
 #    gate — self-goldens removed.)
 #   golden_convnet_test.bin, golden_wavenet_dyn_free.bin, golden_lstm_dyn_test.bin
 #   (ConvNet and dynamic model goldens from dynamic architecture fixtures — sample_rate=48000)
@@ -79,9 +79,8 @@ MODELS_DIR="$SCRIPT_DIR/models"
 FIXTURES_DIR="$SCRIPT_DIR"
 mkdir -p "$LOGS_DIR"
 
-# Load common utilities (phase helper, color vars, third-party resolution:
+# Load common utilities (phase helper, third-party resolution:
 # THIRD_PARTY_DIR, NAM_CORE_DIR, NAM_PLUGIN_DIR, VARIABLES_ENV).
-PHASE_TOTAL=14
 source "$PROJECT_ROOT/utils/_lib.sh"
 case "$#:${1:-}" in
     0:) ;;
@@ -264,16 +263,16 @@ if [ ! -f "$V060_FIXTURES_PY" ]; then
     exit 1
 fi
 python3 "$V060_FIXTURES_PY"
-echo "  NAMCore v0.6.0 synthetic .nam fixtures regenerated in $MODELS_DIR/"
+echo "  NAMCore v0.6.2 synthetic .nam fixtures regenerated in $MODELS_DIR/"
 
 # =============================================================================
-# Build render tool (single unified binary at v0.6.0 with A2-fast)
+# Build render tool (single unified binary at v0.6.2 with A2-fast)
 # =============================================================================
 # Delegates to the single entry point _lib.sh::ensure_namcore_render,
 # shared with tests-quick.sh / tests-long.sh / tests/parity/cpp_parity.rs.
 # Idempotent: skips cmake entirely when the binary is up-to-date. The vendor
 # tree is never patched (read-only boundary); `-w` in the unified flags keeps
-# the pinned NAMCore v0.6.0 compiling under GCC >= 15 without touching it.
+# the pinned NAMCore v0.6.2 compiling under GCC >= 15 without touching it.
 phase "Building render tool..."
 BUILD_TYPE="${BUILD_TYPE:-Release}"
 export NAM_RENDER_BUILD_TYPE="$BUILD_TYPE"
@@ -605,7 +604,7 @@ else
 fi
 OS_INFO=$(uname -r 2>/dev/null || echo "unknown")
 CXX_FLAGS_USED="-w -fno-fast-math -ffp-contract=off"                     # see §build → CMAKE_CXX_FLAGS
-TARGET_FLAGS_USED="-O3"                                                  # -Ofast replaced by sed in vendorized CMakeLists.txt
+TARGET_FLAGS_USED="-O3"                                                  # Opt-level override matching CMake release flags
 echo "# TOOLCHAIN: cxx: $CXX_VER" >> "$MANIFEST"
 echo "# TOOLCHAIN: cmake: $CMAKE_VER" >> "$MANIFEST"
 echo "# TOOLCHAIN: glibc: $GLIBC_VER" >> "$MANIFEST"
@@ -652,8 +651,8 @@ for entry in "${CATALOG[@]}"; do
 done
 
 # ── EXPECTED golden files (Freshness Gate) ──
-# Every file listed below MUST exist on disk. The check_freshness() function
-# in utils/tests-quick.sh reads these lines and fails hard if any are missing.
+# Every file listed below MUST exist on disk. `nam_freshness` reads these
+# lines and fails hard if any are missing.
 # Models with skip_reason set are intentionally excluded — they are known
 # incompatible, so no golden file is expected for them.
 echo "" >> "$MANIFEST"
@@ -746,8 +745,8 @@ done
 # =============================================================================
 # ── Generator integrity (scripts/builders that produce fixtures) ──
 # Hash the source code of every fixture generator.
-# If a generator changes, the freshness gate warns that associated fixtures
-# should be regenerated even if their own hashes still match.
+# If a generator changes without an attestation entry in `.golden_attest`,
+# `nam_freshness hard-fail` fails provenance until fixtures are regenerated.
 # Format: sha256(generator) generator
 # =============================================================================
 echo "" >> "$MANIFEST"
@@ -791,7 +790,7 @@ done
 # =============================================================================
 # ── Model registry (all CATALOG models, including skip_reason) ──
 # Complete listing of every .nam model known to this
-# build script.  Used by the reverse-check in check_freshness() to detect
+# build script.  Used by the reverse-check in `nam_freshness` to detect
 # orphaned .nam files in models/ that are not registered here.
 # =============================================================================
 echo "" >> "$MANIFEST"

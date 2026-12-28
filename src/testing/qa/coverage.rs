@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
 
-//! Baseline coverage cross-check — literal port of
-//! `executed_bench_ids` / `missing_baseline_coverage`
-//! (o script de performance legado (removido)).
+//! Baseline coverage cross-check — `executed_bench_ids` and
+//! `missing_baseline_coverage` (formerly implemented in the legacy shell gate).
 //!
 //! The Rust only classifies the Criterion log: every `Benchmarking <id>:`
 //! line yields the id up to the first `:` (the same mental
@@ -81,13 +80,9 @@ fn is_word(id: &str) -> bool {
     !id.trim().is_empty()
 }
 
-/// Cross-checks baseline coverage of an executed Criterion log (F-24).
-///
-/// Literal port of `missing_baseline_coverage`
-/// (o script de performance legado (removido)):
+/// Cross-checks baseline coverage of an executed Criterion log:
 /// - no parseable id ⇒ [`Err(BaselineCoverageGap)`](BaselineCoverageGap)
-///   (the bash `[ -z "$ids" ]` blind gate — an absent/unparseable log fails
-///   closed);
+///   (an absent or unparseable log fails closed);
 /// - otherwise ⇒ `Ok(missing)` with the ids that have **no**
 ///   `<criterion_root>/<id>/<baseline_name>/` directory, in
 ///   [`executed_bench_ids`] order (`Ok(empty)` = full coverage).

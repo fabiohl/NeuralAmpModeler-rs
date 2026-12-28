@@ -257,7 +257,8 @@ pub unsafe fn conv1d_ch3_f32_dispatch(
 /// The scalar tail (0 or 1 frame) is handled without AVX2.
 ///
 /// # Safety
-/// Buffers must be sized as indicated by the `debug_assert!` guards.
+/// Buffers must be sized as indicated by the `debug_assert!` guards and CPU must
+/// support AVX2+FMA (`x86_64`) or NEON (`aarch64`).
 #[expect(
     clippy::too_many_arguments,
     reason = "A2 CH=3 SIMD convolution kernel requiring many shape/stride parameters for optimized audio processing"

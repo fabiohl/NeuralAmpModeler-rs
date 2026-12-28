@@ -95,7 +95,7 @@ pub unsafe fn dot_product_avx2(a: &[f32], b: &[f32]) -> f32 {
     }
 }
 
-/// Dot product f32 with u16 weights using AVX-512.
+/// Dot product of `f32` slices using AVX-512.
 /// Basically: (number_a1 * weight_b1) + (number_a2 * weight_b2) + ...
 ///
 /// # Safety

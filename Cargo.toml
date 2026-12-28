@@ -197,7 +197,7 @@ fft-radix4-planner = []
 avx512 = []
 # Opt-in real-time host hardening (Linux: THP disable, mlockall, SCHED_FIFO,
 # DAZ/FTZ, IRQ-aware CPU affinity, /dev/cpu_dma_latency; macOS: interactive
-# QoS, Mach time constraint, mlockall, Audio Workgroups, DAZ/FTZ).
+# QoS, Mach time constraint, mlock_region, Audio Workgroups, DAZ/FTZ).
 # Never default. Declared without `libc` forwarding: `libc` is already a
 # mandatory engine dependency (mirror/huge-page alloc, TSC, scheduler
 # introspection, Mach helpers).

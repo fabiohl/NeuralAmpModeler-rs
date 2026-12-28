@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
 
-//! Performance-baseline environment fingerprint — serde JSON
-//! replacing the bash heredoc + `sed` pair of
-//! o script de performance legado (removido) /
-//! `compare_fingerprint` (`:81-215`).
+//! Performance-baseline environment fingerprint — serde JSON schema for
+//! performance baseline comparability checks (`compare_fingerprint`).
 //!
 //! One `Fingerprint` records the environment of a bootstrapped performance
 //! baseline with the **same ten JSON keys** the bash wrote, so files written
@@ -53,7 +51,7 @@ pub const FIELD_BUILD_PROFILE: &str = "build_profile";
 pub const FIELD_FREQUENCY_GOVERNOR: &str = "frequency_governor";
 /// Reason field of the bench core comparison (`bench_core`).
 pub const FIELD_BENCH_CORE: &str = "bench_core";
-/// Reason field of the hardware class comparison (`hardware_class`, R-12, R-23, S6-T03).
+/// Reason field of the hardware class comparison (`hardware_class`).
 pub const FIELD_HARDWARE_CLASS: &str = "hardware_class";
 /// Audit field for git working directory dirty state (`git_dirty`).
 pub const FIELD_GIT_DIRTY: &str = "git_dirty";
@@ -81,8 +79,8 @@ pub fn compute_cargo_lock_sha256_at(path: &Path) -> Option<String> {
 
 /// Persisted environment fingerprint of a bootstrapped performance baseline.
 ///
-/// Field names and JSON keys are byte-compatible with the bash heredoc of
-/// `generate_fingerprint` (o script de performance legado (removido)).
+/// Preserves the ten canonical baseline fingerprint keys and adds provenance
+/// and hardware-class metadata fields.
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Fingerprint {
@@ -112,7 +110,7 @@ pub struct Fingerprint {
     /// SHA-256 digest of `Cargo.lock` if present at probe time.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cargo_lock_sha256: Option<String>,
-    /// Hardware class for baseline comparability (R-12, R-23, S6-T03).
+    /// Hardware class for baseline comparability (`HardwareClass`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hardware_class: Option<String>,
 }
@@ -223,9 +221,8 @@ impl Fingerprint {
         Ok(Self::from_json_str(&text)?)
     }
 
-    /// Compares this (current) environment against a stored baseline, field
-    /// by field, mirroring `compare_fingerprint`
-    /// (o script de performance legado (removido)).
+    /// Compares this (current) environment against a stored baseline field by
+    /// field.
     ///
     /// `Ok(())` means the environments are comparable. The first mismatch
     /// wins, in the bash comparison order, with the typed reason carrying the

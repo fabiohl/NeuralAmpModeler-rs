@@ -13,9 +13,10 @@
 # an independent cross-check of the Rust implementation.
 #
 # Output files:
-#   tests/fixtures/ebu_3341_sine_m23_lufs.wav  — 1 kHz stereo sine at -23.0 LUFS
-#   tests/fixtures/ebu_3341_sine_m33_lufs.wav  — 1 kHz stereo sine at -33.0 LUFS
-#   tests/fixtures/ebu_3341_sine_m18_lufs.wav  — 1 kHz stereo sine at -18.0 LUFS
+#   tests/fixtures/ebu_3341_1_sine_m23.wav    — 1 kHz mono sine at -23.0 LUFS
+#   tests/fixtures/ebu_3341_7_sine_m33.wav    — 1 kHz mono sine at -33.0 LUFS
+#   tests/fixtures/ebu_3341_sine_m18.wav      — 1 kHz mono sine at -18.0 LUFS
+#   tests/fixtures/ebu_3341_dyn_alternating.wav — alternating -20/-46 dBFS 1 kHz mono sine
 
 import math
 import struct
@@ -158,7 +159,7 @@ def find_amplitude_for_lufs(target_lufs, sample_rate=48000, channels=1, dur_s=5.
 
 
 # ==============================================================================
-# WAV I/O (mono IEEE float32, compatible with nam_rs::testing::wav::read_wav_f32)
+# WAV I/O (mono IEEE float32, compatible with neural_amp_modeler_rs::testing::wav::read_wav_f32)
 # ==============================================================================
 
 def write_wav_mono_f32(path, samples, sample_rate):

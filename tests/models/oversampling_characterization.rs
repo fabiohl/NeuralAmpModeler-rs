@@ -20,7 +20,7 @@
 //  ## Tests (all `#[ignore]` — require .nam model files)
 //
 //  ```bash
-//  cargo test --test oversampling_characterization -- --ignored --nocapture
+//  cargo test --test models oversampling_characterization:: -- --ignored --nocapture
 //  ```
 
 use neural_amp_modeler_rs::dsp::oversample::OversampleEngine;

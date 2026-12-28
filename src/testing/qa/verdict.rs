@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
 
-//! Machine regression verdict over Criterion's persisted comparison JSON
-//! (B2 / R-3) — the replacement for the bash
-//! `grep -qiE 'has regressed' "$LOG_FILE"` text-marker detector of
-//! o script de performance legado (removido).
+//! Machine regression verdict over Criterion's persisted comparison JSON,
+//! replacing the legacy text-marker `grep -qiE 'has regressed'` check.
 //!
 //! When `cargo bench -- --baseline <name>` compares against a restored
 //! series, Criterion persists the bootstrapped relative change of every

@@ -1106,7 +1106,7 @@ fn test_regression_a1_lstm() {
 }
 
 // ---------------------------------------------------------------------------
-// Adversarial A2 topology validation (F-02 / F-03 / F-04)
+// Adversarial A2 topology validation
 // ---------------------------------------------------------------------------
 
 fn make_a2_data_with_topology(
@@ -1149,7 +1149,7 @@ fn make_a2_data_with_topology(
     )
 }
 
-/// F-03: a zero kernel size would underflow `(kernel - 1)` in the A2 dynamic
+/// A zero kernel size would underflow `(kernel - 1)` in the A2 dynamic
 /// builder — it must be rejected before any allocation, without panicking.
 #[test]
 fn test_a2_rejects_zero_kernel_size() {
@@ -1164,7 +1164,7 @@ fn test_a2_rejects_zero_kernel_size() {
     );
 }
 
-/// F-02: diverging `kernel_sizes`/`dilations` lengths must be rejected at the
+/// Diverging `kernel_sizes`/`dilations` lengths must be rejected at the
 /// semantic layer (previously `assert_eq!` in `WaveNetA2Dyn::new` panicked).
 #[test]
 fn test_a2_rejects_divergent_vector_lengths() {
@@ -1179,7 +1179,7 @@ fn test_a2_rejects_divergent_vector_lengths() {
     );
 }
 
-/// F-02: activation-array length divergence must be rejected (no silent
+/// Activation-array length divergence must be rejected (no silent
 /// fallback to default LeakyReLU).
 #[test]
 fn test_a2_rejects_divergent_activation_array_length() {
@@ -1227,7 +1227,7 @@ fn test_a2_rejects_divergent_activation_array_length() {
     );
 }
 
-/// F-04: a massive layer count (100k elements) must be rejected before any
+/// A massive layer count (100k elements) must be rejected before any
 /// mmap'd MirroredBuffer is allocated (each layer allocates one).
 #[test]
 fn test_a2_rejects_massive_layer_count_without_allocations() {

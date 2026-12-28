@@ -1,3 +1,8 @@
+<!--
+SPDX-License-Identifier: Apache-2.0
+Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
+-->
+
 # LSTM 192 kHz, NAMB v1/v2 and multi-rate golden diagnostics
 
 This report records reproducible measurements and coverage facts for three

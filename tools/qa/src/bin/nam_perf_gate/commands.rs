@@ -121,8 +121,7 @@ pub(crate) fn cmd_coverage(args: &[String]) {
         .unwrap_or_else(default_criterion_root);
     let name = baseline_name(&flags);
 
-    // An absent/unreadable log maps to empty text — the same blind gate as
-    // the bash `sed` on a missing file (fail-closed, F-24).
+    // An absent/unreadable log maps to empty text and fails closed on zero parsed IDs.
     let log_text = fs::read_to_string(log_path).unwrap_or_default();
 
     if let Some(suite) = flags.get("suite") {

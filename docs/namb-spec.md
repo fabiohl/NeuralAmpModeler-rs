@@ -35,7 +35,7 @@ The header is a `#[repr(C, packed)]` struct — **without implicit padding**. Al
 The canonical value is `0x4E414D42`: the ASCII letters `N A M B` read as a big-endian integer. Because the header is little-endian, the first four bytes of a `.namb` file are `42 4D 41 4E` (ASCII `BMAN`). Any other value is rejected with `NambError::InvalidMagic` (E1202). The encoder **always** writes `0x4E414D42`.
 
 > [!NOTE]
-> Format detection in `load_and_build_model_from_bytes` inspects the initial bytes against the little-endian magic sequence `42 4D 41 4E` (ASCII `BMAN`), the big-endian `b"NAMB"` fallback, or the `.namb` label suffix, guaranteeing transparent auto-detection for both memory buffers and labeled files.
+> Format detection in `load_and_build_model_from_bytes` inspects the initial bytes against the little-endian magic sequence `42 4D 41 4E` (ASCII `BMAN`) and the big-endian `b"NAMB"` fallback, while `load_and_build_model_from_bytes_named` and `ModelLoader::from_path` additionally inspect the `.namb` label suffix, guaranteeing transparent auto-detection for both memory buffers and labeled files.
 
 ### 1.2 Versioning
 

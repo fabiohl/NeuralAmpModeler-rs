@@ -1,23 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
 
-//! Performance-gate binary (R-03 / R-09 / F-24) — the Rust engine
-//! behind the removed performance-gate script.
+//! Performance-gate binary (`nam_perf_gate`) — the fail-closed Rust
+//! regression-gate engine.
 //!
-//! All performance-governance JSON lives here and in the `qa` modules
-//! (`fingerprint`, `coverage`, `baseline_store`, `classify`); the shell
-//! wrapper only orchestrates `taskset`/`cargo bench` and calls this binary.
+//! All performance-governance JSON and orchestration live here (`run`,
+//! `fingerprint`, `coverage`, `baseline_store`, `verdict`); `utils/tests-long.sh`
+//! invokes this binary directly.
 //!
 //! Subcommands:
 //! - `probe`: write the current environment fingerprint (serde JSON).
 //! - `compare`: compare the current environment against the stored baseline
 //!   fingerprint — `MISSING_BASELINE` / `INCOMPARABLE_ENVIRONMENT` fail with
 //!   exit 1.
-//! - `coverage`: fail-closed baseline coverage cross-check (F-24): every
+//! - `coverage`: fail-closed baseline coverage cross-check: every
 //!   `Benchmarking <id>:` line of the Criterion log must have a persisted
 //!   `…/<id>/<baseline>/` series.
 //! - `expected-count`: print the expected benchmark count for a suite.
-//! - `verdict`: the machine regression verdict (R-3/B2) — parses Criterion's
+//! - `verdict`: the machine regression verdict — parses Criterion's
 //!   persisted `…/<id>/change/estimates.json` comparison artifacts, never the
 //!   human console wording. `REGRESSION_DETECTED` / `REGRESSION_BLIND` fail
 //!   with exit 1.

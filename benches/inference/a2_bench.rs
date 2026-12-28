@@ -44,7 +44,7 @@ pub fn bench_a2_full_block_sizes(c: &mut Criterion) {
     for &size in &[32, 128, 256, 512] {
         // A2 `process` clamps the frame count to the negotiated `max_buffer_size`
         // (constructor default = 64). Without this call, `128/256/512` would all
-        // measure only the first 64 frames — the flat-scaling artefact of F-01.
+        // measure only the first 64 frames, causing flat scaling across sizes.
         model
             .set_max_buffer_size(size)
             .expect("A2 set_max_buffer_size must accept the bench block size");
@@ -110,7 +110,7 @@ pub fn bench_a2_lite_block_sizes(c: &mut Criterion) {
     for &size in &[32, 128, 256, 512] {
         // A2 `process` clamps the frame count to the negotiated `max_buffer_size`
         // (constructor default = 64). Without this call, `128/256/512` would all
-        // measure only the first 64 frames — the flat-scaling artefact of F-01.
+        // measure only the first 64 frames, causing flat scaling across sizes.
         model
             .set_max_buffer_size(size)
             .expect("A2 set_max_buffer_size must accept the bench block size");

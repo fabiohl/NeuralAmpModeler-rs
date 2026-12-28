@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
 # quality-dashboard.sh — Quality dashboard and contract verification. Classe A.
-# Uso: utils/quality-dashboard.sh [--check [<contrato>] [--fidelity-only] | --save]
+# Uso: utils/quality-dashboard.sh [--check [<contrato>] [--fidelity-only] | --save [<contrato>] | -h|--help]
 # Orçamento: 50          # +20: cross-ISA receipt reconciliation; falha operacional do reconcile vira FAIL
 set -x; PS4='+ ${BASH_SOURCE##*/}:${LINENO}: '
 set -euo pipefail
@@ -12,7 +12,7 @@ args=("$@")
 fidelity_only=0
 while [ $# -gt 0 ]; do
   case "$1" in
-    -h|--help) help_exit "Uso: utils/quality-dashboard.sh [--check [<contrato>] [--fidelity-only] | --save]" ;;
+    -h|--help) help_exit "Uso: utils/quality-dashboard.sh [--check [<contrato>] [--fidelity-only] | --save [<contrato>] | -h|--help]" ;;
     --fidelity-only) fidelity_only=1; shift ;;
     --check|--save) if [ $# -ge 2 ] && [[ "$2" != --* ]]; then shift 2; else shift; fi ;;
     *) usage_fail "quality-dashboard.sh: flag não reconhecida '$1'" ;;

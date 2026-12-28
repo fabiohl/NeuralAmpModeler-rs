@@ -119,7 +119,7 @@ fn test_x2_aliasing_rejection() {
     // docs/postmortem-libm-symbol-interposition.md — the hang was an ELF
     // symbol-interposition bug in `f32::log10()`'s linkage, unrelated to
     // this algorithm).
-    // Measured: -5.751028 dB (2026-07-04, X2, 23 kHz/48 kHz, deterministic
+    // Measured attenuation: -5.751028 dB (X2, 23 kHz/48 kHz, deterministic
     // FIR — no noise/randomness in this computation). Margin below the
     // measured value only, to still catch a genuine regression in the
     // half-band coefficients or convolution.

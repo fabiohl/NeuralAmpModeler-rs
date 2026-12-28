@@ -238,7 +238,7 @@ Rust 1.98 stabilized algebraic floating-point methods (`f32::algebraic_*` / `f64
 - Math primitives under [`src/math/`](../src/math/) (GEMM, activations, LSTM gates, dot products);
 - Model inference under [`src/models/`](../src/models/);
 - DSP processing under [`src/dsp/`](../src/dsp/) (resampling, filters, cabsim, noise gate);
-- Kahan summation routines ([`kahan_add`](../src/math/common/scalar_ref/dot.rs)), which rely strictly on non-associative IEEE 754 addition.
+- Kahan summation routines ([`kahan_add`](../src/math/common/kahan.rs)), which rely strictly on non-associative IEEE 754 addition.
 
 Hot-path multiply-accumulate operations must use explicit IEEE 754 FMA (`mul_add` or `_mm256_fmadd_ps`).
 

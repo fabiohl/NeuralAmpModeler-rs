@@ -228,18 +228,18 @@ Measured over 5 s (960,000 samples) at 192 kHz (`cpp_parity::test_lstm_192k_long
 
 LSTM gate computation relies on hyperbolic tangent ($\tanh$) for cell input activation and output squashing, and sigmoid ($\sigma$) for forget, input, and output gating. The table below details the mathematical formulation and precision implementation across engines and execution modes:
 
-| Engine / Mode                                        | Activation Function | Implementation / Kernel                                                                         | Max Error / Bound                                                             | Source File                                     |
-|:---------------------------------------------------- |:------------------- |:----------------------------------------------------------------------------------------------- |:----------------------------------------------------------------------------- |:----------------------------------------------- |
-| **NAMCore C++** (`using_fast_tanh = false`, default) | $\tanh(x)$          | `std::tanh(x)` (libm `float`)                                                                   | IEEE 754 f32 precision                                                        | `NAM/activations.h:20`                          |
-|                                                      | $\sigma(x)$         | `1.0f / (1.0f + expf(-x))` (libm `expf`)                                                        | IEEE 754 f32 precision                                                        | `NAM/activations.h:24`                          |
-| **NAMCore C++** (`using_fast_tanh = true`, opt-in)   | $\tanh(x)$          | `fast_tanh(x)` rational approximation                                                           | $\approx 10^{-3}$ relative error                                              | `NAM/activations.h:29`                          |
-|                                                      | $\sigma(x)$         | `fast_sigmoid(x)` rational approximation                                                        | $\approx 10^{-3}$ relative error                                              | `NAM/activations.h:34`                          |
-| **Rust Prod (`Standard`, default)**                  | $\tanh(x)$          | `simd_tanh_poly_avx2` / `exact_tanh` (degree-6 Taylor/minimax exp: $\frac{e^{2x}-1}{e^{2x}+1}$) | $< 2.4 \times 10^{-7}$ absolute error                                         | `src/math/activations/tanh/high_fidelity.rs`    |
-|                                                      | $\sigma(x)$         | `simd_sigmoid_poly_avx2` / `exact_sigmoid` ($\frac{1}{1 + e^{-x}}$ via exact exp)               | $\le 2.1 \times 10^{-7}$ absolute error                                       | `src/math/activations/sigmoid/high_fidelity.rs` |
-| **Rust Prod (`Fast`, opt-in)**                       | $\tanh(x)$          | `simd_tanh_avx2` (Padé [5,4] rational approximant, clamped $\|x\| \le 4.0$)                     | $\approx 2.32 \times 10^{-3}$ on $[-4, 4]$                                    | `src/math/activations/tanh/production.rs`       |
-|                                                      | $\sigma(x)$         | `simd_sigmoid_avx2` / `simd_sigmoid_minimax_avx2` (degree-17 Lawson minimax)                    | $\approx 4.09 \times 10^{-4}$ on $[0, 4]$ ($4.77 \times 10^{-4}$ on $[4, 8]$) | `src/math/activations/sigmoid/production.rs`    |
-| **f64 Reference Oracle**                             | $\tanh(x)$          | `f64::tanh(x)` (64-bit IEEE double float)                                                       | Exact machine epsilon ($\approx 2.2 \times 10^{-16}$)                         | `src/testing/reference_oracle/mod.rs`           |
-|                                                      | $\sigma(x)$         | `1.0 / (1.0 + (-x).exp())` (64-bit IEEE double float)                                           | Exact machine epsilon ($\approx 2.2 \times 10^{-16}$)                         | `src/testing/reference_oracle/mod.rs`           |
+| Engine / Mode                                        | Activation Function | Implementation / Kernel                                                                               | Max Error / Bound                                                             | Source File                                     |
+|:---------------------------------------------------- |:------------------- |:----------------------------------------------------------------------------------------------------- |:----------------------------------------------------------------------------- |:----------------------------------------------- |
+| **NAMCore C++** (`using_fast_tanh = false`, default) | $\tanh(x)$          | `std::tanh(x)` (libm `float`)                                                                         | IEEE 754 f32 precision                                                        | `NAM/activations.h:20`                          |
+|                                                      | $\sigma(x)$         | `1.0f / (1.0f + expf(-x))` (libm `expf`)                                                              | IEEE 754 f32 precision                                                        | `NAM/activations.h:24`                          |
+| **NAMCore C++** (`using_fast_tanh = true`, opt-in)   | $\tanh(x)$          | `fast_tanh(x)` rational approximation                                                                 | $\approx 10^{-3}$ relative error                                              | `NAM/activations.h:29`                          |
+|                                                      | $\sigma(x)$         | `fast_sigmoid(x)` rational approximation                                                              | $\approx 10^{-3}$ relative error                                              | `NAM/activations.h:34`                          |
+| **Rust Prod (`Standard`, default)**                  | $\tanh(x)$          | `simd_tanh_poly_avx2` / `scalar_tanh_poly` (degree-6 Taylor/minimax exp: $\frac{e^{2x}-1}{e^{2x}+1}$) | $< 2.4 \times 10^{-7}$ absolute error                                         | `src/math/activations/tanh/high_fidelity.rs`    |
+|                                                      | $\sigma(x)$         | `simd_sigmoid_poly_avx2` / `scalar_sigmoid_poly` ($\frac{1}{1 + e^{-x}}$ via exact exp)               | $\le 2.1 \times 10^{-7}$ absolute error                                       | `src/math/activations/sigmoid/high_fidelity.rs` |
+| **Rust Prod (`Fast`, opt-in)**                       | $\tanh(x)$          | `simd_tanh_avx2` (Padé [5,4] rational approximant, clamped $\|x\| \le 4.0$)                           | $\approx 2.32 \times 10^{-3}$ on $[-4, 4]$                                    | `src/math/activations/tanh/production.rs`       |
+|                                                      | $\sigma(x)$         | `simd_sigmoid_avx2` / `scalar_minimax_sigmoid` (degree-17 Lawson minimax)                             | $\approx 4.09 \times 10^{-4}$ on $[0, 4]$ ($4.77 \times 10^{-4}$ on $[4, 8]$) | `src/math/activations/sigmoid/production.rs`    |
+| **f64 Reference Oracle**                             | $\tanh(x)$          | `f64::tanh(x)` (64-bit IEEE double float)                                                             | Exact machine epsilon ($\approx 2.2 \times 10^{-16}$)                         | `src/testing/reference_oracle/mod.rs`           |
+|                                                      | $\sigma(x)$         | `1.0 / (1.0 + (-x).exp())` (64-bit IEEE double float)                                                 | Exact machine epsilon ($\approx 2.2 \times 10^{-16}$)                         | `src/testing/reference_oracle/mod.rs`           |
 
 #### 2.8.2 Technical Analysis of Oracle Divergence on BossLSTM-1×16
 
@@ -424,7 +424,7 @@ Evidence: `test_h0_triple_decomposition --ignored` (all three legs ≥ 90 dB).
 
 1. **Weight Budget:** Consumes exactly **818** weights in the main network and **1052** weights in `condition_dsp` (Array 0: 617, Array 1: 434, head_scale: 1). Zero orphan or missing weights.
 2. **FiLM Layout:** All 16 FiLM slots match theoretical offset formulas (`weights_layout.rs`) with zero memory overlap.
-3. **Grouped Layouts:** Row-major group-to-output mapping verified in `build.rs`.
+3. **Grouped Layouts:** Row-major group-to-output mapping verified in `src/models/a2/model/dynamic/build.rs`.
 4. **Cascade Buffer Stride:** Multi-channel buffer indexing and slicing verified (`max_diff = 0.0` across 64-sample and 256-sample chunks).
 
 #### 4.3.2 Root Divergence Analysis (Historical — Case Closed)
@@ -478,16 +478,16 @@ When composing child models inside `Sequential`, interaction between missing rat
 - **Sequential Resolution Logic (mirrors C++ `sequential.cpp::resolve_expected_sample_rate` L36–62):**
   1. If top-level declares `sample_rate`, all child models with known rates must match it exactly. Children with missing rate (`None`) inherit the top-level rate.
   2. If top-level omits `sample_rate`, the expected rate is resolved to the first known child rate encountered. Subsequent children with known rates must match this resolved rate; children with missing rates are ignored during validation and adopt the resolved rate.
-  3. Any conflict between known declared rates (child vs. child or child vs. top-level) triggers immediate fail-closed rejection (`Err(SampleRateMismatch)`).
+  3. Any conflict between known declared rates (child vs. child or child vs. top-level) triggers immediate fail-closed rejection (`Err(NamErrorCode::SequentialSampleRateMismatch)`).
   4. If all children and top-level omit `sample_rate`, the resolved rate falls back to 48000.0 Hz (`DEFAULT_SAMPLE_RATE`).
 
-| Child 1 Rate | Child 2 Rate | Top-Level Rate | Resolved Rate / Behavior | Rationale                                                   |
-|:------------:|:------------:|:--------------:|:------------------------ |:----------------------------------------------------------- |
-| ∅            | ∅            | ∅              | **48000 Hz**             | All rates undeclared; global steady-state default applied   |
-| ∅            | 44100 Hz     | ∅              | **44100 Hz**             | Child 1 unknown ignored; Child 2 establishes 44.1 kHz chain |
-| 44100 Hz     | 48000 Hz     | ∅              | **REJECTED**             | Conflict between known child rates (`SampleRateMismatch`)   |
-| ∅            | ∅            | 48000 Hz       | **48000 Hz**             | Top-level dictates 48 kHz; unknown children conform         |
-| 44100 Hz     | ∅            | 48000 Hz       | **REJECTED**             | Conflict between Child 1 (44.1 kHz) and Top-Level (48 kHz)  |
+| Child 1 Rate | Child 2 Rate | Top-Level Rate | Resolved Rate / Behavior | Rationale                                                                         |
+|:------------:|:------------:|:--------------:|:------------------------ |:--------------------------------------------------------------------------------- |
+| ∅            | ∅            | ∅              | **48000 Hz**             | All rates undeclared; global steady-state default applied                         |
+| ∅            | 44100 Hz     | ∅              | **44100 Hz**             | Child 1 unknown ignored; Child 2 establishes 44.1 kHz chain                       |
+| 44100 Hz     | 48000 Hz     | ∅              | **REJECTED**             | Conflict between known child rates (`NamErrorCode::SequentialSampleRateMismatch`) |
+| ∅            | ∅            | 48000 Hz       | **48000 Hz**             | Top-level dictates 48 kHz; unknown children conform                               |
+| 44100 Hz     | ∅            | 48000 Hz       | **REJECTED**             | Conflict between Child 1 (44.1 kHz) and Top-Level (48 kHz)                        |
 
 #### DEC-01b Decision Record — Nested Rate Provenance (Container / pair / condition_dsp)
 
@@ -749,9 +749,10 @@ upstream rejection outcomes:
   malformed legacy `config.film` values reject fail-closed with `E1305`
   (`InvalidModelTopology`).
 - **Typed `LoadError::code()` preservation.** `build_model_with_prewarm`
-  (`src/loader/build.rs`) preserves `E1221` (`NamJsonUnknownActivation`),
-  `E1305` (`InvalidModelTopology`), `E1315` (`NamJsonSampleRateMismatch`),
-  and `E1302`/`E1303` (`WeightCountMismatch`) across loader and consumer
+  (`src/loader/dispatcher/mod.rs`, invoked by `src/loader/build.rs`) preserves
+  `E1221` (`NamJsonUnknownActivation`), `E1305` (`InvalidModelTopology`),
+  `E1315` (`NamJsonSampleRateMismatch`), and `E1302` (`WeightCountMismatch`) /
+  `E1303` (`ModelBuildFailed` fallback) across loader and consumer
   diagnostics instead of collapsing them into generic build failures.
 - **Per-family activation support.** The A1 static/dynamic engines implement only
   `Tanh`/`ReLU`; other *valid* variants are rejected with
@@ -921,7 +922,7 @@ per-layer state budget, shared receptive field, and homogeneous-only catalog
 matching. Evidence: `tests/models/wavenet_geometry_parity_test.rs` with the
 pinned C++ `render` (ESR `4.5e-15`, SNR `143.5 dB`), the Rust f64 oracle against
 an independent NumPy anchor (`9.7e-33`) and the f32 engine against the same
-anchor (`4.1e-15`). Corpus scan of the 64 allowed fixtures: 26 WaveNet models,
+anchor (`4.1e-15`). Corpus scan of the 64 allowed fixtures (historical 64-fixture baseline scan; `tests/fixtures/models/` currently holds 72 models): 26 WaveNet models,
 0 A1 models rely on per-layer kernels, 0 declare `layer1x1.active=false`,
 0 use a non-Tanh/ReLU A1 activation, 1 uses `head1x1` (A2), 4 use FiLM (A2),
 and 1 is the intentionally channel-incompatible `condition_dsp` LSTM probe.

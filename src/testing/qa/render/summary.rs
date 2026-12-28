@@ -51,7 +51,7 @@ pub(super) fn render_spectral_summary(report: &QualityReport, p: &Palette) -> St
             "  ok {count} model(s) with spectral metrics inside baseline.\n"
         )));
     } else if report.phase_status("spectral_fidelity") == "PASS" {
-        // The phase receipt passed; "not covered" would be a lie (P0.T3).
+        // The phase receipt passed; "not covered" would misstate its status.
         out.push_str(
             "  ok spectral_fidelity phase passed; no per-model baseline counts in this report.\n",
         );

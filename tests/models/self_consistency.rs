@@ -23,14 +23,14 @@
 //  | Architecture            | Models tested                                      |
 //  | ----------------------- | -------------------------------------------------- |
 //  | WaveNet A1              | Standard (CH=16), Feather (CH=8), Nano (CH=4),     |
-//  |                         | Lite (CH=12, deterministic post-P1 fix),            |
+//  |                         | Lite (CH=12, deterministic),                       |
 //  |                         | A1 Standard Official,                               |
 //  |                         | Official (CH=3 free geom, dynamic path)            |
 //  | WaveNet A2              | Full (CH=8), Lite (CH=3), Container (both),         |
 //  |                         | SlimmableContainer A2 Example (CH=3→6)               |
 //  | LSTM                    | 1×16, 2×8, Official                                |
 //  | Linear                  | linear_test (RF=16)                                |
-//  | CabSim (UPOLS)          | `tests/cabsim_golden.rs::test_cabsim_bitwise_determinism` |
+//  | CabSim (UPOLS)          | `tests/models/cabsim_golden.rs::test_cabsim_bitwise_determinism` |
 //
 //  These tests do not depend on C++ golden vectors.
 

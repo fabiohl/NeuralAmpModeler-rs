@@ -3,8 +3,8 @@
 
 //! Lightweight CLI wrapper around `src/testing/freshness.rs`.
 //!
-//! Replaces the bulk of `utils/_lib.sh::check_freshness` with a portable Rust
-//! implementation. Exit codes:
+//! Replaces the legacy `utils/_lib.sh::check_freshness` shell helper with a
+//! portable Rust implementation. Exit codes:
 //!
 //! - 0: freshness gate passed cleanly.
 //! - 1: gate failed in the requested mode.
@@ -63,8 +63,10 @@ fn print_help() {
     println!();
     println!("Modes:");
     println!("  warn-only       Emit warnings but always exit 0");
-    println!("  artifacts-hard  Fail on stale/missing/orphan artifacts (default)");
-    println!("  hard-fail       Fail on artifact integrity or generator provenance drift");
+    println!("  artifacts-hard  Fail on stale/missing/orphan artifacts");
+    println!(
+        "  hard-fail       Fail on artifact integrity or generator provenance drift (default)"
+    );
     println!();
     println!("Options:");
     println!("  --root PATH     Root directory containing tests/fixtures (default: current dir)");

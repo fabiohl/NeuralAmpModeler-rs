@@ -960,14 +960,14 @@ fn run_v2_multi_sr(
 // v2 tests (5-second stress signal, 48 kHz) — comprehensive.
 
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn quick_parity_lstm_1x16() {
     let outcome = run_v1("BossLSTM-1x16.nam", "lstm_1x16", "Quick LSTM 1×16", true);
     require_completed(outcome, "quick_parity_lstm_1x16");
 }
 
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn quick_parity_wavenet_ch16() {
     let outcome = run_v1(
         "BossWN-standard.nam",
@@ -979,7 +979,7 @@ fn quick_parity_wavenet_ch16() {
 }
 
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn quick_parity_a2_full() {
     let outcome = run_v1(
         "wavenet_a2_full.nam",
@@ -991,17 +991,16 @@ fn quick_parity_a2_full() {
 }
 
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn quick_parity_convnet() {
     let outcome = run_v1("convnet_test.nam", "convnet_test", "Quick ConvNet", true);
     require_completed(outcome, "quick_parity_convnet");
 }
 
-/// Quick v2 parity: WaveNet Standard with 5-second stress signal at 48 kHz.
-/// Promoted from `#[ignore]` to ensure v2 format
-/// coverage in the pre-commit quick suite.
+/// Quick v2 parity: WaveNet Standard with 5-second stress signal at 48 kHz
+/// (gated behind `#[ignore]` to avoid spawning C++ render during `tests-quick.sh`).
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn quick_parity_wavenet_standard_v2_48k() {
     let outcome = run_render_comparison(
         "BossWN-standard.nam",
@@ -1017,7 +1016,7 @@ fn quick_parity_wavenet_standard_v2_48k() {
 
 /// Quick v2 parity: A2 Full with 5-second stress signal at 48 kHz.
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn quick_parity_a2_full_v2_48k() {
     let outcome = run_render_comparison(
         "wavenet_a2_full.nam",
@@ -1034,7 +1033,7 @@ fn quick_parity_a2_full_v2_48k() {
 /// Quick v2 parity: SlimmableContainer A2 Example with 5-second stress signal at 48 kHz.
 /// Promoted to v2 alongside the 48k_only scope change.
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn quick_parity_a2_example_slimmable_v2_48k() {
     let outcome = run_render_comparison(
         "a2_example.nam",
@@ -1050,7 +1049,7 @@ fn quick_parity_a2_example_slimmable_v2_48k() {
 
 /// Quick parity: LSTM 1×10 (uncatalogued synthetic topology).
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn quick_parity_lstm_1x10() {
     let outcome = run_v1("lstm_1x10.nam", "lstm_1x10", "Quick LSTM 1×10", true);
     require_completed(outcome, "quick_parity_lstm_1x10");
@@ -1058,7 +1057,7 @@ fn quick_parity_lstm_1x10() {
 
 /// Quick parity: LSTM 2×24 (uncatalogued synthetic topology).
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn quick_parity_lstm_2x24() {
     let outcome = run_v1("lstm_2x24.nam", "lstm_2x24", "Quick LSTM 2×24", true);
     require_completed(outcome, "quick_parity_lstm_2x24");
@@ -1066,7 +1065,7 @@ fn quick_parity_lstm_2x24() {
 
 /// Quick parity: LSTM 3×8 (3-layer synthetic topology).
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn quick_parity_lstm_3x8() {
     let outcome = run_v1("lstm_3x8.nam", "lstm_3x8", "Quick LSTM 3×8", true);
     require_completed(outcome, "quick_parity_lstm_3x8");
@@ -1074,7 +1073,7 @@ fn quick_parity_lstm_3x8() {
 
 /// Quick parity: ConvNet No BatchNorm.
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn quick_parity_convnet_nobn() {
     let outcome = run_v1(
         "convnet_nobn.nam",
@@ -1087,7 +1086,7 @@ fn quick_parity_convnet_nobn() {
 
 /// Quick parity: ConvNet ReLU.
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn quick_parity_convnet_relu() {
     let outcome = run_v1(
         "convnet_relu.nam",
@@ -1100,7 +1099,7 @@ fn quick_parity_convnet_relu() {
 
 /// Quick parity: ConvNet SiLU.
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn quick_parity_convnet_silu() {
     let outcome = run_v1(
         "convnet_silu.nam",
@@ -1113,7 +1112,7 @@ fn quick_parity_convnet_silu() {
 
 /// Quick parity: Linear No Bias.
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn quick_parity_linear_nobias() {
     let outcome = run_v1(
         "linear_nobias.nam",
@@ -1125,13 +1124,13 @@ fn quick_parity_linear_nobias() {
 }
 
 // =============================================================================
-// Tests — #[ignore = "long: paridade C++ (spawn NAMCore)"] (require C++ toolchain)
+// Tests — #[ignore = "long: C++ parity (spawn NAMCore)"] (require C++ toolchain)
 // =============================================================================
 
 // --- v1 (legacy, fast CI) ---
 
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn live_cross_validation_wavenet_standard() {
     let outcome = run_v1(
         "BossWN-standard.nam",
@@ -1143,7 +1142,7 @@ fn live_cross_validation_wavenet_standard() {
 }
 
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn live_cross_validation_wavenet_feather() {
     let outcome = run_v1(
         "BossWN-feather.nam",
@@ -1155,14 +1154,14 @@ fn live_cross_validation_wavenet_feather() {
 }
 
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn live_cross_validation_wavenet_nano() {
     let outcome = run_v1("BossWN-nano.nam", "wavenet_nano", "Live WaveNet Nano", true);
     require_live_completed(outcome, "BossWN-nano.nam");
 }
 
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn live_cross_validation_wavenet_lite() {
     let outcome = run_v1(
         "EVH-5150-Lite.nam",
@@ -1181,7 +1180,7 @@ fn live_cross_validation_wavenet_lite() {
 }
 
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn live_cross_validation_wavenet_a1_standard() {
     let outcome = run_v1(
         "wavenet_a1_standard.nam",
@@ -1193,14 +1192,14 @@ fn live_cross_validation_wavenet_a1_standard() {
 }
 
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn live_cross_validation_lstm_official() {
     let outcome = run_v1("lstm.nam", "lstm_official", "Live LSTM Official", true);
     require_live_completed(outcome, "lstm.nam");
 }
 
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn live_cross_validation_wavenet_a2_full() {
     let outcome = run_v1(
         "wavenet_a2_full.nam",
@@ -1212,7 +1211,7 @@ fn live_cross_validation_wavenet_a2_full() {
 }
 
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn live_cross_validation_wavenet_a2_lite() {
     let outcome = run_v1(
         "wavenet_a2_lite.nam",
@@ -1224,7 +1223,7 @@ fn live_cross_validation_wavenet_a2_lite() {
 }
 
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn live_cross_validation_convnet() {
     let outcome = run_v1(
         "convnet_test.nam",
@@ -1238,28 +1237,28 @@ fn live_cross_validation_convnet() {
 // ── Synthetic and exotic topologies (v1) ──────────────────────────────
 
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn live_cross_validation_lstm_1x10() {
     let outcome = run_v1("lstm_1x10.nam", "lstm_1x10", "Live LSTM 1×10", true);
     require_live_completed(outcome, "lstm_1x10.nam");
 }
 
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn live_cross_validation_lstm_2x24() {
     let outcome = run_v1("lstm_2x24.nam", "lstm_2x24", "Live LSTM 2×24", true);
     require_live_completed(outcome, "lstm_2x24.nam");
 }
 
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn live_cross_validation_lstm_3x8() {
     let outcome = run_v1("lstm_3x8.nam", "lstm_3x8", "Live LSTM 3×8", true);
     require_live_completed(outcome, "lstm_3x8.nam");
 }
 
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn live_cross_validation_convnet_nobn() {
     let outcome = run_v1(
         "convnet_nobn.nam",
@@ -1271,7 +1270,7 @@ fn live_cross_validation_convnet_nobn() {
 }
 
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn live_cross_validation_convnet_relu() {
     let outcome = run_v1(
         "convnet_relu.nam",
@@ -1283,7 +1282,7 @@ fn live_cross_validation_convnet_relu() {
 }
 
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn live_cross_validation_convnet_silu() {
     let outcome = run_v1(
         "convnet_silu.nam",
@@ -1295,7 +1294,7 @@ fn live_cross_validation_convnet_silu() {
 }
 
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn live_cross_validation_linear_nobias() {
     let outcome = run_v1(
         "linear_nobias.nam",
@@ -1307,7 +1306,7 @@ fn live_cross_validation_linear_nobias() {
 }
 
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn live_cross_validation_wavenet_condition_dsp() {
     let outcome = run_v1(
         "wavenet_condition_dsp.nam",
@@ -1319,7 +1318,7 @@ fn live_cross_validation_wavenet_condition_dsp() {
 }
 
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn live_cross_validation_wavenet_condition_lstm() {
     let outcome = run_v1(
         "wavenet_condition_lstm.nam",
@@ -1343,7 +1342,7 @@ fn live_cross_validation_wavenet_condition_lstm() {
 }
 
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn live_cross_validation_a2_example_slimmable() {
     let outcome = run_v1(
         "a2_example.nam",
@@ -1361,7 +1360,7 @@ fn live_cross_validation_a2_example_slimmable() {
 /// `skip-capability:<n>` gap. Under `NAM_REQUIRE_CPP_ORACLE=1`, the probe fails
 /// and every live parity test returns a hard failure (fail-closed).
 #[test]
-#[ignore = "long: probe for the optional C++ oracle (D-02)"]
+#[ignore = "long: probe for the optional C++ oracle"]
 fn d02_live_cross_validation_oracle_probe() {
     if !ensure_render_compiled() {
         assert!(
@@ -1379,7 +1378,7 @@ fn d02_live_cross_validation_oracle_probe() {
 // --- v2 (multi-SR, comprehensive) ---
 
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn live_cross_validation_v2_wavenet_standard() {
     run_v2_multi_sr(
         "BossWN-standard.nam",
@@ -1390,7 +1389,7 @@ fn live_cross_validation_v2_wavenet_standard() {
 }
 
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn live_cross_validation_v2_wavenet_feather() {
     run_v2_multi_sr(
         "BossWN-feather.nam",
@@ -1401,7 +1400,7 @@ fn live_cross_validation_v2_wavenet_feather() {
 }
 
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn live_cross_validation_v2_wavenet_nano() {
     run_v2_multi_sr(
         "BossWN-nano.nam",
@@ -1412,7 +1411,7 @@ fn live_cross_validation_v2_wavenet_nano() {
 }
 
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn live_cross_validation_v2_wavenet_lite() {
     run_v2_multi_sr(
         "EVH-5150-Lite.nam",
@@ -1423,7 +1422,7 @@ fn live_cross_validation_v2_wavenet_lite() {
 }
 
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn live_cross_validation_v2_wavenet_a1_standard() {
     run_v2_multi_sr(
         "wavenet_a1_standard.nam",
@@ -1434,13 +1433,13 @@ fn live_cross_validation_v2_wavenet_a1_standard() {
 }
 
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn live_cross_validation_v2_lstm_official() {
     run_v2_multi_sr("lstm.nam", "lstm_official", "Live LSTM Official (v2)", true);
 }
 
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn live_cross_validation_v2_wavenet_a2_full() {
     run_v2_multi_sr(
         "wavenet_a2_full.nam",
@@ -1451,7 +1450,7 @@ fn live_cross_validation_v2_wavenet_a2_full() {
 }
 
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn live_cross_validation_v2_app_evh() {
     run_v2_multi_sr(
         "APP-EVH-Stealth100-Dialled-xSTD.nam",
@@ -1462,7 +1461,7 @@ fn live_cross_validation_v2_app_evh() {
 }
 
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn live_cross_validation_v2_boss_bd2() {
     run_v2_multi_sr(
         "Boss BD-2 H2O Mod T-12_00 G-12_00.nam",
@@ -1473,7 +1472,7 @@ fn live_cross_validation_v2_boss_bd2() {
 }
 
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn live_cross_validation_v2_slammin_marshall() {
     run_v2_multi_sr(
         "SLAMMIN_MARSHALL_J45_VN9_TREBLEBOOSTER_P4_C.nam",
@@ -1484,7 +1483,7 @@ fn live_cross_validation_v2_slammin_marshall() {
 }
 
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn live_cross_validation_v2_wavenet_a2_lite() {
     run_v2_multi_sr(
         "wavenet_a2_lite.nam",
@@ -1495,7 +1494,7 @@ fn live_cross_validation_v2_wavenet_a2_lite() {
 }
 
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn live_cross_validation_v2_a2_example_slimmable() {
     run_v2_multi_sr(
         "a2_example.nam",
@@ -1506,7 +1505,7 @@ fn live_cross_validation_v2_a2_example_slimmable() {
 }
 
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn live_cross_validation_v2_wavenet_condition_dsp() {
     run_v2_multi_sr(
         "wavenet_condition_dsp.nam",
@@ -1523,7 +1522,7 @@ fn live_cross_validation_v2_wavenet_condition_dsp() {
 /// `SkippedRateRejected` without requiring Completed SRs and without
 /// `catch_unwind` (which polluted logs while still reporting ok).
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn live_cross_validation_v2_wavenet_condition_lstm() {
     let model_filename = "wavenet_condition_lstm.nam";
     let label_base = "Live WaveNet Condition DSP LSTM (v2)";
@@ -1621,7 +1620,7 @@ fn live_cross_validation_v2_wavenet_condition_lstm() {
 // metrics (SNR ≈ 92 dB, ESR ≈ 7e-13) are well within gates — the output is
 // valid, not defective. Gate remains off with this typed justification.
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn live_cross_validation_v2_lstm_1x10() {
     run_v2_multi_sr("lstm_1x10.nam", "lstm_1x10", "Live LSTM 1×10 (v2)", false);
 }
@@ -1632,19 +1631,19 @@ fn live_cross_validation_v2_lstm_1x10() {
 // long stress sequence — a known architecture characteristic, not a defect.
 // SNR (≈80 dB) and ESR (≈1e-11) remain within gates across all SRs.
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn live_cross_validation_v2_lstm_2x24() {
     run_v2_multi_sr("lstm_2x24.nam", "lstm_2x24", "Live LSTM 2×24 (v2)", false);
 }
 
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn live_cross_validation_v2_lstm_3x8() {
     run_v2_multi_sr("lstm_3x8.nam", "lstm_3x8", "Live LSTM 3×8 (v2)", true);
 }
 
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn live_cross_validation_v2_convnet_nobn() {
     run_v2_multi_sr(
         "convnet_nobn.nam",
@@ -1660,7 +1659,7 @@ fn live_cross_validation_v2_convnet_nobn() {
 // ESR ≈ 1e-14) — the low LUFS is a legitimate architecture characteristic,
 // not a defect. Gate remains off with this typed justification.
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn live_cross_validation_v2_convnet_relu() {
     run_v2_multi_sr(
         "convnet_relu.nam",
@@ -1671,7 +1670,7 @@ fn live_cross_validation_v2_convnet_relu() {
 }
 
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn live_cross_validation_v2_convnet_silu() {
     run_v2_multi_sr(
         "convnet_silu.nam",
@@ -1682,7 +1681,7 @@ fn live_cross_validation_v2_convnet_silu() {
 }
 
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn live_cross_validation_v2_linear_nobias() {
     run_v2_multi_sr(
         "linear_nobias.nam",
@@ -1695,7 +1694,7 @@ fn live_cross_validation_v2_linear_nobias() {
 // ── Dynamic Models (WaveNetDyn & LstmModelDyn) ────────────────────────
 
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn live_cross_validation_wavenet_dyn() {
     let outcome = run_v1(
         "wavenet_dyn_free.nam",
@@ -1707,7 +1706,7 @@ fn live_cross_validation_wavenet_dyn() {
 }
 
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn live_cross_validation_lstm_dyn() {
     let outcome = run_v1(
         "lstm_dyn_test.nam",
@@ -1719,7 +1718,7 @@ fn live_cross_validation_lstm_dyn() {
 }
 
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn live_cross_validation_v2_wavenet_dyn() {
     run_v2_multi_sr(
         "wavenet_dyn_free.nam",
@@ -1730,7 +1729,7 @@ fn live_cross_validation_v2_wavenet_dyn() {
 }
 
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn live_cross_validation_v2_lstm_dyn() {
     run_v2_multi_sr(
         "lstm_dyn_test.nam",
@@ -1748,7 +1747,7 @@ fn live_cross_validation_v2_lstm_dyn() {
 // back to the generic path — see Finding 7.6.2).
 
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn live_cross_validation_a2_dynamic_gated() {
     let outcome = run_v1(
         "a2_dynamic_gated_ch8.nam",
@@ -1760,7 +1759,7 @@ fn live_cross_validation_a2_dynamic_gated() {
 }
 
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn live_cross_validation_a2_dynamic_blended() {
     let outcome = run_v1(
         "a2_dynamic_blended_ch3.nam",
@@ -1772,7 +1771,7 @@ fn live_cross_validation_a2_dynamic_blended() {
 }
 
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn live_cross_validation_wavenet_a2_film_lite() {
     let outcome = run_v1(
         "wavenet_a2_film_lite.nam",
@@ -1784,7 +1783,7 @@ fn live_cross_validation_wavenet_a2_film_lite() {
 }
 
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn live_cross_validation_wavenet_a2_film_full() {
     let outcome = run_v1(
         "wavenet_a2_film_full.nam",
@@ -1796,7 +1795,7 @@ fn live_cross_validation_wavenet_a2_film_full() {
 }
 
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn live_cross_validation_wavenet_a2_film_input_mixin_pre() {
     let outcome = run_v1(
         "wavenet_a2_film_input_mixin_pre.nam",
@@ -1808,7 +1807,7 @@ fn live_cross_validation_wavenet_a2_film_input_mixin_pre() {
 }
 
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn live_cross_validation_wavenet_a2_film_chaos_stress() {
     let outcome = run_v1(
         "wavenet_a2_film_chaos_stress.nam",
@@ -1821,7 +1820,7 @@ fn live_cross_validation_wavenet_a2_film_chaos_stress() {
 
 // wavenet_a2_max — parity verified: prod×C++ SNR 135.90 dB (V1).
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn live_cross_validation_wavenet_a2_max() {
     run_v1(
         "wavenet_a2_max.nam",
@@ -1834,7 +1833,7 @@ fn live_cross_validation_wavenet_a2_max() {
 // --- v2 A2 Dynamic Models ---
 
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn live_cross_validation_v2_a2_dynamic_gated() {
     run_v2_multi_sr(
         "a2_dynamic_gated_ch8.nam",
@@ -1845,7 +1844,7 @@ fn live_cross_validation_v2_a2_dynamic_gated() {
 }
 
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn live_cross_validation_v2_a2_dynamic_blended() {
     run_v2_multi_sr(
         "a2_dynamic_blended_ch3.nam",
@@ -1856,7 +1855,7 @@ fn live_cross_validation_v2_a2_dynamic_blended() {
 }
 
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn live_cross_validation_v2_wavenet_a2_film_lite() {
     run_v2_multi_sr(
         "wavenet_a2_film_lite.nam",
@@ -1867,7 +1866,7 @@ fn live_cross_validation_v2_wavenet_a2_film_lite() {
 }
 
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn live_cross_validation_v2_wavenet_a2_film_full() {
     run_v2_multi_sr(
         "wavenet_a2_film_full.nam",
@@ -1878,7 +1877,7 @@ fn live_cross_validation_v2_wavenet_a2_film_full() {
 }
 
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn live_cross_validation_v2_wavenet_a2_film_input_mixin_pre() {
     run_v2_multi_sr(
         "wavenet_a2_film_input_mixin_pre.nam",
@@ -1889,7 +1888,7 @@ fn live_cross_validation_v2_wavenet_a2_film_input_mixin_pre() {
 }
 
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn live_cross_validation_v2_wavenet_a2_film_chaos_stress() {
     run_v2_multi_sr(
         "wavenet_a2_film_chaos_stress.nam",
@@ -1901,7 +1900,7 @@ fn live_cross_validation_v2_wavenet_a2_film_chaos_stress() {
 
 // wavenet_a2_max v2 — parity verified: prod×C++ SNR 135.97 dB (V2)
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn live_cross_validation_v2_wavenet_a2_max() {
     run_v2_multi_sr(
         "wavenet_a2_max.nam",
@@ -1914,14 +1913,14 @@ fn live_cross_validation_v2_wavenet_a2_max() {
 // --- Linear ---
 
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn live_cross_validation_linear() {
     let outcome = run_v1("linear_test.nam", "linear_test", "Live Linear RF=4", true);
     require_live_completed(outcome, "linear_test.nam");
 }
 
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn live_cross_validation_v2_linear() {
     run_v2_multi_sr(
         "linear_test.nam",
@@ -1952,7 +1951,7 @@ fn live_cross_validation_v2_linear() {
 // --- v1 (standard-rate) HF tests, ignored ---
 
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn live_cross_validation_hf_lstm_1x16() {
     let outcome = run_v1(
         "BossLSTM-1x16.nam",
@@ -1964,14 +1963,14 @@ fn live_cross_validation_hf_lstm_1x16() {
 }
 
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn live_cross_validation_hf_lstm_2x8() {
     let outcome = run_v1("BossLSTM-2x8.nam", "lstm_2x8", "Live LSTM 2×8 (HF)", true);
     require_live_completed(outcome, "BossLSTM-2x8.nam");
 }
 
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn live_cross_validation_hf_wavenet_standard() {
     let outcome = run_v1(
         "BossWN-standard.nam",
@@ -1985,7 +1984,7 @@ fn live_cross_validation_hf_wavenet_standard() {
 // --- v2 (multi-SR) HF tests, ignored ---
 
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn live_cross_validation_v2_hf_lstm_1x16() {
     run_v2_multi_sr(
         "BossLSTM-1x16.nam",
@@ -1996,7 +1995,7 @@ fn live_cross_validation_v2_hf_lstm_1x16() {
 }
 
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn live_cross_validation_v2_hf_lstm_2x8() {
     run_v2_multi_sr(
         "BossLSTM-2x8.nam",
@@ -2007,7 +2006,7 @@ fn live_cross_validation_v2_hf_lstm_2x8() {
 }
 
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn live_cross_validation_v2_hf_wavenet_standard() {
     run_v2_multi_sr(
         "BossWN-standard.nam",
@@ -2018,7 +2017,7 @@ fn live_cross_validation_v2_hf_wavenet_standard() {
 }
 
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn live_cross_validation_nondist_models() {
     let nondist_path = match neural_amp_modeler_rs::testing::fixtures::nondist_models_dir() {
         Some(p) => p,
@@ -2102,7 +2101,7 @@ fn live_cross_validation_nondist_models() {
 }
 
 // =============================================================================
-// Multichannel C++ & f64 Oracle Parity Tests (NC-2.3)
+// Multichannel C++ & f64 Oracle Parity Tests
 // =============================================================================
 
 fn render_multichannel_bin() -> PathBuf {
@@ -2170,7 +2169,15 @@ fn ensure_render_multichannel_compiled() -> bool {
                         let ext = p.extension().and_then(|e| e.to_str());
                         let fname = p.file_name().and_then(|n| n.to_str());
                         if matches!(ext, Some("o" | "obj"))
-                            && !matches!(fname, Some("render.cpp.o" | "render.obj"))
+                            && !matches!(
+                                fname,
+                                Some(
+                                    "render.cpp.o"
+                                        | "render.cpp.obj"
+                                        | "render.obj"
+                                        | "render_msvc_wrapper.obj"
+                                )
+                            )
                         {
                             res.push(p);
                         }
@@ -2236,7 +2243,7 @@ fn ensure_render_multichannel_compiled() -> bool {
             ));
             cm.push_str("target_compile_features(render_multichannel PRIVATE cxx_std_20)\n");
             cm.push_str(
-                "if (MSVC)\n  target_compile_definitions(render_multichannel PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)\n  target_compile_options(render_multichannel PRIVATE /EHsc /fp:precise /w)\nendif()\n",
+                "if (MSVC)\n  target_compile_definitions(render_multichannel PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)\n  target_compile_options(render_multichannel PRIVATE /EHsc /fp:precise /utf-8 /w)\nendif()\n",
             );
             for inc in [
                 nam_core.clone(),
@@ -2252,7 +2259,7 @@ fn ensure_render_multichannel_compiled() -> bool {
             if fs::write(mc_dir.join("CMakeLists.txt"), cm).is_err() {
                 return false;
             }
-            let cfg_ok = Command::new("cmake")
+            let cfg_out = Command::new("cmake")
                 .args([
                     "-S",
                     &mc_dir.to_string_lossy(),
@@ -2260,10 +2267,25 @@ fn ensure_render_multichannel_compiled() -> bool {
                     &mc_dir.join("build").to_string_lossy(),
                     "-DCMAKE_BUILD_TYPE=Release",
                 ])
-                .output()
-                .is_ok_and(|o| o.status.success());
-            let bld_ok = cfg_ok
-                && Command::new("cmake")
+                .output();
+            let cfg_ok = match &cfg_out {
+                Ok(o) if o.status.success() => true,
+                Ok(o) => {
+                    eprintln!(
+                        "CMake configure failed for render_multichannel (exit {:?}):\n{}\n{}",
+                        o.status.code(),
+                        String::from_utf8_lossy(&o.stdout),
+                        String::from_utf8_lossy(&o.stderr)
+                    );
+                    false
+                }
+                Err(e) => {
+                    eprintln!("Failed to run cmake configure for render_multichannel: {e}");
+                    false
+                }
+            };
+            let bld_out = cfg_ok.then(|| {
+                Command::new("cmake")
                     .args([
                         "--build",
                         &mc_dir.join("build").to_string_lossy(),
@@ -2273,7 +2295,24 @@ fn ensure_render_multichannel_compiled() -> bool {
                         "render_multichannel",
                     ])
                     .output()
-                    .is_ok_and(|o| o.status.success());
+            });
+            let bld_ok = match bld_out {
+                Some(Ok(o)) if o.status.success() => true,
+                Some(Ok(o)) => {
+                    eprintln!(
+                        "CMake build failed for render_multichannel (exit {:?}):\n{}\n{}",
+                        o.status.code(),
+                        String::from_utf8_lossy(&o.stdout),
+                        String::from_utf8_lossy(&o.stderr)
+                    );
+                    false
+                }
+                Some(Err(e)) => {
+                    eprintln!("Failed to run cmake build for render_multichannel: {e}");
+                    false
+                }
+                None => false,
+            };
             let built_cands = [
                 mc_dir.join("build/Release/render_multichannel.exe"),
                 mc_dir.join("build/render_multichannel.exe"),
@@ -2689,35 +2728,35 @@ fn run_linear_multichannel_parity(fixture_filename: &str, label: &str) {
 }
 
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn test_linear_multichannel_1x2_direct() {
     // Measured: ESR=2.95e-15, SNR=145.3 dB
     run_linear_multichannel_parity("linear_1x2.nam", "Linear 1x2 Direct (with bias)");
 }
 
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn test_linear_multichannel_1x2_direct_nobias() {
     // Measured: ESR=7.54e-14, SNR=131.2 dB
     run_linear_multichannel_parity("linear_1x2_nobias.nam", "Linear 1x2 Direct (no bias)");
 }
 
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn test_linear_multichannel_2x1_direct() {
     // Measured: ESR=2.57e-15, SNR=145.9 dB
     run_linear_multichannel_parity("linear_2x1.nam", "Linear 2x1 Direct (with bias)");
 }
 
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn test_linear_multichannel_2x1_direct_nobias() {
     // Measured: ESR=2.94e-15, SNR=145.3 dB
     run_linear_multichannel_parity("linear_2x1_nobias.nam", "Linear 2x1 Direct (no bias)");
 }
 
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn test_linear_multichannel_2x2_shared_direct() {
     // Measured: ESR=2.56e-15, SNR=145.9 dB
     run_linear_multichannel_parity(
@@ -2727,7 +2766,7 @@ fn test_linear_multichannel_2x2_shared_direct() {
 }
 
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn test_linear_multichannel_2x2_shared_direct_nobias() {
     // Measured: ESR=3.93e-15, SNR=144.1 dB
     run_linear_multichannel_parity(
@@ -2737,7 +2776,7 @@ fn test_linear_multichannel_2x2_shared_direct_nobias() {
 }
 
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn test_linear_multichannel_1x2_fft() {
     // Measured: ESR=1.19e-13, SNR=129.2 dB
     run_linear_multichannel_parity(
@@ -2747,7 +2786,7 @@ fn test_linear_multichannel_1x2_fft() {
 }
 
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn test_linear_multichannel_1x2_fft_nobias() {
     // Measured: ESR=1.52e-13, SNR=128.2 dB
     run_linear_multichannel_parity(
@@ -2757,7 +2796,7 @@ fn test_linear_multichannel_1x2_fft_nobias() {
 }
 
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn test_linear_multichannel_2x1_fft() {
     // Measured: ESR=1.49e-13, SNR=128.3 dB
     run_linear_multichannel_parity(
@@ -2767,7 +2806,7 @@ fn test_linear_multichannel_2x1_fft() {
 }
 
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn test_linear_multichannel_2x1_fft_nobias() {
     // Measured: ESR=6.19e-14, SNR=132.1 dB
     run_linear_multichannel_parity(
@@ -2777,7 +2816,7 @@ fn test_linear_multichannel_2x1_fft_nobias() {
 }
 
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn test_linear_multichannel_2x2_shared_fft() {
     // Measured: ESR=1.54e-13, SNR=128.1 dB
     run_linear_multichannel_parity(
@@ -2787,7 +2826,7 @@ fn test_linear_multichannel_2x2_shared_fft() {
 }
 
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn test_linear_multichannel_2x2_shared_fft_nobias() {
     // Measured: ESR=8.09e-14, SNR=130.9 dB
     run_linear_multichannel_parity(
@@ -2796,7 +2835,7 @@ fn test_linear_multichannel_2x2_shared_fft_nobias() {
     );
 }
 
-// ── WAV Impulse Response C++ Parity Tests (GAP-05 / NC-5.3) ──────────────────
+// ── WAV Impulse Response C++ Parity Tests ───────────────────────────────────
 
 fn make_test_wav_bytes(
     channels: u16,
@@ -3101,7 +3140,7 @@ fn run_wav_ir_stereo_parity(ch0_taps: &[f32], ch1_taps: &[f32], sample_rate: u32
 }
 
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn test_wav_ir_mono_cpp_parity() {
     // Measured: ESR=6.704e-15, SNR=141.7 dB
     let taps: Vec<f32> = (0..32)
@@ -3111,7 +3150,7 @@ fn test_wav_ir_mono_cpp_parity() {
 }
 
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn test_wav_ir_stereo_cpp_parity() {
     // Measured: ch 0: ESR=7.879e-15, SNR=141.0 dB | ch 1: ESR=3.415e-15, SNR=144.7 dB
     let ch0_taps: Vec<f32> = (0..32)
@@ -3124,7 +3163,7 @@ fn test_wav_ir_stereo_cpp_parity() {
 }
 
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn test_wav_ir_cross_rate_mismatch_parity() {
     // Measured: Rust loads 48kHz IR and executes cleanly at 44.1kHz operational SR; C++ rejects mismatched SR with exit code 1.
     let ir_sr = 48000;
@@ -3201,7 +3240,7 @@ fn test_wav_ir_cross_rate_mismatch_parity() {
 // ── Valid LSTM condition_dsp & 192 kHz LSTM drift diagnostics (F4) ───────────
 
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn test_wavenet_condition_lstm_valid_vs_mismatch_cpp_probe() {
     use neural_amp_modeler_rs::loader::dispatcher::build_model;
     use neural_amp_modeler_rs::loader::nam_json::parse_nam_json;
@@ -3303,7 +3342,7 @@ fn test_wavenet_condition_lstm_valid_vs_mismatch_cpp_probe() {
 }
 
 #[test]
-#[ignore = "long: paridade C++ 192 kHz LSTM drift (spawn NAMCore + f64)"]
+#[ignore = "long: C++ parity 192 kHz LSTM drift (spawn NAMCore + f64)"]
 fn test_lstm_192k_long_drift_and_fragmentation_parity() {
     use neural_amp_modeler_rs::loader::dispatcher::build_model;
     use neural_amp_modeler_rs::loader::nam_json::parse_nam_json;
@@ -3462,7 +3501,7 @@ fn test_lstm_192k_long_drift_and_fragmentation_parity() {
 }
 
 #[test]
-#[ignore = "long: paridade C++ (spawn NAMCore)"]
+#[ignore = "long: C++ parity (spawn NAMCore)"]
 fn test_planar_route_and_pipeline_multichannel_cpp_parity() {
     use neural_amp_modeler_rs::common::params::AdaptiveComputeMode;
     use neural_amp_modeler_rs::common::spsc::RtStatusFlags;

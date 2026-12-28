@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
 # mod-update.sh — atualiza toolchain, dependências e lockfile. Classe D.
-# Uso: utils/mod-update.sh [flags canônicas]
+# Uso: utils/mod-update.sh [-h|--help]
 # Orçamento: 70
 set -x; PS4='+ ${BASH_SOURCE##*/}:${LINENO}: '
 #
@@ -18,7 +18,7 @@ cd "$(dirname "$0")/.."
 . utils/_lib.sh
 case "$#:${1:-}" in
     0:) ;;
-    1:-h|1:--help) help_exit "Usage: utils/mod-update.sh" ;;
+    1:-h|1:--help) help_exit "Uso: utils/mod-update.sh [-h|--help]" ;;
     *) usage_fail "mod-update.sh não aceita argumentos ($*)" ;;
 esac
 lib_init

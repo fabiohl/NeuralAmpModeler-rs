@@ -4,7 +4,7 @@
 // render_ir.cpp — C++ reference binary for IR cabsim cross-validation.
 //
 // Generates synthetic IRs and input signals deterministically using a PCG PRNG
-// (bit-identical to the Rust SimplePcg in tests/cabsim_golden.rs), then
+// (bit-identical to the Rust SimplePcg in tests/models/cabsim_golden.rs), then
 // convolves them via dsp::ImpulseResponse (AudioDSPTools) and emits golden
 // vectors in the binary format:
 //   [u32 N LE] [f32×N in LE] [f32×N out LE]
@@ -13,7 +13,7 @@
 // A theoretical "stress" scenario with 32768-sample IR is deliberately not
 // implemented: dsp::ImpulseResponse caps impulse response length at 8192
 // samples (mMaxLength) and would silently truncate, making cross-reference
-// validation against C++ meaningless. See tests/cabsim_cpp_parity.rs.
+// validation against C++ meaningless. See tests/parity/cabsim_cpp_parity.rs.
 //
 // Build: see the "Building C++ IR reference" section of golden_gen_build.sh
 // (referenced by name, not step number, to survive renumbering).
@@ -28,7 +28,7 @@
 #include <string>
 #include <vector>
 
-// ── Simple PCG PRNG — bit-identical to Rust tests/cabsim_golden.rs ────────
+// ── Simple PCG PRNG — bit-identical to Rust tests/models/cabsim_golden.rs ─
 
 struct SimplePcg {
   uint64_t state;
@@ -57,7 +57,7 @@ struct SimplePcg {
   float next_f32_signed() { return next_f32() * 2.0f - 1.0f; }
 };
 
-// ── Synthetic IR and signal generators — same formulas as cabsim_golden.rs ─
+// ── Synthetic IR and signal generators — same formulas as tests/models/cabsim_golden.rs ─
 
 std::vector<float> synth_ir_deterministic(size_t len, float freq, float decay,
                                           SimplePcg &rng) {

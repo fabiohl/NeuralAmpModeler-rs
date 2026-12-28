@@ -3,7 +3,7 @@
 # Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
 # tests-long.sh — long-duration audit, stress, and verification suite. Classe B.
 # Uso: utils/tests-long.sh [--strict] [--only <fase>[,<fase>]]
-# Orçamento: 445         # +20: detecção tipada de gap (inconclusive-environment) na phase5 e códigos 5/6 para INCOMPARABLE_ENVIRONMENT na phase8
+# Orçamento: 460         # +15: diagnóstico de falha CMake no run_preflight_render (preserva stderr e exibe cmake-*.log)
 set -x; PS4='+ ${BASH_SOURCE##*/}:${LINENO}: '
 set -o pipefail
 cd "$(dirname "$0")/.."
@@ -20,22 +20,23 @@ export CARGO_TARGET_DIR="$LONG_ROOT/release"
 
 usage() {
   cat <<'EOF'
-Uso: utils/tests-long.sh [--strict] [--only <fase>[,<fase>]]
+Uso: utils/tests-long.sh [--strict] [--only <fase>[,<fase>]] [-h|--help]
   --strict         GAP converte-se em falha
   --only <fases>   roda só as fases nomeadas (preserva target/long)
+  -h, --help       exibe esta ajuda
   preflight-render      render C++ de referência (GAP sem --strict)
   preflight-catalog     catálogo de modelos
   preflight-package     cargo package --locked (verify) + consumer-smoke (x86/aarch64 sem .cargo do repo)
   preflight-freshness   frescor de artefatos
   preflight-simd-probe  sonda de ISA
-  catch-all             --include-ignored; pinados ficam em alvos com required-features
-  soak                  soak_pinned (1 thread)
-  isa-codegen           simd_probe e isa_contract
-  heap-audit            heap audit (target/long/heap-audit)
-  rt-deadline           prazos RT no núcleo escolhido por pick-core
-  rt-jitter             jitter RT
-  loom                  testes loom (target/long/loom)
-  perf                  nam_perf_gate run --check --confirm-regressions
+  phase1 | catch-all    --include-ignored; pinados ficam em alvos com required-features
+  phase2 | soak         soak_pinned (1 thread)
+  phase3 | isa-codegen  simd_probe e isa_contract
+  phase4 | heap-audit   heap audit (target/long/heap-audit)
+  phase5 | rt-deadline  prazos RT no núcleo escolhido por pick-core
+  phase6 | rt-jitter    jitter RT
+  phase7 | loom         testes loom (target/long/loom)
+  phase8 | perf         nam_perf_gate run --check --confirm-regressions
 EOF
 }
 
@@ -228,12 +229,19 @@ exec_phase() {
 
 # --- Preflight 1: render ---
 run_preflight_render() {
-  local render_bin rc=0 smoke
-  render_bin=$(run_cmd env lib_quiet=1 bash utils/ensure_namcore_render.sh 2>/dev/null | tail -n 1) || rc=$?
-  [ "$rc" -eq 3 ] && { echo "NAMCore mirror missing in third-party"; return 3; }
-  [ "$rc" -ne 0 ] && return "$rc"; [ -x "$render_bin" ] || return 6
+  local render_bin rc=0 smoke err_log="$LOG_DIR/ensure_namcore_render-stderr.log"
+  render_bin=$(run_cmd env lib_quiet=1 bash utils/ensure_namcore_render.sh 2>"$err_log") || rc=$?
+  render_bin="${render_bin##*$'\n'}"
+  if [ "$rc" -ne 0 ]; then
+    [ -s "$err_log" ] && cat "$err_log" >&2
+    [ "$rc" -eq 3 ] && { echo "NAMCore mirror missing in third-party"; return 3; }
+    [ "$rc" -eq 4 ] && [ -f "$LOG_DIR/cmake-configure.log" ] && { echo "ERROR: cmake configure failed ($LOG_DIR/cmake-configure.log):"; tail -n 40 "$LOG_DIR/cmake-configure.log"; }
+    [ "$rc" -eq 5 ] && [ -f "$LOG_DIR/cmake-build.log" ] && { echo "ERROR: cmake build failed ($LOG_DIR/cmake-build.log):"; tail -n 40 "$LOG_DIR/cmake-build.log"; }
+    return "$rc"
+  fi
+  [ -x "$render_bin" ] || { echo "ERROR: render binary not executable: ${render_bin:-<empty>}"; return 6; }
   smoke=$("$render_bin" 2>&1) || rc=$?
-  [ -n "$smoke" ] && [ "$rc" -eq 1 ] || return 6
+  [ -n "$smoke" ] && [ "$rc" -eq 1 ] || { echo "ERROR: render binary smoke check failed (rc=$rc): ${smoke:-<empty>}"; return 6; }
   echo "C++ NAMCore render binary ready at $render_bin commit=$(sed -n 's/^core_commit=//p' build/namcore_render/.build_provenance)"
 }
 exec_phase "preflight-render" "preflight-render" 300 0 run_preflight_render

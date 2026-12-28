@@ -69,7 +69,7 @@ proptest! {
 }
 
 // ══════════════════════════════════════════════════════════════════════════════
-// Tanh – Piecewise Minimax (E8.T02)
+// Tanh – Piecewise Minimax
 // ══════════════════════════════════════════════════════════════════════════════
 
 /// Validates tanh precision at segment boundaries and critical interior points.
@@ -412,7 +412,7 @@ proptest! {
 // ══════════════════════════════════════════════════════════════════════════════
 // Sigmoid direct minimax verification
 // ══════════════════════════════════════════════════════════════════════════════
-// Sigmoid now uses a direct degree-17 minimax polynomial (E8.T01),
+// Sigmoid now uses a direct degree-17 minimax polynomial,
 // independent of the tanh(x/2) identity.  This test validates the
 // direct approximation against the f32::exp reference.
 

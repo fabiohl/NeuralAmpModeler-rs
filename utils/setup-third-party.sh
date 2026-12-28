@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
 # setup-third-party.sh — clona os espelhos C++ fixados. Classe D.
-# Uso: utils/setup-third-party.sh [flags canônicas]
+# Uso: utils/setup-third-party.sh [-h|--help]
 # Orçamento: 141
 set -x; PS4='+ ${BASH_SOURCE##*/}:${LINENO}: '
 #
@@ -29,7 +29,7 @@ cd "$(dirname "$0")/.."
 . utils/_lib.sh
 case "$#:${1:-}" in
     0:) ;;
-    1:-h|1:--help) help_exit "Usage: utils/setup-third-party.sh" ;;
+    1:-h|1:--help) help_exit "Uso: utils/setup-third-party.sh [-h|--help]" ;;
     *) usage_fail "setup-third-party.sh não aceita argumentos ($*)" ;;
 esac
 lib_init

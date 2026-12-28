@@ -47,11 +47,10 @@ pub unsafe fn dot_product_fallback(a: &[f32], b: &[u16]) -> f32 {
     sum // Returns the final result of the sum.
 }
 
-/// Native f32 dot_product for mixed-precision head projection.
+/// Native f32 `dot_product` for full-precision projections.
 ///
-/// Used for the final head weights (WaveNet head_rechannel, LSTM head_weights)
-/// when running in full FP32 precision, while the backbone uses quantized
-/// (BF16/F16) weights for performance.
+/// Uses full 32-bit precision for final projections (WaveNet `head_rechannel`,
+/// LSTM `head_weights`) where accumulation fidelity is critical.
 #[inline(always)]
 pub fn dot_product_f32_native(a: &[f32], b: &[f32]) -> f32 {
     let len = core::cmp::min(a.len(), b.len());

@@ -9,10 +9,10 @@
 //
 //  ## External anchoring
 //
-//  The Rust f64 oracle is validated against a PyTorch/NumPy f64 reference
+//  The Rust f64 oracle is validated against an independent NumPy f64 reference
 //  (pre-generated anchors in `tests/fixtures/f64_anchors/`). The oracle
-//  passes with ESR < 1e-12 for all three model families, proving it is
-//  a correct ground-truth reference.
+//  passes with ESR < 1e-12 across all four model families (WaveNet, LSTM, A2, ConvNet),
+//  proving it is a correct ground-truth reference.
 //
 //  ## Caveat
 //  Production models use f16c-quantized weights (LSTM, WaveNet DenseLayers).
@@ -83,7 +83,7 @@ fn anchors_dir() -> PathBuf {
 }
 
 fn load_f64_binary(path: &PathBuf) -> Vec<f64> {
-    // Anchor regeneration policy: docs/cpp_parity_map.md §4.5.1.
+    // Anchor regeneration policy: Gate Calibration Policy Rule 6 (`docs/perceptual_validation.md`).
     // Anchors may only be regenerated when a C++ golden exists and
     // test_summary_table passes before regeneration, OR with explicit
     // human review documented in the commit. Regenerating from the
@@ -178,7 +178,7 @@ fn print_decomposition(
 /// Format: [u32 LE count] [f64 LE × count]
 ///
 /// MAINTENANCE CONTRACT (Gate Calibration Policy Rule 6, docs/perceptual_validation.md):
-/// any change to `src/testing/reference_oracle.rs` invalidates these anchors.
+/// any change to `src/testing/reference_oracle/` invalidates these anchors.
 /// In the SAME change set, regenerate them with
 /// `tests/fixtures/scripts/validate_oracle_f64.py` and confirm the script's
 /// output also matches the f32 production engine (≈ f32/f16c floor) — proving
@@ -1988,7 +1988,7 @@ const S4_MEASURE: usize = 256;
 const S4_MRSTFT_WINDOW: usize = 4_096;
 
 /// Dashboard ESR color class (mirror of `esr_color_class` in
-/// `src/testing/qa/render.rs`): green < 1e-5, yellow < 1e-1, red otherwise.
+/// `src/testing/qa/render/palette.rs`): green < 1e-5, yellow < 1e-1, red otherwise.
 fn dashboard_esr_color(esr: f64) -> &'static str {
     if esr < 1e-5 {
         "green"
@@ -2000,7 +2000,7 @@ fn dashboard_esr_color(esr: f64) -> &'static str {
 }
 
 /// Dashboard qualitative verdict (mirror of `esr_verdict_short` in
-/// `src/testing/qa/render.rs`). Note the auditory boundary sits at 1e-2, one
+/// `src/testing/qa/render/palette.rs`). Note the auditory boundary sits at 1e-2, one
 /// decade inside the yellow color band.
 fn dashboard_esr_verdict(esr: f64) -> &'static str {
     if esr < 1e-10 {
@@ -2036,15 +2036,12 @@ fn run_prod_with_activation(
     out
 }
 
-/// S4-T1 evidence generator: for each LSTM model × signal, compares the f64
+/// LSTM Padé activation audibility benchmark: for each LSTM model × signal, compares the f64
 /// ideal oracle (exact activations, F64 weights, Neumaier accumulation) against
 /// production f32 in both `Fast` (Padé) and `Standard` (exact-grade) modes,
 /// using the paired prewarm (24 000 + 256). Reports ESR/SNR on the trailing
 /// 256 samples, MR-STFT on the trailing steady-state window, and maps the ESR to
-/// the dashboard legend.
-///
-/// `// Measured:` values are recorded per row in the test output and, as the
-/// S4-T1 deliverable, tabulated in `docs/perceptual_validation.md` §6.
+/// the dashboard legend (tabulated in `docs/perceptual_validation.md` §6).
 /// `stress_v2` is the multi-segment guitar-program stimulus (single note,
 /// power chord, palm mutes, harmonics, chord decay); `swept_sine` is the
 /// analytic reference used by the other paired-prewarm tests. No external
@@ -2078,7 +2075,7 @@ fn test_s4_lstm_pade_activation_cost() {
     let signals: [(&str, &Vec<f32>); 2] = [("stress_v2", &stress), ("swept_sine", &sweep)];
 
     println!(
-        "\n=== S4-T1 — Padé activation audibility cost (f32 production vs f64 ideal, paired prewarm 24k+256) ==="
+        "\n=== LSTM Padé activation audibility cost (f32 production vs f64 ideal, paired prewarm 24k+256) ==="
     );
     println!(
         "{:<15} {:<11} {:<17} {:>11} {:>8} {:>10} {:<7} Verdict",

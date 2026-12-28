@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
 
+//! Fault-injection test proving `MirroredBuffer::new` surfaces OS mapping failures cleanly.
+
 use neural_amp_modeler_rs::dsp::mirror_buf::{MirroredBuffer, set_simulate_fail};
 
 #[test]

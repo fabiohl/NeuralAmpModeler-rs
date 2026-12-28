@@ -10,7 +10,7 @@
 //  SIMD dot product via `MirroredBuffer`). No golden `.bin` files or C++
 //  reference are needed — this is a pure mathematical oracle.
 //
-//  This follows the same pattern as `tests/cabsim_golden.rs`.
+//  This follows the same pattern as `tests/models/cabsim_golden.rs`.
 
 use super::common;
 
@@ -233,7 +233,7 @@ fn test_linear_golden_known_weights() {
 }
 
 #[test]
-#[ignore = "long: paridade golden linear (RF longo)"]
+#[ignore = "long: linear golden parity (long RF)"]
 fn test_linear_golden_long() {
     let mut rng = SimplePcg::new(31337);
     let weights = synth_weights_fir(128, &mut rng);
@@ -243,7 +243,7 @@ fn test_linear_golden_long() {
 }
 
 #[test]
-#[ignore = "long: paridade golden linear (RF muito longo)"]
+#[ignore = "long: linear golden parity (very long RF)"]
 fn test_linear_golden_stress() {
     let mut rng = SimplePcg::new(999983);
     let weights = synth_weights_fir(512, &mut rng);

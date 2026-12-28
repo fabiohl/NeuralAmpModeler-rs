@@ -454,11 +454,10 @@ fn asr_aggregate_across_pitches() {
 /// Run this test when models change:
 ///
 /// ```bash
-/// cargo test --test models spectral_fidelity::generate_spectral_fidelity_baseline -- --ignored --nocapture
+/// cargo test --features on-demand --test models spectral_fidelity::generate_spectral_fidelity_baseline -- --ignored --nocapture
 /// ```
 // on-demand: regenerates committed spectral_fidelity_baseline.json
-// (fixture mutation). Not a CI/nightly gate; tests-long Phase 2
-// explicitly `--skip generate_spectral_fidelity_baseline`.
+// (fixture mutation). Excluded from CI and `utils/tests-long.sh` unless `--features on-demand` is enabled.
 #[test]
 #[cfg(feature = "on-demand")]
 #[ignore = "on-demand: regenerates spectral fidelity baseline"]
@@ -627,7 +626,7 @@ fn validate_model_against_baseline(filename: &str, label: &str, sr: u32) {
     let fixture_entry = fixture.models.get(label).unwrap_or_else(|| {
         panic!(
             "{label}: not found in baseline fixture. \
-             Run 'cargo test --test models spectral_fidelity::generate_spectral_fidelity_baseline -- --ignored' to regenerate."
+             Run 'cargo test --features on-demand --test models spectral_fidelity::generate_spectral_fidelity_baseline -- --ignored' to regenerate."
         )
     });
 
@@ -653,7 +652,7 @@ mod model_baselines {
     macro_rules! baseline_test {
         ($test_name:ident, $filename:literal, $label:literal) => {
             #[test]
-            #[ignore = "long: fidelidade espectral (requer arquivos .nam)"]
+            #[ignore = "long: spectral fidelity (requires .nam files)"]
             fn $test_name() {
                 validate_model_against_baseline($filename, $label, 48000);
             }

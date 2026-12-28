@@ -21,7 +21,7 @@ The original documentation and behavioral baseline of any neural architecture is
   - `third-party/NeuralAmpModelerPlugin/` (~164 MB): C++ cabsim impulse response engine.
   - `third-party/community_models/`: Optional symlink/directory to private non-distributable community models.
   - `build/namcore_render/` (~6 MB): Local CMake build artifacts for the C++ render tools.
-- **Environment Overrides:** Paths default to subproject-local roots and can be overridden via `NAM_THIRD_PARTY_DIR`, `NAM_CORE_DIR`, `NAM_PLUGIN_DIR`, and `NAM_COMMUNITY_MODELS_SRC`.
+- **Environment Overrides:** In Rust tests (`src/testing/fixtures.rs`), paths default to subproject-local roots and can be overridden via `NAM_THIRD_PARTY_DIR`, `NAM_CORE_DIR`, and `NAM_PLUGIN_DIR`. In shell scripts, `utils/setup-third-party.sh` honors `NAM_COMMUNITY_MODELS_SRC` (plus `VARIABLES_ENV`) relative to `THIRD_PARTY_DIR` in `utils/_lib.sh`, while `tests/fixtures/golden_gen_build.sh` honors `NAM_CORE_DIR` and `NAM_PLUGIN_DIR`.
 
 Populate or refresh the vendor mirrors via:
 
@@ -56,18 +56,18 @@ NeuralAmpModeler-rs/
 
 ### Model Resolution Order
 
-Model resolution is strictly symmetric between the Rust test harness ([`src/testing/fixtures.rs::model_path()`](../src/testing/fixtures.rs)) and the shell generation pipeline (`resolve_nam_model()` in [`tests/fixtures/golden_gen_build.sh`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tests/fixtures/golden_gen_build.sh)):
+Model resolution is aligned between the Rust test harness ([`src/testing/fixtures.rs::model_path()`](../src/testing/fixtures.rs)) and the shell generation pipeline (`resolve_nam_model()` in [`tests/fixtures/golden_gen_build.sh`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/tests/fixtures/golden_gen_build.sh)) (with `NAM_THIRD_PARTY_DIR` honored at step 2 by the Rust harness, while `golden_gen_build.sh` resolves relative to `THIRD_PARTY_DIR` in `utils/_lib.sh`):
 
-| Step  | Location                                   | Environment Variable  | Distribution Status           |
-|:----- |:------------------------------------------ |:--------------------- |:----------------------------- |
-| **1** | `$NAM_MODELS_DIR/<filename>`               | `NAM_MODELS_DIR`      | Explicit override             |
-| **2** | `third-party/community_models/<filename>`  | `NAM_THIRD_PARTY_DIR` | Private archive (symlink)     |
-| **3** | `tests/fixtures/models-nondist/<filename>` | —                     | Local non-distributable       |
-| **4** | `tests/fixtures/models/<filename>`         | —                     | Version-controlled repository |
+| Step  | Location                                   | Environment Variable                 | Distribution Status           |
+|:----- |:------------------------------------------ |:------------------------------------ |:----------------------------- |
+| **1** | `$NAM_MODELS_DIR/<filename>`               | `NAM_MODELS_DIR`                     | Explicit override             |
+| **2** | `third-party/community_models/<filename>`  | `NAM_THIRD_PARTY_DIR` (Rust harness) | Private archive (symlink)     |
+| **3** | `tests/fixtures/models-nondist/<filename>` | —                                    | Local non-distributable       |
+| **4** | `tests/fixtures/models/<filename>`         | —                                    | Version-controlled repository |
 
 ### Distribution Contract (Published Crate)
 
-Fixtures are **not redistributed** in the published crate package. The `include` list in [`Cargo.toml`](../Cargo.toml) retains `benches/`, `examples/`, `src/testing/`, and `docs/`, while excluding `tests/` and `third-party/` so that zero entries under either directory appear in the packaged archive (`cargo package --list`). Redistribution is omitted because the full fixture tree (~150 MB) combines CC0/permissive models with non-distributable community captures (see the provenance registry below). No asset is copied mechanically from `third-party/`.
+Fixtures are **not redistributed** in the published crate package. The `include` list in [`Cargo.toml`](../Cargo.toml) retains `benches/`, `examples/`, `src/testing/`, and `docs/*.md`, while excluding `tests/` and `third-party/` so that zero entries under either directory appear in the packaged archive (`cargo package --list`). Redistribution is omitted because the full fixture tree (~150 MB) combines CC0/permissive models with non-distributable community captures (see the provenance registry below). No asset is copied mechanically from `third-party/`.
 
 Consumer-facing contract:
 
@@ -217,7 +217,7 @@ Golden vectors capture the deterministic output of `NeuralAmpModelerCore`'s `ren
 
 ### V2 Multi-Sample-Rate Scopes
 
-Governed by [`src/testing/catalog/golden.rs::GOLDEN_GEN_CATALOG`](../src/testing/catalog/golden.rs) (39 total entries: 28 active in V2, 11 V1-only):
+Governed by [`src/testing/catalog/golden.rs::GOLDEN_GEN_CATALOG`](../src/testing/catalog/golden.rs) (39 total entries: 24 validated active in V2 and 15 V1-only — 11 `NoV2` plus 4 V1-only `Sr48kOnly`):
 
 | Scope               | Sample Rates                 | Target Models                                                                                                                                                                                                                                                                                                              | Architectural Rationale                                                                                                                                                                                                                                                                                                                                       |
 |:------------------- |:---------------------------- |:-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |:------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -257,8 +257,7 @@ The impulse response cabsim engine ([`src/dsp/cabsim/conv.rs`](../src/dsp/cabsim
 > leaving `third-party/` untouched; it touches `NAM/dsp.cpp` and the split WaveNet
 > implementation `NAM/wavenet/model.cpp`; CMake `NAM_A2_DUMPS` gate defaults OFF; runtime capture
 > needs `NAM_A2_DUMP_DIR`; offline-only). The script regenerates
-> `tests/fixtures/dumps_a2_max/` (gitignored `*.bin`, tracked `manifest.json` +
-> `capture_meta.txt`) and verifies the render reproduces the V1 golden output
+> `tests/fixtures/dumps_a2_max/` (gitignored `dump_*.bin` + `SHA256SUMS` and tracked `capture_meta.txt`; tracked `manifest.json` is preserved) and verifies the render reproduces the V1 golden output
 > byte-identically.
 >
 > Reference SHA-256 digests from the recorded capture, for forensic comparison;
@@ -278,8 +277,7 @@ The impulse response cabsim engine ([`src/dsp/cabsim/conv.rs`](../src/dsp/cabsim
 > the normal C++ reset/prewarm. FiLM slots ordered by layer, then `conv_pre`,
 > `conv_post`, `input_mixin_pre`, `input_mixin_post`, `activation_pre`,
 > `activation_post`, `layer1x1_post`, `head1x1_post` (slots 2 and 10 have
-> 8 channels; other 14 have 4; exact per-frame offsets in regenerated
-> `manifest.json`).
+> 8 channels; other 14 have 4; recorded per-frame offsets in `manifest.json`).
 >
 > Reference input identities (SHA-256):
 >

@@ -7,14 +7,14 @@
 // Reference Variants — Padé NR1 / NR2
 // ══════════════════════════════════════════════════════════════════════════════
 //
-// Padé NR2 (E8.T04): reference showing double Newton-Raphson saturates
+// Padé NR2: reference showing double Newton-Raphson saturates
 // f32 mantissa; error ratio NR2/Div = 1.000×. Retained for documentation.
 //
-// Padé NR1 (A8): experimental single Newton-Raphson.  Evaluates whether
+// Padé NR1: experimental single Newton-Raphson. Evaluates whether
 // rcp_ps + 1×NR (~23-bit precision) is sufficient given the Padé [5,4]
-// intrinsic error of ~2.32e-3.  Higher throughput potential than div_ps.
+// intrinsic error of ~2.32e-3. Higher throughput potential than div_ps.
 //
-//   Benchmarked 2026-06-22: NR1 passes precision (−144 dB vs −80 dB gate)
+//   Measured comparison: NR1 passes precision (−144 dB vs −80 dB gate)
 //   but div_ps is 1.77× faster (62 ns vs 110 ns on 256-elem AVX2).
 //   Decision: keep div_ps in production.  NR1 retained for documentation.
 //
@@ -180,7 +180,7 @@ pub unsafe fn simd_tanh_pade_nr1_avx512(x: __m512) -> __m512 {
 
 /// Padé \[5,4\] rational tanh with double Newton-Raphson (AVX2).
 ///
-/// Reference variant (E8.T04). Double NR saturates f32 mantissa (24 bits);
+/// Reference variant. Double NR saturates f32 mantissa (24 bits);
 /// error ratio vs hardware-div = 1.000× — reciprocal contributes zero drift.
 ///
 /// # Safety
@@ -226,7 +226,7 @@ pub unsafe fn simd_tanh_pade_nr2_avx2(x: __m256) -> __m256 {
 
 /// Padé \[5,4\] rational tanh with double Newton-Raphson (AVX-512).
 ///
-/// Reference variant (E8.T04). Double NR saturates f32 mantissa (24 bits);
+/// Reference variant. Double NR saturates f32 mantissa (24 bits);
 /// error ratio vs hardware-div = 1.000× — reciprocal contributes zero drift.
 ///
 /// # Safety

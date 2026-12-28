@@ -660,7 +660,7 @@ impl WaveNetA2Dyn {
             let activation = &self.activations[li];
 
             // Read `activation_precision()` once per block to avoid per-frame TLS reads,
-            // mirroring the hoisting pattern in LSTM `layer_kernels.rs:36-42`.
+            // mirroring the hoisting pattern in LSTM `layer_kernels.rs:43-55`.
             let is_hf = crate::math::activations::activation_precision()
                 == crate::math::activations::ActivationPrecision::Standard;
 
