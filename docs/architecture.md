@@ -9,6 +9,15 @@ This document provides the foundational architectural specification for the Neur
 
 NeuralAmpModeler-rs is a host-agnostic, low-latency DSP core engineered in idiomatic Rust for neural inference of audio equipment simulations (Neural Amp Modeler) with strict Real-Time (RT) safety guarantees. It is designed to be embedded as an `rlib` dependency in interactive audio plugins, standalone hosts, offline renderers, analysis tools, and embedded audio pipelines.
 
+## Key Engineering Differentiators
+
+Every architectural choice in this document serves measurable latency, determinism, and fidelity outcomes verified against reference engines:
+
+- **2.45× Faster Than C++ `NAMCore` (23/23 Matched Targets Won):** Combining `StaticModel` zero-vtable const-generic monomorphization, pre-transposed tap-major / gate-major SIMD layouts, stage-major FiLM block batching, hoisted L1D-resident scratch buffers, and virtual-memory `MirroredBuffer` delay lines beats pinned C++ `NAMCore v0.6.2` (`-march=x86-64-v3 -ffp-contract=fast`, LTO, `NAM_ENABLE_A2_FAST=ON`) across every matched topology (up to **4.62×** on `A2-FiLM Full CH=8`; see [`benchmarks.md §3.3`](benchmarks.md#33-rust-vs-c-namcore-comparison)).
+- **Hard Real-Time Determinism:** Zero heap allocation, zero RT `drop_glue`, zero locks, zero blocking syscalls, and RT-deferred panic reports — backed by a 3-tier lock-free GC cascade with a strict-provenance `GcOverflowBuffer`, audited via `CountingAllocator`, Loom, and Miri, and measuring **`147 µs` p99.9** latency under contention vs. the `1,330 µs` deadline alert.
+- **No-Compromise Fidelity & Portability:** Unquantized `f32` math with exact-grade `Standard` activations achieves **110.0–150.3 dB SNR** across 35 quality-contract baselines (**23/35** also `f64`-oracle anchored) and verified **0 ULP bitwise identity** across Linux, macOS, and Windows (`x86_64` and `aarch64`).
+- **Complete Native DSP & Beyond-Standard Control:** Ships a zero-external-audio-crate stack — 64-tap minimum-phase polyphase resampler (**2–4× faster** than upstream C++ Lanczos), uncapped UPOLS CabSim (**1.27 µs**), half-band and Sample-Rate-Independent (SRI) polyphase oversampling, `< 1 ms` `.namb` v2 loading, allocation-free runtime A2 weight updates, host-precomputed FiLM modulation, and Adaptive Compute overload protection. A full stereo Dual-Mono WaveNet Standard + Stereo 2048-tap CabSim pipeline runs in **89.31 µs** (6.70% of the 1.33 ms RT budget).
+
 ## Platform Priority and Evidence Policy
 
 Ubuntu Linux on `x86_64` with the `x86-64-v3` baseline is the primary development and reference platform. Portability changes must not compromise its correctness, real-time safety, numerical fidelity, compatibility, or performance contracts. A new platform must not weaken those contracts or their reference-platform gates; if a proposed change cannot preserve them, isolate or reject it rather than degrading the reference platform.

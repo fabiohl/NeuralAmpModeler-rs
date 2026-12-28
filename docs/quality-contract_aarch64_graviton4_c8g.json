@@ -1,14 +1,14 @@
 {
   "schema_version": 1,
   "schema_notes": "Benchmarks with `batch_factor > 1` are stored as per-block median latencies in microseconds (`unit = per_block_us`); raw Criterion medians are divided once by `batch_factor` during ingest.",
-  "generated_at": "2026-12-16T18:49:25Z",
+  "generated_at": "2026-12-28T03:07:27Z",
   "provenance": {
-    "git_commit": "ff35e7e8ab0e93b94dd57adffc156ff02d6facc7",
+    "git_commit": "d4373c7ea46e4667ea758c6fdb08eb23bf4b8065",
     "git_dirty": false,
-    "run_id": "20261216T184338Z-44404",
+    "run_id": "20261228T030046Z-10534",
     "effective_isa": "aarch64 (NEON)",
     "cpu_model": "ARM Neoverse-V2",
-    "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+    "rustc": "rustc 1.101.0 (4fe83d837 2026-12-22)",
     "cargo_profile": "release",
     "hardware_class": "aarch64_linux_server",
     "engine_backend": "NEON (AVX2-compatible layer)",
@@ -121,7 +121,7 @@
       "id": "slim-a2-example@48000:live",
       "label": "SlimmableContainer A2 Example (CH=3→6) C++ cross-reference @48000 Live",
       "esr_namcore": 7.60305354012605e-14,
-      "esr_f64": null,
+      "esr_f64": 8.490274840052786e-14,
       "snr_db": 131.1901195123369,
       "mrstft": 0.00001767823402362201,
       "optional": false
@@ -347,79 +347,79 @@
     {
       "id": "RT_WaveNet_Std_CH16",
       "label": "WaveNet Standard CH16",
-      "median_latency_us": 65.14
+      "median_latency_us": 66.58
     },
     {
       "id": "RT_WaveNet_Std_CH16_FastAct",
       "label": "WaveNet Std CH16 (Fast Act)",
-      "median_latency_us": 57.74
+      "median_latency_us": 58.75
     },
     {
       "id": "RT_WaveNet_Lite_CH12",
       "label": "WaveNet Lite CH12",
-      "median_latency_us": 54.87
+      "median_latency_us": 59.14
     },
     {
       "id": "RT_WaveNet_Nano_CH4",
       "label": "WaveNet Nano CH4",
-      "median_latency_us": 11.4
+      "median_latency_us": 11.33
     },
     {
       "id": "RT_A2_Full_CH8",
       "label": "A2 Full CH8",
-      "median_latency_us": 24.58
+      "median_latency_us": 24.51
     },
     {
       "id": "RT_A2_Lite_CH3",
       "label": "A2 Lite CH3",
-      "median_latency_us": 7.95
+      "median_latency_us": 7.96
     },
     {
       "id": "RT_A2_FiLM_Full_CH8",
       "label": "A2 FiLM Full CH8",
-      "median_latency_us": 85.38
+      "median_latency_us": 41.82
     },
     {
       "id": "RT_LSTM_1x16",
       "label": "LSTM 1x16",
-      "median_latency_us": 9.98
+      "median_latency_us": 10.07
     },
     {
       "id": "RT_LSTM_2x24",
       "label": "LSTM 2x24",
-      "median_latency_us": 40.82
+      "median_latency_us": 40.79
     },
     {
       "id": "RT_Linear_Direct_RF4",
       "label": "Linear RF=4 Direct",
-      "median_latency_us": 0.04,
+      "median_latency_us": 0.0352,
       "batch_factor": 64,
       "unit": "per_block_us"
     },
     {
       "id": "RT_Linear_Fft_RF2048",
       "label": "Linear FFT RF=2048",
-      "median_latency_us": 6.2
+      "median_latency_us": 6.18
     },
     {
       "id": "RT_ConvNet",
       "label": "ConvNet",
-      "median_latency_us": 8.67
+      "median_latency_us": 8.81
     },
     {
       "id": "RT_WaveNet_ConditionDsp",
       "label": "WaveNet Condition DSP",
-      "median_latency_us": 10.16
+      "median_latency_us": 10.3
     },
     {
       "id": "RT_WaveNet_Dyn_Free",
       "label": "WaveNet Dyn Free",
-      "median_latency_us": 14.18
+      "median_latency_us": 14.28
     },
     {
       "id": "RT_LSTM_Dyn_1x7",
       "label": "LSTM Dyn 1x7",
-      "median_latency_us": 7.94
+      "median_latency_us": 7.9
     },
     {
       "id": "RT_A2_Dyn_Gated_CH8",
@@ -429,22 +429,22 @@
     {
       "id": "RT_A2_Dyn_Blended_CH3",
       "label": "A2 Dyn Blended CH3",
-      "median_latency_us": 10.53
+      "median_latency_us": 10.58
     },
     {
       "id": "RT_A2_Max_CH4",
       "label": "A2 Max CH4",
-      "median_latency_us": 70.81
+      "median_latency_us": 71.32
     },
     {
       "id": "RT_Container_Slimmable_A2",
       "label": "Container Slimmable A2",
-      "median_latency_us": 24.59
+      "median_latency_us": 24.54
     },
     {
       "id": "RT_Sequential_Chain",
       "label": "Sequential Linear+WaveNet",
-      "median_latency_us": 6.33
+      "median_latency_us": 6.35
     },
     {
       "id": "RT_DSP_Resampler_44k1_to_48k",
@@ -456,46 +456,46 @@
     {
       "id": "RT_DSP_Resampler_96k_to_48k",
       "label": "DSP Resampler 96k->48k",
-      "median_latency_us": 0.68,
+      "median_latency_us": 0.6842,
       "batch_factor": 64,
       "unit": "per_block_us"
     },
     {
       "id": "RT_DSP_CabSim_IR_Medium",
       "label": "DSP CabSim IR Medium",
-      "median_latency_us": 1.55,
+      "median_latency_us": 1.54,
       "batch_factor": 64,
       "unit": "per_block_us"
     },
     {
       "id": "RT_DSP_Pipeline_DualMono_CabSim",
       "label": "DSP Pipeline DualMono+CabSim",
-      "median_latency_us": 133.06
+      "median_latency_us": 135.32
     },
     {
       "id": "RT_DSP_Pipeline_HQ_4xOS",
       "label": "DSP Pipeline HQ (4x OS)",
-      "median_latency_us": 267.26
+      "median_latency_us": 270.78
     },
     {
       "id": "RT_DSP_Pipeline_AdaptiveOn",
       "label": "DSP Pipeline (Adaptive On)",
-      "median_latency_us": 46.62
+      "median_latency_us": 48.15
     },
     {
       "id": "RT_Block32_WaveNet_Standard",
       "label": "Block32 WaveNet Std CH16",
-      "median_latency_us": 34.94
+      "median_latency_us": 34.79
     },
     {
       "id": "RT_Block32_A2_Full",
       "label": "Block32 A2 Full CH8",
-      "median_latency_us": 13.56
+      "median_latency_us": 13.53
     },
     {
       "id": "RT_Block32_A2_Dyn_Gated_CH8",
       "label": "Block32 A2 Dyn Gated CH8",
-      "median_latency_us": 16.45
+      "median_latency_us": 16.43
     },
     {
       "id": "RT_Block32_LSTM_1x16",

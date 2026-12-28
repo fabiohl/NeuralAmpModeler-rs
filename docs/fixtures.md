@@ -176,7 +176,7 @@ The single source of truth for model identities and architectural categorization
 | `sequential_double_lstm.nam`                                | Synthetic            | Sequential (LSTM into LSTM, 48k)        | Apache-2.0 / `generate_namcore_v060_fixtures.py`      | Recurrent multi-stage pipeline validation.                                              |
 | `wavenet_head_dilation.nam`                                 | Synthetic            | WaveNet (head_dilation=2, K=3)          | Apache-2.0 / `generate_namcore_v060_fixtures.py`      | WaveNet non-unit head dilation inference validation.                                    |
 
-> **Oracle Provenance Note on Containers:** The container model `a2_example.nam` (CH=8) validates structural decoding and submodel extraction. In numerical `f64`-oracle tests ([`src/testing/qa/ids.rs`](../src/testing/qa/ids.rs)), the baseline label `SlimmableContainer A2 Example (CH=3→6)` is evaluated against the `wavenet_a2_lite.nam` fixture (identical baseline $1.82 \times 10^{-14}$), as `a2_example.nam` does not have an independent `f64` oracle measurement.
+> **Oracle Provenance Note on Containers:** The container model `a2_example.nam` (CH=8) validates structural decoding and submodel extraction. In numerical `f64`-oracle tests ([`src/testing/qa/ids.rs`](../src/testing/qa/ids.rs)), the baseline label `SlimmableContainer A2 Example (CH=3→6)` is evaluated against the `wavenet_a2_lite.nam` fixture (`esr_f64 = 7.18e-14` recorded in the refreshed `d4373c7` quality contract).
 
 ### Tracked Known Gaps & Specific Guardrails
 
@@ -217,7 +217,7 @@ Golden vectors capture the deterministic output of `NeuralAmpModelerCore`'s `ren
 
 ### V2 Multi-Sample-Rate Scopes
 
-Governed by [`src/testing/catalog/golden.rs::GOLDEN_GEN_CATALOG`](../src/testing/catalog/golden.rs) (39 total entries: 24 active in V2, 15 V1-only):
+Governed by [`src/testing/catalog/golden.rs::GOLDEN_GEN_CATALOG`](../src/testing/catalog/golden.rs) (39 total entries: 28 active in V2, 11 V1-only):
 
 | Scope               | Sample Rates                 | Target Models                                                                                                                                                                                                                                                                                                              | Architectural Rationale                                                                                                                                                                                                                                                                                                                                       |
 |:------------------- |:---------------------------- |:-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |:------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

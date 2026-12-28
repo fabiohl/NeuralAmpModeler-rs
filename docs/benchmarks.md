@@ -10,6 +10,8 @@ NeuralAmpModeler-rs uses **Criterion.rs** as its official statistical performanc
 > [!NOTE]
 > **Document Scope.** This document is the authoritative reference for performance benchmarking in NeuralAmpModeler-rs: how to run and interpret benchmarks, the performance regression gate (`nam_perf_gate run --check`), contract performance baselines ([`docs/quality-contract_x86_zen3_laptop.json`](quality-contract_x86_zen3_laptop.json)), and micro-architectural invariants.
 > Functional correctness, mathematical oracle hierarchies, and test suites are documented separately in [`testing.md`](testing.md).
+>
+> **Performance Headlines:** In head-to-head benchmarking against pinned C++ `NAMCore v0.6.2` (`-march=x86-64-v3 -ffp-contract=fast`, LTO, `NAM_ENABLE_A2_FAST=ON`), NeuralAmpModeler-rs is **faster on 23/23 matched targets** with a **2.45× geometric-mean speedup** (up to **4.62×**; C++ faster on none; see [§3.3](#33-rust-vs-c-namcore-comparison)). Every single-model topology — including FiLM-heavy A2-FiLM and A2-Max — consumes **≤ 5.5%** of the 1.33 ms real-time budget at 64 samples / 48 kHz, a complete stereo Dual-Mono WaveNet Standard + stereo 2048-tap UPOLS CabSim pipeline completes in **89.31 µs** (faster than C++ NAMCore runs a single mono WaveNet Standard), and the native 64-tap polyphase resampler runs **2–4× faster** than the upstream C++ plugin's Lanczos container ([§13.5](#135-cpu-cost-median-ns-per-external-sample-warm-engine-4-s-stress-v2--40-reps)).
 
 ---
 
@@ -94,99 +96,104 @@ WaveNet_Standard_CH16_64samp_48kHz
 
 The canonical source of truth for the bare-metal `x86-64-v3` performance baseline is [`docs/quality-contract_x86_zen3_laptop.json`](quality-contract_x86_zen3_laptop.json) (cloud VM tracking uses [`docs/quality-contract_aarch64_graviton4_c8g.json`](quality-contract_aarch64_graviton4_c8g.json) for AWS `c8g.4xlarge` ARM64/NEON and [`docs/quality-contract_x86_avx2_c8i.json`](quality-contract_x86_avx2_c8i.json) for AWS `c8i.4xlarge` x86-64 AVX2 without `avx512`; see [§3.1](#31-cross-architecture-cloud-vm-baselines-c8i4xlarge--c8g4xlarge) and [testing.md §10.3](testing.md#103-platform--cloud-vm-contracts-c8g4xlarge--c8i4xlarge)).
 
-> **Historical snapshot, not the current contract.** The table below was captured at commit `a2183e3` and was not regenerated from the current contract. The authoritative bare-metal contract is [`quality-contract_x86_zen3_laptop.json`](quality-contract_x86_zen3_laptop.json), which records `git_commit` `ed9753376d76b8289164106e9dc6a5e833cb7e8f` with `git_dirty: false`. The cloud VM contracts were captured at `bb045b6`/`ff35e7e` before the A2 FiLM block batching reflected in the refreshed bare-metal contract, so cross-generation deltas against `zen3_laptop` are not reported. The numbers below must not be read as reproducible at `ed97533`; compare new captures against the contract only through `utils/quality-dashboard.sh --check` (see [§3.3](#33-rust-vs-c-namcore-comparison-05010fc) for the historical `05010fc` contract latencies alongside C++ NAMCore).
+Below is the current bare-metal reference snapshot recorded in [`quality-contract_x86_zen3_laptop.json`](quality-contract_x86_zen3_laptop.json) (`git_commit`: `d4373c7`, `git_dirty: false`, `generated_at`: `2026-12-28T01:49:35Z`, `rt_p99_9_under_contention_us`: **`147 µs`** vs `1,330 µs` threshold), measured on release builds under an isolated `x86-64-v3` environment (AMD Ryzen 7 5700U, `core 8`, `performance` governor, AVX2/FMA, `avx512_feature_active: false`, `rustc 1.101.0`) across all **30 canonical `RT_BENCH_TABLE` targets**:
 
-Below is the committed historical reference snapshot measured on release builds under an isolated x86-64-v3 environment (AMD Ryzen 7 5700U, `core 8`, `performance` governor, AVX2/FMA, `rustc 1.100.1`, commit `a2183e3`, 64-sample blocks @ 48 kHz) across the 26 canonical `RT_BENCH_TABLE` targets:
+| Target ID                         | Description                                      | Median Latency    | % of 1.33 ms RT Budget      |
+|:--------------------------------- |:------------------------------------------------ |:----------------- |:--------------------------- |
+| `RT_WaveNet_Std_CH16`             | WaveNet Standard (CH=16, Standard act.)          | 41.57 µs          | 3.12%                       |
+| `RT_WaveNet_Std_CH16_FastAct`     | WaveNet Standard (CH=16, Fast Padé/minimax act.) | 36.98 µs          | 2.77%                       |
+| `RT_WaveNet_Lite_CH12`            | WaveNet Lite (CH=12, padded-16)                  | 51.40 µs          | 3.86%                       |
+| `RT_WaveNet_Nano_CH4`             | WaveNet Nano (CH=4)                              | 12.26 µs          | 0.92%                       |
+| `RT_A2_Full_CH8`                  | A2-Full (CH=8, col-major SIMD)                   | 19.51 µs          | 1.46%                       |
+| `RT_A2_Lite_CH3`                  | A2-Lite (CH=3, unrolled GEMV)                    | 13.76 µs          | 1.03%                       |
+| `RT_A2_FiLM_Full_CH8`             | A2-FiLM Full (CH=8, FiLM modulation active)      | 30.81 µs          | 2.31%                       |
+| `RT_LSTM_1x16`                    | LSTM 1×16 (fused SIMD gates)                     | 6.52 µs           | 0.49%                       |
+| `RT_LSTM_2x24`                    | LSTM 2×24 (fused SIMD gates)                     | 24.39 µs          | 1.83%                       |
+| `RT_Linear_Direct_RF4`            | Linear Direct FIR (RF=4, time-domain)            | 0.0256 µs / block | < 0.01%                     |
+| `RT_Linear_Fft_RF2048`            | Linear Partitioned FFT (RF=2048)                 | 5.02 µs           | 0.38%                       |
+| `RT_ConvNet`                      | ConvNet (CH=8, 6 blocks)                         | 9.25 µs           | 0.69%                       |
+| `RT_WaveNet_ConditionDsp`         | WaveNet Condition DSP (CH=3, cond=3)             | 14.09 µs          | 1.06%                       |
+| `RT_WaveNet_Dyn_Free`             | WaveNet Dynamic Free-Shape                       | 17.43 µs          | 1.31%                       |
+| `RT_LSTM_Dyn_1x7`                 | LSTM Dynamic 1×7                                 | 8.15 µs           | 0.61%                       |
+| `RT_A2_Dyn_Gated_CH8`             | A2 Dynamic Gated (CH=8)                          | 33.24 µs          | 2.49%                       |
+| `RT_A2_Dyn_Blended_CH3`           | A2 Dynamic Blended (CH=3)                        | 21.43 µs          | 1.61%                       |
+| `RT_A2_Max_CH4`                   | A2 Max (CH=4, cond=8, 8 FiLM slots)              | 72.45 µs          | 5.43%                       |
+| `RT_Container_Slimmable_A2`       | SlimmableContainer A2 Example                    | 19.50 µs          | 1.46%                       |
+| `RT_Sequential_Chain`             | Sequential Chain (Linear + WaveNet)              | 8.16 µs           | 0.61%                       |
+| `RT_DSP_Resampler_44k1_to_48k`    | Polyphase Resampler 44.1k $\to$ 48k              | 1.29 µs / block   | 0.10%                       |
+| `RT_DSP_Resampler_96k_to_48k`     | Polyphase Resampler 96k $\to$ 48k                | 0.65 µs / block   | 0.05%                       |
+| `RT_DSP_CabSim_IR_Medium`         | CabSim UPOLS (2048 taps)                         | 1.27 µs / block   | 0.10%                       |
+| `RT_DSP_Pipeline_DualMono_CabSim` | End-to-end Pipeline (Dual-Mono L+R + Stereo Cab) | 89.31 µs / block  | 6.70%                       |
+| `RT_DSP_Pipeline_HQ_4xOS`         | End-to-end Pipeline (Standard, 4× OS)            | 172.30 µs / block | 12.92%                      |
+| `RT_DSP_Pipeline_AdaptiveOn`      | End-to-end Pipeline (Adaptive Dynamic)           | 30.02 µs / block  | 2.25%                       |
+| `RT_Block32_WaveNet_Standard`     | Block-32 WaveNet Standard (CH=16)                | 21.69 µs          | 1.63% *(3.25% of 666.7 µs)* |
+| `RT_Block32_A2_Full`              | Block-32 A2-Full (CH=8)                          | 10.53 µs          | 0.79% *(1.58% of 666.7 µs)* |
+| `RT_Block32_A2_Dyn_Gated_CH8`     | Block-32 A2 Dynamic Gated (CH=8)                 | 17.53 µs          | 1.31% *(2.63% of 666.7 µs)* |
+| `RT_Block32_LSTM_1x16`            | Block-32 LSTM 1×16                               | 3.31 µs           | 0.25% *(0.50% of 666.7 µs)* |
 
-| Target ID                         | Description                                      | Median Latency    | % of 1.33 ms RT Budget |
-|:--------------------------------- |:------------------------------------------------ |:----------------- |:---------------------- |
-| `RT_WaveNet_Std_CH16`             | WaveNet Standard (CH=16, Standard act.)          | 42.05 µs          | 3.15%                  |
-| `RT_WaveNet_Std_CH16_FastAct`     | WaveNet Standard (CH=16, Fast Padé/minimax act.) | 37.84 µs          | 2.84%                  |
-| `RT_WaveNet_Lite_CH12`            | WaveNet Lite (CH=12, padded-16)                  | 52.57 µs          | 3.94%                  |
-| `RT_WaveNet_Nano_CH4`             | WaveNet Nano (CH=4)                              | 12.00 µs          | 0.90%                  |
-| `RT_A2_Full_CH8`                  | A2-Full (CH=8, col-major SIMD)                   | 19.49 µs          | 1.46%                  |
-| `RT_A2_Lite_CH3`                  | A2-Lite (CH=3, unrolled GEMV)                    | 13.96 µs          | 1.05%                  |
-| `RT_A2_FiLM_Full_CH8`             | A2-FiLM Full (CH=8, FiLM modulation active)      | 186.82 µs         | 14.01%                 |
-| `RT_LSTM_1x16`                    | LSTM 1×16 (fused SIMD gates)                     | 6.54 µs           | 0.49%                  |
-| `RT_LSTM_2x24`                    | LSTM 2×24 (fused SIMD gates)                     | 24.12 µs          | 1.81%                  |
-| `RT_Linear_Direct_RF4`            | Linear Direct FIR (RF=4, time-domain)            | 0.03 µs / block   | < 0.01%                |
-| `RT_Linear_Fft_RF2048`            | Linear Partitioned FFT (RF=2048)                 | 4.99 µs           | 0.37%                  |
-| `RT_ConvNet`                      | ConvNet (CH=8, 6 blocks)                         | 9.35 µs           | 0.70%                  |
-| `RT_WaveNet_ConditionDsp`         | WaveNet Condition DSP (CH=3, cond=3)             | 14.03 µs          | 1.05%                  |
-| `RT_WaveNet_Dyn_Free`             | WaveNet Dynamic Free-Shape                       | 17.60 µs          | 1.32%                  |
-| `RT_LSTM_Dyn_1x7`                 | LSTM Dynamic 1×7                                 | 8.20 µs           | 0.61%                  |
-| `RT_A2_Dyn_Gated_CH8`             | A2 Dynamic Gated (CH=8)                          | 34.23 µs          | 2.57%                  |
-| `RT_A2_Dyn_Blended_CH3`           | A2 Dynamic Blended (CH=3)                        | 22.90 µs          | 1.72%                  |
-| `RT_A2_Max_CH4`                   | A2 Max (CH=4, cond=8, FiLM)                      | 149.48 µs         | 11.21%                 |
-| `RT_Container_Slimmable_A2`       | SlimmableContainer A2 Example                    | 19.17 µs          | 1.44%                  |
-| `RT_Sequential_Chain`             | Sequential Chain (Linear + WaveNet)              | 8.14 µs           | 0.61%                  |
-| `RT_DSP_Resampler_44k1_to_48k`    | Polyphase Resampler 44.1k $\to$ 48k              | 1.32 µs / block   | 0.10%                  |
-| `RT_DSP_Resampler_96k_to_48k`     | Polyphase Resampler 96k $\to$ 48k                | 0.65 µs / block   | 0.05%                  |
-| `RT_DSP_CabSim_IR_Medium`         | CabSim UPOLS (2048 taps)                         | 1.26 µs / block   | 0.09%                  |
-| `RT_DSP_Pipeline_DualMono_CabSim` | End-to-end Pipeline (Dual-Mono L+R + Stereo Cab) | 90.19 µs / block  | 6.76%                  |
-| `RT_DSP_Pipeline_HQ_4xOS`         | End-to-end Pipeline (Standard, 4× OS)            | 174.12 µs / block | 13.06%                 |
-| `RT_DSP_Pipeline_AdaptiveOn`      | End-to-end Pipeline (Adaptive Dynamic)           | 29.98 µs / block  | 2.25%                  |
+*Unit note: `RT_Linear_Direct_RF4`, `RT_DSP_Resampler_*`, and `RT_DSP_CabSim_IR_Medium` batch `DSP_MICRO_BATCH = 64` blocks per Criterion iteration and are divided by 64 before reporting (see §4; exact stored value for `RT_DSP_Resampler_96k_to_48k` is `0.6504 µs`). The `RT_Block32_*` targets process 32-sample blocks (`666.7 µs` quantum @ 48 kHz); both percentages vs. the 1.333 ms reference column and vs. the actual `666.7 µs` 32-sample quantum are shown.*
 
-*Unit note: every row is **µs per 64-sample block** (the 1.333 ms RT deadline). `RT_Linear_Direct_RF4`, `RT_DSP_Resampler_*`, and `RT_DSP_CabSim_IR_Medium` batch `DSP_MICRO_BATCH = 64` blocks per Criterion iteration and are divided by 64 before reporting (see §4); the remaining model and `RT_DSP_Pipeline_*` ids process a single 64-sample block per iteration and are reported as measured. The quality dashboard renders the same convention.*
+*Note: **Every** single-model static and dynamic topology — including `A2-FiLM Full CH=8` and `A2-Max CH=4` — consumes $\le 5.5\%$ of the 64-sample real-time budget ($\ge 94.5\%$ headroom). Even the heaviest `4×` oversampled pipeline maintains **87.08%** real-time headroom, and p99.9 latency under contention measures **`147 µs`** (~9× below the `1,330 µs` deadline alert).*
 
-*Note: All single-model static and dynamic inferences (except `A2-FiLM Full CH=8` and `A2-Max CH=4`) consume $\le 4.0\%$ of the real-time block budget; even `A2-FiLM Full CH=8`, `A2-Max`, and `4×` oversampled pipelines maintain $\ge 85.9\%$ real-time headroom.*
+### Key Observations from the 30-Target Roster
 
-### Key Observations from the 26-Target Roster Expansion
-
-* **`ActivationPrecision::Fast` vs. `Standard` (`RT_WaveNet_Std_CH16_FastAct`):** Switching `BossWN-standard.nam` from the default `Standard` polynomial `exp` activation (`42.05 µs`) to `Fast` Padé/minimax (`37.84 µs`) saves **10.0%** (`4.21 µs`) per 64-sample block on `x86-64-v3`.
-* **`A2-FiLM Full CH=8` (`RT_A2_FiLM_Full_CH8`):** Isolating 8-channel FiLM modulation measures **`186.82 µs`** (`14.01%` budget), surpassing `RT_A2_Max_CH4` (`149.48 µs`), making it the heaviest single-model target in the regression wall.
-* **`Dual-Mono + Stereo CabSim` (`RT_DSP_Pipeline_DualMono_CabSim`):** Full end-to-end stereo dual-mono pipeline execution (independent L and R `WaveNet Standard` instances plus `CabSimPair` 2048-tap UPOLS, gate, and limiter) measures **`90.19 µs`** (`6.76%` budget; `93.2%` headroom).
-* **Sub-Microsecond Batching (`RT_Linear_Direct_RF4`):** Direct RF=4 convolution dropped to `~25–30 ns` (`0.03 µs` after `convolve_direct_small_chunk`) and is now batched by `DSP_MICRO_BATCH = 64` (`~1.6 µs` per Criterion sample) so it sits cleanly above timer-resolution noise.
+* **Stage-Major FiLM Block Batching (`RT_A2_FiLM_Full_CH8` & `RT_A2_Max_CH4`):** Batching FiLM modulation across the full block instead of per frame reduced `RT_A2_FiLM_Full_CH8` from `186.82 µs` to **`30.81 µs`** (**−83.5%**, `2.31%` budget) and `RT_A2_Max_CH4` from `149.48 µs` to **`72.45 µs`** (**−51.5%**, `5.43%` budget), turning the two formerly heaviest single-model targets into **4.62×** and **1.24×** wins over C++ `NAMCore` (see [§3.3](#33-rust-vs-c-namcore-comparison)).
+* **`ActivationPrecision::Fast` vs. `Standard` (`RT_WaveNet_Std_CH16_FastAct`):** Switching `BossWN-standard.nam` from the default `Standard` polynomial `exp` activation (`41.57 µs`) to `Fast` Padé/minimax (`36.98 µs`) saves **11.0%** (`4.59 µs`) per 64-sample block on `x86-64-v3`.
+* **`Dual-Mono + Stereo CabSim` (`RT_DSP_Pipeline_DualMono_CabSim`):** Full end-to-end stereo dual-mono pipeline execution (independent L and R `WaveNet Standard` instances plus `CabSimPair` 2048-tap UPOLS, gate, and limiter) measures **`89.31 µs`** (`6.70%` budget; `93.3%` headroom) — **faster than C++ `NAMCore` executes a single mono `WaveNet Standard` model (`102.06 µs`)**.
+* **Ultra-Low-Latency 32-Sample Blocks (`RT_Block32_*`):** At a 0.667 ms quantum (32 samples @ 48 kHz), `WaveNet Standard` finishes in **`21.69 µs`** (`3.25%`), `A2-Full` in **`10.53 µs`** (`1.58%`), `A2 Dynamic Gated` in **`17.53 µs`** (`2.63%`), and `LSTM 1×16` in **`3.31 µs`** (`0.50%`).
+* **Sub-Microsecond Batching (`RT_Linear_Direct_RF4`):** Direct RF=4 convolution runs at **`0.0256 µs` per block** (`~25.6 ns` after `convolve_direct_small_chunk`) and is batched by `DSP_MICRO_BATCH = 64` so it sits cleanly above timer-resolution noise.
 
 ### 3.1 Cross-Architecture Cloud VM Baselines (`c8i.4xlarge` & `c8g.4xlarge`)
 
-Two dedicated AWS EC2 Nitro VM contracts (`c8i.4xlarge` on `bb045b6`, `c8g.4xlarge` on `ff35e7e`, `rustc 1.100.1`, release profile) track all 30 `RT_BENCH_TABLE` targets (`1333.3 µs` deadline budget @ 64 samples / 48 kHz) alongside the bare-metal `zen3_laptop` contract (refreshed at `ed97533`) and are verified with `utils/quality-dashboard.sh --check`:
+Two dedicated AWS EC2 Nitro VM contracts — both refreshed at the **same commit (`d4373c7`) and toolchain (`rustc 1.101.0`, release profile)** as the bare-metal `zen3_laptop` contract — track all 30 `RT_BENCH_TABLE` targets (`1333.3 µs` deadline budget @ 64 samples / 48 kHz) and are verified with `utils/quality-dashboard.sh --check`:
 
-* **`c8i.4xlarge` ([`quality-contract_x86_avx2_c8i.json`](quality-contract_x86_avx2_c8i.json)):** `Intel(R) Xeon(R) 6975P-C`, `hardware_class: "x86_avx512_server"`, **`engine_backend: "AVX2"`, `avx512_feature_active: false`** (evaluates the standard production `x86-64-v3` AVX2 code path with AVX-512 compilation disabled by policy).
-* **`c8g.4xlarge` ([`quality-contract_aarch64_graviton4_c8g.json`](quality-contract_aarch64_graviton4_c8g.json)):** `ARM Neoverse-V2` (Graviton4), `hardware_class: "aarch64_linux_server"`, **`engine_backend: "NEON (AVX2-compatible layer)"`**, `avx512_feature_active: false`.
+* **`c8i.4xlarge` ([`quality-contract_x86_avx2_c8i.json`](quality-contract_x86_avx2_c8i.json)):** `Intel(R) Xeon(R) 6975P-C`, `generated_at: 2026-12-28T02:57:20Z`, `hardware_class: "x86_avx2_c8i"`, **`engine_backend: "AVX2"`, `avx512_feature_active: false`** (evaluates the standard production `x86-64-v3` AVX2 code path with AVX-512 compilation disabled by policy).
+* **`c8g.4xlarge` ([`quality-contract_aarch64_graviton4_c8g.json`](quality-contract_aarch64_graviton4_c8g.json)):** `ARM Neoverse-V2` (Graviton4), `generated_at: 2026-12-28T03:07:27Z`, `hardware_class: "aarch64_linux_server"`, **`engine_backend: "NEON (AVX2-compatible layer)"`**, `avx512_feature_active: false`.
 
-> Note: Cloud VM baselines track relative regression stability on identical EC2 instance types (`frequency_governor: "unknown"` under Nitro) and do not replace bare-metal real-time deadline certification. The two cloud contracts were captured before the bare-metal refresh at `ed97533` (A2 FiLM block batching), so cross-generation deltas against `zen3_laptop` are intentionally omitted; the `c8g` vs `c8i` column compares same-generation cloud captures.
+> Note: Cloud VM baselines track relative regression stability on identical EC2 instance types (`frequency_governor: "unknown"` under Nitro) and do not replace bare-metal real-time deadline certification. All three columns below were captured at `d4373c7` / `rustc 1.101.0` after A2 FiLM block batching.
 
-| Target ID                              | `zen3_laptop` current (µs / % RT) | `c8i` Xeon AVX2 (µs / % RT) | `c8g` Graviton4 NEON (µs / % RT) | `c8g` vs `c8i` |
-|:-------------------------------------- | --------------------------------- | --------------------------- | -------------------------------- | --------------:|
-| `RT_WaveNet_Std_CH16`                  | 41.05 (3.08%)                     | 35.45 (2.66%)               | 65.14 (4.89%)                    | +83.8%         |
-| `RT_WaveNet_Std_CH16_FastAct`          | 36.84 (2.76%)                     | 32.31 (2.42%)               | 57.74 (4.33%)                    | +78.7%         |
-| `RT_WaveNet_Lite_CH12`                 | 50.61 (3.80%)                     | 43.78 (3.28%)               | 54.87 (4.12%)                    | +25.3%         |
-| `RT_WaveNet_Nano_CH4`                  | 12.02 (0.90%)                     | 10.04 (0.75%)               | 11.40 (0.85%)                    | +13.5%         |
-| `RT_A2_Full_CH8`                       | 18.94 (1.42%)                     | 18.59 (1.39%)               | 24.58 (1.84%)                    | +32.2%         |
-| `RT_A2_Lite_CH3`                       | 13.66 (1.02%)                     | 9.94 (0.75%)                | 7.95 (0.60%)                     | -20.0%         |
-| `RT_A2_FiLM_Full_CH8`                  | 30.91 (2.32%)                     | 141.78 (10.63%)             | 85.38 (6.40%)                    | -39.8%         |
-| `RT_LSTM_1x16`                         | 6.49 (0.49%)                      | 6.14 (0.46%)                | 9.98 (0.75%)                     | +62.5%         |
-| `RT_LSTM_2x24`                         | 24.07 (1.81%)                     | 20.29 (1.52%)               | 40.82 (3.06%)                    | +101.2%        |
-| `RT_Linear_Direct_RF4` *(÷64)*         | 0.03 (0.00%)                      | 0.03 (0.00%)                | 0.04 (0.00%)                     | +33.3%         |
-| `RT_Linear_Fft_RF2048`                 | 4.99 (0.37%)                      | 4.12 (0.31%)                | 6.20 (0.47%)                     | +50.5%         |
-| `RT_ConvNet`                           | 9.51 (0.71%)                      | 6.50 (0.49%)                | 8.67 (0.65%)                     | +33.4%         |
-| `RT_WaveNet_ConditionDsp`              | 13.92 (1.04%)                     | 11.52 (0.86%)               | 10.16 (0.76%)                    | -11.8%         |
-| `RT_WaveNet_Dyn_Free`                  | 17.51 (1.31%)                     | 14.24 (1.07%)               | 14.18 (1.06%)                    | -0.4%          |
-| `RT_LSTM_Dyn_1x7`                      | 8.13 (0.61%)                      | 8.28 (0.62%)                | 7.94 (0.60%)                     | -4.1%          |
-| `RT_A2_Dyn_Gated_CH8`                  | 33.07 (2.48%)                     | 30.73 (2.30%)               | 30.25 (2.27%)                    | -1.6%          |
-| `RT_A2_Dyn_Blended_CH3`                | 21.30 (1.60%)                     | 16.63 (1.25%)               | 10.53 (0.79%)                    | -36.7%         |
-| `RT_A2_Max_CH4`                        | 72.64 (5.45%)                     | 96.15 (7.21%)               | 70.81 (5.31%)                    | -26.4%         |
-| `RT_Container_Slimmable_A2`            | 19.11 (1.43%)                     | 18.57 (1.39%)               | 24.59 (1.84%)                    | +32.4%         |
-| `RT_Sequential_Chain`                  | 8.17 (0.61%)                      | 6.83 (0.51%)                | 6.33 (0.47%)                     | -7.3%          |
-| `RT_DSP_Resampler_44k1_to_48k` *(÷64)* | 1.32 (0.10%)                      | 1.16 (0.09%)                | 1.27 (0.10%)                     | +9.5%          |
-| `RT_DSP_Resampler_96k_to_48k` *(÷64)*  | 0.66 (0.05%)                      | 0.61 (0.05%)                | 0.68 (0.05%)                     | +11.5%         |
-| `RT_DSP_CabSim_IR_Medium` *(÷64)*      | 1.27 (0.10%)                      | 1.10 (0.08%)                | 1.55 (0.12%)                     | +40.9%         |
-| `RT_DSP_Pipeline_DualMono_CabSim`      | 89.34 (6.70%)                     | 74.52 (5.59%)               | 133.06 (9.98%)                   | +78.6%         |
-| `RT_DSP_Pipeline_HQ_4xOS`              | 172.32 (12.92%)                   | 144.61 (10.85%)             | 267.26 (20.04%)                  | +84.8%         |
-| `RT_DSP_Pipeline_AdaptiveOn`           | 29.90 (2.24%)                     | 25.16 (1.89%)               | 46.62 (3.50%)                    | +85.3%         |
-| `RT_Block32_WaveNet_Standard`          | 21.65 (1.62%)                     | 17.76 (1.33%)               | 34.94 (2.62%)                    | +96.7%         |
-| `RT_Block32_A2_Full`                   | 10.38 (0.78%)                     | 9.93 (0.74%)                | 13.56 (1.02%)                    | +36.6%         |
-| `RT_Block32_A2_Dyn_Gated_CH8`          | 17.44 (1.31%)                     | 15.81 (1.19%)               | 16.45 (1.23%)                    | +4.0%          |
-| `RT_Block32_LSTM_1x16`                 | 3.24 (0.24%)                      | 3.05 (0.23%)                | 4.99 (0.37%)                     | +63.6%         |
+| Target ID                              | `zen3_laptop` (µs / % RT) | `c8i` Xeon AVX2 (µs / % RT) | `c8g` Graviton4 NEON (µs / % RT) | `c8g` vs `c8i` |
+|:-------------------------------------- | ------------------------- | --------------------------- | -------------------------------- | --------------:|
+| `RT_WaveNet_Std_CH16`                  | 41.57 (3.12%)             | 33.67 (2.53%)               | 66.58 (4.99%)                    | +97.7%         |
+| `RT_WaveNet_Std_CH16_FastAct`          | 36.98 (2.77%)             | 30.41 (2.28%)               | 58.75 (4.41%)                    | +93.2%         |
+| `RT_WaveNet_Lite_CH12`                 | 51.40 (3.86%)             | 42.22 (3.17%)               | 59.14 (4.44%)                    | +40.1%         |
+| `RT_WaveNet_Nano_CH4`                  | 12.26 (0.92%)             | 9.81 (0.74%)                | 11.33 (0.85%)                    | +15.5%         |
+| `RT_A2_Full_CH8`                       | 19.51 (1.46%)             | 18.59 (1.39%)               | 24.51 (1.84%)                    | +31.8%         |
+| `RT_A2_Lite_CH3`                       | 13.76 (1.03%)             | 9.91 (0.74%)                | 7.96 (0.60%)                     | -19.7%         |
+| `RT_A2_FiLM_Full_CH8`                  | 30.81 (2.31%)             | 24.19 (1.81%)               | 41.82 (3.14%)                    | +72.9%         |
+| `RT_LSTM_1x16`                         | 6.52 (0.49%)              | 6.08 (0.46%)                | 10.07 (0.76%)                    | +65.6%         |
+| `RT_LSTM_2x24`                         | 24.39 (1.83%)             | 20.26 (1.52%)               | 40.79 (3.06%)                    | +101.3%        |
+| `RT_Linear_Direct_RF4` *(÷64)*         | 0.0256 (0.00%)            | 0.0299 (0.00%)              | 0.0352 (0.00%)                   | +17.7%         |
+| `RT_Linear_Fft_RF2048`                 | 5.02 (0.38%)              | 4.06 (0.30%)                | 6.18 (0.46%)                     | +52.2%         |
+| `RT_ConvNet`                           | 9.25 (0.69%)              | 6.30 (0.47%)                | 8.81 (0.66%)                     | +39.8%         |
+| `RT_WaveNet_ConditionDsp`              | 14.09 (1.06%)             | 10.59 (0.79%)               | 10.30 (0.77%)                    | -2.7%          |
+| `RT_WaveNet_Dyn_Free`                  | 17.43 (1.31%)             | 14.11 (1.06%)               | 14.28 (1.07%)                    | +1.2%          |
+| `RT_LSTM_Dyn_1x7`                      | 8.15 (0.61%)              | 8.21 (0.62%)                | 7.90 (0.59%)                     | -3.8%          |
+| `RT_A2_Dyn_Gated_CH8`                  | 33.24 (2.49%)             | 28.62 (2.15%)               | 30.25 (2.27%)                    | +5.7%          |
+| `RT_A2_Dyn_Blended_CH3`                | 21.43 (1.61%)             | 15.89 (1.19%)               | 10.58 (0.79%)                    | -33.4%         |
+| `RT_A2_Max_CH4`                        | 72.45 (5.43%)             | 57.51 (4.31%)               | 71.32 (5.35%)                    | +24.0%         |
+| `RT_Container_Slimmable_A2`            | 19.50 (1.46%)             | 18.54 (1.39%)               | 24.54 (1.84%)                    | +32.4%         |
+| `RT_Sequential_Chain`                  | 8.16 (0.61%)              | 6.42 (0.48%)                | 6.35 (0.48%)                     | -1.1%          |
+| `RT_DSP_Resampler_44k1_to_48k` *(÷64)* | 1.29 (0.10%)              | 1.14 (0.09%)                | 1.27 (0.10%)                     | +11.4%         |
+| `RT_DSP_Resampler_96k_to_48k` *(÷64)*  | 0.65 (0.05%)              | 0.60 (0.05%)                | 0.68 (0.05%)                     | +13.4%         |
+| `RT_DSP_CabSim_IR_Medium` *(÷64)*      | 1.27 (0.10%)              | 1.09 (0.08%)                | 1.54 (0.12%)                     | +41.3%         |
+| `RT_DSP_Pipeline_DualMono_CabSim`      | 89.31 (6.70%)             | 70.95 (5.32%)               | 135.30 (10.15%)                  | +90.7%         |
+| `RT_DSP_Pipeline_HQ_4xOS`              | 172.30 (12.92%)           | 139.30 (10.45%)             | 270.80 (20.31%)                  | +94.4%         |
+| `RT_DSP_Pipeline_AdaptiveOn`           | 30.02 (2.25%)             | 23.91 (1.79%)               | 48.15 (3.61%)                    | +101.4%        |
+| `RT_Block32_WaveNet_Standard`          | 21.69 (1.63%)             | 17.18 (1.29%)               | 34.79 (2.61%)                    | +102.5%        |
+| `RT_Block32_A2_Full`                   | 10.53 (0.79%)             | 9.94 (0.75%)                | 13.53 (1.01%)                    | +36.1%         |
+| `RT_Block32_A2_Dyn_Gated_CH8`          | 17.53 (1.31%)             | 14.98 (1.12%)               | 16.43 (1.23%)                    | +9.7%          |
+| `RT_Block32_LSTM_1x16`                 | 3.31 (0.25%)              | 3.06 (0.23%)                | 4.99 (0.37%)                     | +63.1%         |
+
+*(Exact stored values for `RT_DSP_Resampler_96k_to_48k`: `0.6504 µs` on `zen3_laptop`, `0.6036 µs` on `c8i`, `0.6842 µs` on `c8g`.)*
 
 #### Key Cross-Architecture Findings
 
-* **Same-generation cloud comparison:** `c8i` (`bb045b6`) and `c8g` (`ff35e7e`) were captured from the same generation; cross-generation deltas against the refreshed bare-metal `zen3_laptop` contract (`ed97533`) are not derived. Peak RT deadline consumption in the cloud contracts is **10.85%** on `c8i` and **20.04%** on `c8g` (`RT_DSP_Pipeline_HQ_4xOS`).
-* **Where Graviton4 NEON excels:** Neoverse-V2 outperforms `c8i` Xeon AVX2 on `RT_A2_FiLM_Full_CH8` (`-39.8%`), `RT_A2_Dyn_Blended_CH3` (`-36.7%`), `RT_A2_Max_CH4` (`-26.4%`), `RT_A2_Lite_CH3` (`-20.0%`), `RT_WaveNet_ConditionDsp` (`-11.8%`), `RT_Sequential_Chain` (`-7.3%`), and `RT_LSTM_Dyn_1x7` (`-4.1%`).
-* **NEON bottlenecks exposed by the 30-target suite:** Relative to `c8i` AVX2, `c8g.4xlarge` shows a ~1.6×–2.0× slowdown on `RT_WaveNet_Std_CH16` (`65.14` vs `35.45 µs`, `+83.8%` — propagating into the three WaveNet-Standard pipelines at `+78.6%` to `+85.3%` and `RT_Block32_WaveNet_Standard` at `+96.7%`) and on static LSTM (`RT_LSTM_1x16` `+62.5%`, `RT_LSTM_2x24` `+101.2%`). Switching `WaveNet Standard CH16` to `Fast` activation cuts latency on Graviton4 by **11.4%** (`65.14` $\to$ `57.74 µs`), pointing to activation cost and the `"NEON (AVX2-compatible layer)"` 128-bit pairing overhead as the primary future `aarch64` optimization targets.
-* **Cross-ISA numerical equivalence:** Fidelity baselines across all 35 contract models match closely across `zen3_laptop`, `c8i`, and `c8g` (`worst_esr_parity.measured = 9.995106992892204e-12` on `x86` and `8.412351146204952e-12` on `c8g` NEON).
-* **Refresh note:** The cloud contracts predate the `ed97533` bare-metal refresh that introduced A2 FiLM block batching (`RT_A2_FiLM_Full_CH8` 30.91 µs, `RT_A2_Max_CH4` 72.64 µs on `zen3_laptop`); rerun both cloud captures before comparing cloud and bare-metal latencies.
+* **Same-commit comparison (`d4373c7`, `rustc 1.101.0`):** All three environments share the same commit, compiler, and contract roster. Peak RT deadline consumption is **12.92%** on `zen3_laptop`, **10.45%** on `c8i` (~9.6× headroom), and **20.31%** on `c8g` (~4.9× headroom) in `RT_DSP_Pipeline_HQ_4xOS`. Every single-model target stays **≤ 5.5%** across all three architectures.
+* **Server impact of stage-major FiLM block batching:** Relative to the prior cloud baselines (`bb045b6`/`ff35e7e`), `RT_A2_FiLM_Full_CH8` dropped from `141.78 → 24.19 µs` (**−82.9%**) on `c8i` and `85.38 → 41.82 µs` (**−51.0%**) on `c8g`, while `RT_A2_Max_CH4` dropped from `96.15 → 57.51 µs` (**−40.2%**) on `c8i` and settled at `71.32 µs` on `c8g`.
+* **Where Graviton4 NEON excels:** Neoverse-V2 outperforms `c8i` Xeon AVX2 on `RT_A2_Dyn_Blended_CH3` (`-33.4%`), `RT_A2_Lite_CH3` (`-19.7%`), `RT_LSTM_Dyn_1x7` (`-3.8%`), `RT_WaveNet_ConditionDsp` (`-2.7%`), and `RT_Sequential_Chain` (`-1.1%`).
+* **NEON bottlenecks exposed by the 30-target suite:** Relative to `c8i` AVX2, `c8g.4xlarge` shows a ~1.7×–2.0× slowdown on `RT_WaveNet_Std_CH16` (`66.58` vs `33.67 µs`, `+97.7%` — propagating into the three WaveNet-Standard pipelines at `+90.7%` to `+101.4%` and `RT_Block32_WaveNet_Standard` at `+102.5%`), on `RT_A2_FiLM_Full_CH8` (`+72.9%`), and on static LSTM (`RT_LSTM_1x16` `+65.6%`, `RT_LSTM_2x24` `+101.3%`). Switching `WaveNet Standard CH16` to `Fast` activation cuts latency on Graviton4 by **11.8%** (`66.58` $\to$ `58.75 µs`), pointing to activation cost and the `"NEON (AVX2-compatible layer)"` 128-bit pairing overhead as the primary future `aarch64` optimization targets.
+* **Cross-ISA numerical equivalence:** All 35 contract models (**23/35** `f64`-oracle anchored, including `slim-a2-example` at `7.180e-14` on `x86` and `8.490e-14` on `c8g`) match tightly across `zen3_laptop`, `c8i`, and `c8g`: SNR `110.00–150.30 dB` on `x86` (`worst_esr_parity.measured = 9.995106992892204e-12`) and `110.75–150.30 dB` on `c8g` NEON (`8.412351146204952e-12`).
 
 ---
 
@@ -216,40 +223,57 @@ The worst observed row consumes **0.53%** of the real-time budget, and the
 1→2 oversampled path stays below 0.6%. This suite is deliberately outside the
 `regression_gate` contract: it is new-route evidence, not a baseline renewal.
 
-### 3.3 Rust vs. C++ NAMCore Comparison (`05010fc`)
+### 3.3 Rust vs. C++ NAMCore Comparison
 
-> **Historical same-commit comparison.** This table pairs the Rust contract captured at `05010fca7cdf` with the C++ `NAMCore` render on the same host. The Rust contract has since been refreshed at `ed97533` (A2 FiLM block batching cut `RT_A2_FiLM_Full_CH8` to 30.91 µs and `RT_A2_Max_CH4` to 72.64 µs on the bare-metal host), so the Rust column below is not current; rerun `utils/compare_namcore_bench.py` to refresh the comparison.
+Head-to-head benchmark measured via `utils/compare_namcore_bench.py` against the pinned C++ `NAMCore v0.6.2` `benchmodel_bufsize` binary (`Contract: ed9753376d76`, `NAMCore bench: c52bc01c510f`, CPU: `AMD Ryzen 7 5700U with Radeon Graphics`, Affinity: `NAM_BENCH_CORE=8`, Governor: `cpu8=performance`, flags: `-w -ffp-contract=fast -march=x86-64-v3`, `trials=5`, `iters=1`, `cooldown=5s`):
 
-Measured via `utils/compare_namcore_bench.py` against the pinned C++ `NAMCore` `benchmodel_bufsize` binary (`Contract: 05010fca7cdf`, CPU: `AMD Ryzen 7 5700U with Radeon Graphics`, `NAM_BENCH_CORE=<cpu>`, `iters=10`):
+| Contract ID                   | Block | Rust Median (µs) | C++ Median (µs) | C++ Min–Max (µs) | CoV % | Rust Speedup | Notes                |
+|:----------------------------- | -----:| ----------------:| ---------------:| ----------------:| -----:| ------------:|:-------------------- |
+| `RT_WaveNet_Std_CH16`         | 64    | 41.05            | 102.06          | 101.03–102.69    | 0.6%  | **2.49×**    |                      |
+| `RT_WaveNet_Std_CH16_FastAct` | 64    | 36.84            | 52.05           | 51.57–52.65      | 0.9%  | **1.41×**    | `fast_tanh` ON       |
+| `RT_WaveNet_Lite_CH12`        | 64    | 50.61            | 98.96           | 98.78–99.34      | 0.2%  | **1.96×**    |                      |
+| `RT_WaveNet_Nano_CH4`         | 64    | 12.02            | 46.37           | 45.76–46.59      | 0.7%  | **3.86×**    |                      |
+| `RT_A2_Full_CH8`              | 64    | 18.94            | 65.88           | 65.37–66.06      | 0.4%  | **3.48×**    |                      |
+| `RT_A2_Lite_CH3`              | 64    | 13.66            | 30.84           | 30.83–31.09      | 0.4%  | **2.26×**    |                      |
+| `RT_A2_FiLM_Full_CH8`         | 64    | 30.91            | 142.66          | 141.96–142.99    | 0.3%  | **4.62×**    |                      |
+| `RT_LSTM_1x16`                | 64    | 6.49             | 21.01           | 20.75–21.14      | 0.8%  | **3.24×**    |                      |
+| `RT_LSTM_2x24`                | 64    | 24.07            | 67.17           | 66.48–67.29      | 0.5%  | **2.79×**    |                      |
+| `RT_Linear_Direct_RF4`        | 64    | 0.03             | 0.11            | 0.11–0.26        | 47.9% | **3.71×**    | high CoV             |
+| `RT_Linear_Fft_RF2048`        | 64    | 4.99             | 10.41           | 10.41–10.59      | 0.8%  | **2.09×**    | fixture vs synthetic |
+| `RT_ConvNet`                  | 64    | 9.51             | 17.09           | 16.99–17.29      | 0.8%  | **1.80×**    |                      |
+| `RT_WaveNet_ConditionDsp`     | 64    | 13.92            | 18.09           | 17.97–18.14      | 0.4%  | **1.30×**    |                      |
+| `RT_WaveNet_Dyn_Free`         | 64    | 17.51            | 21.36           | 21.20–21.69      | 0.9%  | **1.22×**    |                      |
+| `RT_LSTM_Dyn_1x7`             | 64    | 8.13             | 10.93           | 10.83–10.95      | 0.5%  | **1.34×**    |                      |
+| `RT_A2_Dyn_Gated_CH8`         | 64    | 33.07            | 79.92           | 79.16–80.03      | 0.4%  | **2.42×**    |                      |
+| `RT_A2_Dyn_Blended_CH3`       | 64    | 21.30            | 90.50           | 89.84–91.18      | 0.6%  | **4.25×**    |                      |
+| `RT_A2_Max_CH4`               | 64    | 72.64            | 89.73           | 89.13–89.98      | 0.3%  | **1.24×**    |                      |
+| `RT_Container_Slimmable_A2`   | 64    | 19.11            | 64.88           | 64.62–65.19      | 0.3%  | **3.40×**    |                      |
+| `RT_Block32_WaveNet_Standard` | 32    | 21.65            | 54.04           | 53.81–54.33      | 0.3%  | **2.50×**    |                      |
+| `RT_Block32_A2_Full`          | 32    | 10.38            | 36.79           | 36.62–36.94      | 0.3%  | **3.54×**    |                      |
+| `RT_Block32_A2_Dyn_Gated_CH8` | 32    | 17.44            | 47.34           | 46.87–47.51      | 0.5%  | **2.71×**    |                      |
+| `RT_Block32_LSTM_1x16`        | 32    | 3.24             | 10.51           | 10.34–10.56      | 0.8%  | **3.24×**    |                      |
 
-| Contract ID                   | Block | Rust Contract (µs) | NAMCore C++ (µs) | Rust Speedup | Notes                |
-|:----------------------------- | -----:| ------------------:| ----------------:| ------------:|:-------------------- |
-| `RT_WaveNet_Std_CH16`         | 64    | 41.08              | 101.55           | 2.47×        |                      |
-| `RT_WaveNet_Std_CH16_FastAct` | 64    | 36.72              | 52.19            | 1.42×        | `fast_tanh` ON       |
-| `RT_WaveNet_Lite_CH12`        | 64    | 54.33              | 99.27            | 1.83×        |                      |
-| `RT_WaveNet_Nano_CH4`         | 64    | 12.23              | 46.35            | 3.79×        |                      |
-| `RT_A2_Full_CH8`              | 64    | 19.15              | 65.97            | 3.44×        |                      |
-| `RT_A2_Lite_CH3`              | 64    | 13.60              | 30.93            | 2.27×        |                      |
-| `RT_A2_FiLM_Full_CH8`         | 64    | 186.66             | 142.28           | 0.76×        |                      |
-| `RT_LSTM_1x16`                | 64    | 6.43               | 21.17            | 3.29×        |                      |
-| `RT_LSTM_2x24`                | 64    | 24.04              | 67.50            | 2.81×        |                      |
-| `RT_Linear_Direct_RF4`        | 64    | 0.02               | 0.11             | 5.58×        |                      |
-| `RT_Linear_Fft_RF2048`        | 64    | 4.94               | 10.49            | 2.12×        | fixture vs synthetic |
-| `RT_ConvNet`                  | 64    | 9.38               | 17.36            | 1.85×        |                      |
-| `RT_WaveNet_ConditionDsp`     | 64    | 14.26              | 18.29            | 1.28×        |                      |
-| `RT_WaveNet_Dyn_Free`         | 64    | 17.20              | 21.60            | 1.26×        |                      |
-| `RT_LSTM_Dyn_1x7`             | 64    | 8.07               | 11.15            | 1.38×        |                      |
-| `RT_A2_Dyn_Gated_CH8`         | 64    | 33.89              | 80.58            | 2.38×        |                      |
-| `RT_A2_Dyn_Blended_CH3`       | 64    | 23.63              | 90.73            | 3.84×        |                      |
-| `RT_A2_Max_CH4`               | 64    | 140.15             | 90.36            | 0.64×        |                      |
-| `RT_Container_Slimmable_A2`   | 64    | 18.82              | 65.35            | 3.47×        |                      |
-| `RT_Block32_WaveNet_Standard` | 32    | 21.26              | 54.68            | 2.57×        |                      |
-| `RT_Block32_A2_Full`          | 32    | 10.02              | 37.20            | 3.71×        |                      |
-| `RT_Block32_A2_Dyn_Gated_CH8` | 32    | 17.87              | 48.08            | 2.69×        |                      |
-| `RT_Block32_LSTM_1x16`        | 32    | 3.33               | 10.67            | 3.21×        |                      |
+* **Summary:** **Rust faster in 23/23 targets (geomean 2.45×); C++ faster: none.**
+* **Noise warning (`CoV > 5.0%`):** `RT_Linear_Direct_RF4` (`47.9%`). All other 22 targets show tight C++ variance (`CoV` `0.2%`–`0.9%`).
+* **Omitted (7):** 6 Rust-only DSP/pipeline targets (`RT_DSP_*`) + `RT_Sequential_Chain` (`sequential_linear_wavenet.nam` has no `sample_rate` and throws in `benchmodel_bufsize`).
+* **Provenance note:** The comparison above pairs contract `ed9753376d76` with `NAMCore c52bc01c510f` in the same isolated run. The standalone bare-metal contract was subsequently re-verified on `d4373c7` / `rustc 1.101.0` ([§3](#3-reference-latency-snapshot-quality-contract)) with consistent timings (e.g., `RT_A2_FiLM_Full_CH8` `30.81 µs`, `RT_A2_Max_CH4` `72.45 µs`, `RT_WaveNet_Std_CH16` `41.57 µs`).
 
-* **Summary:** Rust is faster on **21/23** matched targets (**2.24×** geometric-mean speedup); C++ `NAMCore` is faster on `RT_A2_FiLM_Full_CH8` (`0.76×`) and `RT_A2_Max_CH4` (`0.64×`).
-* **Omitted (7):** 6 Rust-only DSP/pipeline targets (`RT_DSP_*`) plus `RT_Sequential_Chain` (`sequential_linear_wavenet.nam` omits `sample_rate` and throws in `benchmodel_bufsize`).
+**Methodology:**
+
+* **Statistic:** Rust contract reports Criterion median; C++ reports median across independent trials (each trial runs `--iters × 2 s` after a `2 s` warmup inside `benchmodel_bufsize`).
+* **Input & precision:** `benchmodel_bufsize` feeds all-zero `double` (`f64`) buffers without explicit FTZ/DAZ; Rust `regression_gate` feeds a `440 Hz` sine `f32` buffer.
+* **Activations:** `--no-fast-tanh` is passed for every target except `RT_WaveNet_Std_CH16_FastAct`, matching Rust `ActivationPrecision::Standard` vs `Fast`.
+* **Build flags:** Upstream C++ bench tools are compiled via `utils/ensure_namcore_bench.sh` (`Release`, `-march=x86-64-v3` on `x86_64`, `-ffp-contract=fast`, LTO, `NAM_ENABLE_A2_FAST=ON`).
+
+#### Why Rust Outperforms C++ NAMCore Across All 23 Topologies
+
+Even when compiled with identical `-march=x86-64-v3 -ffp-contract=fast`, LTO, and `NAM_ENABLE_A2_FAST=ON` — and while processing active `440 Hz` sine audio rather than all-zero buffers — NeuralAmpModeler-rs leads C++ `NAMCore` on every single matched target because of structural engineering choices rather than relaxed accuracy:
+
+1. **Zero-Vtable Const-Generic Monomorphization:** Canonical channel counts, kernel sizes, and receptive fields are known at compile time via `StaticModel`, letting LLVM unroll inner loops and allocate registers without indirect virtual calls.
+2. **Pre-Transposed SIMD Memory Layouts:** Load-time transposition (tap-major WaveNet A2, gate-major LSTM, interleaved-4 WaveNet A1) turns strided gather/scatter patterns into contiguous AVX2/FMA and NEON loads.
+3. **Stage-Major FiLM Block Batching:** Applying each FiLM slot once across the entire block eliminates thousands of per-frame dispatch calls, turning `RT_A2_FiLM_Full_CH8` into a **4.62×** lead and `RT_A2_Dyn_Blended_CH3` into a **4.25×** lead.
+4. **Virtual-Memory Ring Mirroring (`MirroredBuffer`):** Hardware double-mapping removes circular index wrapping and branch mispredictions on dilated convolution lookbacks.
+5. **Hoisted L1D-Resident Scratch Buffers:** Sharing working buffers across layers keeps hot state resident inside the 32 KiB L1D cache while preserving **110–150 dB** exact-grade numerical parity.
 
 ## 4. Regression Gate — Automated Performance Defense
 
@@ -327,13 +351,13 @@ never duplicates the logic, and the crate is not coupled to any consumer name.
    |:----:|:-------------------------- |:------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
    | `0`  | `PASSED`                   | Mean-change CI within the noise band for every expected benchmark.                                                                                                                               |
    | `1`  | `MISSING_BASELINE`         | No persisted fingerprint/baseline for the current environment (`compare`).                                                                                                                       |
-   | `1`  | `INCOMPARABLE_ENVIRONMENT` | Fingerprint drifted from the persisted baseline (`compare`).                                                                                                                                      |
+   | `1`  | `INCOMPARABLE_ENVIRONMENT` | Fingerprint drifted from the persisted baseline (`compare`).                                                                                                                                     |
    | `1`  | `BASELINE_COVERAGE_GAP`    | Executed/expected benchmark without a saved baseline series.                                                                                                                                     |
    | `1`  | `REGRESSION_DETECTED`      | Mean-change CI entirely above the noise band.                                                                                                                                                    |
    | `2`  | `UNSTABLE_BASELINE`        | Baseline unstable under `--strict-stability`; also usage errors (unknown subcommand/flag, malformed argument).                                                                                   |
    | `3`  | `REGRESSION_BLIND`         | `GAP`: missing comparison artifact or unexecuted expected id (`verdict`); also no isolated CPU under `pick-core --require-isolated`, and a missing baseline in `run --check` without `--strict`. |
    | `4`  | `MISSING_BASELINE`         | `FAIL` of `run --check --strict` when no baseline exists.                                                                                                                                        |
-   | `5`  | `INCOMPARABLE_ENVIRONMENT` | `FAIL` of `run --check --strict` when host/toolchain/governor drifted from baseline fingerprint.                                                                                                  |
+   | `5`  | `INCOMPARABLE_ENVIRONMENT` | `FAIL` of `run --check --strict` when host/toolchain/governor drifted from baseline fingerprint.                                                                                                 |
    | `6`  | `INCOMPARABLE_ENVIRONMENT` | `GAP`: fingerprint drifted in `run --check` without `--strict` (`perf-incomparable-environment`).                                                                                                |
 
    Optional controls: `--abs-noise-floor-ns`, `--check-stability`,

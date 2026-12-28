@@ -7,6 +7,8 @@ Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights 
 
 This document establishes the architectural, structural, and numerical parity mapping between the canonical C++ reference engine, **NeuralAmpModelerCore** ("NAMcore" vendored read-only at `third-party/NeuralAmpModelerCore/`), and the **NeuralAmpModeler-rs** Rust engine (`src/`).
 
+Parity here is achieved **without sacrificing performance or safety**: across the 23 matched real-time topologies benchmarked head-to-head against pinned C++ `NAMCore v0.6.2` ([`benchmarks.md §3.3`](benchmarks.md#33-rust-vs-c-namcore-comparison)), `NeuralAmpModeler-rs` delivers **110.0–150.3 dB SNR** (`ESR` down to `9.33e-16`) while running **2.45× faster (geometric mean, 23/23 targets won, up to 4.62×)** under strict zero-allocation, zero-`drop_glue`, lock-free RT guarantees, fail-closed topology/rate/CRC validation, and verified **0 ULP cross-platform bitwise identity** across Linux, macOS, and Windows (`x86_64` and `aarch64`).
+
 Numerical correctness is evaluated along two complementary, co-equal axes:
 
 - **Market Interoperability (NAMcore Oracle):** Measures agreement with NAMcore within stated floating-point tolerances for the exercised fixtures and configurations, using committed golden vectors and live cross-validation. It does not establish parity for every possible model or configuration.

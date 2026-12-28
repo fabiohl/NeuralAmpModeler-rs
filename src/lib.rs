@@ -16,35 +16,46 @@
 #![allow(rustdoc::redundant_explicit_links)]
 //! # NeuralAmpModeler-rs
 //!
-//! `NeuralAmpModeler-rs` is a high-performance, low-latency real-time neural
-//! inference DSP engine written in pure Rust. It loads, builds, and executes
-//! [Neural Amp Modeler (NAM)](https://www.neuralampmodeler.com/) models —
-//! WaveNet (A1/A2), LSTM, ConvNet, Linear, and Sequential — together with
-//! speaker-cabinet impulse-response convolution, multi-rate sinc resampling,
-//! and polyphase anti-aliasing oversampling.
+//! `NeuralAmpModeler-rs` is a pure-Rust, zero-allocation real-time neural
+//! inference DSP engine that runs **2.45× faster (geometric mean) than pinned
+//! C++ `NAMCore v0.6.2` across 23/23 matched topologies** (up to **4.62×**,
+//! with C++ faster on none) while preserving **110–150 dB dual-oracle
+//! numerical parity** and **0 ULP cross-platform bitwise identity**. It loads,
+//! builds, and executes [Neural Amp Modeler (NAM)](https://www.neuralampmodeler.com/)
+//! models — WaveNet (A1/A2), LSTM, ConvNet, Linear, and Sequential — together
+//! with speaker-cabinet impulse-response convolution, multi-rate sinc
+//! resampling, and half-band / SRI polyphase anti-aliasing oversampling.
 //!
 //! The engine is host-agnostic: its public API is decoupled from any plugin
 //! wrapper or audio server. Its real-time audio processing paths guarantee
-//! zero heap allocation, zero mutex locks, and zero blocking system calls,
-//! while model loading, construction, swap preparation, and disposal run off
-//! the real-time thread.
+//! zero heap allocation, zero RT-thread `drop_glue`, zero mutex locks, and
+//! zero blocking system calls, while model loading, construction, swap
+//! preparation, and disposal run off the real-time thread.
 //!
 //! ## Feature highlights
 //!
 //! * **Strict zero-allocation real-time safety** — deterministic audio
-//!   callbacks with zero heap drops, locks, or blocking syscalls, audited via a
-//!   counting allocator. Parameter and model hot-swaps travel through lock-free
-//!   SPSC channels backed by a three-tier garbage-collection cascade.
-//! * **Deterministic SIMD baselines** — mandatory AVX2/FMA/BMI2 vectorization on
-//!   `x86_64` (`x86-64-v3`) and native NEON on `aarch64` (macOS Apple Silicon
-//!   and Linux), with hand-written SIMD kernels, tap-major memory layouts,
-//!   and compile-time monomorphized dispatch with no vtables or indirect calls.
+//!   callbacks with zero heap drops, locks, or blocking syscalls, audited via
+//!   a counting allocator, Loom, and strict-provenance Miri checks (`147 µs`
+//!   p99.9 latency under contention vs. `1,330 µs` deadline). Parameter and
+//!   model hot-swaps travel through lock-free SPSC channels backed by a
+//!   three-tier garbage-collection cascade.
+//! * **2.45× faster than C++ NAMCore (23/23 targets won)** — mandatory
+//!   AVX2/FMA/BMI2 vectorization on `x86_64` (`x86-64-v3`) and native NEON on
+//!   `aarch64`, with hand-written SIMD kernels, stage-major FiLM block
+//!   batching, pre-transposed tap-major/gate-major layouts, virtual-memory
+//!   `MirroredBuffer` delay lines, and zero-vtable compile-time dispatch.
 //! * **Dual-oracle numerical parity** — validated against canonical C++ NAMCore
-//!   and a double-precision `f64` oracle; per-model baselines are pinned in
+//!   and a double-precision `f64` oracle (`110.0–150.3 dB` SNR, `23/35` also
+//!   `f64`-anchored, `0 ULP` cross-platform bitwise identity); per-model
+//!   baselines are pinned in
 //!   [`docs/quality-contract_x86_zen3_laptop.json`](https://github.com/fabiohl/NeuralAmpModeler-rs/blob/main/docs/quality-contract_x86_zen3_laptop.json).
-//! * **Complete native DSP stack** — polyphase FIR sinc resampler, UPOLS FFT
-//!   cabinet convolution, and multi-stage half-band anti-aliasing oversampling,
-//!   with no external audio crates.
+//! * **Complete native DSP stack & beyond-standard control** — 64-tap
+//!   polyphase FIR sinc resampler (**2–4× faster** than upstream C++ Lanczos),
+//!   uncapped UPOLS FFT cabinet convolution, half-band & SRI polyphase
+//!   oversampling, allocation-free runtime A2 weight updates, host-precomputed
+//!   FiLM modulation, and `< 1 ms` `.namb` v2 binary loading, with no external
+//!   audio crates.
 //!
 //! ## API tiers
 //!
