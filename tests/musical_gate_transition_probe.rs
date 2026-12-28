@@ -11,10 +11,14 @@ const N: usize = 48_000;
 const PROFILE_DB: f64 = -80.0;
 const EVENT_SPAN: usize = 19_200;
 
-fn sine(freq: f64, amp: f32) -> Vec<f32> {
-    (0..N)
+fn sine_len(freq: f64, amp: f32, len: usize) -> Vec<f32> {
+    (0..len)
         .map(|i| amp * (2.0 * std::f64::consts::PI * freq * i as f64 / f64::from(FS)).sin() as f32)
         .collect()
+}
+
+fn sine(freq: f64, amp: f32) -> Vec<f32> {
+    sine_len(freq, amp, N)
 }
 
 fn trace_segment(
@@ -37,34 +41,36 @@ fn trace_segment(
 }
 
 fn current_path(x: &[f32], t0: usize, t1: usize) -> Vec<f32> {
-    let mut g = vec![1.0f32; N];
+    let n = x.len();
+    let mut g = vec![1.0f32; n];
     let mut gate = MusicalNoiseGate::new(FS);
     trace_segment(&mut gate, x, 0, t0, &mut g);
     gate.set_threshold(PROFILE_DB, true);
     trace_segment(&mut gate, x, t0, t1, &mut g);
     gate.set_threshold(-90.0, false);
-    trace_segment(&mut gate, x, t1, N, &mut g);
+    trace_segment(&mut gate, x, t1, n, &mut g);
     g
 }
 
 fn o1_path(x: &[f32], t0: usize, t1: usize) -> Vec<f32> {
-    let mut track = vec![1.0f32; N];
+    let n = x.len();
+    let mut track = vec![1.0f32; n];
     let mut prof = MusicalNoiseGate::new(FS);
     trace_segment(&mut prof, x, 0, t0, &mut track);
     prof.set_threshold(PROFILE_DB, true);
-    trace_segment(&mut prof, x, t0, N, &mut track);
-    let mut g = vec![1.0f32; N];
-    for n in 0..N {
-        g[n] = if n < t0 {
+    trace_segment(&mut prof, x, t0, n, &mut track);
+    let mut g = vec![1.0f32; n];
+    for i in 0..n {
+        g[i] = if i < t0 {
             1.0
-        } else if n < t0 + RAMP {
-            let w = (n - t0 + 1) as f32 / RAMP as f32;
-            (1.0 - w) + w * track[n]
-        } else if n < t1 {
-            track[n]
-        } else if n < t1 + RAMP {
-            let w = (n - t1 + 1) as f32 / RAMP as f32;
-            (1.0 - w) * track[n] + w
+        } else if i < t0 + RAMP {
+            let w = (i - t0 + 1) as f32 / RAMP as f32;
+            (1.0 - w) + w * track[i]
+        } else if i < t1 {
+            track[i]
+        } else if i < t1 + RAMP {
+            let w = (i - t1 + 1) as f32 / RAMP as f32;
+            (1.0 - w) * track[i] + w
         } else {
             1.0
         };
@@ -140,6 +146,31 @@ fn worst(acc: &mut Stats, s: Stats) {
     } else {
         acc.min_gain_ramp.min(s.min_gain_ramp)
     };
+}
+
+#[test]
+fn gate_profile_transition_bounds_and_continuity() {
+    let short_n = 4_800;
+    let t0 = 960;
+    let t1 = 2_880;
+    for &amp in &[0.01f32, 0.5] {
+        let x = sine_len(1000.0, amp, short_n);
+        let cur = current_path(&x, t0, t1);
+        let o1 = o1_path(&x, t0, t1);
+        for g in [&cur, &o1] {
+            assert!(
+                g.iter()
+                    .all(|v| v.is_finite() && *v >= 0.0 && *v <= 1.0 + 1e-6),
+                "gate transition gain out of bounds for amp={amp}"
+            );
+        }
+        // O1 crossfade ramp starts smoothly from unity gain at `t0`.
+        assert!(
+            (o1[t0] - 1.0).abs() < 0.02,
+            "o1 ramp at t0 jumped unexpectedly: {}",
+            o1[t0]
+        );
+    }
 }
 
 #[test]

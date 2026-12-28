@@ -165,7 +165,7 @@ fn test_overflow_concurrent_push_drain() {
 /// while the "audio thread" concurrently processes blocks and drains
 /// payloads.  Exercises the `cold_load_model` data race window.
 #[test]
-#[ignore = "long: soak / estresse de concorrência"]
+#[ignore = "long: soak / concurrency stress"]
 fn test_model_hot_swap_during_process() {
     use neural_amp_modeler_rs::models::NamModel;
     use rtrb;
@@ -306,7 +306,7 @@ fn test_model_hot_swap_during_process() {
 /// runs convolution concurrently.  Covers the race between
 /// `cold_load_cabsim` (replaces `conv_engine`) and `process()`.
 #[test]
-#[ignore = "long: soak / estresse de concorrência"]
+#[ignore = "long: soak / concurrency stress"]
 fn test_cabsim_swap_during_process() {
     use rtrb;
     use rtrb::RingBuffer;
@@ -500,7 +500,7 @@ fn test_param_smoothing_concurrent_updates() {
 /// Verifies that reading a shared atomic while multiple smoothers tick
 /// independently is correct and never produces invalid values.
 #[test]
-#[ignore = "long: soak / estresse de concorrência"]
+#[ignore = "long: soak / concurrency stress"]
 fn test_multi_reader_param_smoothing() {
     let shared_gain = Arc::new(AtomicU32::new(1.0f32.to_bits()));
     let done = Arc::new(AtomicBool::new(false));

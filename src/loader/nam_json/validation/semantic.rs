@@ -42,7 +42,7 @@ pub const MAX_A2_HEAD_CHANNELS: usize = 512;
 /// Aligned with [`crate::models::wavenet::common::MAX_KERNEL`]: the dynamic
 /// WaveNet convolution kernels (`Conv1dDyn` / dual-frame path) read taps through
 /// a fixed `[null; MAX_KERNEL]` array, so a kernel above this cap would either
-/// silently drop taps or compute out-of-bounds negative offsets (F-01).
+/// silently drop taps or compute out-of-bounds negative offsets.
 pub const MAX_KERNEL_SIZE: usize = crate::models::wavenet::common::MAX_KERNEL;
 
 /// Maximum dilation factor accepted from model config.
@@ -60,7 +60,7 @@ pub const MAX_WAVENET_ARRAYS: usize = 8;
 pub const MAX_HEAD_SIZE: usize = 512;
 
 /// Post-stack head (`head` sub-object, WaveNet free-geometry / ConvNet `Layers`)
-/// channel cap (F-RES2-02).
+/// channel cap.
 ///
 /// Provenance: alias of [`MAX_WAVENET_FREE_CHANNELS`]; numerically identical to
 /// [`MAX_CONVNET_CHANNELS`] (both 512), so a single ceiling covers both
@@ -68,13 +68,13 @@ pub const MAX_HEAD_SIZE: usize = 512;
 /// `Layers` builders) without inventing a new limit.
 pub const MAX_HEAD_CHANNELS: usize = MAX_WAVENET_FREE_CHANNELS;
 
-/// Post-stack head `out_channels` cap (F-RES2-02).
+/// Post-stack head `out_channels` cap.
 ///
 /// Provenance: alias of [`MAX_A2_HEAD_CHANNELS`]; numerically identical to
 /// [`MAX_HEAD_SIZE`] and [`MAX_CONVNET_CHANNELS`] (all 512).
 pub const MAX_HEAD_OUT_CHANNELS: usize = MAX_A2_HEAD_CHANNELS;
 
-/// Post-stack head `kernel_size` cap (F-RES2-02).
+/// Post-stack head `kernel_size` cap.
 ///
 /// Provenance: alias of [`MAX_KERNEL_SIZE`] (16, the `Conv1dDyn` fixed
 /// `[null; MAX_KERNEL]` tap array). ConvNet blocks accept up to
@@ -138,7 +138,7 @@ pub const MAX_SEQUENTIAL_TOTAL_WEIGHTS: usize = super::schema::MAX_WEIGHTS;
 /// Each "frame" represents one sample per channel across all layer delay-line buffers.
 pub const MAX_TOTAL_STATE_FRAMES: usize = 1 << 26;
 
-/// Semantic cap on `condition_size` accepted from `.nam` JSON files (H-03).
+/// Semantic cap on `condition_size` accepted from `.nam` JSON files.
 ///
 /// Real conditioning sizes are ≤ 64 channels. This cap bounds the
 /// `cond_scratch` allocation (proportional to `condition_size`) so a hostile

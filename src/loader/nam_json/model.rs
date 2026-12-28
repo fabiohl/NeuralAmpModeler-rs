@@ -629,7 +629,7 @@ impl NamConfig {
     ///
     /// Returns `None` if the head field is absent, `null`, or not an object.
     ///
-    /// Fail-closed ceilings (F-RES2-02): `channels`, `out_channels` and
+    /// Fail-closed ceilings: `channels`, `out_channels` and
     /// `kernel_size` are capped at [`MAX_HEAD_CHANNELS`],
     /// [`MAX_HEAD_OUT_CHANNELS`] and [`MAX_HEAD_KERNEL_SIZE`] (aliases of the
     /// canonical layer ceilings) before any allocation or size multiplication
@@ -678,7 +678,7 @@ impl NamConfig {
         })
     }
 
-    /// Fail-closed validation of the post-stack `head` sub-object (F-RES2-02).
+    /// Fail-closed validation of the post-stack `head` sub-object.
     ///
     /// Applies the canonical ceilings ([`MAX_HEAD_CHANNELS`],
     /// [`MAX_HEAD_OUT_CHANNELS`], [`MAX_HEAD_KERNEL_SIZE`]) to the parsed

@@ -350,28 +350,40 @@ mod tests {
     /// Concurrency coverage is provided by this deterministic stress test and
     /// the existing Loom model-checking phase, both on the stable toolchain.
     #[test]
-    #[ignore = "long: soak / estresse de concorrência"]
+    #[ignore = "long: soak / concurrency stress"]
     fn test_dsp_bridge_skip_on_overflow() {
+        use std::sync::Barrier;
         use std::sync::atomic::Ordering;
-        use std::sync::{Arc, Barrier};
         use std::thread;
         use std::time::Duration;
 
-        let bridge: &'static DspBridge = Box::leak(DspBridge::new_boxed());
+        struct BridgeDropGuard(*mut DspBridge);
+        impl Drop for BridgeDropGuard {
+            fn drop(&mut self) {
+                // SAFETY: `self.0` was allocated via `Box::into_raw(DspBridge::new_boxed())` and
+                // outlives `writer`/`reader` (which drop either before unwind or inside `thread::scope`).
+                unsafe { drop(Box::from_raw(self.0)) };
+            }
+        }
+        let _bridge_guard = BridgeDropGuard(Box::into_raw(DspBridge::new_boxed()));
+        let bridge_ptr = _bridge_guard.0;
 
-        let writer = unsafe { DspBridgeWriter::new(bridge as *const DspBridge as *mut DspBridge) };
-        let reader = unsafe { DspBridgeReader::new(bridge as *const DspBridge as *mut DspBridge) };
+        // SAFETY: `_bridge_guard` outlives `writer` and `reader`, which drop in
+        // reverse declaration order on early unwind or inside `thread::scope`.
+        let writer = unsafe { DspBridgeWriter::new(bridge_ptr) };
+        let reader = unsafe { DspBridgeReader::new(bridge_ptr) };
 
-        let barrier = Arc::new(Barrier::new(2));
-        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let barrier = Barrier::new(2);
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        let barrier_ref = &barrier;
+        let stop_ref = &stop;
 
-        let writer_handle = {
-            let barrier = Arc::clone(&barrier);
-            let stop = Arc::clone(&stop);
-            thread::spawn(move || {
+        thread::scope(|scope| {
+            scope.spawn(move || {
+                let writer = writer;
                 let mut counter: u64 = 0;
-                barrier.wait();
-                while !stop.load(Ordering::Relaxed) {
+                barrier_ref.wait();
+                while !stop_ref.load(Ordering::Relaxed) {
                     let mut buf_l = [0.0f32; 64];
                     let mut buf_r = [0.0f32; 64];
                     let base = counter.wrapping_mul(64);
@@ -382,17 +394,14 @@ mod tests {
                     writer.write_block(&buf_l, &buf_r, 64, false);
                     counter = counter.wrapping_add(1);
                 }
-            })
-        };
+            });
 
-        let reader_handle = {
-            let barrier = Arc::clone(&barrier);
-            let stop = Arc::clone(&stop);
-            thread::spawn(move || {
+            scope.spawn(move || {
+                let reader = reader;
                 let mut last_gen: u64 = 0;
                 let mut seen_gens: u64 = 0;
-                barrier.wait();
-                while !stop.load(Ordering::Relaxed) {
+                barrier_ref.wait();
+                while !stop_ref.load(Ordering::Relaxed) {
                     let res = reader.read_block(&mut last_gen, |l, r| {
                         for &s in l {
                             assert!(s.is_finite(), "NaN/Inf in reader buf_l");
@@ -408,15 +417,14 @@ mod tests {
                     thread::sleep(Duration::from_micros(500));
                 }
                 let _ = seen_gens;
-            })
-        };
+            });
 
-        thread::sleep(Duration::from_secs(2));
-        stop.store(true, Ordering::Relaxed);
+            thread::sleep(Duration::from_secs(2));
+            stop_ref.store(true, Ordering::Relaxed);
+        });
 
-        writer_handle.join().unwrap();
-        reader_handle.join().unwrap();
-
+        // SAFETY: `thread::scope` joined both worker threads, `_bridge_guard` is still alive, and no `&mut` exists.
+        let bridge = unsafe { &*bridge_ptr };
         let dropped = bridge.drain_dropped_frames();
         println!(
             "DspBridge skip-on-overflow: dropped_frames={}, generation={}",

@@ -492,7 +492,7 @@ fn assert_isa_hf_self_consistency(
 // ══════════════════════════════════════════════════════════════════════
 
 #[test]
-#[ignore = "long: paridade ISA (auto-consistência AVX2/HF)"]
+#[ignore = "long: ISA parity (AVX2/HF self-consistency)"]
 fn isa_self_consistency_wavenet_standard_avx2() {
     let _lock = ISA_LOCK.lock().unwrap();
     assert_isa_self_consistency(
@@ -504,7 +504,7 @@ fn isa_self_consistency_wavenet_standard_avx2() {
 }
 
 #[test]
-#[ignore = "long: paridade ISA (auto-consistência AVX2/HF)"]
+#[ignore = "long: ISA parity (AVX2/HF self-consistency)"]
 fn isa_self_consistency_wavenet_feather_avx2() {
     let _lock = ISA_LOCK.lock().unwrap();
     assert_isa_self_consistency(
@@ -516,7 +516,7 @@ fn isa_self_consistency_wavenet_feather_avx2() {
 }
 
 #[test]
-#[ignore = "long: paridade ISA (auto-consistência AVX2/HF)"]
+#[ignore = "long: ISA parity (AVX2/HF self-consistency)"]
 fn isa_self_consistency_wavenet_nano_avx2() {
     let _lock = ISA_LOCK.lock().unwrap();
     assert_isa_self_consistency(
@@ -528,7 +528,7 @@ fn isa_self_consistency_wavenet_nano_avx2() {
 }
 
 #[test]
-#[ignore = "long: paridade ISA (auto-consistência AVX2/HF)"]
+#[ignore = "long: ISA parity (AVX2/HF self-consistency)"]
 fn isa_self_consistency_lstm_1x16_avx2() {
     let _lock = ISA_LOCK.lock().unwrap();
     assert_isa_self_consistency(
@@ -540,7 +540,7 @@ fn isa_self_consistency_lstm_1x16_avx2() {
 }
 
 #[test]
-#[ignore = "long: paridade ISA (auto-consistência AVX2/HF)"]
+#[ignore = "long: ISA parity (AVX2/HF self-consistency)"]
 fn isa_self_consistency_lstm_2x8_avx2() {
     let _lock = ISA_LOCK.lock().unwrap();
     assert_isa_self_consistency(
@@ -552,7 +552,7 @@ fn isa_self_consistency_lstm_2x8_avx2() {
 }
 
 #[test]
-#[ignore = "long: paridade ISA (auto-consistência AVX2/HF)"]
+#[ignore = "long: ISA parity (AVX2/HF self-consistency)"]
 fn isa_self_consistency_a2_full_avx2() {
     let _lock = ISA_LOCK.lock().unwrap();
     assert_isa_self_consistency(
@@ -564,7 +564,7 @@ fn isa_self_consistency_a2_full_avx2() {
 }
 
 #[test]
-#[ignore = "long: paridade ISA (auto-consistência AVX2/HF)"]
+#[ignore = "long: ISA parity (AVX2/HF self-consistency)"]
 fn isa_self_consistency_a2_lite_avx2() {
     let _lock = ISA_LOCK.lock().unwrap();
     assert_isa_self_consistency(
@@ -643,7 +643,7 @@ fn isa_parity_a2_lite_avx2_vs_avx512() {
 // deterministic across repeated runs with the same ISA.
 
 #[test]
-#[ignore = "long: paridade ISA (auto-consistência AVX2/HF)"]
+#[ignore = "long: ISA parity (AVX2/HF self-consistency)"]
 fn isa_hf_self_consistency_wavenet_standard_avx2() {
     let _lock = ISA_LOCK.lock().unwrap();
     assert_isa_hf_self_consistency(
@@ -655,7 +655,7 @@ fn isa_hf_self_consistency_wavenet_standard_avx2() {
 }
 
 #[test]
-#[ignore = "long: paridade ISA (auto-consistência AVX2/HF)"]
+#[ignore = "long: ISA parity (AVX2/HF self-consistency)"]
 fn isa_hf_self_consistency_lstm_1x16_avx2() {
     let _lock = ISA_LOCK.lock().unwrap();
     assert_isa_hf_self_consistency(
@@ -667,7 +667,7 @@ fn isa_hf_self_consistency_lstm_1x16_avx2() {
 }
 
 #[test]
-#[ignore = "long: paridade ISA (auto-consistência AVX2/HF)"]
+#[ignore = "long: ISA parity (AVX2/HF self-consistency)"]
 fn isa_hf_self_consistency_lstm_2x8_avx2() {
     let _lock = ISA_LOCK.lock().unwrap();
     assert_isa_hf_self_consistency(

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
 
-//! Cross-platform parity vector protocol and verification engine (R-07, R-13, S5-T01, S5-T02).
+//! Cross-platform parity vector protocol and verification engine.
 //!
 //! Provides a strictly versioned, endian-explicit, bit-exact serialization format
 //! and verification pipeline for neural inference outputs across target platforms

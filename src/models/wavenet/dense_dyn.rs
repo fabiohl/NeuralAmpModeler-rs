@@ -39,8 +39,8 @@ impl DenseLayerDyn {
     /// # Errors
     /// Returns an error if:
     /// - `in_ch == 0` or `out_ch == 0`;
-    /// - the size product `in_ch * out_ch` overflows `usize` (checked,
-    ///   F-RES2-04 — never wraps in release);
+    /// - the size product `in_ch * out_ch` overflows `usize` (checked —
+    ///   never wraps in release);
     /// - `weights.len() < in_ch * out_ch`;
     /// - `do_bias` is true and `bias.len() < out_ch`.
     #[inline]

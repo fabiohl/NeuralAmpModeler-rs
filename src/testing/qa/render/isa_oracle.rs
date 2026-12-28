@@ -254,15 +254,16 @@ pub(super) fn render_f64_decomposition(report: &QualityReport, p: &Palette) -> S
     }
     out.push_str("F64 ORACLE — Error Source Decomposition\n");
     out.push_str("══════════════════════════════════════════════\n\n");
-    out.push_str("  (i) These measurements are cold-start (256 samples, NO prewarm) — NOT\n");
-    out.push_str("      comparable to the 'vs Ideal (f64)' values in the fidelity table\n");
-    out.push_str("      above (measured with 24k-sample warmup).\n");
-    out.push_str("      For WaveNet/A2 the receptive field can exceed the 256-sample\n");
-    out.push_str("      window, so the measured total may include transient buffer fill-in;\n");
-    out.push_str("      for other models the measured total is close to the real f32-vs-f64\n");
-    out.push_str("      floor while `combined` is inflated by simulated F16C quantization,\n");
-    out.push_str("      which the production f32 path does not execute.\n");
-    out.push_str("      See docs/perceptual_validation.md#decomposition-cold-start.\n\n");
+    out.push_str(
+        "  (i) Prewarm-paired measurements (24k warmup + 4k window) unless noted as cold-start\n",
+    );
+    out.push_str("      (e.g., A2-Generic-Max 256 samples, prewarm=0). LSTM-H3 runs with\n");
+    out.push_str("      ActivationPrecision::Fast to isolate Padé approximation error and is\n");
+    out.push_str("      not comparable to the production Standard-mode fidelity table above;\n");
+    out.push_str(
+        "      `combined` also includes simulated F16C weight quantization absent from f32.\n",
+    );
+    out.push_str("      See docs/perceptual_validation.md#524-reading-the-combined-term-simulated-f16c-quantization-vs-cold-start.\n\n");
 
     for block in &report.f64_decomp {
         out.push_str(&format!("  {}:\n", block.label));

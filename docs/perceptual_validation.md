@@ -369,7 +369,7 @@ The decomposition renderer (`src/testing/qa/render/isa_oracle.rs`) distinguishes
 3. **Unexplained discrepancy (neither of the above):** emits the yellow `Rule 5 … violated` alert. Example: an out-of-regime `LSTM-1x10` report.
 
 > [!NOTE]
-> **Dashboard renderer note (`isa_oracle.rs`):** `render_f64_decomposition` in [`src/testing/qa/render/isa_oracle.rs`](../src/testing/qa/render/isa_oracle.rs) still prints a legacy `(i) These measurements are cold-start (256 samples, NO prewarm)` banner above the decomposition block. In the current suite, `test_decomposition_lstm` (`LSTM-H3`) executes **prewarm-paired** (`24,000 + 4,096` samples on `stress_v2`) with `ActivationPrecision::Fast` forced (`ESR = 2.59e-3`, `activation = 2.58e-3`, `combined = 2.02e-3`); it is **not** an un-warmed 256-sample run and does not reflect the production `Standard` mode (`2.71e-12`).
+> **Dashboard renderer note (`isa_oracle.rs`):** `render_f64_decomposition` in [`src/testing/qa/render/isa_oracle.rs`](../src/testing/qa/render/isa_oracle.rs) distinguishes the prewarm-paired regime (`24,000 + 4,096` samples on `stress_v2`, with `ActivationPrecision::Fast` forced on `LSTM-H3`, yielding `ESR = 2.59e-3`, `activation = 2.58e-3`, `combined = 2.02e-3`) from the production `Standard` mode (`2.71e-12`) and notes that `A2-Generic-Max` remains cold-start (`256` samples, `prewarm=0`).
 
 ### 5.3 NumPy Anchor Ground-Truth Floor
 

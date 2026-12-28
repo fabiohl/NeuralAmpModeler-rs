@@ -6,10 +6,12 @@
 use super::super::ids;
 use super::super::{PerformanceEntry, QualityContract};
 use super::report::{LatencyRecord, VerifyReport};
-use super::types::{PerfCheck, PerfResult, PerformanceVerdict};
+use super::types::{PerfCheck, PerfResult, PerformanceVerdict, RustcCompatibility};
 use super::{REGRESSION_GATE_PHASE, phase_status};
 
-fn isa_family_incompatible(contract_isa: &str, report_isa: &str) -> bool {
+/// Compares contract vs observed ISA labels, distinguishing x86 feature tiers
+/// (`scalar` / `x86-64-v2` / `x86-64-v3` / `avx512`) and `aarch64` vs `x86`.
+pub fn isa_family_incompatible(contract_isa: &str, report_isa: &str) -> bool {
     let c = contract_isa.to_ascii_lowercase();
     let r = report_isa.to_ascii_lowercase();
     if c.is_empty() || c == "unknown" {
@@ -41,25 +43,59 @@ fn isa_family_incompatible(contract_isa: &str, report_isa: &str) -> bool {
     matches!((x86_tier(&c), x86_tier(&r)), (Some(ct), Some(rt)) if ct != rt)
 }
 
+/// Checks whether the observed `rustc` version is compatible with the contract baseline.
+///
+/// Missing/`unknown` reports fail closed (`MissingReport`); version changes emit
+/// non-blocking `Drift` so minor/patch toolchain bumps do not mark hardware
+/// performance incomparable while preserving strict ISA/CPU/backend checks.
+pub fn check_rustc_compatibility(
+    contract_rustc: &str,
+    report_rustc: Option<&str>,
+) -> RustcCompatibility {
+    let contract_trimmed = contract_rustc.trim();
+    if contract_trimmed.is_empty() || contract_trimmed.eq_ignore_ascii_case("unknown") {
+        return RustcCompatibility::Match;
+    }
+    match report_rustc.map(str::trim) {
+        Some(r) if !r.is_empty() && !r.eq_ignore_ascii_case("unknown") => {
+            if r == contract_trimmed {
+                RustcCompatibility::Match
+            } else {
+                RustcCompatibility::Drift {
+                    contract: contract_trimmed.to_string(),
+                    report: r.to_string(),
+                }
+            }
+        }
+        _ => RustcCompatibility::MissingReport,
+    }
+}
+
 pub(super) fn verify_performance_domain(
     contract: &QualityContract,
     report: &VerifyReport,
-) -> (Vec<PerfCheck>, PerformanceVerdict) {
+) -> (Vec<PerfCheck>, PerformanceVerdict, Option<(String, String)>) {
     let mut perf_checks = Vec::new();
     let mut perf_violations = 0u32;
 
     if contract.performance.is_empty() {
-        return (perf_checks, PerformanceVerdict::Fail { violations: 1 });
+        return (
+            perf_checks,
+            PerformanceVerdict::Fail { violations: 1 },
+            None,
+        );
     }
     let reg_status = phase_status(report, REGRESSION_GATE_PHASE);
     let reg_failed = reg_status == "FAIL";
     if reg_status != "PASS" && !reg_failed {
-        return (perf_checks, PerformanceVerdict::NotVerified);
+        return (perf_checks, PerformanceVerdict::NotVerified, None);
     }
 
     // Hardware compatibility validation (R-12): verify that report architecture,
     // ISA tier, hardware class, backend, CPU model, AVX-512 state, and rustc
-    // version match the baseline contract provenance.
+    // presence match the baseline contract provenance (rustc version bumps emit
+    // non-blocking drift).
+    let mut rustc_drift: Option<(String, String)> = None;
     let hw_compatible = match &report.build_metadata {
         Some(meta) => {
             let contract_isa = &contract.provenance.effective_isa;
@@ -92,20 +128,28 @@ pub(super) fn verify_performance_domain(
                     (Some(_), None) => true,
                     (None, _) => false,
                 };
-            let is_rustc_incompatible = {
-                let contract_rustc = contract.provenance.rustc.trim();
-                let contract_has_rustc =
-                    !contract_rustc.is_empty() && !contract_rustc.eq_ignore_ascii_case("unknown");
-                match meta.rustc_version.as_deref().map(str::trim) {
-                    Some(report_rustc)
-                        if contract_has_rustc
-                            && !report_rustc.is_empty()
-                            && !report_rustc.eq_ignore_ascii_case("unknown") =>
-                    {
-                        contract_rustc != report_rustc
-                    }
-                    _ if contract_has_rustc => true,
-                    _ => false,
+            let is_rustc_missing = match check_rustc_compatibility(
+                &contract.provenance.rustc,
+                meta.rustc_version.as_deref(),
+            ) {
+                RustcCompatibility::Match => false,
+                RustcCompatibility::Drift { contract, report } => {
+                    rustc_drift = Some((contract, report));
+                    false
+                }
+                RustcCompatibility::MissingReport => true,
+            };
+            let is_cargo_profile_incompatible = {
+                let contract_profile = contract.provenance.cargo_profile.trim();
+                let contract_has_profile = !contract_profile.is_empty()
+                    && !contract_profile.eq_ignore_ascii_case("unknown");
+                if contract_has_profile {
+                    let report_profile = meta.cargo_profile.trim();
+                    report_profile.is_empty()
+                        || report_profile.eq_ignore_ascii_case("unknown")
+                        || !contract_profile.eq_ignore_ascii_case(report_profile)
+                } else {
+                    false
                 }
             };
             let is_cpu_model_incompatible = {
@@ -129,7 +173,8 @@ pub(super) fn verify_performance_domain(
                 && !is_hw_class_incompatible
                 && !is_avx512_incompatible
                 && !is_engine_backend_incompatible
-                && !is_rustc_incompatible
+                && !is_rustc_missing
+                && !is_cargo_profile_incompatible
                 && !is_cpu_model_incompatible
         }
         None => false, // missing build_metadata
@@ -141,7 +186,7 @@ pub(super) fn verify_performance_domain(
         } else {
             PerformanceVerdict::NotVerified
         };
-        return (perf_checks, verdict);
+        return (perf_checks, verdict, None);
     }
 
     let envelopes = &contract.envelopes;
@@ -199,7 +244,7 @@ pub(super) fn verify_performance_domain(
     } else {
         PerformanceVerdict::Ok
     };
-    (perf_checks, verdict)
+    (perf_checks, verdict, rustc_drift)
 }
 
 /// Matches a contract performance entry against the report latency records:
@@ -277,7 +322,7 @@ mod tests {
     fn failed_regression_gate_returns_fail_and_records_latencies() {
         let contract = sample_contract();
         let report = base_report("FAIL");
-        let (checks, verdict) = verify_performance_domain(&contract, &report);
+        let (checks, verdict, _) = verify_performance_domain(&contract, &report);
         assert!(matches!(verdict, PerformanceVerdict::Fail { violations } if violations >= 1));
         assert_eq!(checks.len(), 1);
         assert_eq!(checks[0].id, "RT_A2_Dyn_Blended_CH3");
@@ -288,7 +333,7 @@ mod tests {
         let contract = sample_contract();
         for status in ["NOT_VERIFIED", "NOT_RUN"] {
             let report = base_report(status);
-            let (checks, verdict) = verify_performance_domain(&contract, &report);
+            let (checks, verdict, _) = verify_performance_domain(&contract, &report);
             assert_eq!(verdict, PerformanceVerdict::NotVerified);
             assert!(checks.is_empty());
         }
@@ -307,7 +352,7 @@ mod tests {
             meta.cpu_model = Some("AMD EPYC 9654".into());
             meta.avx512_feature_active = Some(false);
         }
-        let (checks, verdict) = verify_performance_domain(&contract, &mismatch_cpu);
+        let (checks, verdict, _) = verify_performance_domain(&contract, &mismatch_cpu);
         assert_eq!(verdict, PerformanceVerdict::NotVerified);
         assert!(checks.is_empty());
 
@@ -317,7 +362,7 @@ mod tests {
             meta.cpu_model = Some("Intel(R) Xeon(R) 6975P-C".into());
             meta.avx512_feature_active = Some(true);
         }
-        let (checks, verdict) = verify_performance_domain(&contract, &mismatch_avx512);
+        let (checks, verdict, _) = verify_performance_domain(&contract, &mismatch_avx512);
         assert_eq!(verdict, PerformanceVerdict::NotVerified);
         assert!(checks.is_empty());
 
@@ -327,7 +372,7 @@ mod tests {
             meta.cpu_model = Some("Intel(R) Xeon(R) 6975P-C".into());
             meta.avx512_feature_active = Some(false);
         }
-        let (checks, verdict) = verify_performance_domain(&contract, &matching);
+        let (checks, verdict, _) = verify_performance_domain(&contract, &matching);
         assert_eq!(verdict, PerformanceVerdict::Ok);
         assert_eq!(checks.len(), 1);
     }
@@ -370,16 +415,21 @@ mod tests {
             PerformanceVerdict::NotVerified
         );
 
-        // Different rustc version.
-        let mut wrong_rustc = base_report("PASS");
-        let meta = wrong_rustc.build_metadata.as_mut().unwrap();
+        // Different rustc version -> advisory drift, still verifies performance.
+        let mut drift_rustc = base_report("PASS");
+        let meta = drift_rustc.build_metadata.as_mut().unwrap();
         meta.cpu_model = Some("AMD Ryzen 7 5700U".into());
         meta.effective_isa = "x86-64-v3 (AVX2/FMA/F16C/BMI)".into();
         meta.engine_backend = Some("AVX2".into());
-        meta.rustc_version = Some("rustc 1.99.0".into());
+        meta.rustc_version = Some("rustc 1.101.0 (4fe83d837 2026-12-22)".into());
+        let (_, verdict, drift) = verify_performance_domain(&contract, &drift_rustc);
+        assert_eq!(verdict, PerformanceVerdict::Ok);
         assert_eq!(
-            verify_performance_domain(&contract, &wrong_rustc).1,
-            PerformanceVerdict::NotVerified
+            drift,
+            Some((
+                "rustc 1.100.1 (20ddd0171 2026-11-25)".to_string(),
+                "rustc 1.101.0 (4fe83d837 2026-12-22)".to_string()
+            ))
         );
 
         // Missing engine_backend when contract specifies one -> fail-closed NotVerified.
@@ -418,6 +468,19 @@ mod tests {
             PerformanceVerdict::NotVerified
         );
 
+        // Mismatched cargo_profile when contract specifies one -> fail-closed NotVerified.
+        let mut wrong_profile = base_report("PASS");
+        let meta = wrong_profile.build_metadata.as_mut().unwrap();
+        meta.cpu_model = Some("AMD Ryzen 7 5700U".into());
+        meta.effective_isa = "x86-64-v3 (AVX2/FMA/F16C/BMI)".into();
+        meta.engine_backend = Some("AVX2".into());
+        meta.rustc_version = Some("rustc 1.100.1 (20ddd0171 2026-11-25)".into());
+        meta.cargo_profile = "debug".into();
+        assert_eq!(
+            verify_performance_domain(&contract, &wrong_profile).1,
+            PerformanceVerdict::NotVerified
+        );
+
         // Matching provenance passes.
         let mut ok_report = base_report("PASS");
         let meta = ok_report.build_metadata.as_mut().unwrap();
@@ -438,7 +501,7 @@ mod tests {
         contract.performance[0].batch_factor = Some(64);
         let mut report = base_report("PASS");
         report.latency[0].median_latency_us = 0.06; // 2x regression, previously masked by +0.05 floor
-        let (checks, verdict) = verify_performance_domain(&contract, &report);
+        let (checks, verdict, _) = verify_performance_domain(&contract, &report);
         assert!(matches!(
             verdict,
             PerformanceVerdict::Fail { violations: 1 }

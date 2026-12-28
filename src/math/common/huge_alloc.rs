@@ -254,7 +254,7 @@ use std::ops::{Deref, DerefMut};
 /// Unlike `AlignedVec`, this type carries the deallocation metadata (mmap size)
 /// and is intended for allocations ≥ 1 MiB where TLB pressure matters.
 ///
-/// `T: Copy` is a design invariant (F-10): like `AlignedVec`, this container
+/// `T: Copy` is a design invariant: like `AlignedVec`, this container
 /// deallocates its raw block in `Drop` **without** running per-element
 /// destructors, so non-`Copy` element types (which may carry `Drop` glue) are
 /// rejected at compile time.

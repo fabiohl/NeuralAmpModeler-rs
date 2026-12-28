@@ -17,9 +17,8 @@ name: Long QA Suite
 #   - windows-arm64  (windows-11-arm, aarch64 MSVC) reduced scope, non-strict.
 # The remote AVX-512 gate and the contract dashboard are x86_64-Linux-only by design:
 # their references are AVX-512 and the calibrated x86 Zen3 host class.
-# Windows legs omit `preflight-render` (no MSVC C++ oracle) and `preflight-package`
-# (consumer-smoke needs POSIX cross-target tooling) and run without `--strict`, so the
-# oracle-dependent cases become typed `skip-capability` gaps instead of hard failures.
+# Windows legs run `preflight-render` (MSVC via `cmake_compat.cmake`), omit
+# `preflight-package` (`consumer-smoke` requires POSIX cross-target tooling), and run without `--strict`.
 on:
   workflow_dispatch:
 
@@ -67,25 +66,23 @@ jobs:
             x86_gates: false
             strict: '--strict'
             phases: 'preflight-render,preflight-catalog,preflight-package,preflight-freshness,preflight-simd-probe,phase1,phase2,phase3,phase4,phase7'
-          # Windows legs run the reduced scope: no MSVC C++ oracle exists, so
-          # `preflight-render` (oracle build) and `preflight-package`
-          # (consumer-smoke, POSIX cross-target tooling) are not selected and
-          # the suite runs without `--strict`, turning oracle-dependent cases
-          # into typed `skip-capability` gaps instead of hard failures.
+          # Windows legs build the MSVC C++ oracle (`preflight-render`), omit
+          # `preflight-package` (POSIX cross-target tooling in `consumer-smoke`),
+          # and run without `--strict`.
           - name: windows-x64
             os: windows-2025
             timeout: 240
             phase_timeout: 1800
             x86_gates: false
             strict: ''
-            phases: 'preflight-catalog,preflight-freshness,preflight-simd-probe,phase1,phase2,phase3,phase4,phase7'
+            phases: 'preflight-render,preflight-catalog,preflight-freshness,preflight-simd-probe,phase1,phase2,phase3,phase4,phase7'
           - name: windows-arm64
             os: windows-11-arm
             timeout: 240
             phase_timeout: 1800
             x86_gates: false
             strict: ''
-            phases: 'preflight-catalog,preflight-freshness,preflight-simd-probe,phase1,phase2,phase3,phase4,phase7'
+            phases: 'preflight-render,preflight-catalog,preflight-freshness,preflight-simd-probe,phase1,phase2,phase3,phase4,phase7'
     # Git Bash on Windows and Homebrew bash on macOS keep one POSIX shell
     # contract (`set -o pipefail`, `timeout`, `sha256sum`) across every leg.
     defaults:
@@ -95,8 +92,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # macOS ships bash 3.2 and no GNU timeout/sha256sum/date %N. Homebrew bash and
-      # GNU coreutils are placed first on PATH so the canonical scripts run unchanged.
+      # macOS ships bash 3.2 and no GNU timeout. Homebrew bash and GNU coreutils
+      # are placed first on PATH so `timeout` behaves identically across runners.
       - name: Provision GNU userland (macOS)
         if: runner.os == 'macOS'
         run: |
@@ -221,6 +218,14 @@ jobs:
       - name: Install cargo-fuzz
         if: matrix.phase == 'fuzz'
         run: cargo install --locked cargo-fuzz --version 0.13.2
+      - name: Restore fuzz corpus cache
+        if: matrix.phase == 'fuzz'
+        uses: actions/cache@v5
+        with:
+          path: fuzz/corpus
+          key: fuzz-corpus-${{ runner.os }}-${{ github.run_id }}
+          restore-keys: |
+            fuzz-corpus-${{ runner.os }}-
       - name: Run dynamic audit (${{ matrix.phase }})
         run: env -u CARGO_TARGET_DIR ./utils/dynamic-audit.sh ${{ matrix.args }}
       - name: Publish step summary

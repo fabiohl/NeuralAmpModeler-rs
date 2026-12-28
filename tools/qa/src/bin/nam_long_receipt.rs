@@ -41,6 +41,7 @@ use neural_amp_modeler_rs::testing::receipt::{
     PREFLIGHT_PHASE_IDS, count_tests_executed_from_log, detect_gap_markers, is_preflight_id,
     now_iso8601,
 };
+use neural_amp_modeler_rs::testing::skip::{SkipRecord, skip_log_path};
 
 const DEFAULT_OUT: &str = "target/logs/long-audit-receipt.jsonl";
 
@@ -57,6 +58,7 @@ fn main() {
         "validate" => cmd_validate(&args[1..]),
         "count-log" => cmd_count_log(&args[1..]),
         "jitter-state" => cmd_jitter_state(&args[1..]),
+        "gap-markers" => cmd_gap_markers(&args[1..]),
         "-h" | "--help" => {
             print_help();
             exit(0);
@@ -83,6 +85,7 @@ fn print_help() {
     println!("  nam_long_receipt validate [--out <file>] [--strict] [--only <a,b,...>]");
     println!("  nam_long_receipt count-log --log <path>");
     println!("  nam_long_receipt jitter-state --run-id <id>");
+    println!("  nam_long_receipt gap-markers --log <path>");
     println!();
     println!(
         "Status values: PASSED, FAILED, SKIPPED, INCONCLUSIVE, SKIP_CAPABILITY, NOT_RUN, SIMULATED"
@@ -92,7 +95,7 @@ fn print_help() {
         PREFLIGHT_PHASE_IDS.join(", ")
     );
     println!(
-        "Reasons: GENERATOR_DRIFT, MISSING_BASELINE, TEST_FAILURE, TIMEOUT, PREFLIGHT_FAILURE"
+        "Reasons: GENERATOR_DRIFT, MISSING_BASELINE, INCOMPARABLE_ENVIRONMENT, TEST_FAILURE, TIMEOUT, PREFLIGHT_FAILURE"
     );
     println!("Default output file: {DEFAULT_OUT}");
     println!(
@@ -125,6 +128,7 @@ const SUMMARY_FLAGS: &[&str] = &["only", "out"];
 const VALIDATE_FLAGS: &[&str] = &["strict", "only", "out"];
 const COUNT_LOG_FLAGS: &[&str] = &["log"];
 const JITTER_STATE_FLAGS: &[&str] = &["run-id"];
+const GAP_MARKERS_FLAGS: &[&str] = &["log"];
 
 fn parse_flags(
     args: &[String],
@@ -265,6 +269,17 @@ fn cmd_append(args: &[String]) {
         }
     }
 
+    let run_id = env::var("NAM_RUN_ID").ok().filter(|v| !v.is_empty());
+    if phase_id == "phase1" {
+        ingest_skip_jsonl_into_gaps(
+            log_path.as_deref(),
+            Path::new(&out),
+            run_id.as_deref(),
+            &mut gaps,
+            &mut optional_gaps,
+        );
+    }
+
     let reason = match flags.get("reason") {
         Some(value) => match LongReason::from_str(value) {
             Ok(r) => Some(r),
@@ -295,7 +310,7 @@ fn cmd_append(args: &[String]) {
         oracle_compiler,
         fixture_sha256: flags.get("fixture-sha256").cloned(),
         artifact_sha256: flags.get("artifact-sha256").cloned(),
-        run_id: env::var("NAM_RUN_ID").ok().filter(|v| !v.is_empty()),
+        run_id,
         git_sha,
         git_dirty,
         reason,
@@ -353,11 +368,12 @@ fn cmd_summary(args: &[String]) {
         exit(1);
     }
     eprintln!(
-        "✓ long-audit receipt: overall {} ({} tests, {} ms, {} gaps)",
+        "✓ long-audit receipt: overall {} ({} tests, {} ms, {} gaps, {} optional_gaps)",
         overall.status,
         overall.tests_executed,
         overall.duration_ms,
-        overall.gaps.len()
+        overall.gaps.len(),
+        overall.optional_gaps.len()
     );
     // S5: the human summary — WARNING/ERROR alarms + verdict lines, echoed
     // verbatim by utils/tests-long.sh (which maps `OVERALL:` to its exit
@@ -410,7 +426,7 @@ fn cmd_validate(args: &[String]) {
     }
     let mut counts: std::collections::BTreeMap<String, u64> = std::collections::BTreeMap::new();
     let mut preflight_count = 0u64;
-    for phase in &audit.phases {
+    for phase in audit.phase_entries() {
         *counts.entry(phase.status.as_str().to_string()).or_default() += 1;
         if is_preflight_id(&phase.phase_id) {
             preflight_count += 1;
@@ -548,6 +564,37 @@ fn cmd_jitter_state(args: &[String]) {
     }
 }
 
+/// Exit codes: 0 no blocking gap markers in log, 3 blocking gap marker(s)
+/// detected (e.g. `inconclusive_environment`), 1 unreadable/missing log,
+/// 2 usage error. The shell decides from the exit code, never from log text.
+fn cmd_gap_markers(args: &[String]) {
+    let flags = match parse_flags(args, GAP_MARKERS_FLAGS) {
+        Ok(f) => f,
+        Err(e) => die_usage("gap-markers", &e),
+    };
+    let log = match required(&flags, "log") {
+        Ok(v) => PathBuf::from(v),
+        Err(e) => die_usage("gap-markers", &e),
+    };
+    if !log.is_file() {
+        eprintln!("gap-markers: log not found: {}", log.display());
+        exit(1);
+    }
+    let blocking: Vec<String> = detect_gap_markers(&log)
+        .into_iter()
+        .filter(|m| m != "skip_optional" && !m.starts_with("skip_optional:"))
+        .collect();
+    if blocking.is_empty() {
+        exit(0);
+    }
+    if blocking.iter().any(|m| m == "log_unreadable") {
+        eprintln!("gap-markers: log unreadable: {}", log.display());
+        exit(1);
+    }
+    println!("{}", blocking.join(","));
+    exit(3);
+}
+
 /// C++ oracle provenance recorded by `utils/ensure_namcore_render.sh` in
 /// `build/namcore_render/.build_provenance`. Read here so the shell runner
 /// stays a thin orchestrator and the receipt owns the structured capture.
@@ -610,6 +657,62 @@ fn write_file(out: &str, content: &str) -> std::io::Result<()> {
         fs::create_dir_all(parent)?;
     }
     fs::write(out, content)
+}
+
+/// Reads `skips-<NAM_RUN_ID>.jsonl` (falling back to `skips.jsonl`) so skips
+/// emitted during `cargo test` without `--nocapture` still surface in the
+/// phase receipt (`optional_gaps` for optional fixtures, `gaps` for blocking skips).
+fn ingest_skip_jsonl_into_gaps(
+    log_path: Option<&Path>,
+    out_path: &Path,
+    run_id: Option<&str>,
+    gaps: &mut Vec<String>,
+    optional_gaps: &mut Vec<String>,
+) {
+    let mut dirs: Vec<&Path> = Vec::new();
+    if let Some(d) = out_path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        dirs.push(d);
+    }
+    if let Some(d) = log_path
+        .and_then(Path::parent)
+        .filter(|p| !p.as_os_str().is_empty())
+        && !dirs.contains(&d)
+    {
+        dirs.push(d);
+    }
+    if dirs.is_empty() {
+        dirs.push(Path::new("target/logs"));
+    }
+    let Some(content) = dirs
+        .into_iter()
+        .find_map(|d| fs::read_to_string(skip_log_path(d, run_id)).ok())
+    else {
+        return;
+    };
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let Ok(rec) = serde_json::from_str::<SkipRecord>(trimmed) else {
+            continue;
+        };
+        if let Some(expected_run) = run_id
+            && let Some(rec_run) = rec.run_id.as_deref()
+            && rec_run != expected_run
+        {
+            continue;
+        }
+        let marker = format!("{}:{}", rec.test, rec.reason);
+        let target = if rec.optional {
+            &mut *optional_gaps
+        } else {
+            &mut *gaps
+        };
+        if !target.contains(&marker) {
+            target.push(marker);
+        }
+    }
 }
 
 fn die_usage(subcommand: &str, message: &str) -> ! {

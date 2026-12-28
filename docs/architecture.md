@@ -430,8 +430,7 @@ Dynamic changes to off-RT resources (model switching, IR loading, resampler reco
 **Context:**
 NeuralAmpModeler-rs tracks callback latency distributions via atomic, lock-free telemetry structures defined in [`src/dsp/telemetry.rs`](../src/dsp/telemetry.rs):
 
-- **`AtomicHistogram`**: 32-bin octave histogram (power-of-two bucket edges). Size: 384 bytes (`align(128)`, 6 cache lines). Fast and compact, but with relative quantization error up to 100 % (2×).
-- **`LatencyHistogram`**: 256-bin log-linear histogram (32 octaves × 8 sub-bins, HdrHistogram style). Size: 2176 bytes (`align(128)`, 34 cache lines). Bounded relative error $\le 12.5\%$, so `p50 \ne p99` is observable. It is the only histogram in the crate; the former 32-bin power-of-two `AtomicHistogram` (up to 100 % error) was removed in 5.0.0.
+- **`LatencyHistogram`**: 256-bin log-linear histogram (32 octaves × 8 sub-bins, HdrHistogram style). Size: 2176 bytes (`align(128)`, 34 cache lines). Bounded relative error $\le 12.5\%$, so `p50 \ne p99` is observable. It is the only histogram in the crate; the former 32-bin power-of-two `AtomicHistogram` (384 bytes, up to 100 % quantization error) was removed in 5.0.0.
 
 **Options Evaluated:**
 

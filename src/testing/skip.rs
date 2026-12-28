@@ -160,17 +160,8 @@ pub fn require_or_skip_cpp_oracle(test_name: &str) -> Option<PathBuf> {
         }
         None => {}
     }
-    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let candidates = [
-        manifest_dir.join("build/namcore_render/tools/render"),
-        manifest_dir.join("build/namcore_render/Release/render"),
-        manifest_dir.join("build/namcore_render/Debug/render"),
-        manifest_dir.join("build/namcore_render/render"),
-    ];
-    for c in candidates {
-        if c.is_file() {
-            return Some(c);
-        }
+    if let Some(bin) = super::fixtures::find_namcore_render_bin() {
+        return Some(bin);
     }
     report_skip(test_name, "namcore_render_not_found");
     None

@@ -745,12 +745,13 @@ impl LongAuditReceipt {
 
     /// Human `PERF` verdict from the `phase8` receipt line.
     ///
-    /// `PASS` only when the phase executed, passed, and declared no
-    /// `perf-baseline-missing` gap. A missing baseline is a deliberate
-    /// non-verification (`NOT_VERIFIED`), never a performance regression: the
-    /// gate did not compare any benchmark. The phase8 line is authoritative —
-    /// the regression comparison receipt is only consulted for the
-    /// `PERF_REGRESSION` line when `PERF` is `PASS`.
+    /// `PASS` only when the phase executed, passed, and declared neither
+    /// `perf-baseline-missing` nor `perf-incomparable-environment`. Missing or
+    /// environment-incompatible baselines are deliberate non-verifications
+    /// (`NOT_VERIFIED`), never performance regressions: the gate did not
+    /// compare any benchmark. The phase8 line is authoritative — the regression
+    /// comparison receipt is only consulted for the `PERF_REGRESSION` line when
+    /// `PERF` is `PASS`.
     pub fn perf_verdict(&self) -> &'static str {
         if self.is_simulated_only() {
             return "NOT_RUN";
@@ -759,15 +760,18 @@ impl LongAuditReceipt {
             None => "NOT_RUN",
             Some(p) => match p.status {
                 LongPhaseStatus::Passed
-                    if p.gaps
-                        .iter()
-                        .any(|g| gap_has_id(g, "perf-baseline-missing")) =>
+                    if p.gaps.iter().any(|g| {
+                        gap_has_id(g, "perf-baseline-missing")
+                            || gap_has_id(g, "perf-incomparable-environment")
+                    }) =>
                 {
                     "NOT_VERIFIED"
                 }
                 LongPhaseStatus::Passed => "PASS",
                 LongPhaseStatus::Failed => match p.reason {
-                    Some(LongReason::MissingBaseline) => "NOT_VERIFIED",
+                    Some(LongReason::MissingBaseline | LongReason::IncomparableEnvironment) => {
+                        "NOT_VERIFIED"
+                    }
                     _ => "FAIL",
                 },
                 LongPhaseStatus::Simulated => "NOT_RUN",
@@ -816,7 +820,9 @@ impl LongAuditReceipt {
     /// - Absent file => `NOT_RUN`
     /// - Expired file (> 24 hours without matching run id) => `NOT_RUN`
     /// - Corrupted JSON / empty receipt with zero phases => `FAIL` (fail-closed)
-    /// - Any phase or overall status `FAIL` (or exit_code != 0) => `FAIL`
+    /// - Any phase with `reason: MISSING_BASELINE` or `INCOMPARABLE_ENVIRONMENT`
+    ///   (and no failure) => `NOT_RUN`
+    /// - Any other `status != PASS` or `exit_code != 0` => `FAIL`
     /// - Mismatched non-empty run_id (when `NAM_RUN_ID` is present in env) => `NOT_RUN`
     /// - All phases `PASS` (and exit_code == 0) => `PASS`
     pub fn perf_regression_verdict_at(
@@ -853,6 +859,7 @@ impl LongAuditReceipt {
 
         let mut phase_count = 0usize;
         let mut fail_detected = false;
+        let mut non_verified_detected = false;
         let mut matched_run_id = false;
 
         for line in content.lines() {
@@ -885,9 +892,14 @@ impl LongAuditReceipt {
 
             let status = value.get("status").and_then(|v| v.as_str()).unwrap_or("");
             let exit_code = value.get("exit_code").and_then(|v| v.as_u64()).unwrap_or(0);
+            let reason = value.get("reason").and_then(|v| v.as_str()).unwrap_or("");
 
             if status != "PASS" || exit_code != 0 {
-                fail_detected = true;
+                if matches!(reason, "MISSING_BASELINE" | "INCOMPARABLE_ENVIRONMENT") {
+                    non_verified_detected = true;
+                } else {
+                    fail_detected = true;
+                }
             }
         }
 
@@ -895,7 +907,7 @@ impl LongAuditReceipt {
             return "FAIL";
         }
 
-        if let Some(exp) = expected_run_id {
+        if let Some(exp) = expected_run_id.filter(|s| !s.is_empty()) {
             if !exp.is_empty() && !matched_run_id {
                 return "NOT_RUN";
             }
@@ -903,7 +915,13 @@ impl LongAuditReceipt {
             return "NOT_RUN";
         }
 
-        if fail_detected { "FAIL" } else { "PASS" }
+        if fail_detected {
+            "FAIL"
+        } else if non_verified_detected {
+            "NOT_RUN"
+        } else {
+            "PASS"
+        }
     }
 
     /// Evaluates the performance regression verdict from the default receipt file

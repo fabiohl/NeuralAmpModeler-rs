@@ -922,7 +922,7 @@ impl WaveNetA2Dyn {
     /// `max_buf` is the maximum number of frames per processing block
     /// (typically [`WAVENET_MAX_NUM_FRAMES`]).
     ///
-    /// Fallible (H-05): an allocation failure propagates as `Err` instead of
+    /// Fallible: an allocation failure propagates as `Err` instead of
     /// panicking on the loader path.
     pub fn set_condition_dsp(
         &mut self,

@@ -8,7 +8,7 @@
 //! Missing fields are populated with their defaults via `#[serde(default)]`, and
 //! unknown future fields (like `_schema_version`) are safely ignored.
 
-// Contrato público: ProcessingParams é backward-compatible via serde(default).
+// Public contract: ProcessingParams is backward-compatible via serde(default).
 
 use neural_amp_modeler_rs::ProcessingParams;
 
@@ -19,7 +19,7 @@ const FIXTURE_LEGACY_MINIMAL: &str =
 
 #[test]
 fn test_processing_params_roundtrip_v0_8_0() {
-    // Contrato público: ProcessingParams é backward-compatible via serde(default).
+    // Public contract: ProcessingParams is backward-compatible via serde(default).
     let deserialized: Result<ProcessingParams, _> = serde_json::from_str(FIXTURE_0_8_0);
     assert!(
         deserialized.is_ok(),
@@ -43,7 +43,7 @@ fn test_processing_params_roundtrip_v0_8_0() {
 
 #[test]
 fn test_processing_params_roundtrip_v0_7_4() {
-    // Contrato público: ProcessingParams é backward-compatible via serde(default).
+    // Public contract: ProcessingParams is backward-compatible via serde(default).
     let deserialized: Result<ProcessingParams, _> = serde_json::from_str(FIXTURE_0_7_4);
     assert!(
         deserialized.is_ok(),
@@ -66,7 +66,7 @@ fn test_processing_params_roundtrip_v0_7_4() {
 
 #[test]
 fn test_processing_params_legacy_minimal() {
-    // Contrato público: ProcessingParams é backward-compatible via serde(default).
+    // Public contract: ProcessingParams is backward-compatible via serde(default).
     let deserialized: Result<ProcessingParams, _> = serde_json::from_str(FIXTURE_LEGACY_MINIMAL);
     assert!(
         deserialized.is_ok(),

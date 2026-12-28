@@ -327,12 +327,14 @@ never duplicates the logic, and the crate is not coupled to any consumer name.
    |:----:|:-------------------------- |:------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
    | `0`  | `PASSED`                   | Mean-change CI within the noise band for every expected benchmark.                                                                                                                               |
    | `1`  | `MISSING_BASELINE`         | No persisted fingerprint/baseline for the current environment (`compare`).                                                                                                                       |
-   | `1`  | `INCOMPARABLE_ENVIRONMENT` | Fingerprint drifted from the persisted baseline.                                                                                                                                                 |
+   | `1`  | `INCOMPARABLE_ENVIRONMENT` | Fingerprint drifted from the persisted baseline (`compare`).                                                                                                                                      |
    | `1`  | `BASELINE_COVERAGE_GAP`    | Executed/expected benchmark without a saved baseline series.                                                                                                                                     |
    | `1`  | `REGRESSION_DETECTED`      | Mean-change CI entirely above the noise band.                                                                                                                                                    |
    | `2`  | `UNSTABLE_BASELINE`        | Baseline unstable under `--strict-stability`; also usage errors (unknown subcommand/flag, malformed argument).                                                                                   |
    | `3`  | `REGRESSION_BLIND`         | `GAP`: missing comparison artifact or unexecuted expected id (`verdict`); also no isolated CPU under `pick-core --require-isolated`, and a missing baseline in `run --check` without `--strict`. |
    | `4`  | `MISSING_BASELINE`         | `FAIL` of `run --check --strict` when no baseline exists.                                                                                                                                        |
+   | `5`  | `INCOMPARABLE_ENVIRONMENT` | `FAIL` of `run --check --strict` when host/toolchain/governor drifted from baseline fingerprint.                                                                                                  |
+   | `6`  | `INCOMPARABLE_ENVIRONMENT` | `GAP`: fingerprint drifted in `run --check` without `--strict` (`perf-incomparable-environment`).                                                                                                |
 
    Optional controls: `--abs-noise-floor-ns`, `--check-stability`,
    `--strict-stability`, `--confirm-regressions` and `--json`.

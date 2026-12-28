@@ -170,7 +170,7 @@ fn test_guard_detects_forbidden_call_in_synthetic_snippet() {
 fn test_guard_ignores_comments_referencing_forbidden_symbol() {
     let synthetic_clean_with_comments = r#"
     pub unsafe fn process_block_internal<M: SimdMath>(&mut self, ctx: WavenetProcessContext<'_>) {
-        // NUNCA usar process_dual_frame_with_mixin como laço principal
+        // NEVER use process_dual_frame_with_mixin as the primary loop
         /// Doc comment process_dual_frame_with_mixin
         /* Block comment process_dual_frame_with_mixin */
         * continuation process_dual_frame_with_mixin

@@ -3,7 +3,7 @@
 # Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
 # dynamic-audit.sh — Out-of-band Miri, ASan, TSan and Fuzz dynamic audit. Classe D.
 # Uso: utils/dynamic-audit.sh [--only <fase[,…]>] [--fuzz-seconds <n>]
-# Orçamento: 260  # +30: cargo-fuzz loop; +30: assert_miri_many_seeds + llvm-symbolizer
+# Orçamento: 290  # +20: sequential multi-seed Miri verification (preemption active) and TSan testing/rt-hardening features
 set -x; PS4='+ ${BASH_SOURCE##*/}:${LINENO}: '
 set -eEuo pipefail
 cd "$(dirname "$0")/.."
@@ -97,29 +97,34 @@ run_logged_phase() {
   emit "PHASE: $label PASS log=$log"
 }
 
-assert_miri_many_seeds() {
-  local log="$1" min="$2" clean max_p
-  clean="$(sed -E 's/\x1b\[[0-9;]*[A-Za-z]//g' "$log")"
-  grep -qE 'Trying seed: [0-9]+' <<<"$clean" || return 1
-  grep -qE 'test result: FAILED' <<<"$clean" && return 1
-  max_p="$(grep -oE '[0-9]+ passed;' <<<"$clean" | awk '{if ($1+0 > m) m=$1+0} END {print m+0}')"
-  [ "${max_p:-0}" -ge "$min" ]
-}
-
 run_miri_target() {
   local label="$1" min="$2" extra="$3"
   shift 3
   local base_miriflags="-Zmiri-disable-isolation -Zmiri-strict-provenance"
-  if [[ "$extra" == *-Zmiri-many-seeds* ]]; then
-    local log="$LOG_DIR/dynamic-audit-${label}.log" rc=0 trc=0
+  if [[ "$extra" =~ -Zmiri-many-seeds=([0-9]+)\.\.([0-9]+) ]]; then
+    local s_start="${BASH_REMATCH[1]}" s_end="${BASH_REMATCH[2]}"
+    local cleaned_extra="${extra//-Zmiri-many-seeds=${s_start}..${s_end}/}"
+    cleaned_extra="$(printf '%s' "$cleaned_extra" | tr -s ' ' | sed -E 's/^ //; s/ $//')"
+    [ "$s_end" -gt "$s_start" ] || fail_closed 1 "$label" "invalid seed range ${s_start}..${s_end}"
+    local log="$LOG_DIR/dynamic-audit-${label}.log" seed_log rc trc seed
+    seed_log="$(mktemp "${TMPDIR:-/tmp}/nam-miri-seed-XXXXXX")"
+    : > "$log"
     PHASE_NAME="$label"; emit "PHASE: $label"
-    set +e; trap - ERR
-    env MIRIFLAGS="${base_miriflags}${extra:+ $extra}" CARGO_BUILD_WARNINGS=allow \
-      cargo +nightly miri test "$@" -- --quiet 2>&1 | tee "$log"; rc=${PIPESTATUS[0]} trc=${PIPESTATUS[1]}
-    set -e; trap 'trap_fail $?' ERR
-    [ "$trc" -eq 0 ] || fail_closed "$trc" "log-$label" "tee failed log=$log"
-    [ "$rc" -eq 0 ] || fail_closed 1 "$label" "log=$log"
-    assert_miri_many_seeds "$log" "$min" || fail_closed 1 "$label" "log=$log (expected >= $min passed tests across seeds)"
+    for ((seed = s_start; seed < s_end; seed++)); do
+      rc=0; trc=0
+      printf '=== %s seed %d ===\n' "$label" "$seed" | tee -a "$log"
+      set +e; trap - ERR
+      env MIRIFLAGS="${base_miriflags}${cleaned_extra:+ $cleaned_extra} -Zmiri-seed=$seed" CARGO_BUILD_WARNINGS=allow \
+        cargo +nightly miri test "$@" -- --quiet 2>&1 | tee "$seed_log"; rc=${PIPESTATUS[0]} trc=${PIPESTATUS[1]}
+      set -e; trap 'trap_fail $?' ERR
+      cat "$seed_log" >> "$log" || true
+      if [ "$trc" -ne 0 ]; then rm -f "$seed_log"; fail_closed "$trc" "log-$label" "tee failed log=$log"; fi
+      if [ "$rc" -ne 0 ]; then rm -f "$seed_log"; fail_closed 1 "$label" "seed=$seed failed log=$log"; fi
+      if ! assert_ran_tests "$seed_log" "$min"; then
+        rm -f "$seed_log"; fail_closed 1 "$label" "seed=$seed log=$log (expected >= $min passed tests)"
+      fi
+    done
+    rm -f "$seed_log"
     emit "PHASE: $label PASS log=$log"
     return 0
   fi
@@ -137,7 +142,7 @@ phase_miri() {
 
   # Minimums calibrated against real runs. dsp::limiter has no unsafe and takes
   # ~46 min under Miri, so it is covered by ASan instead of Miri.
-  run_miri_target "miri-gc-overflow"         1  "-Zmiri-ignore-leaks -Zmiri-preemption-rate=0" --locked --test perf_soak test_overflow_concurrent_push_drain_small
+  run_miri_target "miri-gc-overflow"         1  "-Zmiri-ignore-leaks -Zmiri-many-seeds=0..4"   --locked --test perf_soak test_overflow_concurrent_push_drain_small
   run_miri_target "miri-spsc"                42 "-Zmiri-ignore-leaks -Zmiri-many-seeds=0..4"   --locked --lib common::spsc
   run_miri_target "miri-spsc-tb"             42 "-Zmiri-ignore-leaks -Zmiri-tree-borrows"      --locked --lib common::spsc
   run_miri_target "miri-bridge"              10 "-Zmiri-many-seeds=0..4"                       --locked --lib dsp::pipeline::bridge
@@ -164,19 +169,25 @@ phase_asan() {
   require_nightly rust-src || fail_closed $? "asan-preflight" "missing nightly/rust-src"
   local host_triple asan_flags asan_opts
   host_triple="$(rustc +nightly -vV | sed -n 's/^host: //p')"
-  asan_flags="${ARCH_FLAGS:+$ARCH_FLAGS }-Zsanitizer=address -Copt-level=1 -Cdebuginfo=1 -Cforce-frame-pointers=yes"
+  asan_flags="${ARCH_FLAGS:+$ARCH_FLAGS }-Zsanitizer=address -Copt-level=1 -Cdebug-assertions=on -Cdebuginfo=1 -Cforce-frame-pointers=yes"
   asan_opts="detect_leaks=1:detect_stack_use_after_return=1:strict_string_checks=1:check_initialization_order=1:strict_init_order=1:halt_on_error=1:abort_on_error=1"
   local lsan_opts=""
   [ -f "$PWD/utils/lsan-suppressions.txt" ] && lsan_opts="suppressions=$PWD/utils/lsan-suppressions.txt"
   export CARGO_TARGET_DIR="$PWD/target/dynamic-audit/asan"
-  run_logged_phase "asan" 2600 env \
-    CARGO_BUILD_WARNINGS=allow \
-    RUSTFLAGS="$asan_flags" \
-    ASAN_OPTIONS="$asan_opts" \
-    ${SYM_BIN:+ASAN_SYMBOLIZER_PATH="$SYM_BIN"} \
-    ${lsan_opts:+LSAN_OPTIONS="$lsan_opts"} \
-    cargo +nightly test --locked -Zbuild-std --target "$host_triple" \
-      --lib --tests --features testing,rt-hardening --no-fail-fast
+  run_asan_target() {
+    local label="$1" min="$2"; shift 2
+    run_logged_phase "$label" "$min" env \
+      CARGO_BUILD_WARNINGS=allow \
+      RUSTFLAGS="$asan_flags" \
+      ASAN_OPTIONS="$asan_opts" \
+      ${SYM_BIN:+ASAN_SYMBOLIZER_PATH="$SYM_BIN"} \
+      ${lsan_opts:+LSAN_OPTIONS="$lsan_opts"} \
+      cargo +nightly test --locked -Zbuild-std --target "$host_triple" \
+        --features testing,rt-hardening,pinned --no-fail-fast "$@"
+  }
+  run_asan_target "asan"                  2600 --lib --tests
+  run_asan_target "asan-concurrency-soak" 6    --test perf_soak concurrency_stress:: -- --include-ignored
+  run_asan_target "asan-bridge-overflow"  1    --test perf_soak test_dsp_bridge_skip_on_overflow -- --include-ignored
 }
 
 phase_tsan() {
@@ -187,7 +198,7 @@ phase_tsan() {
   require_nightly rust-src || fail_closed $? "tsan-preflight" "missing nightly/rust-src"
   local host_triple tsan_flags tsan_opts
   host_triple="$(rustc +nightly -vV | sed -n 's/^host: //p')"
-  tsan_flags="${ARCH_FLAGS:+$ARCH_FLAGS }-Zsanitizer=thread -Copt-level=1 -Cdebuginfo=1 -Cforce-frame-pointers=yes"
+  tsan_flags="${ARCH_FLAGS:+$ARCH_FLAGS }-Zsanitizer=thread -Copt-level=1 -Cdebug-assertions=on -Cdebuginfo=1 -Cforce-frame-pointers=yes"
   tsan_opts="halt_on_error=1:second_deadlock_stack=1:history_size=7"
   if [ -f "$PWD/utils/tsan-suppressions.txt" ]; then
     tsan_opts="${tsan_opts}:suppressions=$PWD/utils/tsan-suppressions.txt"
@@ -201,11 +212,13 @@ phase_tsan() {
       TSAN_OPTIONS="$tsan_opts" \
       ${SYM_BIN:+TSAN_SYMBOLIZER_PATH="$SYM_BIN"} \
       setarch "$HOST_ARCH" -R cargo +nightly test --locked -Zbuild-std \
-        --target "$host_triple" --no-fail-fast "$@"
+        --target "$host_triple" --features testing,rt-hardening --no-fail-fast "$@"
   }
   run_tsan_target "tsan-spsc"             49 --lib common::spsc
-  run_tsan_target "tsan-bridge"           10 --lib dsp::pipeline::bridge
+  run_tsan_target "tsan-bridge"           11 --lib dsp::pipeline::bridge -- --include-ignored
   run_tsan_target "tsan-perf-soak"        7  --test perf_soak
+  run_tsan_target "tsan-concurrency-soak" 6  --test perf_soak concurrency_stress:: -- --include-ignored
+  run_tsan_target "tsan-bridge-overflow"  1  --test perf_soak test_dsp_bridge_skip_on_overflow -- --include-ignored
   run_tsan_target "tsan-pipeline-capture" 2  --test pipeline_capture_test
   run_tsan_target "tsan-pipeline-sri"     9  --test pipeline_sri_integration
   run_tsan_target "tsan-dev-primitives"   7  --test developer_primitives
@@ -221,6 +234,7 @@ phase_fuzz() {
   PHASE_NAME="fuzz-preflight"
   require_nightly fuzz rust-src || fail_closed $? "fuzz-preflight" "missing nightly/fuzz/rust-src"
   [ -f "fuzz/Cargo.toml" ] || fail_closed 2 "fuzz-preflight" "missing fuzz/Cargo.toml"
+  unset CARGO_TARGET_DIR
   local spec t dict_file seed_dir log rc trc
   for spec in fuzz_nam_json:nam_json.dict fuzz_namb:namb.dict fuzz_wav_ir:wav.dict fuzz_dsp_process_structured:; do
     t="${spec%%:*}"; dict_file="${spec#*:}"

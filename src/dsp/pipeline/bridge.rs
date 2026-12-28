@@ -79,7 +79,7 @@ impl Default for BridgeBuffer {
 ///
 /// Aligned to 128 bytes to avoid false-sharing between the two RT callbacks.
 ///
-/// # RT ordering invariants (R-6 / A8)
+/// # RT ordering invariants
 ///
 /// The lock-free protocol is sound **only** under the following ordering rules,
 /// which the reader/writer methods below implement and which host callers must

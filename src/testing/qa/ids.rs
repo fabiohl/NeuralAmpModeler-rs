@@ -454,7 +454,7 @@ pub static CANONICAL_FIDELITY_SPECS: &[CanonicalFidelitySpec] = &[
         id: "slim-a2-example@48000:live",
         label: "SlimmableContainer A2 Example (CH=3→6) C++ cross-reference @48000 Live",
         optional: false,
-        expects_f64_oracle: false,
+        expects_f64_oracle: true,
     },
     CanonicalFidelitySpec {
         id: "wavenet-a2-dyn-blended@48000:live",
@@ -680,13 +680,7 @@ pub static F64_ORACLE_FIXTURE_TABLE: &[(&str, &str)] = &[
     ),
     (
         "SlimmableContainer A2 Example (CH=3→6) C++ cross-reference",
-        // Deliberate: the contract's `esr_f64` baselines for the
-        // SlimmableContainer A2 Example and the A2-Lite family are IDENTICAL
-        // (1.82e-14) — the legacy bash `ESR_F64_MODEL_MAP` used the A2-Lite
-        // fixture for this family, and `--save` recorded its value. The
-        // golden catalog's `a2_example.nam` is a different fixture (CH=8)
-        // that the f64-oracle phase does not measure.
-        "wavenet_a2_lite.nam",
+        "a2_example.nam",
     ),
     (
         "WaveNet A2 Dynamic Gated (CH=8, gated layers 3/23) C++ cross-reference",
@@ -725,18 +719,11 @@ pub static F64_ORACLE_FIXTURE_TABLE: &[(&str, &str)] = &[
 /// Returns whether the f64-oracle fixture for `family` is a **substitute** for
 /// the model actually measured by the fidelity contract.
 ///
-/// The `f64` oracle now evaluates `SlimmableContainer` natively via
-/// `oracle_slimmable_container_forward` / `try_oracle_forward` (delegating to
-/// the active submodel's `f64` evaluator). However, the current contract JSON
-/// still joins `Container *`, `Container File *` and `SlimmableContainer`
-/// labels against the underlying A2 fixture baselines (`wavenet_a2_*.nam`)
-/// until an operator-owned `--save` records dedicated container baselines.
-/// That proxy value describes the substitute fixture and must never be
-/// presented as an independent container contract measurement.
+/// The `f64` oracle evaluates `SlimmableContainer` (`a2_example.nam`) natively via
+/// `oracle_slimmable_container_forward` / `try_oracle_forward`, so only legacy
+/// `Container *` / `Container File *` aliases still join onto substitute fixtures.
 pub fn f64_oracle_fixture_is_substitute(family: &str) -> bool {
-    family.starts_with("Container ")
-        || family.starts_with("Container File ")
-        || family.starts_with("SlimmableContainer")
+    family.starts_with("Container ") || family.starts_with("Container File ")
 }
 
 /// Family part of a contract fidelity label — everything before the

@@ -102,7 +102,7 @@ impl<T: Default> Default for Aligned64<T> {
 /// Layout (24 bytes): pointer + length + capacity. Zero overhead for standard allocations.
 /// For huge-page-backed variants, use `huge_alloc::HugePageVec` instead.
 ///
-/// `T: Copy` is a design invariant (F-10): this container allocates raw
+/// `T: Copy` is a design invariant: this container allocates raw
 /// contiguous memory and deallocates it in `Drop` **without** running
 /// per-element destructors (`drop_in_place`). Restricting `T` to `Copy` makes
 /// it impossible to store types with non-trivial `Drop` glue, so no element

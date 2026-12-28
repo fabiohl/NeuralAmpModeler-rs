@@ -35,7 +35,7 @@ pub(crate) const MAX_PLAUSIBLE_HEAD_SCALE: f32 = 100.0;
 /// `input_level_dbu`, `output_level_dbu`, `loudness`, and `head_scale` after
 /// parsing — for both `.nam` (JSON) and `.namb` (binary) paths. Non-finite or
 /// implausible values are rejected so they can never contaminate gain staging
-/// (`db_to_linear`) with NaN/Inf or zero gain (F-14).
+/// (`db_to_linear`) with NaN/Inf or zero gain.
 #[derive(Debug, Clone, Copy, PartialEq, thiserror::Error)]
 #[non_exhaustive]
 pub enum MetadataError {
@@ -74,7 +74,7 @@ pub enum MetadataError {
 }
 
 /// Validates float metadata fields (`input_level_dbu`, `output_level_dbu`, `loudness`,
-/// `head_scale`) for finiteness and plausible range (F-14).
+/// `head_scale`) for finiteness and plausible range.
 ///
 /// Weights already reject NaN/Inf element-by-element; metadata does not go
 /// through that path. A JSON value like `1e39` silently saturates to

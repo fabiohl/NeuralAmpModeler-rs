@@ -31,7 +31,7 @@ impl<const IN: usize, const OUT: usize, const K: usize> Conv1d<IN, OUT, K> {
     /// The causal tap read requires `frame_idx_* >= dilation * (K - 1)` for correct
     /// audio; that invariant is owned release-stable by the layer-state construction
     /// (`WaveNetLayerState::new`, see `common.rs`), and the kernel clamps the tap
-    /// offsets to the buffer start (F-01) so a violating caller still cannot produce
+    /// offsets to the buffer start so a violating caller still cannot produce
     /// an out-of-bounds read in release builds.
     ///
     /// # Portability Note (kept kernel)

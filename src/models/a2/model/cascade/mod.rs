@@ -81,7 +81,7 @@ impl WaveNetA2Cascade {
     ///
     /// The arrays must be ordered sequentially (array 0 first).
     ///
-    /// Fallible (H-05): buffer allocation failures propagate to the caller as
+    /// Fallible: buffer allocation failures propagate to the caller as
     /// `Err` instead of panicking on the loader path.
     pub fn try_new(
         arrays: Vec<WaveNetA2Dyn>,

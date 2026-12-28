@@ -278,7 +278,7 @@ pub(crate) fn ensure_finite_weights(weights: &[f32], method: &str) -> Result<(),
 /// Reads a contiguous slice of `n` f32 values from `weights[pos..]`,
 /// advancing `pos`. Returns an error with the label if out of bounds.
 ///
-/// Consistency hardening (F-RES2-07): the end offset uses `checked_add`, like
+/// Consistency hardening: the end offset uses `checked_add`, like
 /// the rest of the loader pipeline (`checked_arith`), instead of a bare
 /// `*pos + n`. No attack vector is known today (`n` derives from const tables
 /// or bounded group formulas), so this is hardening, not a defect fix — the

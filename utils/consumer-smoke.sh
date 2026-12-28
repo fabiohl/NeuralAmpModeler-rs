@@ -3,7 +3,7 @@
 # Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
 # consumer-smoke.sh — Contrato de consumidor externo sobre .crate extraído. Classe D.
 # Uso: utils/consumer-smoke.sh
-# Orçamento: 95
+# Orçamento: 105          # +10: fix errexit in subshell and verify packaged lib-tests and feature-gated benches
 # Extrai e compila os snippets no_run de README.md e src/lib.rs contra o .crate extraído, com e sem default features.
 set -x; PS4='+ ${BASH_SOURCE##*/}:${LINENO}: '
 set -euo pipefail
@@ -19,8 +19,9 @@ log="$LOG_DIR/consumer-smoke.log"
 d=$(mktemp -d "${TMPDIR:-/tmp}/nam-consumer-XXXXXX")
 trap 'rm -rf "$d"' EXIT
 rc=0
+set +e
 (
-  set -e
+  set -euo pipefail
   unset CARGO_TARGET_DIR || true
   pkg_args=(--locked --no-verify --target-dir "$d/pkg")
   [ -n "$(git status --porcelain 2>/dev/null || true)" ] && pkg_args+=(--allow-dirty)
@@ -72,12 +73,17 @@ rc=0
   done
   RUSTFLAGS="$host_f" cargo build --target "$host_t" || { echo "consumer link ($host_t): FAIL" >&2; exit 1; }
   cd "$crate_dir"
+  RUSTFLAGS="$host_f" cargo check --locked --lib --tests
+  RUSTFLAGS="$host_f" cargo check --locked --lib --tests --features testing
   RUSTFLAGS="$host_f" cargo check --locked --benches
+  RUSTFLAGS="$host_f" cargo check --locked --benches --features testing,fft-radix4-planner
   RUSTFLAGS="$host_f" cargo build --locked --examples
   RUSTFLAGS="$host_f" cargo run --locked --example synthetic_model
   RUSTFLAGS="$host_f" cargo run --locked --example cabsim
   RUSTFLAGS="$host_f" cargo run --locked --example math_activations
-) > "$log" 2>&1 || rc=$?
+) > "$log" 2>&1
+rc=$?
+set -e
 if [ "$rc" -ne 0 ]; then
   cat "$log" >&2 || true; FAILS+=("consumer-smoke"); emit "PHASE: consumer-smoke FAIL rc=$rc log=$log"; finish || true; exit 1
 fi

@@ -6,7 +6,7 @@
 //! Implements the "double-buffer" technique for contiguous SIMD access
 //! without circular wrap logic in the hot path.
 //!
-//! # Release-stable window invariant (R-2 / A5)
+//! # Release-stable window invariant
 //!
 //! The write position always satisfies `pos < TAPS_PER_PHASE`, which makes every
 //! `TAPS_PER_PHASE`-sample window starting at `pos` fully in-bounds
@@ -41,7 +41,7 @@ const DELAY_LINE_LEN: usize = TAPS_PER_PHASE * 2;
 /// is always contiguous — eliminating the need for circular wrap logic
 /// in the SIMD inner loop.
 ///
-/// R-2 / A5: the fields are private, so the invariant
+/// The fields are private, so the invariant
 /// `pos + TAPS_PER_PHASE <= DELAY_LINE_LEN` is owned release-stable by this
 /// module's own transitions (`new`/`push`/`clear`), not by caller discipline.
 /// See the module-level documentation for the full proof.
@@ -130,7 +130,7 @@ impl DelayLine {
 mod tests {
     use super::*;
 
-    /// A5 / R-2 — the module-owned invariant survives arbitrary push cycles in both
+    /// The module-owned invariant survives arbitrary push cycles in both
     /// debug and release: `pos` always wraps into `0..TAPS_PER_PHASE`, so the
     /// `window_ptr` read window `pos + TAPS_PER_PHASE` never exceeds the double
     /// buffer. `clear` restores the initial state.
@@ -171,7 +171,7 @@ mod tests {
         );
     }
 
-    /// A5 / R-2 — at the last legal write position the window reaches the last
+    /// At the last legal write position the window reaches the last
     /// element of the double buffer (exclusive end `pos + TAPS_PER_PHASE ==
     /// DELAY_LINE_LEN - 1`); the full `TAPS_PER_PHASE` read stays in bounds in both
     /// debug and release.
@@ -201,7 +201,7 @@ mod tests {
         }
     }
 
-    /// A5 / R-2 — release-only worst case: even if a module-internal bug drove `pos`
+    /// Release-only worst case: even if a module-internal bug drove `pos`
     /// to its maximum possible value (`TAPS_PER_PHASE`), the double buffer still
     /// yields a fully in-bounds read window (the second copy), never an out-of-bounds
     /// read. In debug the tripwire fires instead
@@ -230,7 +230,7 @@ mod tests {
         );
     }
 
-    /// A5 / R-2 — debug tripwire: the `debug_assert!` still fires when the write
+    /// Debug tripwire: the `debug_assert!` still fires when the write
     /// position is corrupted past `TAPS_PER_PHASE - 1` (module-internal mutation
     /// only; the fields are private). In release the same state is structurally
     /// impossible via the safe API and, if it ever occurred internally, the double

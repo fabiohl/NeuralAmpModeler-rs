@@ -8,7 +8,7 @@
 //! SlimmableContainer) resolve their rate from their children when they do
 //! not declare their own. The Rust loader mirrors that rule here so that a
 //! nested `Sequential`/`Container` never silently falls back to the 48 kHz
-//! engine default while a child declares a concrete rate (F-13/F-16, DEC-01b).
+//! engine default while a child declares a concrete rate.
 //!
 //! # Structural Guardrails (DoS hardening)
 //!

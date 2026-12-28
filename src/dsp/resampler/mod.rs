@@ -483,7 +483,7 @@ impl NamResampler {
     ///
     /// RT-safe: zero allocations. On bypass, copies directly.
     ///
-    /// **Non-overlap precondition (R-9 / A9):** `in_*` and `out_*` slices must
+    /// **Non-overlap precondition:** `in_*` and `out_*` slices must
     /// not overlap. The bypass path uses `copy_nonoverlapping`, which requires
     /// disjoint source/destination regions. Safe Rust guarantees this between
     /// `&[f32]` inputs and distinct `&mut [f32]` outputs; callers that reach the
@@ -516,7 +516,7 @@ impl NamResampler {
     ///
     /// RT-safe: zero allocations. On bypass, copies directly.
     ///
-    /// **Non-overlap precondition (R-9 / A9):** `in_*` and `out_*` slices must
+    /// **Non-overlap precondition:** `in_*` and `out_*` slices must
     /// not overlap. The bypass path uses `copy_nonoverlapping`, which requires
     /// disjoint source/destination regions. Safe Rust guarantees this between
     /// `&[f32]` inputs and distinct `&mut [f32]` outputs; callers that reach the
@@ -549,7 +549,7 @@ impl NamResampler {
     ///
     /// RT-safe: zero allocations. On bypass, copies directly.
     ///
-    /// **Non-overlap precondition (R-9 / A9):** `in_l`, `out_l` and `out_r`
+    /// **Non-overlap precondition:** `in_l`, `out_l` and `out_r`
     /// must not overlap. The bypass path uses `copy_nonoverlapping`, which
     /// requires disjoint source/destination regions. Safe Rust guarantees this
     /// between a `&[f32]` input and distinct `&mut [f32]` outputs; callers that
@@ -582,7 +582,7 @@ impl NamResampler {
     ///
     /// RT-safe: zero allocations. On bypass, copies directly.
     ///
-    /// **Non-overlap precondition (R-9 / A9):** `in_l`, `out_l` and `out_r`
+    /// **Non-overlap precondition:** `in_l`, `out_l` and `out_r`
     /// must not overlap. The bypass path uses `copy_nonoverlapping`, which
     /// requires disjoint source/destination regions. Safe Rust guarantees this
     /// between a `&[f32]` input and distinct `&mut [f32]` outputs; callers that

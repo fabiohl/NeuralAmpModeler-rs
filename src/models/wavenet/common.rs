@@ -46,7 +46,7 @@ pub struct WavenetProcessContext<'a> {
 
 /// Manages the buffer memory of a WaveNet cell.
 ///
-/// **Release-stable invariant (R-2 / A4 owner):** `buffer_start` is a
+/// **Release-stable invariant:** `buffer_start` is a
 /// construction-validated counter that always satisfies
 /// `buffer_start >= receptive_field_size`:
 /// - [`WaveNetLayerState::new`] returns `Err` when the initial
@@ -66,7 +66,7 @@ pub struct WavenetProcessContext<'a> {
 /// release-stable owner of the causal tap-read invariant
 /// `frame_idx >= dilation * (K - 1)` that the `conv1d*` kernels document as
 /// their correctness precondition (`conv1d.rs` / `conv1d_dual.rs`; the kernels
-/// also carry an F-01 `.max(0)` clamp so even a violating caller cannot read
+/// also carry a `.max(0)` clamp so even a violating caller cannot read
 /// out of bounds in release).
 ///
 /// 64B (cache line) alignment is sufficient because this struct lives exclusively
@@ -97,11 +97,11 @@ impl WaveNetLayerState {
     ///
     /// # Errors
     /// Returns `Err` when any intermediate size computation overflows `usize`
-    /// (checked arithmetic, F-RES2-03) or when the resolved `buffer_start`
+    /// (checked arithmetic) or when the resolved `buffer_start`
     /// lands below `receptive_field_size`. No `unwrap()`/`expect()` on this
     /// path: every product/difference that feeds the checked allocator
     /// (`MirroredBuffer::<f32>::new_aligned`, itself checked) is validated
-    /// first, so a hostile dimension rejected upstream (F-RES2-02) — or a
+    /// first, so a hostile dimension rejected upstream — or a
     /// direct caller with extreme values — can never wrap into a smaller
     /// buffer in release builds (overflow-checks off). For valid inputs the
     /// arithmetic is bit-identical to the previous unchecked version.

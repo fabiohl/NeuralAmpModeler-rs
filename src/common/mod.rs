@@ -26,7 +26,7 @@ pub(crate) const fn unlikely(b: bool) -> bool {
 /// Crossfade duration in milliseconds for level transitions
 /// (adaptive degradation FSM and slimmable container submodel swaps).
 ///
-/// Single source of truth (F-18): imported by `dsp::adaptive` and
+/// Single source of truth: imported by `dsp::adaptive` and
 /// `models::container`. Keep both consumers on this constant to prevent
 /// silent tuning drift.
 pub(crate) const CROSSFADE_DURATION_MS: f32 = 32.0;

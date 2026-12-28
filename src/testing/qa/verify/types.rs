@@ -70,6 +70,22 @@ impl PerformanceVerdict {
     }
 }
 
+/// Outcome of checking the current toolchain `rustc` version against a contract baseline.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RustcCompatibility {
+    /// Contract omitted `rustc` or the current report matches verbatim.
+    Match,
+    /// Both report and contract name concrete `rustc` versions that differ (advisory drift).
+    Drift {
+        /// Version recorded in the contract baseline.
+        contract: String,
+        /// Version observed in the current run.
+        report: String,
+    },
+    /// Contract specified a concrete `rustc` version, but the report missed or reported `unknown`.
+    MissingReport,
+}
+
 /// Full verify result of one contract+report pair.
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq)]
@@ -80,6 +96,8 @@ pub struct VerifyOutcome {
     pub provenance: ProvenanceVerdict,
     /// Performance domain verdict.
     pub performance: PerformanceVerdict,
+    /// Non-blocking `rustc` version drift `(contract, report)` detected in performance provenance.
+    pub rustc_drift: Option<(String, String)>,
     /// NAMCore vs f64 oracle divergences requiring human review.
     pub review_required: u32,
     /// Per-contract-entry fidelity checks (render material).

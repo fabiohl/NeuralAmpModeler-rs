@@ -291,6 +291,11 @@ fn render_outcome(
     if fidelity_only {
         out.push_str("  PERFORMANCE: NOT_VERIFIED (skipped in fidelity-only mode)\n");
     } else {
+        if let Some((expected, actual)) = &outcome.rustc_drift {
+            out.push_str(&format!(
+                "  WARN: rustc_drift contract=\"{expected}\" current=\"{actual}\"\n"
+            ));
+        }
         match outcome.performance {
             PerformanceVerdict::Ok => out.push_str("  PERFORMANCE: OK\n"),
             PerformanceVerdict::NotVerified => {

@@ -930,7 +930,7 @@ pub fn get_calibrated_threshold(
         // --- WaveNet Standard (CH=16) ---
         // Measured: SNR=134.6 dB (live v1), SNR=123.0 dB (v2 worst @ 88.2 kHz), ESR=4.99e-13,
         // MRSTFT near-zero (near-bit-exact, gate=0.05 conservative)
-        // pós-nuke f32. Floor: SNR - 18 dB margin from v2 worst, ESR factor ~60x
+        // post-change f32. Floor: SNR - 18 dB margin from v2 worst, ESR factor ~60x
         "BossWN-standard" | "wavenet_standard" => {
             let snr_db = 105.0;
             Some((Some(snr_to_mse(snr_db)), snr_db, Some(3.0e-11), Some(0.05)))
@@ -938,7 +938,7 @@ pub fn get_calibrated_threshold(
         // --- WaveNet Feather (CH=8) ---
         // Measured: SNR=133.1 dB (live v1), SNR=117.6 dB (v2 worst @ 192 kHz), ESR=1.74e-12,
         // MRSTFT near-zero (near-bit-exact, gate=0.05 conservative)
-        // pós-nuke f32. Floor: SNR - 17 dB margin from v2 worst, ESR factor ~57x
+        // post-change f32. Floor: SNR - 17 dB margin from v2 worst, ESR factor ~57x
         "BossWN-feather" | "wavenet_feather" => {
             let snr_db = 100.0;
             Some((Some(snr_to_mse(snr_db)), snr_db, Some(1.0e-10), Some(0.05)))
@@ -946,7 +946,7 @@ pub fn get_calibrated_threshold(
         // --- WaveNet Nano (CH=4) ---
         // Measured: SNR=132.0 dB (live v1), SNR=114.6 dB (v2 worst @ 192 kHz), ESR=3.46e-12,
         // MRSTFT near-zero (near-bit-exact, gate=0.05 conservative)
-        // pós-nuke f32. Floor: SNR - 19 dB margin from v2 worst, ESR factor ~87x
+        // post-change f32. Floor: SNR - 19 dB margin from v2 worst, ESR factor ~87x
         "BossWN-nano" | "wavenet_nano" => {
             let snr_db = 95.0;
             Some((Some(snr_to_mse(snr_db)), snr_db, Some(3.0e-10), Some(0.05)))
@@ -954,7 +954,7 @@ pub fn get_calibrated_threshold(
         // --- WaveNet A1 Standard (Official) (CH=16) ---
         // Measured: SNR=123.4 dB (live v1), SNR=101.8 dB (v2 worst @ 192 kHz), ESR=6.62e-11,
         // MRSTFT near-zero (near-bit-exact, gate=0.05 conservative)
-        // pós-nuke f32. Floor: SNR - 16 dB margin from v2 worst, ESR factor ~45x
+        // post-change f32. Floor: SNR - 16 dB margin from v2 worst, ESR factor ~45x
         "wavenet_a1_standard" => {
             let snr_db = 85.0;
             Some((Some(snr_to_mse(snr_db)), snr_db, Some(3.0e-9), Some(0.05)))

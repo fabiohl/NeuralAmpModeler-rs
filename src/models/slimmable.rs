@@ -64,8 +64,8 @@
 //! single-precision sliced-vs-prefix-masked equivalence oracles (an independent C++
 //! cross-check; the in-tree oracle is not a double-precision reference).
 //!
-//! Slicing strictly **reduces** channel width down from the full loaded model ("só reduz,
-//! nunca amplia"). Re-expanding beyond the currently sliced channel width requires reloading
+//! Slicing strictly **reduces** channel width down from the full loaded model (shrink-only,
+//! never expands). Re-expanding beyond the currently sliced channel width requires reloading
 //! or cloning from the retained full-capacity model (see `clone_wavenet_for_slimmable_storage`).
 
 /// Trait for models that can dynamically scale quality/complexity at runtime

@@ -37,7 +37,7 @@ pub(crate) const MIN_IR_SAMPLE_RATE: u32 = 4_000;
 /// Maximum IR sample rate for stability and reasonable mem usage (384 kHz).
 pub(crate) const MAX_IR_SAMPLE_RATE: u32 = 384_000;
 
-/// Safety cap on the number of RIFF chunks scanned by [`find_chunk`] (F-20).
+/// Safety cap on the number of RIFF chunks scanned by [`find_chunk`].
 ///
 /// Zero-sized junk chunks advance the scan by only 8 bytes each, so a hostile
 /// file (up to [`MAX_IR_FILE_SIZE`]) could otherwise force ~134 M scan
@@ -391,7 +391,7 @@ fn riff_end(data: &[u8]) -> io::Result<usize> {
 ///
 /// Returns `Some((data_offset, data_size))` where `data_offset` points to the
 /// chunk's payload, or `None` if not found, if the scan exceeded
-/// [`MAX_CHUNKS_SCANNED`] iterations (junk-chunk DoS guard — F-20), if a chunk
+/// [`MAX_CHUNKS_SCANNED`] iterations (junk-chunk DoS guard), if a chunk
 /// header or payload crosses the declared container end, or if the matched
 /// chunk declares a payload that does not fit in `[start_offset, end)`.
 ///

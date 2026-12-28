@@ -121,7 +121,7 @@ impl<const COND: usize, const CH: usize, const K: usize> WaveNetLayer<COND, CH, 
     /// # Safety
     /// Math dispatch via pointer to inlined intrinsic functions.
     ///
-    /// # RT-safety (F-10)
+    /// # RT-safety
     /// The audio hot-path is 100% panic-free: the previous `assert!(...)` with
     /// `format!` allocations were removed. `num_frames` is clamped defensively
     /// to the scratch capacities, so an oversized frame count is truncated

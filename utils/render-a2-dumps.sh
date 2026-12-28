@@ -83,7 +83,11 @@ tail -c +45 "$TMP_RENDER" | cmp -s - <(dd if="$GOLDEN" bs=4 skip=$n count="$n" 2
   || vernier "render does not reproduce golden_wavenet_a2_max.bin"
 echo "✓ RENDER REPRODUCED GOLDEN byte-identically ($n frames)"
 
-(cd "$OUT_DIR" && sha256sum "${DUMPS[@]}") | tee "$OUT_DIR/SHA256SUMS"
+if command -v sha256sum >/dev/null 2>&1; then
+  (cd "$OUT_DIR" && sha256sum "${DUMPS[@]}") | tee "$OUT_DIR/SHA256SUMS"
+else
+  (cd "$OUT_DIR" && shasum -a 256 "${DUMPS[@]}") | tee "$OUT_DIR/SHA256SUMS"
+fi
 echo "Dumps ready: $OUT_DIR"
 echo "Disposable instrumented tree: $VENDOR"
 DONE=1; finish

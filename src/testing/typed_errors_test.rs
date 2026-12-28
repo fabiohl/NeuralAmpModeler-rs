@@ -34,13 +34,17 @@ fn parse_errors_keep_input_and_message() {
         "invalid long-suite status 'BOGUS' (expected one of: PASSED, FAILED, SKIPPED, INCONCLUSIVE, SKIP_CAPABILITY, NOT_RUN, SIMULATED, COMPLETED_WITH_GAPS)"
     );
 
+    assert_eq!(
+        "INCOMPARABLE_ENVIRONMENT".parse::<LongReason>(),
+        Ok(LongReason::IncomparableEnvironment)
+    );
     let Err(reason) = "BOGUS".parse::<LongReason>() else {
         panic!("unknown reason must fail");
     };
     assert_eq!(reason, ParseLongReasonError("BOGUS".to_string()));
     assert_eq!(
         reason.to_string(),
-        "invalid long-suite reason 'BOGUS' (expected one of: GENERATOR_DRIFT, MISSING_BASELINE, TEST_FAILURE, TIMEOUT, PREFLIGHT_FAILURE)"
+        "invalid long-suite reason 'BOGUS' (expected one of: GENERATOR_DRIFT, MISSING_BASELINE, INCOMPARABLE_ENVIRONMENT, TEST_FAILURE, TIMEOUT, PREFLIGHT_FAILURE)"
     );
 }
 

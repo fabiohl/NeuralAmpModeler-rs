@@ -319,14 +319,14 @@ impl OversampleEngine {
     /// `output` must have room for `input.len() * factor.multiplier()` samples.
     /// Returns number of oversampled samples written.
     ///
-    /// **Non-overlap precondition (R-9 / A9):** `input` and `output` must not
+    /// **Non-overlap precondition:** `input` and `output` must not
     /// overlap. When oversampling is bypassed (`OversampleFactor::Off`), this
     /// method copies with `copy_nonoverlapping`, whose contract requires the
     /// source and destination regions to be disjoint. Safe Rust guarantees this
     /// between a `&[f32]` and a distinct `&mut [f32]`; callers that reach the
     /// buffers through raw pointers (FFI/host) must uphold it themselves.
     ///
-    /// Fail-closed (F-05): the output capacity contract is enforced in release
+    /// Fail-closed: the output capacity contract is enforced in release
     /// builds, not just by `debug_assert!`. When `output` is smaller than
     /// required, the processed input is clamped so the stages never write past
     /// `output`, and `RT_STATUS_HOST_CONTRACT_VIOLATION` is raised when
@@ -382,14 +382,14 @@ impl OversampleEngine {
     /// `output` must have room for `input.len() / factor.multiplier()` samples.
     /// Returns number of native-rate samples written.
     ///
-    /// **Non-overlap precondition (R-9 / A9):** `input` and `output` must not
+    /// **Non-overlap precondition:** `input` and `output` must not
     /// overlap. When oversampling is bypassed (`OversampleFactor::Off`), this
     /// method copies with `copy_nonoverlapping`, whose contract requires the
     /// source and destination regions to be disjoint. Safe Rust guarantees this
     /// between a `&[f32]` and a distinct `&mut [f32]`; callers that reach the
     /// buffers through raw pointers (FFI/host) must uphold it themselves.
     ///
-    /// Fail-closed (F-05): the output capacity contract is enforced in release
+    /// Fail-closed: the output capacity contract is enforced in release
     /// builds, not just by `debug_assert!`. When `output` is smaller than
     /// required, the processed input is clamped and
     /// `RT_STATUS_HOST_CONTRACT_VIOLATION` is raised when `rt_status` is

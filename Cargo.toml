@@ -6,6 +6,7 @@ version = "5.0.0"
 edition = "2024"
 rust-version = "1.99.0"
 autobins = false
+autobenches = false
 license = "Apache-2.0"
 repository = "https://github.com/fabiohl/NeuralAmpModeler-rs"
 documentation = "https://docs.rs/NeuralAmpModeler-rs"
@@ -130,10 +131,14 @@ required-features = ["fft-radix4-planner"]
 [[bench]]
 name = "math_bench"
 harness = false
+# Uses `neural_amp_modeler_rs::arch::simd` (gated behind `testing`).
+required-features = ["testing"]
 
 [[bench]]
 name = "gemv_bench"
 harness = false
+# Uses `neural_amp_modeler_rs::arch::simd` via `gemv/kernels.rs` (gated behind `testing`).
+required-features = ["testing"]
 
 [[bench]]
 name = "linear"

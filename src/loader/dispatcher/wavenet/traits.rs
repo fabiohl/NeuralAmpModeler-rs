@@ -18,7 +18,7 @@ pub(crate) trait ConvWeightsOutput: Sized {
     /// Fail-closed: returns an error (never panics) when the weights buffer is
     /// sub-dimensioned for the SIMD-interleaved layout, or — for runtime-
     /// dimensional kernels — when `k_size` is out of the supported
-    /// `1..=MAX_KERNEL` range (F-01).
+    /// `1..=MAX_KERNEL` range.
     fn from_parts(
         weights: AlignedVec<f32>,
         bias: AlignedVec<f32>,

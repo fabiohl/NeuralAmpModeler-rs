@@ -51,14 +51,7 @@ impl Drop for TempFileGuard {
 }
 
 fn find_namcore_render_bin() -> Option<PathBuf> {
-    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let candidates = [
-        manifest_dir.join("build/namcore_render/tools/render"),
-        manifest_dir.join("build/namcore_render/Release/render"),
-        manifest_dir.join("build/namcore_render/Debug/render"),
-        manifest_dir.join("build/namcore_render/render"),
-    ];
-    candidates.into_iter().find(|p| p.exists() && p.is_file())
+    neural_amp_modeler_rs::testing::fixtures::find_namcore_render_bin()
 }
 
 #[expect(

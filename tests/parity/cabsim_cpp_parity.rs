@@ -177,7 +177,7 @@ fn compare_golden_cpp(scenario: &CppScenario) {
 // ── Tests ──
 
 #[test]
-#[ignore = "long: validação cruzada C++ de cabsim (requer golden binaries)"]
+#[ignore = "long: C++ cabsim cross-validation (requires golden binaries)"]
 fn cross_validate_cabsim_cpp_short() {
     compare_golden_cpp(&CppScenario {
         label: "short",
@@ -192,7 +192,7 @@ fn cross_validate_cabsim_cpp_short() {
 }
 
 #[test]
-#[ignore = "long: validação cruzada C++ de cabsim (requer golden binaries)"]
+#[ignore = "long: C++ cabsim cross-validation (requires golden binaries)"]
 fn cross_validate_cabsim_cpp_medium() {
     compare_golden_cpp(&CppScenario {
         label: "medium",
@@ -207,7 +207,7 @@ fn cross_validate_cabsim_cpp_medium() {
 }
 
 #[test]
-#[ignore = "long: validação cruzada C++ de cabsim (requer golden binaries)"]
+#[ignore = "long: C++ cabsim cross-validation (requires golden binaries)"]
 fn cross_validate_cabsim_cpp_long() {
     compare_golden_cpp(&CppScenario {
         label: "long",

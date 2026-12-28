@@ -413,7 +413,7 @@ mod block_tests {
             .. ProptestConfig::with_cases(2_000)
         })]
         #[test]
-        #[ignore = "long: proptest de tamanhos aleatórios de bloco"]
+        #[ignore = "long: proptest over random block sizes"]
         fn test_random_block_sizes_proptest(size in 1..8192usize) {
             run_block_size_test(Some("BossWN-nano.nam"), size);
         }

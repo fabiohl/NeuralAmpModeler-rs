@@ -117,7 +117,7 @@ impl A2GroupedConv1d {
     /// or when a non-empty bias vector is supplied with `do_bias` disabled).
     /// The constructor is reachable from hostile `.nam` parsing (public loader
     /// path), so every violation is a typed `Err` — never `assert!`, which
-    /// would panic the host process in release builds too (F-RES2-01).
+    /// would panic the host process in release builds too.
     /// Rejection logging happens at the off-RT loader call site (this file also
     /// hosts the SIMD hot-path kernels, so no `log::` calls are allowed here).
     pub fn new(

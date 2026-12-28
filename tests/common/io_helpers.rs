@@ -479,14 +479,7 @@ pub fn process_in_blocks(
 /// absent the caller may skip an offline C++ parity check, but the absence of
 /// that evidence must be visible (never a silent green).
 pub fn namcore_render_bin() -> Option<PathBuf> {
-    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let candidates = [
-        manifest_dir.join("build/namcore_render/tools/render"),
-        manifest_dir.join("build/namcore_render/Release/render"),
-        manifest_dir.join("build/namcore_render/Debug/render"),
-        manifest_dir.join("build/namcore_render/render"),
-    ];
-    candidates.into_iter().find(|p| p.exists() && p.is_file())
+    neural_amp_modeler_rs::testing::fixtures::find_namcore_render_bin()
 }
 
 /// Returns `true` when environment variable `key` is explicitly set to `"1"`

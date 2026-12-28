@@ -192,7 +192,7 @@ fn rust_convert(in_rate: u32, out_rate: u32, mono: &[f32], linear: bool) -> Vec<
 }
 
 /// Streaming conversion split into variable callback-sized blocks (blocos
-/// variáveis), identical in shape to the production streaming path.
+/// lengths), identical in shape to the production streaming path.
 fn rust_convert_blocked(in_rate: u32, out_rate: u32, mono: &[f32], linear: bool) -> Vec<f32> {
     let mut res = if linear {
         NamResampler::new_linear(in_rate, out_rate)
@@ -1140,7 +1140,7 @@ fn test_s12_cross_engine_characterization() {
     }
 
     println!(
-        "PERCEPTUAL: GAP — A/B humano conforme docs/perceptual_validation.md indisponível nesta máquina"
+        "PERCEPTUAL: GAP — human A/B listening test per docs/perceptual_validation.md unavailable on this machine"
     );
     for l in &lines {
         println!("// Measured: {l}");

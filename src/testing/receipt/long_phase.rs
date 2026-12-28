@@ -114,7 +114,8 @@ impl std::fmt::Display for LongPhaseStatus {
 ///
 /// The human summary and the strict validator use this instead of re-reading
 /// phase logs, so a failure is explained by its cause (generator drift,
-/// missing baseline, timeout, …) rather than by a free-form string.
+/// missing baseline, incomparable environment, timeout, …) rather than by a
+/// free-form string.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum LongReason {
@@ -122,6 +123,8 @@ pub enum LongReason {
     GeneratorDrift,
     /// The performance baseline required by the phase is absent.
     MissingBaseline,
+    /// The current host, toolchain, or governor is incompatible with the baseline.
+    IncomparableEnvironment,
     /// The phase executed tests and at least one failed.
     TestFailure,
     /// The phase exceeded its timeout.
@@ -136,6 +139,7 @@ impl LongReason {
         match self {
             LongReason::GeneratorDrift => "GENERATOR_DRIFT",
             LongReason::MissingBaseline => "MISSING_BASELINE",
+            LongReason::IncomparableEnvironment => "INCOMPARABLE_ENVIRONMENT",
             LongReason::TestFailure => "TEST_FAILURE",
             LongReason::Timeout => "TIMEOUT",
             LongReason::PreflightFailure => "PREFLIGHT_FAILURE",
@@ -146,7 +150,7 @@ impl LongReason {
 /// Error returned when parsing an unrecognized long-suite reason name.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error(
-    "invalid long-suite reason '{0}' (expected one of: GENERATOR_DRIFT, MISSING_BASELINE, TEST_FAILURE, TIMEOUT, PREFLIGHT_FAILURE)"
+    "invalid long-suite reason '{0}' (expected one of: GENERATOR_DRIFT, MISSING_BASELINE, INCOMPARABLE_ENVIRONMENT, TEST_FAILURE, TIMEOUT, PREFLIGHT_FAILURE)"
 )]
 pub struct ParseLongReasonError(pub String);
 
@@ -157,6 +161,7 @@ impl FromStr for LongReason {
         match s.trim() {
             "GENERATOR_DRIFT" => Ok(LongReason::GeneratorDrift),
             "MISSING_BASELINE" => Ok(LongReason::MissingBaseline),
+            "INCOMPARABLE_ENVIRONMENT" => Ok(LongReason::IncomparableEnvironment),
             "TEST_FAILURE" => Ok(LongReason::TestFailure),
             "TIMEOUT" => Ok(LongReason::Timeout),
             "PREFLIGHT_FAILURE" => Ok(LongReason::PreflightFailure),
@@ -353,9 +358,10 @@ pub fn is_preflight_id(phase_id: &str) -> bool {
 /// phase matrix itself is an invariant of `utils/tests-long.sh`.
 pub const PERFORMANCE_PHASE_IDS: [&str; 3] = ["phase5", "phase6", "phase8"];
 
-/// Phase ids that back the human `FIDELITY` verdict. Preflights whose object is
-/// provenance or packaging (`preflight-render`, `preflight-package`,
-/// `preflight-simd-probe`) are deliberately excluded: their failure is reported
-/// by `PROVENANCE`/the overall verdict, not as a fidelity failure.
-pub const FIDELITY_PHASE_IDS: [&str; 5] =
-    ["preflight-catalog", "phase1", "phase3", "phase4", "phase7"];
+/// Phase ids that back the human `FIDELITY` verdict (`preflight-catalog` and
+/// `phase1` catch-all). Structural/ISA/memory/concurrency phases (`phase3`
+/// `isa-codegen`, `phase4` `heap-audit`, `phase7` `loom`) and provenance/package
+/// preflights (`preflight-render`, `preflight-package`, `preflight-simd-probe`)
+/// are excluded here so their failures fail `OVERALL` without misreporting
+/// `FIDELITY: FAIL` when all fidelity suites pass.
+pub const FIDELITY_PHASE_IDS: [&str; 2] = ["preflight-catalog", "phase1"];

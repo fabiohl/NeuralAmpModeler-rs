@@ -54,6 +54,7 @@ mod types;
 use super::QualityContract;
 use fidelity::verify_fidelity_domain;
 use performance::verify_performance_domain;
+pub use performance::{check_rustc_compatibility, isa_family_incompatible};
 
 pub(crate) use report::parse_record_counts;
 pub use report::{
@@ -62,7 +63,8 @@ pub use report::{
 };
 pub use types::{
     FidelityCheck, FidelityOutcome, FidelityVerdict, MalformedReason, Metric, MetricCheck,
-    MetricOutcome, PerfCheck, PerfResult, PerformanceVerdict, ProvenanceVerdict, VerifyOutcome,
+    MetricOutcome, PerfCheck, PerfResult, PerformanceVerdict, ProvenanceVerdict,
+    RustcCompatibility, VerifyOutcome,
 };
 
 /// Mandatory fidelity phases: any status other than `PASS` fails the
@@ -106,7 +108,7 @@ pub fn verify_contract(contract: &QualityContract, report: &VerifyReport) -> Ver
         verify_fidelity_domain(contract, report);
     let fidelity_violations = phase_violations + entry_violations;
 
-    let (perf_checks, performance) = verify_performance_domain(contract, report);
+    let (perf_checks, performance, rustc_drift) = verify_performance_domain(contract, report);
 
     let fidelity = if provenance == ProvenanceVerdict::Fail {
         // D-06: stale fixtures cannot back either a green or a red fidelity
@@ -127,6 +129,7 @@ pub fn verify_contract(contract: &QualityContract, report: &VerifyReport) -> Ver
         fidelity,
         provenance,
         performance,
+        rustc_drift,
         review_required,
         fidelity_checks,
         perf_checks,

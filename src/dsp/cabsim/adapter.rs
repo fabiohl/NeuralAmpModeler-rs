@@ -236,7 +236,7 @@ impl CabSimAdapter {
     ///     [`process_in_place`](CabSimAdapter::process_in_place) to process a
     ///     single buffer in place.
     ///
-    /// # Host Contract Violations (F-03)
+    /// # Host Contract Violations
     ///
     /// During host quantum renegotiation a sub-block may exceed `partition_size`
     /// (or `input`/`output` lengths may disagree) before the new adapter arrives

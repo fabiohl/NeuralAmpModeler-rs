@@ -25,7 +25,7 @@ use super::model_loader::{BuildPlan, ChannelMode, ModelLoader, PrewarmPolicy};
 /// [`MAX_MODEL_BYTES`], and byte reading previously duplicated for `.nam`
 /// and `.namb` paths.
 ///
-/// Anti-TOCTOU (H-04): the file is opened **once** and read through
+/// Anti-TOCTOU: the file is opened **once** and read through
 /// `take(MAX_MODEL_BYTES + 1)`. The previous `stat` + `fs::read` sequence left
 /// a window where the file could grow past the cap between the two syscalls.
 fn read_and_validate_model_bytes(

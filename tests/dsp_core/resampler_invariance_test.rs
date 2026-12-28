@@ -135,18 +135,10 @@ fn process_fragmented(rs: &mut NamResampler, signal: &[f32], in_sr: u32, out_sr:
     output
 }
 
-// ── Test ───────────────────────────────────────────────────────────────────
+// ── Shared Runner ──────────────────────────────────────────────────────────
 
-#[test]
-#[ignore = "long: sweep / soak de reamostragem multirate"]
-fn test_resampler_block_invariance() {
-    let signal = generate_signal(SIGNAL_LEN, 12345);
-
-    let scenarios: &[(u32, u32, &str)] = &[
-        (44100, 48000, "44.1k→48k"),
-        (48000, 44100, "48k→44.1k"),
-        (96000, 48000, "96k→48k"),
-    ];
+fn run_block_invariance(signal_len: usize, scenarios: &[(u32, u32, &str)]) {
+    let signal = generate_signal(signal_len, 12345);
 
     for &(in_sr, out_sr, label) in scenarios {
         let mut rs_a = NamResampler::new(in_sr, out_sr).unwrap();
@@ -178,7 +170,7 @@ fn test_resampler_block_invariance() {
             .fold(0.0f32, f32::max);
 
         println!("--- Resampler Block Invariance ({label}) ---");
-        println!("Signal length:             {}", SIGNAL_LEN);
+        println!("Signal length:             {}", signal_len);
         println!("Output samples:            {} (mono)", out_a.len());
         println!("Max amplitude diff:        {:.6e}", max_diff);
         if let Some(pos) = first_divergence {
@@ -219,4 +211,27 @@ fn test_resampler_block_invariance() {
             f32::EPSILON
         );
     }
+}
+
+// ── Tests ──────────────────────────────────────────────────────────────────
+
+#[test]
+fn test_resampler_block_invariance_quick() {
+    run_block_invariance(
+        4_096,
+        &[(44100, 48000, "44.1k→48k"), (96000, 48000, "96k→48k")],
+    );
+}
+
+#[test]
+#[ignore = "long: sweep / soak de reamostragem multirate"]
+fn test_resampler_block_invariance() {
+    run_block_invariance(
+        SIGNAL_LEN,
+        &[
+            (44100, 48000, "44.1k→48k"),
+            (48000, 44100, "48k→44.1k"),
+            (96000, 48000, "96k→48k"),
+        ],
+    );
 }

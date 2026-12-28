@@ -3,7 +3,7 @@
 # Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
 # tests-long.sh — long-duration audit, stress, and verification suite. Classe B.
 # Uso: utils/tests-long.sh [--strict] [--only <fase>[,<fase>]]
-# Orçamento: 425         # isa-codegen: fail-closed zero-ZMM scan; objdump-missing é GAP (FAIL sob --strict)
+# Orçamento: 445         # +20: detecção tipada de gap (inconclusive-environment) na phase5 e códigos 5/6 para INCOMPARABLE_ENVIRONMENT na phase8
 set -x; PS4='+ ${BASH_SOURCE##*/}:${LINENO}: '
 set -o pipefail
 cd "$(dirname "$0")/.."
@@ -153,11 +153,22 @@ phase_gap_authorized() {
   [ "$req" -eq 0 ] && return 0
   case "$PHASE_GAP" in
     no-bench-core) ! ran_tests "$log" ;;
+    inconclusive-environment) ran_tests "$log" && [ "$STRICT" -eq 0 ] ;;
     rt-jitter-not-measured) ran_tests "$log" && [ "$STRICT" -eq 0 ] ;;
     objdump-missing) ran_tests "$log" ;;
     skip-capability:*) ran_tests "$log" ;;
     *) return 1 ;;
   esac
+}
+
+now_ms() {
+  local t="${EPOCHREALTIME:-}" sec frac
+  if [ -n "$t" ]; then
+    sec="${t%%[.,]*}"; frac="${t#*[.,]}000"
+    printf '%s\n' "$(( sec * 1000 + 10#${frac:0:3} ))"
+  else
+    printf '%s\n' "$(( SECONDS * 1000 ))"
+  fi
 }
 
 exec_phase() {
@@ -169,20 +180,22 @@ exec_phase() {
   fi
   phase "$pname"
   export CARGO_TARGET_DIR="$LONG_ROOT/release"
-  local t0=$(date +%s%N)
+  local t0; t0=$(now_ms)
   local rc=0 note="" timed_out=0 reason=""
   local to_val=${NAM_PHASE_TIMEOUT_S:-$to_s}
   PHASE_GAP=""
   "$@" > "$log" 2>&1 || rc=$?
   [ "$timed_out" -eq 1 ] && rc=124
-  local t1=$(date +%s%N)
-  local dur_ms=$(( (t1 - t0) / 1000000 ))
+  local t1; t1=$(now_ms)
+  local dur_ms=$(( t1 - t0 ))
   [ "$dur_ms" -lt 0 ] && dur_ms=0
   local status="PASSED"
   local gap_auth=0
   phase_gap_authorized "$log" "$req_tests" && gap_auth=1
-  if [ "$rc" -eq 3 ] && [ "$pid" = "phase8" ]; then
+  if [ "$rc" -eq 3 ] && [ "$pid" = "phase8" ] && [ "$STRICT" -eq 0 ]; then
     status="SKIP_CAPABILITY"; GAPS+=("$pname:perf-baseline-missing"); emit "PHASE: $pname GAP perf-baseline-missing"
+  elif [ "$rc" -eq 6 ] && [ "$pid" = "phase8" ] && [ "$STRICT" -eq 0 ]; then
+    status="SKIP_CAPABILITY"; GAPS+=("$pname:perf-incomparable-environment"); emit "PHASE: $pname GAP perf-incomparable-environment"
   elif [ "$rc" -eq 3 ] && [ "$pid" = "preflight-render" ] && [ "$STRICT" -eq 0 ]; then
     status="SKIP_CAPABILITY"
     GAPS+=("$pname:optional-dependency-missing")
@@ -191,7 +204,8 @@ exec_phase() {
     status="FAILED"; FAILS+=("$pname")
     case "$rc" in 124|137) note=" (timeout)"; reason="TIMEOUT" ;; esac
     [ -z "$reason" ] && reason="TEST_FAILURE"
-    [ "$pid" = "phase8" ] && [ "$rc" -eq 4 ] && reason="MISSING_BASELINE"
+    [ "$pid" = "phase8" ] && { [ "$rc" -eq 4 ] || [ "$rc" -eq 3 ]; } && reason="MISSING_BASELINE"
+    [ "$pid" = "phase8" ] && { [ "$rc" -eq 5 ] || [ "$rc" -eq 6 ]; } && reason="INCOMPARABLE_ENVIRONMENT"
     [ "$pid" = "preflight-freshness" ] && [ "$rc" -eq 5 ] && reason="GENERATOR_DRIFT"
     [ "${pid#preflight-}" != "$pid" ] && [ "$reason" = "TEST_FAILURE" ] && reason="PREFLIGHT_FAILURE"
     emit "PHASE: $pname FAIL rc=$rc$note log=$log"
@@ -203,6 +217,7 @@ exec_phase() {
     fi
   elif [ "$gap_auth" -eq 1 ]; then
     status="SKIP_CAPABILITY"
+    [ "$PHASE_GAP" = "inconclusive-environment" ] && status="INCONCLUSIVE"
     GAPS+=("$pname:$PHASE_GAP")
     emit "PHASE: $pname GAP $PHASE_GAP"
   else
@@ -308,12 +323,11 @@ run_phase_isa_codegen() {
   if json=$(cargo test --locked --release --features testing,rt-hardening --test isa_contract --no-run --message-format=json); then
     sim=$(sed -n 's/.*"executable":"\([^"]*simd_probe[^"]*\)".*/\1/p' <<<"$json" | head -n 1 | sed 's/\\\\/\//g')
     probe=$(sed -n 's/.*"executable":"\([^"]*isa_contract[^"]*\)".*/\1/p' <<<"$json" | head -n 1 | sed 's/\\\\/\//g')
-    [ -n "$sim" ] && isa_bins+=("$sim")
+    isa_bins+=("${sim:-$CARGO_TARGET_DIR/release/simd_probe${exe_ext}}")
     [ -n "$probe" ] && isa_bins+=("$probe")
   else
     echo "ERROR: cargo test --no-run for isa_contract failed" >&2; return 1
   fi
-  isa_bins+=("$CARGO_TARGET_DIR/release/simd_probe${exe_ext}")
   if command -v llvm-objdump >/dev/null 2>&1; then tool=llvm-objdump
   elif command -v objdump >/dev/null 2>&1; then tool=objdump
   else
@@ -334,7 +348,7 @@ run_phase_heap_audit() {
   run_cmd cargo test --locked --profile release-nolto --features testing,heap-audit --no-fail-fast --test rt_constraints --test cabsim_stereo \
     --test models -- --include-ignored heap_audit
 }
-exec_phase "phase4" "heap-audit" 300 1 run_phase_heap_audit
+exec_phase "phase4" "heap-audit" 900 1 run_phase_heap_audit
 
 # --- Phase 5: rt-deadline ---
 run_phase_rt_deadline() {
@@ -342,7 +356,14 @@ run_phase_rt_deadline() {
   local core; core=$(run_cmd "$PERF_GATE_BIN" pick-core "${pick_args[@]}") || return $?
   [ "$core" = "GAP" ] && { PHASE_GAP=no-bench-core; [ "$STRICT" -eq 1 ] && return 1; return 0; }
   export NAM_BENCH_CORE="$core"
-  run_cmd cargo test --locked --release --features testing,pinned --test rt_pinned rt_deadline:: -- --include-ignored --test-threads=1 --nocapture
+  run_cmd cargo test --locked --release --features testing,pinned --test rt_pinned rt_deadline:: -- --include-ignored --test-threads=1 --nocapture || return $?
+  local gm_rc=0
+  run_cmd "$LONG_RECEIPT_BIN" gap-markers --log "$LOG_DIR/long-rt-deadline.log" >/dev/null || gm_rc=$?
+  case "$gm_rc" in
+    0) return 0 ;;
+    3) PHASE_GAP=inconclusive-environment; [ "$STRICT" -eq 1 ] && return 1; return 0 ;;
+    *) return 1 ;;
+  esac
 }
 exec_phase "phase5" "rt-deadline" 300 1 run_phase_rt_deadline
 

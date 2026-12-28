@@ -39,7 +39,7 @@ if [ "$reconcile_rc" -ne 0 ]; then
   FAILS+=("cross-isa-reconcile"); emit "PHASE: cross-isa-reconcile FAIL rc=$reconcile_rc"
 else
   case "$reconcile_out" in
-    *CROSS_ISA_RECONCILED=*) ;;
+    *CROSS_ISA_RECONCILED=*) emit "PHASE: cross-isa-reconcile PASS" ;;
     *) gap "cross-isa-receipt-absent-or-mismatched" ;;
   esac
 fi

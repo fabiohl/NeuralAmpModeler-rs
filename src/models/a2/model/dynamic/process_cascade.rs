@@ -292,7 +292,7 @@ impl WaveNetA2Dyn {
     /// Copies condition output into this array's `condition_dsp_output` buffer
     /// so that `layer_forward_dispatch` can use it.
     ///
-    /// Fail-closed (F-10/H-05): this runs on the RT path and must never
+    /// Fail-closed: this runs on the RT path and must never
     /// allocate or panic. The destination is pre-allocated to
     /// `condition_size × max_buffer_size`; the copied frame count is clamped to
     /// both the destination and source capacities so a hostile/host-provided

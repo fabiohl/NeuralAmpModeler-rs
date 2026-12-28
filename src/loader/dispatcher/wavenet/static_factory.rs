@@ -275,8 +275,7 @@ fn parse_groups_field(
     Ok(groups)
 }
 
-/// Fail-closed divisibility validation for an A2-Dynamic `groups` field
-/// (F-RES2-01/F-RES2-06).
+/// Fail-closed divisibility validation for an A2-Dynamic `groups` field.
 ///
 /// `parse_groups_field` only bounds the value in range; a group count that
 /// does not exactly divide its reshape operands (`lhs`/`rhs` — the real

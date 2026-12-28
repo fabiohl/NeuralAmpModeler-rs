@@ -1068,7 +1068,7 @@ fn pair_bit_exact_vs_two_mono_adapters() {
     }
 }
 
-// ── process_block: driver de convolução particionada (bloco de tamanho arbitrário) ──
+// ── process_block: partitioned convolution driver (arbitrary block size) ──
 
 /// Reference stream for a given host block size: what a consumer runs today —
 /// each host block is sliced into `partition_size`-capped windows and each

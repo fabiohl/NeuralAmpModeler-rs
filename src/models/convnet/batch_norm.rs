@@ -79,7 +79,7 @@ pub(crate) fn validate_raw_batchnorm_params(
 
 /// Fail-closed frame count for the affine kernels.
 ///
-/// RT-safety (F-10): `frame * channel` overflow or a short `data` slice never
+/// RT-safety: `frame * channel` overflow or a short `data` slice never
 /// panics on the audio hot-path. The frame count is clamped to the frames that
 /// fit both `data` and the channel layout; callers return early when it is `0`.
 #[inline(always)]

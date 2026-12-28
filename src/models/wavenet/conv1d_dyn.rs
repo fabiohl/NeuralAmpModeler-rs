@@ -17,7 +17,7 @@ use crate::models::ModelError;
 
 /// Structure for causal 1D convolution with dynamic dimensions.
 ///
-/// **Layout invariant (F-16 / R-2):** the hot path reinterprets `weights` as
+/// **Layout invariant:** the hot path reinterprets `weights` as
 /// SIMD-interleaved `[f32; W]` blocks (`W == self.interleave_width`, 4/8/16),
 /// reading up to `out_ch.div_ceil(W) * W * in_ch * kernel` f32s. `weights`
 /// must therefore hold **at least** that SIMD-padded total. Prefer
@@ -62,11 +62,11 @@ impl Conv1dDyn {
     /// `Conv1dDyn`.
     ///
     /// This is the release-stable owner of the interleaved-weights padding
-    /// invariant (F-16 / R-2). The hot-path kernels derive their `[f32; W]`
+    /// invariant. The hot-path kernels derive their `[f32; W]`
     /// slices from `self.weights` for every output block
     /// `b < out_ch.div_ceil(W)` and every tap `k < kernel`, whose last element
     /// ends at `out_ch.div_ceil(W) * W * in_ch * kernel` (computed with checked
-    /// arithmetic, F-RES2-04); rejecting smaller buffers here keeps every
+    /// arithmetic); rejecting smaller buffers here keeps every
     /// `from_raw_parts` in the process methods
     /// structurally in bounds in release builds — no hot-path check is needed
     /// or performed.
@@ -81,7 +81,7 @@ impl Conv1dDyn {
     ///   through a fixed `MAX_KERNEL`-entry array;
     /// - `interleave_width` is not one of 4/8/16;
     /// - the padded size product `out_ch.div_ceil(W) * W * in_ch * kernel`
-    ///   overflows `usize` (checked, F-RES2-04 — never wraps in release);
+    ///   overflows `usize` (checked — never wraps in release);
     /// - `weights` holds fewer than the SIMD-padded total
     ///   `out_ch.div_ceil(W) * W * in_ch * kernel` f32s, which would make the
     ///   interleaved SIMD kernels read out of bounds on the hot path.
@@ -244,7 +244,7 @@ impl Conv1dDyn {
     /// `buffer_start >= receptive_field_size >= (kernel-1) * dilation`; see
     /// `common.rs`). A defensive `.max(0)` clamp keeps any residual violation
     /// in-bounds (no `usize` wrapping into a wild pointer), but only a caller
-    /// honoring the invariant produces correct audio (F-01).
+    /// honoring the invariant produces correct audio.
     #[inline(always)]
     pub unsafe fn process_single_frame<M: SimdMath>(
         &self,

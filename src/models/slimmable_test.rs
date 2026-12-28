@@ -580,7 +580,7 @@ fn test_f20_chain_head_and_seed_alignment() {
     }
 }
 
-/// (b) 2 arrays heterogêneos: buffer dimensions, chaining, and validation error cases.
+/// (b) 2 heterogeneous arrays: buffer dimensions, chaining, and validation error cases.
 #[test]
 fn test_heterogeneous_per_array_slicing_and_validations() {
     let dilations = [1, 2, 4];

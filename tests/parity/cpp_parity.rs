@@ -220,33 +220,7 @@ fn render_bin() -> PathBuf {
     if let Some(p) = render_bin_override() {
         return p;
     }
-    let build_dir = BUILD_DIR;
-    let mut bin = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    bin.push(build_dir);
-    bin.push("Release/render");
-    if !bin.exists() {
-        bin = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-        bin.push(build_dir);
-        bin.push("Debug/render");
-    }
-    if !bin.exists() {
-        let build_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(build_dir);
-        if let Ok(entries) = std::fs::read_dir(&build_root) {
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if path.file_name().is_some_and(|n| n == "render") && path.is_file() {
-                    return path;
-                }
-                if path.is_dir() {
-                    let render = path.join("render");
-                    if render.exists() {
-                        return render;
-                    }
-                }
-            }
-        }
-    }
-    bin
+    neural_amp_modeler_rs::testing::fixtures::render_bin_path()
 }
 
 fn ensure_render_compiled() -> bool {
@@ -2133,7 +2107,11 @@ fn live_cross_validation_nondist_models() {
 
 fn render_multichannel_bin() -> PathBuf {
     let project_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    project_root.join(BUILD_DIR).join("render_multichannel")
+    let mut bin = project_root.join(BUILD_DIR).join("render_multichannel");
+    if cfg!(windows) {
+        bin.set_extension("exe");
+    }
+    bin
 }
 
 /// Cache key for the `render_multichannel` wrapper: the wrapper source, the
@@ -2188,26 +2166,128 @@ fn ensure_render_multichannel_compiled() -> bool {
                     let p = entry.path();
                     if p.is_dir() {
                         res.extend(collect_objs(&p));
-                    } else if p.extension().and_then(|e| e.to_str()) == Some("o")
-                        && p.file_name().and_then(|n| n.to_str()) != Some("render.cpp.o")
-                    {
-                        res.push(p);
+                    } else {
+                        let ext = p.extension().and_then(|e| e.to_str());
+                        let fname = p.file_name().and_then(|n| n.to_str());
+                        if matches!(ext, Some("o" | "obj"))
+                            && !matches!(fname, Some("render.cpp.o" | "render.obj"))
+                        {
+                            res.push(p);
+                        }
                     }
                 }
             }
             res
         }
 
-        let obj_dir = project_root
-            .join(BUILD_DIR)
-            .join("tools/CMakeFiles/render.dir");
-        let mut obj_files = collect_objs(&obj_dir);
+        let mut obj_files = collect_objs(
+            &project_root
+                .join(BUILD_DIR)
+                .join("tools/CMakeFiles/render.dir"),
+        );
+        if obj_files.is_empty() {
+            obj_files = collect_objs(&project_root.join(BUILD_DIR).join("tools/render.dir"));
+        }
         obj_files.sort();
         if obj_files.is_empty() {
             neural_amp_modeler_rs::testing::report_skip(
                 "cpp_parity::ensure_render_multichannel_compiled",
                 "namcore_objs_not_found",
             );
+            return false;
+        }
+
+        let is_msvc_objs = obj_files
+            .first()
+            .and_then(|p| p.extension())
+            .and_then(|e| e.to_str())
+            == Some("obj");
+
+        if is_msvc_objs {
+            let mc_config = project_root
+                .join(BUILD_DIR)
+                .join(".render_multichannel_config");
+            let fingerprint = render_multichannel_fingerprint(&mc_cpp, &obj_files, "cmake");
+            if mc_bin.exists()
+                && fs::read_to_string(&mc_config).is_ok_and(|s| s.trim() == fingerprint)
+            {
+                return true;
+            }
+            let mc_dir = project_root.join(BUILD_DIR).join("mc_cmake");
+            let _ = fs::remove_dir_all(&mc_dir);
+            if fs::create_dir_all(mc_dir.join("build")).is_err() {
+                return false;
+            }
+            let cmake_path = |p: &std::path::Path| p.to_string_lossy().replace('\\', "/");
+            let mut cm = String::from(
+                "cmake_minimum_required(VERSION 3.16)\nproject(render_multichannel CXX)\n",
+            );
+            let mut obj_vars = String::new();
+            for obj in &obj_files {
+                obj_vars.push_str(&format!("  \"{}\"\n", cmake_path(obj)));
+            }
+            cm.push_str(&format!("set(NAM_OBJS\n{obj_vars})\n"));
+            cm.push_str(
+                "set_source_files_properties(${NAM_OBJS} PROPERTIES EXTERNAL_OBJECT TRUE GENERATED TRUE)\n",
+            );
+            cm.push_str(&format!(
+                "add_executable(render_multichannel \"{}\" ${{NAM_OBJS}})\n",
+                cmake_path(&mc_cpp)
+            ));
+            cm.push_str("target_compile_features(render_multichannel PRIVATE cxx_std_20)\n");
+            cm.push_str(
+                "if (MSVC)\n  target_compile_definitions(render_multichannel PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)\n  target_compile_options(render_multichannel PRIVATE /EHsc /fp:precise /w)\nendif()\n",
+            );
+            for inc in [
+                nam_core.clone(),
+                nam_core.join("Dependencies/eigen"),
+                nam_core.join("Dependencies/AudioDSPTools"),
+                nam_core.join("Dependencies/nlohmann"),
+            ] {
+                cm.push_str(&format!(
+                    "target_include_directories(render_multichannel PRIVATE \"{}\")\n",
+                    cmake_path(&inc)
+                ));
+            }
+            if fs::write(mc_dir.join("CMakeLists.txt"), cm).is_err() {
+                return false;
+            }
+            let cfg_ok = Command::new("cmake")
+                .args([
+                    "-S",
+                    &mc_dir.to_string_lossy(),
+                    "-B",
+                    &mc_dir.join("build").to_string_lossy(),
+                    "-DCMAKE_BUILD_TYPE=Release",
+                ])
+                .output()
+                .is_ok_and(|o| o.status.success());
+            let bld_ok = cfg_ok
+                && Command::new("cmake")
+                    .args([
+                        "--build",
+                        &mc_dir.join("build").to_string_lossy(),
+                        "--config",
+                        "Release",
+                        "--target",
+                        "render_multichannel",
+                    ])
+                    .output()
+                    .is_ok_and(|o| o.status.success());
+            let built_cands = [
+                mc_dir.join("build/Release/render_multichannel.exe"),
+                mc_dir.join("build/render_multichannel.exe"),
+                mc_dir.join("build/render_multichannel"),
+            ];
+            if bld_ok
+                && let Some(src) = built_cands.into_iter().find(|p| p.is_file())
+                && fs::copy(src, &mc_bin).is_ok()
+                && mc_bin.exists()
+            {
+                let _ = fs::write(&mc_config, format!("{fingerprint}\n"));
+                return true;
+            }
+            eprintln!("Failed to compile render_multichannel via CMake/MSVC");
             return false;
         }
 

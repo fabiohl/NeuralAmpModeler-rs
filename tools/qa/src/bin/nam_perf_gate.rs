@@ -37,7 +37,11 @@
 //!   or `run --check` found no performance baseline outside `--strict`
 //!   (`GAP perf-baseline-missing`);
 //! - 4: `run --check --strict` found no performance baseline (`FAIL`, typed
-//!   reason `MISSING_BASELINE`).
+//!   reason `MISSING_BASELINE`);
+//! - 5: `run --check --strict` detected an environment drift against the
+//!   baseline fingerprint (`FAIL`, typed reason `INCOMPARABLE_ENVIRONMENT`);
+//! - 6: `run --check` without `--strict` detected an environment drift
+//!   (`GAP perf-incomparable-environment`).
 
 #[path = "nam_perf_gate/cli.rs"]
 mod cli;

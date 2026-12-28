@@ -228,7 +228,7 @@ fn measure_lstm_snr(golden_path: &str, model_filename: &str, label: &str) -> (f6
 /// `.bin` vectors. It asserts no threshold and only reports a verdict, so it is
 /// `#[ignore]` and kept out of the quick gate.
 #[test]
-#[ignore = "long: caracterização SNR LSTM (investigação, sem limiar)"]
+#[ignore = "long: LSTM SNR characterization (exploratory, no threshold)"]
 fn test_lstm_activation_precision_gain() {
     eprintln!();
     eprintln!("══════════════════════════════════════════════════════════════════");
@@ -323,7 +323,7 @@ fn test_lstm_activation_precision_gain() {
 /// Long-suite characterization (Axis-B): float measurement against the f64
 /// reference oracle on stress v2. Investigation only; no threshold.
 #[test]
-#[ignore = "long: precisão de ativação em ponto fixo/Gain"]
+#[ignore = "long: fixed-point/gain activation precision"]
 fn test_lstm_activation_precision_gain_stress_v2() {
     eprintln!();
     eprintln!("══════════════════════════════════════════════════════════════════");

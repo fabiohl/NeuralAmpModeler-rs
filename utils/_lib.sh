@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
 # _lib.sh — helpers locais de NeuralAmpModeler-rs. Sem cópia pinada, sem hash.
-# Orçamento: 205          # wc -l + 10: fecho de help/uso inválido via finish sem carrier (D-01)
+# Orçamento: 230          # +25: Windows MSVC support in ensure_namcore_render (-Wno-error wrapper, --config, .exe)
 
 LOG_DIR=target/logs
 NAM_RUN_ID="${NAM_RUN_ID:-}"
@@ -150,31 +150,54 @@ ensure_namcore_render() {
   local build_dir="$PROJECT_DIR/build/namcore_render" logs_dir="$PROJECT_DIR/target/logs" build_type="Release"
   local flags="-w -fno-fast-math -ffp-contract=off" jobs="${CMAKE_BUILD_PARALLEL_LEVEL:-${NPROC:-$(nproc 2>/dev/null || echo 2)}}"
   local bin="" config_file="$PROJECT_DIR/build/namcore_render/.build_config" prov_file="$PROJECT_DIR/build/namcore_render/.build_provenance"
+  local is_win=0 cxx="${CXX:-}" cxx_ver="" cmake_cfg_extra=()
+  case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) is_win=1 ;; esac
   command -v cmake >/dev/null 2>&1 || { warn "cmake not found"; return 2; }
-  local cxx="${CXX:-}"
-  if [ -z "$cxx" ]; then command -v g++ >/dev/null 2>&1 && cxx=g++ || { command -v clang++ >/dev/null 2>&1 && cxx=clang++; } || true; fi
-  [ -n "$cxx" ] && command -v "$cxx" >/dev/null 2>&1 || { warn "no C++ compiler found"; return 1; }
+  if [ "$is_win" -eq 1 ] && [ -z "$cxx" ]; then
+    cxx="msvc"; flags="/w /fp:precise /EHsc /utf-8"; cxx_ver="msvc-vs"
+  else
+    if [ -z "$cxx" ]; then command -v g++ >/dev/null 2>&1 && cxx=g++ || { command -v clang++ >/dev/null 2>&1 && cxx=clang++; } || true; fi
+    [ -n "$cxx" ] && command -v "$cxx" >/dev/null 2>&1 || { warn "no C++ compiler found"; return 1; }
+    case "${cxx##*/}" in cl|cl.exe) flags="/w /fp:precise /EHsc /utf-8" ;; esac
+    local _cxx_out; _cxx_out=$("$cxx" --version 2>/dev/null) || _cxx_out=""
+    cxx_ver="${_cxx_out%%$'\n'*}"
+    cmake_cfg_extra=(-DCMAKE_CXX_COMPILER="$cxx")
+  fi
   [ -d "$CORE_DIR" ] || { warn "NAMCore missing at $CORE_DIR"; return 3; }
-  for cand in tools/render Release/render Debug/render; do [ -x "$build_dir/$cand" ] && bin="$build_dir/$cand" && break; done
-  local core_commit cxx_ver cmake_ver
+  local cands=(tools/render tools/Release/render.exe tools/render.exe Release/render Release/render.exe tools/Debug/render.exe Debug/render Debug/render.exe render render.exe)
+  for cand in "${cands[@]}"; do [ -x "$build_dir/$cand" ] && bin="$build_dir/$cand" && break; done
+  local core_commit cmake_ver
   core_commit=$(git -C "$CORE_DIR" rev-parse HEAD 2>/dev/null || echo unknown)
-  local _cxx_out _cmake_out
-  _cxx_out=$("$cxx" --version 2>/dev/null) || _cxx_out=""
+  local _cmake_out
   _cmake_out=$(cmake --version 2>/dev/null) || _cmake_out=""
-  cxx_ver="${_cxx_out%%$'\n'*}"; cmake_ver="${_cmake_out%%$'\n'*}"
+  cmake_ver="${_cmake_out%%$'\n'*}"
   local fingerprint="$cxx:$build_type:$flags:std=20:a2=ON:core=$core_commit:cc=$cxx_ver:cmake=$cmake_ver"
   if [ -n "$bin" ] && [ -f "$config_file" ] && [ "$(cat "$config_file" 2>/dev/null)" = "$fingerprint" ]; then echo "$bin"; return 0; fi
   rm -rf "$build_dir"; mkdir -p "$build_dir" "$logs_dir"
-  # CMake 4.5+ rejects NAMCore v0.6.0's IDE-only `source_group(NAM ${CMAKE_CURRENT_SOURCE_DIR} ...)`.
-  printf 'macro(source_group)\nendmacro()\n' > "$build_dir/cmake_compat.cmake"
+  # CMake 4.5+ rejects NAMCore v0.6.0's IDE-only `source_group(NAM ${CMAKE_CURRENT_SOURCE_DIR} ...)` and MSVC rejects `-Wno-error` in tools/CMakeLists.txt.
+  cat > "$build_dir/cmake_compat.cmake" <<'EOF'
+macro(source_group)
+endmacro()
+if(MSVC)
+  function(set_source_files_properties)
+    set(_args "")
+    foreach(_a IN LISTS ARGV)
+      string(REGEX REPLACE "(^|[ \t]+)-Wno-error([ \t]+|$)" "\\1\\2" _a "${_a}")
+      string(STRIP "${_a}" _a)
+      list(APPEND _args "${_a}")
+    endforeach()
+    _set_source_files_properties(${_args})
+  endfunction()
+endif()
+EOF
   echo "→ compiling C++ NAMCore render ($cxx, $build_type, -j$jobs)" >&2
   cmake -S "$CORE_DIR" -B "$build_dir" -DCMAKE_BUILD_TYPE="$build_type" \
-    -DCMAKE_CXX_COMPILER="$cxx" -DCMAKE_CXX_STANDARD=20 -DCMAKE_CXX_FLAGS="$flags" \
+    "${cmake_cfg_extra[@]}" -DCMAKE_CXX_STANDARD=20 -DCMAKE_CXX_FLAGS="$flags" \
     -DCMAKE_PROJECT_NAM_INCLUDE="$build_dir/cmake_compat.cmake" \
     -DNAM_ENABLE_A2_FAST=ON > "$logs_dir/cmake-configure.log" 2>&1 || return 4
-  cmake --build "$build_dir" --target render -j"$jobs" > "$logs_dir/cmake-build.log" 2>&1 || return 5
+  cmake --build "$build_dir" --config "$build_type" --target render -j"$jobs" > "$logs_dir/cmake-build.log" 2>&1 || return 5
   bin=""
-  for cand in tools/render Release/render Debug/render; do [ -x "$build_dir/$cand" ] && bin="$build_dir/$cand" && break; done
+  for cand in "${cands[@]}"; do [ -x "$build_dir/$cand" ] && bin="$build_dir/$cand" && break; done
   [ -z "$bin" ] && return 6
   echo "$fingerprint" > "$config_file"
   printf 'core_commit=%s\ncompiler=%s\ncompiler_version=%s\ncmake=%s\nflags=%s\n' \

@@ -101,7 +101,9 @@ pub(crate) fn print_help() {
     println!("Exit codes: 0 success, 1 run-time failure / regression detected,");
     println!("2 usage error or unstable baseline (with --strict-stability),");
     println!("3 GAP (blind verdict, no isolated CPU, or missing baseline without");
-    println!("--strict), 4 FAIL with reason MISSING_BASELINE (run --check --strict).");
+    println!("--strict), 4 FAIL MISSING_BASELINE (run --check --strict), 5 FAIL");
+    println!("INCOMPARABLE_ENVIRONMENT (run --check --strict), 6 GAP incomparable");
+    println!("environment (run --check without --strict).");
 }
 
 // ── Strict flag parsing (fail-closed: unknown flag ⇒ exit 2) ─────────────────

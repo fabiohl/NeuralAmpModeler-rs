@@ -1146,7 +1146,7 @@ fn new_accepts_kernel_at_max_kernel() {
 
 #[test]
 fn new_rejects_missing_bias_when_do_bias_true() {
-    // R-18: bias ausente com do_bias=true deve ser rejeitado com WeightCountMismatch
+    // Missing bias with do_bias=true must be rejected with WeightCountMismatch
     let in_ch = 8;
     let out_ch = 4;
     let kernel = 3;
@@ -1170,7 +1170,7 @@ fn new_rejects_missing_bias_when_do_bias_true() {
 
 #[test]
 fn new_rejects_short_bias_when_do_bias_true() {
-    // R-18: bias curto (len < out_ch) com do_bias=true deve ser rejeitado com WeightCountMismatch
+    // Short bias (len < out_ch) with do_bias=true must be rejected with WeightCountMismatch
     let in_ch = 8;
     let out_ch = 4;
     let kernel = 3;
@@ -1279,7 +1279,7 @@ fn new_accepts_exact_bias_and_matches_reference() {
 
 #[test]
 fn new_accepts_missing_bias_when_do_bias_false() {
-    // R-18: bias ausente com do_bias=false constrói com bias pre-alocado seguro
+    // Missing bias with do_bias=false builds with safe pre-allocated zero bias
     let in_ch = 8;
     let out_ch = 4;
     let kernel = 3;

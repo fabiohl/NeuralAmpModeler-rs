@@ -152,6 +152,49 @@ fn bench_core_env() -> Option<usize> {
         .and_then(|s| s.parse::<usize>().ok())
 }
 
+/// Parses Linux sysfs CPU list syntax (e.g. `"0,8"` or `"8-9"`).
+#[cfg(target_os = "linux")]
+fn parse_cpu_list(raw: &str) -> Vec<usize> {
+    let mut cpus = Vec::new();
+    for part in raw.trim().split(',') {
+        let part = part.trim();
+        if part.is_empty() {
+            continue;
+        }
+        if let Some((start_s, end_s)) = part.split_once('-') {
+            if let (Ok(start), Ok(end)) = (start_s.parse::<usize>(), end_s.parse::<usize>()) {
+                for cpu in start..=end {
+                    cpus.push(cpu);
+                }
+            }
+        } else if let Ok(cpu) = part.parse::<usize>() {
+            cpus.push(cpu);
+        }
+    }
+    cpus
+}
+
+/// Returns all logical CPUs sharing the physical core (SMT siblings) with `core`,
+/// always including `core` itself.
+fn smt_sibling_cpus(core: usize) -> Vec<usize> {
+    #[cfg(target_os = "linux")]
+    {
+        let path = format!("/sys/devices/system/cpu/cpu{core}/topology/thread_siblings_list");
+        if let Ok(raw) = fs::read_to_string(&path) {
+            let mut siblings = parse_cpu_list(&raw);
+            if !siblings.contains(&core) {
+                siblings.push(core);
+            }
+            siblings.sort_unstable();
+            siblings.dedup();
+            if !siblings.is_empty() {
+                return siblings;
+            }
+        }
+    }
+    vec![core]
+}
+
 #[derive(Debug, Default)]
 struct JitterStats {
     p50_us: u64,
@@ -260,10 +303,15 @@ fn measure_latency(
     let running = Arc::new(AtomicBool::new(true));
     let mut workers = Vec::with_capacity(stress_threads);
 
-    // If bench_core is set, worker threads are pinned to the other available cores
-    // so they do not share the DSP core while still saturating the host CPU/L3/bus.
-    let worker_cores: Vec<usize> = if let Some(core) = bench_core {
-        all_cpus.iter().copied().filter(|&c| c != core).collect()
+    // If bench_core is set, exclude it AND its SMT siblings so CPU-burn workers
+    // never share the physical core execution units with the DSP thread.
+    let excluded_cores = bench_core.map(smt_sibling_cpus).unwrap_or_default();
+    let worker_cores: Vec<usize> = if bench_core.is_some() {
+        all_cpus
+            .iter()
+            .copied()
+            .filter(|c| !excluded_cores.contains(c))
+            .collect()
     } else {
         all_cpus.clone()
     };
@@ -549,10 +597,28 @@ fn test_jitter_characterization_baseline_wavenet_standard() {
     if let Some(core) = bench_core {
         pin_thread(&[core]);
     }
+    let excluded_siblings: Vec<usize> = bench_core
+        .map(|core| {
+            smt_sibling_cpus(core)
+                .into_iter()
+                .filter(|c| all_cpus.contains(c))
+                .collect()
+        })
+        .unwrap_or_default();
+    let usable_worker_cores: usize = if bench_core.is_some() {
+        all_cpus
+            .iter()
+            .filter(|c| !excluded_siblings.contains(c))
+            .count()
+    } else {
+        all_cpus.len()
+    };
     println!(
-        "[JIT_PINS] pinned={} cores={} bench_core_env=\"{}\"",
+        "[JIT_PINS] pinned={} total_cores={} worker_cores={} excluded_siblings={:?} bench_core_env=\"{}\"",
         JitterStats::is_pinned(),
         JitterStats::affinity_cores(),
+        usable_worker_cores,
+        excluded_siblings,
         std::env::var("NAM_BENCH_CORE").unwrap_or_default(),
     );
     let mut model = model_opt
@@ -580,10 +646,14 @@ fn test_jitter_characterization_baseline_wavenet_standard() {
     }
 
     // Saturation: resilience characterization, no hard assertion on zero
-    // violations. Kept isolated and dynamic: one worker per core minus one
-    // (the DSP thread keeps its own core whenever the host allows).
+    // violations. Kept isolated and dynamic: one worker per usable non-sibling
+    // core so workers never land on the DSP core's SMT sibling.
     let num_cpus = JitterStats::affinity_cores();
-    let sat_threads = num_cpus.saturating_sub(1).max(1);
+    let sat_threads = if bench_core.is_some() {
+        usable_worker_cores.max(1)
+    } else {
+        num_cpus.saturating_sub(1).max(1)
+    };
     println!(
         "\n[WaveNet-Std-char-saturate-{sat_threads}] CHARACTERIZATION — saturation resilience"
     );

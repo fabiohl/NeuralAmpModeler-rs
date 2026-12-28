@@ -154,7 +154,17 @@ impl RunCtx {
         if print_gap_marker {
             println!("GAP perf-baseline-missing (non-strict mode)");
         }
-        exit(3);
+        self.fail_check(3, "MISSING_BASELINE");
+    }
+
+    fn fail_incomparable_environment(&self, err: &dyn std::fmt::Display) -> ! {
+        println!("{err}");
+        println!("Performance comparison aborted: environment incompatible with baseline.");
+        if self.is_strict {
+            self.fail_check(5, "INCOMPARABLE_ENVIRONMENT");
+        }
+        println!("GAP perf-incomparable-environment (non-strict mode)");
+        self.fail_check(6, "INCOMPARABLE_ENVIRONMENT");
     }
 }
 
@@ -721,9 +731,7 @@ fn run_check(ctx: &RunCtx, bench_exe: Option<&Path>) -> ! {
 
     // Verify host/ISA/toolchain fingerprint compatibility before restoring Criterion baselines.
     if let Err(e) = current_fingerprint.compare(&baseline_fingerprint) {
-        println!("{e}");
-        println!("Performance comparison aborted: environment incompatible with baseline.");
-        ctx.fail_check(1, "INCOMPARABLE_ENVIRONMENT");
+        ctx.fail_incomparable_environment(&e);
     }
 
     // Copy persisted baseline series into `target/criterion/` so Criterion compares against them.

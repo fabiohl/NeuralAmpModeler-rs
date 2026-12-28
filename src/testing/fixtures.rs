@@ -179,43 +179,66 @@ pub fn stress_signal_path(name: &str) -> PathBuf {
     fixture_dir().join(name)
 }
 
-/// Returns the path to the NAMCore C++ render binary built from source.
+/// Locates an existing compiled NAMCore C++ `render` executable if present.
 ///
-/// Search order:
-/// 1. `{manifest}/build/namcore_render/tools/render` (default cmake output)
-/// 2. `{manifest}/build/namcore_render/Release/render`
-/// 3. `{manifest}/build/namcore_render/Debug/render`
-/// 4. Any subdirectory of `build/namcore_render/` containing a `render` executable
-///
-/// Returns the first existing candidate, or the first path as default even if
-/// it does not exist (caller should check existence with `Path::exists()`).
-pub fn render_bin_path() -> PathBuf {
+/// Search order under `{manifest}/build/namcore_render/` (probing both plain
+/// executable names and `.exe` on Windows):
+/// 1. `tools/render`, `tools/Release/render`, `tools/Debug/render`
+/// 2. `Release/render`, `Debug/render`, `render`
+/// 3. Any direct subdirectory `<dir>/render` or `<dir>/Release/render`
+#[must_use]
+pub fn find_namcore_render_bin() -> Option<PathBuf> {
     let build_dir = manifest_dir().join("build/namcore_render");
+    let candidate_rel = [
+        "tools/render",
+        "tools/Release/render",
+        "tools/Debug/render",
+        "Release/render",
+        "Debug/render",
+        "render",
+    ];
 
-    for candidate in &["tools/render", "Release/render", "Debug/render"] {
-        let p = build_dir.join(candidate);
-        if p.exists() {
-            return p;
+    let probe = |base: PathBuf| -> Option<PathBuf> {
+        #[cfg(windows)]
+        {
+            let exe = base.with_extension("exe");
+            if exe.is_file() {
+                return Some(exe);
+            }
+        }
+        if base.is_file() { Some(base) } else { None }
+    };
+
+    for rel in candidate_rel {
+        if let Some(found) = probe(build_dir.join(rel)) {
+            return Some(found);
         }
     }
 
-    if build_dir.exists() {
-        for entry in std::fs::read_dir(&build_dir)
-            .into_iter()
-            .flatten()
-            .flatten()
-        {
+    if let Ok(entries) = std::fs::read_dir(&build_dir) {
+        for entry in entries.flatten() {
             let p = entry.path();
             if p.is_dir() {
-                let c = p.join("render");
-                if c.exists() {
-                    return c;
+                for sub in ["render", "Release/render", "Debug/render"] {
+                    if let Some(found) = probe(p.join(sub)) {
+                        return Some(found);
+                    }
                 }
             }
         }
     }
 
-    build_dir.join("tools/render")
+    None
+}
+
+/// Returns the path to the NAMCore C++ render binary built from source.
+///
+/// Delegates to [`find_namcore_render_bin`] and falls back to the canonical
+/// `{manifest}/build/namcore_render/tools/render` path when not yet built
+/// (callers should verify existence with `Path::exists()`).
+pub fn render_bin_path() -> PathBuf {
+    find_namcore_render_bin()
+        .unwrap_or_else(|| manifest_dir().join("build/namcore_render/tools/render"))
 }
 
 /// Computes calibration multipliers from a NAM model JSON file.

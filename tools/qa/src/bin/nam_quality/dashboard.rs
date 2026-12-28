@@ -531,7 +531,7 @@ pub(crate) fn cmd_dashboard(args: &[String]) {
             "kind": "build_metadata",
             "cargo_profile": "release",
             "audio_profile": "release",
-            "tool_profile": "dev",
+            "tool_profile": if cfg!(debug_assertions) { "dev" } else { "release" },
             "target_triple": probe.host_triple,
             "rustflags": probe.rustflags,
             "rustc_version": probe.rustc_version,
@@ -548,148 +548,172 @@ pub(crate) fn cmd_dashboard(args: &[String]) {
         let _ = append_line(&receipt_path_str, &meta.to_string());
     }
 
-    // ── Phase 7: regression_gate ──
-    let fidelity_only = flags.get("fidelity-only").is_some();
-    let mut perf_passed = false;
-    if !fidelity_only && !existing_phases.contains_key("regression_gate") {
-        println!("-> Running regression_gate (nam_perf_gate run --check)...");
-        let reg_receipt_file = log_dir.join("regression_phase_receipt.jsonl");
-        let reg_log_file = log_dir.join("regression_gate.log");
-        let mut cmd = Command::new("cargo");
-        cmd.args([
-            "run",
-            "--quiet",
-            "--locked",
-            "-p",
-            "nam-qa",
-            "--bin",
-            "nam_perf_gate",
-            "--",
-            "run",
-            "--check",
-            "--confirm-regressions",
-            "--receipt",
-            &reg_receipt_file.to_string_lossy(),
-            "--log",
-            &reg_log_file.to_string_lossy(),
-            "--run-id",
-            &run_id,
-        ]);
-        if let Some(core) = flags.get("bench-core") {
-            cmd.args(["--bench-core", core]);
-        }
-        let output = cmd.output();
-        let reg_exit = match &output {
-            Ok(o) => o.status.code().unwrap_or(1),
-            Err(e) => {
-                eprintln!("   ERROR failed to spawn nam_perf_gate: {e}");
-                1
-            }
-        };
-
-        let mut rec_status = "FAIL".to_string();
-        let mut rec_reason = "missing_receipt".to_string();
-        let mut run_id_match = false;
-        let mut saw_receipt_for_run = false;
-
-        if let Ok(lines) = read_jsonl_lines(&reg_receipt_file.to_string_lossy()) {
-            for line in lines.iter().rev() {
-                if let Ok(v) = serde_json::from_str::<Value>(line)
-                    && v.get("phase_id").and_then(Value::as_str) == Some("regression_check")
-                {
-                    if let Some(s) = v.get("status").and_then(Value::as_str) {
-                        rec_status = s.to_string();
-                    }
-                    if let Some(r) = v.get("reason").and_then(Value::as_str) {
-                        rec_reason = r.to_string();
-                    }
-                    if let Some(rid) = v.get("run_id").and_then(Value::as_str) {
-                        run_id_match = rid == run_id;
-                        saw_receipt_for_run = run_id_match;
-                    }
-                    break;
-                }
-            }
-        }
-        if (reg_exit != 0 || !saw_receipt_for_run)
-            && let Ok(o) = &output
-        {
-            if !o.stdout.is_empty() {
-                eprintln!("{}", String::from_utf8_lossy(&o.stdout));
-            }
-            if !o.stderr.is_empty() {
-                eprintln!("{}", String::from_utf8_lossy(&o.stderr));
-            }
-            if !reg_log_file.is_file() {
-                let mut combined = o.stdout.clone();
-                combined.extend_from_slice(&o.stderr);
-                let _ = fs::write(&reg_log_file, combined);
-            }
-        }
-
-        let outcome = classify_fresh_regression(reg_exit, &rec_status, &rec_reason, run_id_match);
-        perf_passed = outcome == RegressionOutcome::Pass;
-        let (final_status, final_reason, observed) = match outcome {
-            RegressionOutcome::Pass => ("PASS", "", 10),
-            RegressionOutcome::NotVerified => ("NOT_VERIFIED", rec_reason.as_str(), 0),
-            RegressionOutcome::Fail => (
-                "FAIL",
-                if rec_reason.is_empty() {
-                    "Performance regression check failed"
-                } else {
-                    rec_reason.as_str()
-                },
-                0,
-            ),
-        };
-
-        let record = PhaseReceiptRecord {
-            phase_id: "regression_gate",
-            status: final_status,
-            exit_code: if perf_passed { 0 } else { reg_exit as u32 },
-            observed_records: observed,
-            expected_records: 10,
-            reason: final_reason,
-            run_id: &run_id,
-        };
-        let _ = append_line(&receipt_path_str, &serde_json::to_string(&record).unwrap());
-        println!(
-            "   {} regression_gate ({final_status})",
-            if perf_passed { "ok" } else { "NOT_OK" }
-        );
-    } else if existing_phases.get("regression_gate").map(String::as_str) == Some("PASS") {
-        perf_passed = true;
-    }
-
-    // ── Ingest report ──
     let target_root = env::var("CARGO_TARGET_DIR")
         .ok()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "target".to_string());
-    let default_criterion_dir = format!("{target_root}/criterion");
-    let criterion_candidate = flags
-        .get("criterion-dir")
-        .unwrap_or(default_criterion_dir.as_str());
-    let criterion_available = {
-        let mut ok = Path::new(criterion_candidate).is_dir();
-        if ok {
-            for bench in ids::RT_BENCH_TABLE {
-                let est = Path::new(criterion_candidate)
-                    .join(bench.bench_label)
-                    .join("new")
-                    .join("estimates.json");
-                if !est.is_file() {
-                    ok = false;
-                    break;
+    let explicit_criterion = flags.get("criterion-dir").map(str::to_string);
+
+    // ── Phase 7: regression_gate ──
+    let fidelity_only = flags.get("fidelity-only").is_some();
+    let mut perf_passed = false;
+    if !fidelity_only && !existing_phases.contains_key("regression_gate") {
+        let reg_receipt_file = log_dir.join("regression_phase_receipt.jsonl");
+        let reusable_pass = explicit_criterion
+            .as_deref()
+            .filter(|cand| has_complete_criterion_set(cand))
+            .is_some()
+            || select_latest_criterion_dir(&target_root).is_some();
+        let has_matching_reg_pass = reusable_pass
+            && read_jsonl_lines(&reg_receipt_file.to_string_lossy())
+                .ok()
+                .and_then(|lines| {
+                    lines.into_iter().rev().find_map(|line| {
+                        let v = serde_json::from_str::<Value>(&line).ok()?;
+                        (v.get("phase_id").and_then(Value::as_str) == Some("regression_check"))
+                            .then_some(v)
+                    })
+                })
+                .is_some_and(|v| {
+                    v.get("status").and_then(Value::as_str) == Some("PASS")
+                        && v.get("run_id").and_then(Value::as_str) == Some(run_id.as_str())
+                });
+
+        if has_matching_reg_pass {
+            println!("-> Reusing verified regression_gate receipt (run_id={run_id})...");
+            perf_passed = true;
+            let record = PhaseReceiptRecord {
+                phase_id: "regression_gate",
+                status: "PASS",
+                exit_code: 0,
+                observed_records: 10,
+                expected_records: 10,
+                reason: "",
+                run_id: &run_id,
+            };
+            let _ = append_line(&receipt_path_str, &serde_json::to_string(&record).unwrap());
+            println!("   ok regression_gate (PASS)");
+        } else {
+            println!("-> Running regression_gate (nam_perf_gate run --check)...");
+            let reg_log_file = log_dir.join("regression_gate.log");
+            let mut cmd = Command::new("cargo");
+            cmd.args([
+                "run",
+                "--quiet",
+                "--locked",
+                "-p",
+                "nam-qa",
+                "--bin",
+                "nam_perf_gate",
+                "--",
+                "run",
+                "--check",
+                "--confirm-regressions",
+                "--receipt",
+                &reg_receipt_file.to_string_lossy(),
+                "--log",
+                &reg_log_file.to_string_lossy(),
+                "--run-id",
+                &run_id,
+            ]);
+            if let Some(core) = flags.get("bench-core") {
+                cmd.args(["--bench-core", core]);
+            }
+            let output = cmd.output();
+            let reg_exit = match &output {
+                Ok(o) => o.status.code().unwrap_or(1),
+                Err(e) => {
+                    eprintln!("   ERROR failed to spawn nam_perf_gate: {e}");
+                    1
+                }
+            };
+
+            let mut rec_status = "FAIL".to_string();
+            let mut rec_reason = "missing_receipt".to_string();
+            let mut run_id_match = false;
+            let mut saw_receipt_for_run = false;
+
+            if let Ok(lines) = read_jsonl_lines(&reg_receipt_file.to_string_lossy()) {
+                for line in lines.iter().rev() {
+                    if let Ok(v) = serde_json::from_str::<Value>(line)
+                        && v.get("phase_id").and_then(Value::as_str) == Some("regression_check")
+                    {
+                        if let Some(s) = v.get("status").and_then(Value::as_str) {
+                            rec_status = s.to_string();
+                        }
+                        if let Some(r) = v.get("reason").and_then(Value::as_str) {
+                            rec_reason = r.to_string();
+                        }
+                        if let Some(rid) = v.get("run_id").and_then(Value::as_str) {
+                            run_id_match = rid == run_id;
+                            saw_receipt_for_run = run_id_match;
+                        }
+                        break;
+                    }
                 }
             }
-        }
-        ok
-    };
+            if (reg_exit != 0 || !saw_receipt_for_run)
+                && let Ok(o) = &output
+            {
+                if !o.stdout.is_empty() {
+                    eprintln!("{}", String::from_utf8_lossy(&o.stdout));
+                }
+                if !o.stderr.is_empty() {
+                    eprintln!("{}", String::from_utf8_lossy(&o.stderr));
+                }
+                if !reg_log_file.is_file() {
+                    let mut combined = o.stdout.clone();
+                    combined.extend_from_slice(&o.stderr);
+                    let _ = fs::write(&reg_log_file, combined);
+                }
+            }
 
-    let criterion_dir = criterion_available.then_some(criterion_candidate);
-    let _ = &target_root;
+            let outcome =
+                classify_fresh_regression(reg_exit, &rec_status, &rec_reason, run_id_match);
+            perf_passed = outcome == RegressionOutcome::Pass;
+            let (final_status, final_reason, observed) = match outcome {
+                RegressionOutcome::Pass => ("PASS", "", 10),
+                RegressionOutcome::NotVerified => ("NOT_VERIFIED", rec_reason.as_str(), 0),
+                RegressionOutcome::Fail => (
+                    "FAIL",
+                    if rec_reason.is_empty() {
+                        "Performance regression check failed"
+                    } else {
+                        rec_reason.as_str()
+                    },
+                    0,
+                ),
+            };
+
+            let record = PhaseReceiptRecord {
+                phase_id: "regression_gate",
+                status: final_status,
+                exit_code: if perf_passed { 0 } else { reg_exit as u32 },
+                observed_records: observed,
+                expected_records: 10,
+                reason: final_reason,
+                run_id: &run_id,
+            };
+            let _ = append_line(&receipt_path_str, &serde_json::to_string(&record).unwrap());
+            println!(
+                "   {} regression_gate ({final_status})",
+                if perf_passed { "ok" } else { "NOT_OK" }
+            );
+        }
+    } else if existing_phases.get("regression_gate").map(String::as_str) == Some("PASS") {
+        perf_passed = true;
+    }
+
+    // ── Ingest report ──
+    let selected_criterion = explicit_criterion
+        .filter(|cand| has_complete_criterion_set(cand))
+        .or_else(|| select_latest_criterion_dir(&target_root));
+
+    let criterion_dir = selected_criterion.as_deref();
+    if let Some(dir) = criterion_dir {
+        println!("   criterion_dir: {dir}");
+    }
 
     let ingest_contract = Path::new(contract_path).is_file().then_some(contract_path);
     if let Err(e) = run_ingest(
@@ -761,6 +785,58 @@ pub(crate) fn cmd_dashboard(args: &[String]) {
         }
     }
     exit(if had_failure { 1 } else { 0 });
+}
+
+fn has_complete_criterion_set(dir: &str) -> bool {
+    if !Path::new(dir).is_dir() {
+        return false;
+    }
+    ids::RT_BENCH_TABLE.iter().all(|bench| {
+        Path::new(dir)
+            .join(bench.bench_label)
+            .join("new")
+            .join("estimates.json")
+            .is_file()
+    })
+}
+
+fn criterion_newest_mtime(dir: &str) -> Option<std::time::SystemTime> {
+    ids::RT_BENCH_TABLE
+        .iter()
+        .filter_map(|bench| {
+            fs::metadata(
+                Path::new(dir)
+                    .join(bench.bench_label)
+                    .join("new")
+                    .join("estimates.json"),
+            )
+            .and_then(|m| m.modified())
+            .ok()
+        })
+        .max()
+}
+
+/// Prefers `{target_root}/long/release/criterion` when present and at least as recent
+/// as `{target_root}/criterion` (so long-suite Criterion runs are never masked by an
+/// older `--bootstrap-baseline` run under `target/criterion`).
+fn select_latest_criterion_dir(target_root: &str) -> Option<String> {
+    let long_dir = format!("{target_root}/long/release/criterion");
+    let std_dir = format!("{target_root}/criterion");
+    match (
+        has_complete_criterion_set(&long_dir),
+        has_complete_criterion_set(&std_dir),
+    ) {
+        (true, false) => Some(long_dir),
+        (false, true) => Some(std_dir),
+        (false, false) => None,
+        (true, true) => {
+            if criterion_newest_mtime(&std_dir) > criterion_newest_mtime(&long_dir) {
+                Some(std_dir)
+            } else {
+                Some(long_dir)
+            }
+        }
+    }
 }
 
 fn print_dashboard_help() {

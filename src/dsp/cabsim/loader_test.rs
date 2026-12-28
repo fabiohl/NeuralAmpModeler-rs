@@ -445,7 +445,7 @@ fn test_load_extensible_float32_wav() {
 
 /// IR resampling preserves sample count proportional to rate ratio.
 #[test]
-#[ignore = "long: parse e verificação de todos os fixtures NAM"]
+#[ignore = "long: parse and verify all NAM fixtures"]
 fn test_ir_resample_rate_ratio_consistency() {
     let rate_pairs: &[(u32, u32)] = &[
         (48000, 44100), // downsampling

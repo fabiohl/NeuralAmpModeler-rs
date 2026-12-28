@@ -20,7 +20,7 @@ use crate::models::ModelError;
 
 /// Dilated Causal Convolution (WaveNet Conv1D).
 ///
-/// **Layout invariant (F-16 / R-2):** the hot path reinterprets `weights` as
+/// **Layout invariant:** the hot path reinterprets `weights` as
 /// SIMD-interleaved `[f32; W]` blocks (W = 4, 8 or 16, selected from `OUT`),
 /// reading up to `num_blocks * W * K * IN` f32s where
 /// `num_blocks = OUT.div_ceil(W)`. `weights` must therefore hold **at least**
@@ -54,7 +54,7 @@ impl<const IN: usize, const OUT: usize, const K: usize> Conv1d<IN, OUT, K> {
     /// Validated constructor (release-stable, off-RT) for a static `Conv1d`.
     ///
     /// This is the release-stable owner of the interleaved-weights padding
-    /// invariant (F-16 / R-2). The hot-path kernels derive their
+    /// invariant. The hot-path kernels derive their
     /// `[f32; W]`-block slices from `self.weights` for every output block
     /// `b < OUT.div_ceil(W)`, whose last element ends at
     /// `OUT.div_ceil(W) * W * K * IN`; rejecting smaller buffers here keeps
@@ -167,7 +167,7 @@ impl<const IN: usize, const OUT: usize, const K: usize> Conv1d<IN, OUT, K> {
     /// The causal tap read requires `frame_idx >= dilation * (K - 1)` for correct
     /// audio; that invariant is owned release-stable by the layer-state construction
     /// (`WaveNetLayerState::new`, see `common.rs`), and the kernel clamps the tap
-    /// offset to the buffer start (F-01) so a violating caller still cannot produce
+    /// offset to the buffer start so a violating caller still cannot produce
     /// an out-of-bounds read in release builds.
     #[inline(always)]
     pub unsafe fn process_single_frame_with_mixin<M: SimdMath>(

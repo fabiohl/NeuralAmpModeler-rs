@@ -16,7 +16,7 @@ the build scripts.
 `x86-64-v3` enforcement), and the `cfg`/`cfg_attr` attributes in `src/`. If this
 document and the source disagree, the source wins — file an issue.
 
-**Inventory:** counts verified against the current `src/` tree (`rustc 1.100.1`).
+**Inventory:** counts verified against the current `src/` tree (`rustc 1.101.0`).
 
 ## 1. Build-time gates at a glance
 

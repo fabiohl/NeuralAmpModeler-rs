@@ -34,11 +34,11 @@ pub struct A2TopologyVectors {
 /// Validates the A2 layer-array topology *before any allocation*.
 ///
 /// Fail-closed hardening:
-/// - F-02: diverging `kernel_sizes`/`dilations`/activation-array lengths are
+/// - Diverging `kernel_sizes`/`dilations`/activation-array lengths are
 ///   rejected here instead of panicking on `assert_eq!` in `WaveNetA2Dyn::new`
 ///   or silently falling back to default activations.
-/// - F-03: zero kernel sizes are rejected (would underflow `kernel - 1`).
-/// - F-04: unbounded layer counts are rejected (each layer allocates a
+/// - Zero kernel sizes are rejected (would underflow `kernel - 1`).
+/// - Unbounded layer counts are rejected (each layer allocates a
 ///   page-mapped `MirroredBuffer`; a hostile 100k-element array would exhaust
 ///   VMAs/mmap).
 pub fn validate_a2_layer_topology(

@@ -233,7 +233,7 @@ impl X2Stage {
     /// center tap; odd samples are convolved against the odd-coefficient
     /// filter bank using fused AVX2 FMA (8 lanes + 4 lanes, single reduction).
     ///
-    /// Fail-closed (F-05): the caller contract `output.len() >= 2*input.len()`
+    /// Fail-closed: the caller contract `output.len() >= 2*input.len()`
     /// is enforced here by clamping the processed sample count to
     /// `output.len() / 2`, so the `assert_unchecked` bounds below are
     /// established by this in-function check — not by an external

@@ -41,7 +41,7 @@ pub mod reference_oracle;
 pub mod skip;
 pub mod spectral;
 pub mod stress;
-#[cfg(test)]
+#[cfg(all(test, feature = "testing"))]
 mod typed_errors_test;
 pub mod vector_protocol;
 pub mod wav;
