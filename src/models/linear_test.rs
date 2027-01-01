@@ -374,6 +374,10 @@ fn max_diff_direct_vs_fft(ir: &[f32], bias: f32, num_samples: usize, freq: f32) 
         // SAFETY: `fft` was built by `LinearModel::new` (64-byte-aligned `AlignedVec`
         // weights sized to `receptive_field`, prewarmed history); `Avx2Math` matches the CPU ISA.
         let f = unsafe { fft.process_sample::<Avx2Math>(x) };
+        assert!(
+            d.is_finite() && f.is_finite(),
+            "non-finite sample at i={i}: direct={d}, fft={f}"
+        );
         let diff = (d - f).abs();
         if diff > max_diff {
             max_diff = diff;
@@ -670,6 +674,10 @@ fn test_equivalence_ir_8192_long_run() {
         // SAFETY: `fft` was built by `LinearModel::new` (64-byte-aligned `AlignedVec`
         // weights sized to `receptive_field`, prewarmed history); `Avx2Math` matches the CPU ISA.
         let f = unsafe { fft.process_sample::<Avx2Math>(x) };
+        assert!(
+            d.is_finite() && f.is_finite(),
+            "non-finite sample at i={i}: direct={d}, fft={f}"
+        );
         let diff = (d - f).abs();
         if diff > max_diff {
             max_diff = diff;
@@ -709,6 +717,10 @@ fn test_equivalence_ir_512_extended_tail() {
         // SAFETY: `fft` was built by `LinearModel::new` (64-byte-aligned `AlignedVec`
         // weights sized to `receptive_field`, prewarmed history); `Avx2Math` matches the CPU ISA.
         let f = unsafe { fft.process_sample::<Avx2Math>(x) };
+        assert!(
+            d.is_finite() && f.is_finite(),
+            "non-finite sample at i={i}: direct={d}, fft={f}"
+        );
         let diff = (d - f).abs();
         if diff > max_diff {
             max_diff = diff;
@@ -897,6 +909,12 @@ fn test_multichannel_channel_mappings() {
                     for ch in 0..out_ch {
                         let mut max_diff = 0.0f32;
                         for i in 0..frames {
+                            assert!(
+                                actual[ch][i].is_finite() && expected[ch][i].is_finite(),
+                                "Non-finite sample for {in_ch}->{out_ch}, taps={taps}, bias={has_bias}, impl={implementation:?}, ch={ch}, i={i}: actual={}, expected={}",
+                                actual[ch][i],
+                                expected[ch][i]
+                            );
                             let diff = (actual[ch][i] - expected[ch][i]).abs();
                             if diff > max_diff {
                                 max_diff = diff;
@@ -1702,4 +1720,137 @@ fn test_direct_small_rf_chunked_bit_exact_and_wrap_around() {
             );
         }
     }
+}
+
+#[test]
+fn t6_2_linear_partial_overlap_spans_and_wide_forward_fail_closed() {
+    let taps = 16;
+    let weights: Vec<f32> = (0..taps).map(|i| (i as f32 + 1.0) * 0.05).collect();
+    let frames = 320;
+    let src: Vec<f32> = (0..frames).map(|i| (i as f32 * 0.13).sin() * 0.5).collect();
+
+    let mut ref_model =
+        LinearModel::new(weights.clone(), 0.1, LinearImplementation::Direct).unwrap();
+    let mut expected = vec![0.0f32; frames];
+    // SAFETY: `ref_model` owns 64-byte-aligned weights and slices are disjoint.
+    unsafe { ref_model.process(&src, &mut expected) };
+
+    // Backward overlap (out < in) and forward overlap (0 < out - in <= 256).
+    for shift in [-1isize, -64, 1, 64, 256] {
+        let mut model =
+            LinearModel::new(weights.clone(), 0.1, LinearImplementation::Direct).unwrap();
+        let pad = shift.unsigned_abs();
+        let mut buf = vec![0.0f32; frames + pad];
+        let (in_off, out_off) = if shift < 0 { (pad, 0) } else { (0, pad) };
+        buf[in_off..in_off + frames].copy_from_slice(&src);
+        let base = buf.as_mut_ptr();
+        // SAFETY: both spans stay inside `buf` and cover `frames` samples.
+        // SAFETY: `in_off + frames <= buf.len()` so `in_ptr` covers `frames` readable samples.
+        let in_ptr: *const f32 = unsafe { base.add(in_off) };
+        // SAFETY: `out_off + frames <= buf.len()` so `out_ptr` covers `frames` writable samples.
+        let out_ptr: *mut f32 = unsafe { base.add(out_off) };
+        let in_ptrs = [in_ptr];
+        let out_ptrs = [out_ptr];
+        // SAFETY: both spans remain inside `buf` and `|shift| <= 256` (supported overlap).
+        unsafe { model.process_raw(in_ptrs.as_ptr(), out_ptrs.as_ptr(), frames) };
+
+        for i in 0..frames {
+            let actual = buf[out_off + i];
+            assert!(actual.is_finite(), "shift={shift} idx={i}");
+            assert_eq!(
+                actual.to_bits(),
+                expected[i].to_bits(),
+                "shift={shift} idx={i}: actual={actual} expected={}",
+                expected[i]
+            );
+        }
+    }
+
+    // Forward overlap > 256 frames fails closed by silencing output planes.
+    let mut model = LinearModel::new(weights, 0.1, LinearImplementation::Direct).unwrap();
+    let pad = 257usize;
+    let mut buf = vec![0.0f32; frames + pad];
+    buf[..frames].copy_from_slice(&src);
+    let base = buf.as_mut_ptr();
+    let in_ptrs = [base as *const f32];
+    // SAFETY: `pad + frames <= buf.len()`.
+    let out_ptrs = [unsafe { base.add(pad) }];
+    // SAFETY: spans remain inside `buf`; wide forward overlap triggers fail-closed silencing.
+    unsafe { model.process_raw(in_ptrs.as_ptr(), out_ptrs.as_ptr(), frames) };
+    assert!(buf[pad..pad + frames].iter().all(|&s| s == 0.0));
+}
+
+#[test]
+fn t6_2_linear_fft_rf512_soundness_sync_and_memory_bytes() {
+    let rf = 512;
+    let weights: Vec<f32> = (0..rf)
+        .map(|i| ((i as f32 * 0.07).sin()) / (i as f32 + 1.0))
+        .collect();
+    let mut model_fft = LinearModel::new(weights.clone(), 0.0, LinearImplementation::Fft).unwrap();
+    let mut model_dir =
+        LinearModel::new(weights.clone(), 0.0, LinearImplementation::Direct).unwrap();
+    assert!(matches!(model_fft.mode, LinearMode::Fft(_)));
+    assert!(model_fft.memory_bytes() > model_dir.memory_bytes());
+
+    let input: Vec<f32> = (0..640).map(|i| (i as f32 * 0.11).sin() * 0.4).collect();
+    let mut out_fft = vec![f32::NAN; input.len()];
+    let mut out_dir = vec![f32::NAN; input.len()];
+    // SAFETY: models own 64-byte-aligned weights and output buffers are disjoint.
+    unsafe {
+        model_fft.process(&input, &mut out_fft);
+        model_dir.process(&input, &mut out_dir);
+    }
+    let mut max_diff = 0.0f32;
+    for (i, (&f, &d)) in out_fft.iter().zip(&out_dir).enumerate() {
+        assert!(f.is_finite() && d.is_finite(), "non-finite at {i}");
+        let diff = (f - d).abs();
+        if diff > max_diff {
+            max_diff = diff;
+        }
+    }
+    assert!(max_diff < 1e-4, "FFT vs Direct max_diff={max_diff}");
+
+    // Oversized FFT scratch must fail `is_sound_internal` (RfftPlanner asserts exact len).
+    if let LinearMode::Fft(ref mut state) = model_fft.mode {
+        assert!(state.is_sound_internal());
+        state.fft_re = AlignedVec::new(state.num_bins + 1, 0.0).unwrap();
+        assert!(!state.is_sound_internal());
+    }
+
+    // Multichannel 1->2 FFT: memory_bytes accounts for FFT states and rejects desynced state.
+    let topo_fft = LinearTopology {
+        in_channels: 1,
+        out_channels: 2,
+        receptive_field: rf,
+        has_bias: false,
+        implementation: LinearImplementation::Fft,
+    };
+    let topo_dir = LinearTopology {
+        implementation: LinearImplementation::Direct,
+        ..topo_fft
+    };
+    let mut mc_weights = Vec::with_capacity(rf * 2);
+    mc_weights.extend_from_slice(&weights);
+    mc_weights.extend_from_slice(&weights);
+    let mut mc_fft =
+        LinearModel::new_with_topology(topo_fft, mc_weights.clone(), vec![0.0, 0.0]).unwrap();
+    let mc_dir = LinearModel::new_with_topology(topo_dir, mc_weights, vec![0.0, 0.0]).unwrap();
+    assert!(mc_fft.memory_bytes() > mc_dir.memory_bytes());
+    assert!(mc_fft.validate_multichannel_state());
+    if let Some(boxed_mc) = mc_fft.multichannel.as_deref_mut()
+        && let crate::models::linear::multichannel::LinearMultichannel::OneToMany(o2m) = boxed_mc
+        && let crate::models::linear::multichannel::MultichannelMode::Fft(states) = &mut o2m.mode
+    {
+        states[1].sample_counter = 1;
+    }
+    assert!(!mc_fft.validate_multichannel_state());
+    let in_sig = [0.5f32; 8];
+    let mut out_l = [1.0f32; 8];
+    let mut out_r = [1.0f32; 8];
+    let in_ptrs = [in_sig.as_ptr()];
+    let out_ptrs = [out_l.as_mut_ptr(), out_r.as_mut_ptr()];
+    // SAFETY: pointer arrays hold 1 input and 2 output planes of 8 samples each.
+    unsafe { mc_fft.process_raw(in_ptrs.as_ptr(), out_ptrs.as_ptr(), 8) };
+    assert!(out_l.iter().all(|&s| s == 0.0));
+    assert!(out_r.iter().all(|&s| s == 0.0));
 }

@@ -138,6 +138,23 @@ impl Harness {
     /// When `sri` is `Some`, the bank is attached to the left channel and
     /// owns that channel's oversampling.
     fn render(&mut self, input: &[f32], sri: Option<&mut SriModelBank>) -> Vec<f32> {
+        self.render_inner(input, sri, false)
+    }
+
+    fn render_expect_fail_closed(
+        &mut self,
+        input: &[f32],
+        sri: Option<&mut SriModelBank>,
+    ) -> Vec<f32> {
+        self.render_inner(input, sri, true)
+    }
+
+    fn render_inner(
+        &mut self,
+        input: &[f32],
+        sri: Option<&mut SriModelBank>,
+        expect_fail_closed: bool,
+    ) -> Vec<f32> {
         let mut out = vec![0.0f32; input.len()];
         // The bank is re-borrowed on every chunk: it keeps its state across
         // the blocks, exactly as the host's long-lived bank would.
@@ -194,11 +211,15 @@ impl Harness {
                 bufs,
                 SAMPLE_RATE,
             );
-            assert_eq!(
-                n,
-                chunk.len(),
-                "pipeline did not honour the block cardinality"
-            );
+            if expect_fail_closed {
+                assert_eq!(n, 0, "failed-closed block must report 0 processed samples");
+            } else {
+                assert_eq!(
+                    n,
+                    chunk.len(),
+                    "pipeline did not honour the block cardinality"
+                );
+            }
             // The pipeline delivers the processed signal in `resamp_out_*`.
             out[start..start + chunk.len()].copy_from_slice(&self.out_l[..chunk.len()]);
         }
@@ -375,7 +396,7 @@ fn sri_bank_smaller_than_block_fails_closed() {
     // cardinality contract, so the pipeline must refuse the block.
     let mut bank = SriModelBank::from_config(&data, OversampleFactor::X2, 64).expect("sri bank");
     let mut harness = Harness::new(Some(build(&data, MAX_RESAMP_BUF)));
-    let piped = harness.render(&input, Some(&mut bank));
+    let piped = harness.render_expect_fail_closed(&input, Some(&mut bank));
 
     assert!(
         harness

@@ -24,6 +24,36 @@ where
 
 struct SubmodelsOptionVisitor;
 
+struct BoundedSeqVisitor {
+    max: usize,
+    make_err: fn(usize, usize) -> JsonError,
+}
+
+impl<'de> serde::de::Visitor<'de> for BoundedSeqVisitor {
+    type Value = Vec<serde_json::Value>;
+
+    fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+        formatter.write_str("a bounded array of JSON entries")
+    }
+
+    fn visit_seq<A>(self, mut seq: A) -> Result<Self::Value, A::Error>
+    where
+        A: serde::de::SeqAccess<'de>,
+    {
+        let mut arr = Vec::new();
+        while let Some(elem) = seq.next_element::<serde_json::Value>()? {
+            if arr.len() >= self.max {
+                let err = (self.make_err)(arr.len() + 1, self.max);
+                let msg = err.to_string();
+                record_last_typed_parse_error(err);
+                return Err(serde::de::Error::custom(msg));
+            }
+            arr.push(elem);
+        }
+        Ok(arr)
+    }
+}
+
 impl<'de> serde::de::Visitor<'de> for SubmodelsOptionVisitor {
     type Value = Option<Vec<serde_json::Value>>;
 
@@ -49,19 +79,10 @@ impl<'de> serde::de::Visitor<'de> for SubmodelsOptionVisitor {
     where
         D: serde::Deserializer<'de>,
     {
-        let arr: Vec<serde_json::Value> = Vec::deserialize(deserializer)?;
-
-        if arr.len() > MAX_SUBMODELS {
-            record_last_typed_parse_error(JsonError::SubmodelsExceedLimit {
-                got: arr.len(),
-                max: MAX_SUBMODELS,
-            });
-            return Err(serde::de::Error::custom(JsonError::SubmodelsExceedLimit {
-                got: arr.len(),
-                max: MAX_SUBMODELS,
-            }));
-        }
-
+        let arr = deserializer.deserialize_seq(BoundedSeqVisitor {
+            max: MAX_SUBMODELS,
+            make_err: |got, max| JsonError::SubmodelsExceedLimit { got, max },
+        })?;
         Ok(Some(arr))
     }
 }
@@ -107,21 +128,10 @@ impl<'de> serde::de::Visitor<'de> for ModelsOptionVisitor {
     where
         D: Deserializer<'de>,
     {
-        let arr: Vec<serde_json::Value> = Vec::deserialize(deserializer)?;
-
-        if arr.len() > MAX_SEQUENTIAL_TOTAL_CHILDREN {
-            record_last_typed_parse_error(JsonError::SequentialChildrenExceedLimit {
-                got: arr.len(),
-                max: MAX_SEQUENTIAL_TOTAL_CHILDREN,
-            });
-            return Err(serde::de::Error::custom(
-                JsonError::SequentialChildrenExceedLimit {
-                    got: arr.len(),
-                    max: MAX_SEQUENTIAL_TOTAL_CHILDREN,
-                },
-            ));
-        }
-
+        let arr = deserializer.deserialize_seq(BoundedSeqVisitor {
+            max: MAX_SEQUENTIAL_TOTAL_CHILDREN,
+            make_err: |got, max| JsonError::SequentialChildrenExceedLimit { got, max },
+        })?;
         Ok(Some(arr))
     }
 }

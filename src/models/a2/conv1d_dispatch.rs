@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
 
 //! Inference dispatch for `A2Conv1d` — delegates to `Conv1dDyn` (groups=1) or
-//! `A2GroupedConv1d` (groups>1) with AVX2 depthwise fast‑path auto‑selection.
+//! `A2GroupedConv1d` (groups>1) with SIMD depthwise fast‑path auto‑selection.
 //!
 //! All hot-path methods are monomorphized over `<M: SimdMath>`, receiving the ISA
 //! type from the top-level `dispatch_simd!` in the model's `process` method.
@@ -15,7 +15,7 @@ impl A2Conv1d {
     /// Processes a single frame (f32) through the dilated convolution.
     ///
     /// Uses the SIMD-accelerated path: `Conv1dDyn` for groups=1,
-    /// AVX2 grouped kernel (with depthwise dispatch) for groups>1.
+    /// SIMD grouped kernel (with depthwise dispatch) for groups>1.
     ///
     /// `M` is the ISA monomorphization type propagated from the top-level
     /// `dispatch_simd!` — eliminates per-frame `is_x86_feature_detected` branches.

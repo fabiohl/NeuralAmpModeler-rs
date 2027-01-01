@@ -646,3 +646,63 @@ fn test_drain_dropped_frames_raw_matches_safe_drain() {
     assert_eq!(drained, 7);
     assert_eq!(bridge.drain_dropped_frames(), 0);
 }
+
+#[test]
+fn t6_2_reader_rejects_reentrancy_and_recovers_after_panic() {
+    let mut bridge = new_bridge();
+    // SAFETY: `bridge` is a live boxed allocation that outlives the split endpoints;
+    // `&raw mut` preserves raw provenance without materializing a `&mut` that a
+    // subsequent `&DspBridge` snapshot would freeze under Tree Borrows.
+    let bridge_ref = unsafe { BridgeRef::new(&raw mut *bridge) };
+    // SAFETY: exclusive test owns `bridge`; no concurrent endpoints exist.
+    let (writer, reader) = unsafe { DspBridgeWriter::split_spsc(bridge_ref) }.unwrap();
+
+    writer.write_block_epoch(&[1.0, 2.0, 3.0], &[4.0, 5.0, 6.0], 3, false, 100, 7);
+    assert_eq!(raw_generations(&raw const *bridge), (1, 0));
+
+    let mut outer_gen = 0u64;
+    let mut inner_gen = 0u64;
+    let mut saw_inner = true;
+    let mut consumed_during_closure = u64::MAX;
+
+    let res = reader.read_block(&mut outer_gen, |l, r| {
+        assert_eq!(l, &[1.0, 2.0, 3.0]);
+        assert_eq!(r, &[4.0, 5.0, 6.0]);
+        saw_inner = reader.read_block(&mut inner_gen, |_, _| ()).is_some();
+        consumed_during_closure = raw_generations(&raw const *bridge).1;
+        assert!(
+            reader
+                .read_block_stamped(&mut inner_gen, |_, _| ())
+                .is_none()
+        );
+        assert!(
+            reader
+                .read_block_for_epoch(&mut inner_gen, 7, |_, _| ())
+                .is_none()
+        );
+        42u32
+    });
+    assert_eq!(res, Some(42));
+    assert!(!saw_inner, "reentrant read_block must return None");
+    assert_eq!(consumed_during_closure, 0);
+    assert_eq!(outer_gen, 1);
+    assert_eq!(inner_gen, 0);
+    assert_eq!(raw_generations(&raw const *bridge).1, 1);
+
+    // Verify reentrancy guard resets even if the closure panics.
+    writer.write_block_epoch(&[7.0, 8.0], &[9.0, 10.0], 2, false, 200, 7);
+    let panic_res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _ = reader.read_block(&mut outer_gen, |_, _| -> () {
+            panic!("simulated closure panic");
+        });
+    }));
+    assert!(panic_res.is_err());
+
+    // Subsequent read must succeed once the panic unwinds the guard.
+    let mut fresh_gen = 0u64;
+    let after = reader.read_block_for_epoch(&mut fresh_gen, 7, |l, r| (l.to_vec(), r.to_vec()));
+    assert!(matches!(
+        after,
+        Some(BridgeRead::Fresh { generation: 2, .. })
+    ));
+}

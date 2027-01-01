@@ -77,6 +77,16 @@ impl<const H: usize, const H1_IH: usize, const H_H4: usize> LstmModel1<H, H1_IH,
 
     /// Creates a new 1-layer LSTM model.
     pub fn new() -> Self {
+        assert!(
+            H1_IH == 1 + H,
+            "LstmModel1: H1_IH ({H1_IH}) must equal 1 + H ({})",
+            1 + H
+        );
+        assert!(
+            H_H4 == 4 * H,
+            "LstmModel1: H_H4 ({H_H4}) must equal 4 * H ({})",
+            4 * H
+        );
         Self {
             layer: LstmLayer::new(),
             head_weights_f32: [0.0f32; H],

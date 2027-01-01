@@ -365,7 +365,7 @@ unsafe fn layer_forward_ch8_fused_neon_impl<const FILM_MODE: u8>(
                 let mut hb = buf.add((frame_start + f - lookback) * CH);
                 let mut wk = w_ptr;
                 let step_h = dilation * CH;
-                for _ in 0..kernel {
+                for k in 0..kernel {
                     macro_rules! input_channel6 {
                         ($h:ident, $cp:literal, $lane:literal) => {{
                             let w0 = vld1q_f32(wk.add($cp * 8));
@@ -387,8 +387,10 @@ unsafe fn layer_forward_ch8_fused_neon_impl<const FILM_MODE: u8>(
                     input_channel6!(high, 5, 1);
                     input_channel6!(high, 6, 2);
                     input_channel6!(high, 7, 3);
-                    hb = hb.add(step_h);
-                    wk = wk.add(64);
+                    if k + 1 < kernel {
+                        hb = hb.add(step_h);
+                        wk = wk.add(64);
+                    }
                 }
             } else {
                 let frame0 = (frame_start + f) as isize;
@@ -534,7 +536,7 @@ unsafe fn layer_forward_ch8_fused_neon_impl<const FILM_MODE: u8>(
                 let mut hb = buf.add((frame_start + f - lookback) * CH);
                 let mut wk = w_ptr;
                 let step_h = dilation * CH;
-                for _ in 0..kernel {
+                for k in 0..kernel {
                     macro_rules! input_channel4 {
                         ($h:ident, $cp:literal, $lane:literal) => {{
                             let w0 = vld1q_f32(wk.add($cp * 8));
@@ -556,8 +558,10 @@ unsafe fn layer_forward_ch8_fused_neon_impl<const FILM_MODE: u8>(
                     input_channel4!(high, 5, 1);
                     input_channel4!(high, 6, 2);
                     input_channel4!(high, 7, 3);
-                    hb = hb.add(step_h);
-                    wk = wk.add(64);
+                    if k + 1 < kernel {
+                        hb = hb.add(step_h);
+                        wk = wk.add(64);
+                    }
                 }
             } else {
                 let frame0 = (frame_start + f) as isize;

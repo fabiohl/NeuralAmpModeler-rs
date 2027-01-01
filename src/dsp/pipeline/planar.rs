@@ -576,10 +576,17 @@ impl PlanarRoute {
         }
 
         // Oversampled path requires initialized per-lane resamplers and scratch planes.
-        if self.os_in_engines.is_empty()
-            || self.os_out_engines.is_empty()
-            || self.os_in_planes.is_empty()
-            || self.os_out_planes.is_empty()
+        // Pre-validate lane 1 as well when a stereo right model is active so lane 0
+        // never advances before a missing right lane fails the call.
+        let need_lanes = if !process_mono && model_r.is_some() {
+            2
+        } else {
+            1
+        };
+        if self.os_in_engines.len() < need_lanes
+            || self.os_out_engines.len() < need_lanes
+            || self.os_in_planes.len() < need_lanes
+            || self.os_out_planes.len() < need_lanes
         {
             out_l.fill(0.0);
             out_r.fill(0.0);
@@ -647,5 +654,60 @@ fn fail_closed_zero_outputs(outputs: &mut [&mut [f32]], rt_status: Option<&RtSta
     }
     if let Some(s) = rt_status {
         s.set_flag(RT_STATUS_HOST_CONTRACT_VIOLATION);
+    }
+}
+
+#[cfg(test)]
+mod t6_1_planar_tests {
+    use super::*;
+    use crate::models::linear::LinearModel;
+
+    #[test]
+    fn t6_1_planar_dual_mono_missing_right_lane_does_not_advance_left() {
+        let weights = vec![1.0, 0.5, 0.25, 0.125];
+        let mk_model = || {
+            StaticModel::Linear(Box::new(
+                LinearModel::new(
+                    weights.clone(),
+                    0.0,
+                    crate::loader::nam_json::LinearImplementation::Direct,
+                )
+                .unwrap(),
+            ))
+        };
+        let mut model_l = mk_model();
+        let mut model_l_ref = mk_model();
+        let mut model_r = mk_model();
+        let mut route =
+            PlanarRoute::new(PlanarGeometry::new(1, 1).unwrap(), 16, OversampleFactor::X2).unwrap();
+
+        let in_l = [0.2f32; 8];
+        let in_r = [0.4f32; 8];
+        let mut out_l = [1.0f32; 8];
+        let mut out_r = [1.0f32; 8];
+        let rt_status = RtStatusFlags::default();
+
+        let err = route.process_dual_mono(
+            &mut model_l,
+            Some(&mut model_r),
+            &in_l,
+            &in_r,
+            &mut out_l,
+            &mut out_r,
+            false,
+            Some(&rt_status),
+        );
+        assert_eq!(err, Err(NamErrorCode::HostFormatContractViolation));
+        assert!(out_l.iter().all(|&s| s == 0.0));
+        assert!(out_r.iter().all(|&s| s == 0.0));
+        assert!(rt_status.check_flag(RT_STATUS_HOST_CONTRACT_VIOLATION));
+
+        // Confirm `model_l` was not advanced by comparing subsequent direct output to reference.
+        let mut actual_next = [0.0f32; 8];
+        let mut ref_next = [0.0f32; 8];
+        let probe = [0.3f32, -0.1, 0.5, 0.0, 0.2, -0.4, 0.1, 0.6];
+        model_l.process(&probe, &mut actual_next);
+        model_l_ref.process(&probe, &mut ref_next);
+        assert_eq!(actual_next, ref_next);
     }
 }

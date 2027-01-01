@@ -3,7 +3,7 @@
 # Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
 # tests-long.sh — long-duration audit, stress, and verification suite. Classe B.
 # Uso: utils/tests-long.sh [--strict] [--only <fase>[,<fase>]]
-# Orçamento: 460         # +15: diagnóstico de falha CMake no run_preflight_render (preserva stderr e exibe cmake-*.log)
+# Orçamento: 485         # +15: diagnóstico CMake no run_preflight_render; +25: extração tipada jq de ambos executáveis ISA e rc estrito de grep
 set -x; PS4='+ ${BASH_SOURCE##*/}:${LINENO}: '
 set -o pipefail
 cd "$(dirname "$0")/.."
@@ -314,28 +314,40 @@ zero_zmm_check() {
   if [ "$lines" -lt 100 ]; then
     rm -f "$asm_tmp"; echo "ERROR: disassembly unexpectedly short ($lines lines) for $art" >&2; return 1
   fi
-  if grep -qE '%zmm[0-9]|\{%k[0-7]\}|\bzmm[0-9]+\b|\{k[0-7]\}' "$asm_tmp"; then
-    rm -f "$asm_tmp"; echo "ERROR: unexpected EVEX zmm/opmask instructions in default artifact $art" >&2; return 1
-  fi
+  local grep_rc=0
+  grep -qE '%zmm[0-9]|\{%k[0-7]\}|\bzmm[0-9]+\b|\{k[0-7]\}' "$asm_tmp" || grep_rc=$?
   rm -f "$asm_tmp"
-  echo "zero-ZMM check PASS: $art ($lines lines)"
+  case "$grep_rc" in
+    0) echo "ERROR: unexpected EVEX zmm/opmask instructions in default artifact $art" >&2; return 1 ;;
+    1) echo "zero-ZMM check PASS: $art ($lines lines)" ;;
+    *) echo "ERROR: grep failed (rc=$grep_rc) scanning $art" >&2; return 1 ;;
+  esac
 }
 run_phase_isa_codegen() {
-  local host_triple exe_ext="" tool="" json sim probe isa_bins=()
+  local host_triple tool="" sim_json probe_json sim="" probe="" isa_bins=()
   run_cmd cargo run --quiet --locked --release --bin simd_probe || return 1
   run_cmd cargo test --locked --release --features testing,rt-hardening --test isa_contract -- --nocapture || return 1
   host_triple=$(rustc -vV | sed -n 's/^host: //p')
   [[ "$host_triple" == x86_64-* ]] || return 0
-  # Link real test executables so the scan covers post-ThinLTO codegen, not bitcode.
-  [[ "$host_triple" == *-windows-* ]] && exe_ext=".exe"
-  if json=$(cargo test --locked --release --features testing,rt-hardening --test isa_contract --no-run --message-format=json); then
-    sim=$(sed -n 's/.*"executable":"\([^"]*simd_probe[^"]*\)".*/\1/p' <<<"$json" | head -n 1 | sed 's/\\\\/\//g')
-    probe=$(sed -n 's/.*"executable":"\([^"]*isa_contract[^"]*\)".*/\1/p' <<<"$json" | head -n 1 | sed 's/\\\\/\//g')
-    isa_bins+=("${sim:-$CARGO_TARGET_DIR/release/simd_probe${exe_ext}}")
-    [ -n "$probe" ] && isa_bins+=("$probe")
+  if ! command -v jq >/dev/null 2>&1; then
+    PHASE_GAP="jq-missing"
+    [ "$STRICT" -eq 1 ] && { echo "ERROR: jq missing under --strict; typed ISA executable extraction not executed" >&2; return 1; }
+    return 0
+  fi
+  # Link real executables via compiler-artifact JSON so both post-ThinLTO binaries are verified.
+  if sim_json=$(cargo build --locked --release --bin simd_probe --message-format=json); then
+    sim=$(printf '%s\n' "$sim_json" | jq -r 'select(.reason == "compiler-artifact" and .target.name == "simd_probe" and (.executable | type == "string")) | .executable' | tail -n 1)
+  else
+    echo "ERROR: cargo build --bin simd_probe --message-format=json failed" >&2; return 1
+  fi
+  if probe_json=$(cargo test --locked --release --features testing,rt-hardening --test isa_contract --no-run --message-format=json); then
+    probe=$(printf '%s\n' "$probe_json" | jq -r 'select(.reason == "compiler-artifact" and .target.name == "isa_contract" and (.executable | type == "string")) | .executable' | tail -n 1)
   else
     echo "ERROR: cargo test --no-run for isa_contract failed" >&2; return 1
   fi
+  [ -n "$sim" ] && [ -x "$sim" ] || { echo "ERROR: missing executable simd_probe from compiler-artifact JSON" >&2; return 1; }
+  [ -n "$probe" ] && [ -x "$probe" ] || { echo "ERROR: missing executable isa_contract from compiler-artifact JSON" >&2; return 1; }
+  isa_bins=("$sim" "$probe")
   if command -v llvm-objdump >/dev/null 2>&1; then tool=llvm-objdump
   elif command -v objdump >/dev/null 2>&1; then tool=objdump
   else

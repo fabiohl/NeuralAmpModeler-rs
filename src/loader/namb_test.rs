@@ -997,17 +997,15 @@ mod tests {
     }
 
     #[test]
-    fn test_parse_namb_parity_with_legacy() -> Result<()> {
-        // D2: typed and legacy entry points must agree on valid input.
+    fn test_parse_namb_v1_roundtrip_fields() -> Result<()> {
         let w = [0.1f32, -0.5f32, 1.0f32];
         let data = build_valid_namb_v1(&w);
 
-        let legacy = parse_namb(&data)?;
-        let typed = parse_namb(&data)?;
+        let parsed = parse_namb(&data)?;
 
-        assert_eq!(legacy.weights, typed.weights);
-        assert_eq!(legacy.weights_layout, typed.weights_layout);
-        assert_eq!(legacy.sample_rate, typed.sample_rate);
+        assert_eq!(parsed.weights, w);
+        assert_eq!(parsed.weights_layout, WeightsLayout::Original);
+        assert_eq!(parsed.sample_rate, Some(48000.0));
         Ok(())
     }
 
@@ -1230,5 +1228,29 @@ mod tests {
         test_fix_v2_crc(&mut data);
         let err = parse_namb(&data).expect_err("invalid JSON must still be rejected");
         assert_matches!(err, NambError::MetadataJson(_));
+    }
+
+    #[test]
+    fn test_v2_rejects_reserved_flag_bits() {
+        let mut data =
+            encode_namb(&synthetic_lstm(), 2, WeightsLayout::Original).expect("encode v2 Original");
+        // Set reserved bit 5 (0x20) and recompute v2 CRC so the flag guard is exercised.
+        data[7] |= 0x20;
+        test_fix_v2_crc(&mut data);
+        let err = parse_namb(&data).expect_err("reserved bits 5-7 must be rejected in v2+");
+        assert_matches!(err, NambError::InvalidHeaderField { field: "flags", .. });
+    }
+
+    #[test]
+    fn test_encode_namb_rejects_non_finite_same_layout_weight() {
+        let mut model = synthetic_lstm();
+        model.weights_layout = WeightsLayout::Original;
+        model.weights[0] = f32::NAN;
+        let err = encode_namb(&model, 2, WeightsLayout::Original)
+            .expect_err("non-finite weight must be rejected even on same-layout copy");
+        assert_eq!(
+            err.code(),
+            crate::common::diagnostics::NamErrorCode::NambNonFiniteWeight
+        );
     }
 }

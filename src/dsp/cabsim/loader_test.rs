@@ -37,8 +37,15 @@ fn temp_wav_path(name: &str) -> (TempTestFile, std::path::PathBuf) {
 
 /// Helper function to create a programmatically generated mock Cab IR WAV file for testing.
 fn create_temp_cab_ir_wav(name: &str) -> std::path::PathBuf {
+    static NEXT_TEMP_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = NEXT_TEMP_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let mut path = std::env::temp_dir();
-    path.push(format!("nam_rs_test_fat_cab_{}.wav", name));
+    path.push(format!(
+        "nam_rs_test_fat_cab_{}_{}_{}.wav",
+        name,
+        std::process::id(),
+        seq
+    ));
 
     // Generate some mock IR samples (exponential decay sine wave)
     let samples: Vec<f32> = (0..512)

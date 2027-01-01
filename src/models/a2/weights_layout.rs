@@ -119,6 +119,8 @@ pub(crate) fn transpose_conv1d_interleaved_4wide(
                     if out_c < out_ch {
                         let raw_idx = (out_c * in_ch + in_c) * kernel + k;
                         weights[target_idx] = raw[raw_idx];
+                    } else {
+                        weights[target_idx] = 0.0;
                     }
                 }
             }

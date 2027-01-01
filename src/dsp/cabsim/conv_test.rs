@@ -532,3 +532,19 @@ fn oversized_partition_size_returns_structured_error_without_panic() {
         }
     }
 }
+
+#[test]
+fn rejects_non_finite_ir_and_fft_overflow() {
+    assert_eq!(
+        ConvEngine::new(&[1.0, f32::NAN], 16).unwrap_err(),
+        NamErrorCode::NonFiniteInputContained
+    );
+    assert_eq!(
+        ConvEngine::new(&[f32::INFINITY, 0.0], 16).unwrap_err(),
+        NamErrorCode::NonFiniteInputContained
+    );
+    assert_eq!(
+        ConvEngine::new(&[f32::MAX; 16], 16).unwrap_err(),
+        NamErrorCode::NonFiniteInputContained
+    );
+}

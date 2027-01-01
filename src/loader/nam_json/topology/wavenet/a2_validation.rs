@@ -112,7 +112,7 @@ pub fn validate_a2_layer_topology(
                 .and_then(|raw| raw.get("head"))
                 .and_then(|h| h.get("kernel_size"))
                 .and_then(|k| k.as_u64())
-                .map(|k| k as usize)
+                .and_then(|k| usize::try_from(k).ok())
         })
         .unwrap_or(1);
     if head_kernel_size == 0 {
@@ -176,6 +176,17 @@ pub fn validate_a2_layer_topology(
                 )));
             }
         }
+    }
+
+    if let Some(ch) = layer.channels {
+        let head_dilation = layer.head_dilation.unwrap_or(1);
+        super::budget::compute_state_budget_per_layer(
+            std::slice::from_ref(&dilations),
+            std::slice::from_ref(&kernel_sizes),
+            std::slice::from_ref(&ch),
+            std::slice::from_ref(&head_kernel_size),
+            std::slice::from_ref(&head_dilation),
+        )?;
     }
 
     Ok(A2TopologyVectors {

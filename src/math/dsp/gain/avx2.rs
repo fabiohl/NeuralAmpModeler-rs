@@ -334,7 +334,11 @@ pub unsafe fn apply_dither_add_avx2(data: &mut [f32], offset: f32) {
     );
 }
 
-/// Crossfade blend (mono): `out[i] = fma(pending[i] - out[i], t, out[i])`.
+/// Crossfade blend (mono): `out[i] = out[i] * (1.0 - t) + pending[i] * t`.
+///
+/// Uses the convex combination instead of `fma(pending - out, t, out)` so
+/// finite extremes (`out = -f32::MAX`, `pending = f32::MAX`, `t = 0.5`) cannot
+/// overflow the intermediate subtraction.
 ///
 /// # Safety
 /// Same obligations as [`apply_gain_avx2`] (runtime AVX2+FMA dispatch by the
@@ -347,7 +351,9 @@ pub unsafe fn apply_dither_add_avx2(data: &mut [f32], offset: f32) {
 pub unsafe fn crossfade_blend_mono_avx2(out: &mut [f32], pending: &[f32], t: f32) {
     let n = core::cmp::min(out.len(), pending.len());
     let mut i = 0;
+    let one_minus_t = 1.0 - t;
     let vt = _mm256_set1_ps(t);
+    let v_one_minus_t = _mm256_set1_ps(one_minus_t);
     gain_simd_avx2!(i, n, {
         // SAFETY: this function's `# Safety` contract guarantees the
         // buffer(s) are valid across the whole length and the SIMD macro
@@ -357,24 +363,26 @@ pub unsafe fn crossfade_blend_mono_avx2(out: &mut [f32], pending: &[f32], t: f32
         unsafe {
             let v_out = _mm256_loadu_ps(out.as_ptr().add(i));
             let v_pending = _mm256_loadu_ps(pending.as_ptr().add(i));
-            let v_diff = _mm256_sub_ps(v_pending, v_out);
-            _mm256_storeu_ps(out.as_mut_ptr().add(i), _mm256_fmadd_ps(v_diff, vt, v_out));
+            let blended = _mm256_fmadd_ps(v_pending, vt, _mm256_mul_ps(v_out, v_one_minus_t));
+            _mm256_storeu_ps(out.as_mut_ptr().add(i), blended);
         }
     });
-    let one_minus_t = 1.0 - t;
     while i < n {
         // SAFETY: `i < n = min(out.len(), pending.len())`; both buffers are
         // valid over their full lengths per the function's `# Safety` contract.
         unsafe {
-            *out.get_unchecked_mut(i) =
-                *out.get_unchecked(i) * one_minus_t + *pending.get_unchecked(i) * t;
+            *out.get_unchecked_mut(i) = f32::mul_add(
+                *pending.get_unchecked(i),
+                t,
+                *out.get_unchecked(i) * one_minus_t,
+            );
         }
         i += 1;
     }
 }
 
 /// Crossfade blend (mono, per-sample linear ramp):
-/// `out[i] = fma(pending[i] - out[i], t_i, out[i])`, where `t_i = t_start + i * t_step`.
+/// `out[i] = out[i] * (1.0 - t_i) + pending[i] * t_i`, where `t_i = t_start + i * t_step`.
 ///
 /// # Safety
 /// Same obligations as [`crossfade_blend_mono_avx2`]: runtime AVX2+FMA dispatch
@@ -391,6 +399,7 @@ pub unsafe fn crossfade_blend_ramp_mono_avx2(
 ) {
     let n = core::cmp::min(out.len(), pending.len());
     let mut i = 0;
+    let v_one = _mm256_set1_ps(1.0);
     let mut vt = _mm256_set_ps(
         t_start + 7.0 * t_step,
         t_start + 6.0 * t_step,
@@ -411,8 +420,9 @@ pub unsafe fn crossfade_blend_ramp_mono_avx2(
         unsafe {
             let v_out = _mm256_loadu_ps(out.as_ptr().add(i));
             let v_pending = _mm256_loadu_ps(pending.as_ptr().add(i));
-            let v_diff = _mm256_sub_ps(v_pending, v_out);
-            _mm256_storeu_ps(out.as_mut_ptr().add(i), _mm256_fmadd_ps(v_diff, vt, v_out));
+            let v_one_minus_t = _mm256_sub_ps(v_one, vt);
+            let blended = _mm256_fmadd_ps(v_pending, vt, _mm256_mul_ps(v_out, v_one_minus_t));
+            _mm256_storeu_ps(out.as_mut_ptr().add(i), blended);
             vt = _mm256_add_ps(vt, v_step_8);
         }
     });
@@ -423,7 +433,7 @@ pub unsafe fn crossfade_blend_ramp_mono_avx2(
         unsafe {
             let o = *out.get_unchecked(i);
             let p = *pending.get_unchecked(i);
-            *out.get_unchecked_mut(i) = f32::mul_add(p - o, t, o);
+            *out.get_unchecked_mut(i) = f32::mul_add(p, t, o * (1.0 - t));
         }
         t += t_step;
         i += 1;

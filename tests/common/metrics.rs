@@ -28,17 +28,25 @@ pub fn compute_mse(a: &[f32], b: &[f32]) -> f64 {
 
 /// Maximum absolute sample-wise error between two buffers.
 ///
-/// Panics if the vectors have different lengths.
+/// Panics if the vectors have different lengths. Returns `NaN` if any
+/// compared sample pair produces a `NaN` difference.
 pub fn compute_max_abs_error(a: &[f32], b: &[f32]) -> f64 {
     assert_eq!(
         a.len(),
         b.len(),
         "Vectors of different sizes for MaxAbsError"
     );
-    a.iter()
-        .zip(b.iter())
-        .map(|(x, y)| ((*x as f64) - (*y as f64)).abs())
-        .fold(0.0f64, f64::max)
+    let mut max = 0.0f64;
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        let d = ((x as f64) - (y as f64)).abs();
+        if d.is_nan() {
+            return f64::NAN;
+        }
+        if d > max {
+            max = d;
+        }
+    }
+    max
 }
 
 /// Error-to-Signal Ratio (scale-invariant).

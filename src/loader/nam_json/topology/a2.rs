@@ -216,6 +216,17 @@ pub fn is_a2_shape(data: &NamModelData) -> Option<A2TopologyResult> {
             return Some(A2TopologyResult::Dynamic);
         }
 
+        // 1. Single layer array fast-path only; multi-array A2 models route to Dynamic.
+        if layers.len() > 1 {
+            return Some(A2TopologyResult::Dynamic);
+        }
+        if data.config.out_channels.unwrap_or(1) != 1 {
+            return Some(A2TopologyResult::Dynamic);
+        }
+        if l0.head_dilation.unwrap_or(1) != 1 {
+            return Some(A2TopologyResult::Dynamic);
+        }
+
         // 14. secondary_activation: all null or absent
         if !check_secondary_activation_all_null(raw) {
             return Some(A2TopologyResult::Dynamic);
@@ -361,6 +372,14 @@ fn check_layer_array_head(raw: &serde_json::Value) -> bool {
         return false;
     }
     if obj.get("kernel_size").and_then(|k| k.as_u64()) != Some(A2_HEAD_KERNEL_SIZE as u64) {
+        return false;
+    }
+    if obj
+        .get("head_dilation")
+        .and_then(|d| d.as_u64())
+        .unwrap_or(1)
+        != 1
+    {
         return false;
     }
     obj.get("bias").and_then(|b| b.as_bool()) == Some(true)

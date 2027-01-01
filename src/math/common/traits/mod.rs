@@ -384,6 +384,11 @@ pub trait SimdMath {
     /// contains concatenated gate weights: `[W_input | W_forget | W_cell | W_output]`.
     /// No alignment required.
     ///
+    /// # Note
+    /// Unused by current 4-gate LSTM dispatch (which invokes direct kernel
+    /// functions). Built-in implementations panic with `unreachable!`; kept on
+    /// the trait solely to preserve SemVer compatibility.
+    ///
     /// # Safety
     /// `weights.len() == in_frame.len() * hidden_size * 4`.
     /// `out_gates.len() >= hidden_size * 4`.
@@ -444,13 +449,14 @@ pub trait SimdMath {
 
     /// Fused Gated Activation + Head Accumulate.
     ///
-    /// For each channel group of size `ch`, applies `tanh` to the gated portion
-    /// and accumulates into the head:
-    /// `head_input[i*ch + j] += tanh(block[i*ch + j])`.
+    /// For each frame `f` and channel `c < ch`, reads the two interleaved halves
+    /// from `block` at `f * 2 * ch + c` and `f * 2 * ch + ch + c`, and accumulates
+    /// `head_input[f * ch + c] += tanh(z1) * sigmoid(z2)`.
     /// No alignment required.
     ///
     /// # Safety
-    /// `head_input.len() == block.len()` and both divide exactly by `ch`.
+    /// `head_input.len()` must be a multiple of `ch`, and
+    /// `block.len() >= 2 * ch * (head_input.len() / ch)` (i.e. `2 * head_input.len()`).
     /// Both slices must be valid and must not alias. `ch > 0`.
     unsafe fn gated_activation_and_accumulate_block(
         head_input: &mut [f32],
@@ -542,13 +548,14 @@ pub trait SimdMath {
 
     /// Fused Gated Activation + Head Overwrite.
     ///
-    /// For each channel group of size `ch`, applies `tanh` to the gated portion
-    /// and overwrites the head:
-    /// `head_input[i*ch + j] = tanh(block[i*ch + j])`.
+    /// For each frame `f` and channel `c < ch`, reads the two interleaved halves
+    /// from `block` at `f * 2 * ch + c` and `f * 2 * ch + ch + c`, and writes
+    /// `head_input[f * ch + c] = tanh(z1) * sigmoid(z2)`.
     /// No alignment required.
     ///
     /// # Safety
-    /// `head_input.len() == block.len()` and both divide exactly by `ch`.
+    /// `head_input.len()` must be a multiple of `ch`, and
+    /// `block.len() >= 2 * ch * (head_input.len() / ch)` (i.e. `2 * head_input.len()`).
     /// Both slices must be valid and must not alias. `ch > 0`.
     unsafe fn gated_activation_and_overwrite_block(
         head_input: &mut [f32],

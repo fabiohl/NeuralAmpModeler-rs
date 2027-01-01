@@ -212,9 +212,9 @@ pub fn kahan_add_f64(sum: f64, compensation: f64, x: f64) -> (f64, f64) {
 pub fn neumaier_add_f64(sum: f64, compensation: f64, x: f64) -> (f64, f64) {
     let t = sum + x;
     if sum.abs() >= x.abs() {
-        (t, compensation + (sum - t) + x)
+        (t, compensation + ((sum - t) + x))
     } else {
-        (t, compensation + (x - t) + sum)
+        (t, compensation + ((x - t) + sum))
     }
 }
 

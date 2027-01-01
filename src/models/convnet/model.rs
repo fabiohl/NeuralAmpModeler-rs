@@ -110,7 +110,16 @@ impl ConvNetModel {
     /// ping-pong relay buffers and the optional linear head.
     #[inline]
     pub fn memory_bytes(&self) -> usize {
-        let blocks: usize = self.blocks.iter().map(|b| b.memory_bytes()).sum();
+        let blocks: usize = self
+            .blocks
+            .iter()
+            .map(|b| b.memory_bytes())
+            .sum::<usize>()
+            .saturating_add(
+                self.blocks
+                    .capacity()
+                    .saturating_mul(std::mem::size_of::<ConvNetBlock>()),
+            );
         let head = match &self.post_stack_head {
             Some(head) => head.memory_bytes() + self.head_output_scratch.memory_bytes(),
             None => self.head_output_scratch.memory_bytes(),
@@ -435,6 +444,8 @@ impl ConvNetModel {
         if let Some(ref mut head) = self.post_stack_head {
             head.clear_state();
         }
+        self.prewarm_remaining = 0;
+        self.prewarm_pending = false;
     }
 }
 

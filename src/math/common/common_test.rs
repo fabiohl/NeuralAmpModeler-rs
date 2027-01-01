@@ -519,6 +519,31 @@ fn test_compute_peak_abs_stereo_parity() {
 }
 
 #[test]
+fn test_compute_peak_abs_stereo_preserves_peak_across_nan_lane() {
+    let mut l = vec![0.2f32; 24];
+    let mut r = vec![0.1f32; 24];
+    l[0] = 0.85;
+    l[9] = f32::NAN;
+    l[16] = 0.3;
+    r[1] = -0.9;
+    r[10] = f32::NAN;
+    r[17] = 0.25;
+
+    // SAFETY: valid immutable slices of equal length.
+    let expected = unsafe { crate::math::common::compute_peak_abs_stereo_fallback(&l, &r) };
+    assert!((expected.0 - 0.85).abs() < 1e-6);
+    assert!((expected.1 - 0.9).abs() < 1e-6);
+
+    #[cfg(target_arch = "x86_64")]
+    {
+        // SAFETY: x86-64-v3 guarantees AVX2.
+        let res_avx2 = unsafe { Avx2Math::compute_peak_abs_stereo(&l, &r) };
+        assert!((res_avx2.0 - expected.0).abs() < 1e-6);
+        assert!((res_avx2.1 - expected.1).abs() < 1e-6);
+    }
+}
+
+#[test]
 fn test_convolve_stereo_parity() {
     let coeffs =
         crate::math::common::AlignedVec::from_vec((0..32).map(|i| i as f32 * 0.01).collect())
@@ -1219,5 +1244,122 @@ mod huge_alloc_tests {
         let large_cap = 2 * 1024 * 1024 / std::mem::size_of::<f32>();
         let (vec, status) = HugePageVec::<f32>::with_capacity(large_cap).unwrap();
         assert_eq!(vec.huge_page_status(), status);
+    }
+
+    #[test]
+    fn t6_2_huge_page_vec_zst_and_empty_alignment_invariants() {
+        #[repr(align(64))]
+        #[derive(Clone, Copy, Debug, PartialEq)]
+        struct Zst64;
+
+        let (z_empty, _) = HugePageVec::<()>::with_capacity(0).unwrap();
+        assert_eq!(z_empty.len(), 0);
+        assert!(z_empty.capacity() >= z_empty.len());
+        assert_eq!(z_empty.as_ptr() as usize % HugePageVec::<()>::ALIGN, 0);
+
+        let (z_five, _) = HugePageVec::<()>::new(5, ()).unwrap();
+        assert_eq!(z_five.len(), 5);
+        assert!(z_five.capacity() >= 5);
+        assert_eq!(z_five.as_ptr() as usize % HugePageVec::<()>::ALIGN, 0);
+        assert_eq!(&*z_five, &[(), (), (), (), ()]);
+
+        let (z64, _) = HugePageVec::<Zst64>::new(3, Zst64).unwrap();
+        assert_eq!(z64.len(), 3);
+        assert!(z64.capacity() >= 3);
+        assert_eq!(z64.as_ptr() as usize % HugePageVec::<Zst64>::ALIGN, 0);
+
+        let (empty_u8, _) = HugePageVec::<u8>::with_capacity(0).unwrap();
+        assert_eq!(empty_u8.len(), 0);
+        assert_eq!(empty_u8.capacity(), 0);
+        assert_eq!(empty_u8.as_ptr() as usize % HugePageVec::<u8>::ALIGN, 0);
+    }
+}
+
+#[test]
+fn t14_softsign_avx2_finite_extremes_no_nan() {
+    let mut vals = [
+        0.0f32,
+        -0.0,
+        1.0,
+        -1.0,
+        10.0,
+        -10.0,
+        1.0e18,
+        -1.0e18,
+        1.0e20,
+        -1.0e20,
+        1.0e30,
+        -1.0e30,
+        f32::MAX,
+        -f32::MAX,
+        1.0e-20,
+        -1.0e-20,
+        0.5,
+    ];
+    let expected: Vec<f32> = vals
+        .iter()
+        .map(|&x| crate::math::activations::softsign(x))
+        .collect();
+    // SAFETY: baseline AVX2/FMA on x86-64-v3 / NEON on aarch64.
+    unsafe { crate::math::activations::softsign_slice_avx2(&mut vals) };
+    for (i, (&got, &exp)) in vals.iter().zip(expected.iter()).enumerate() {
+        assert!(got.is_finite(), "softsign[{i}] non-finite: {got}");
+        assert!(
+            (got - exp).abs() < 1e-6,
+            "softsign[{i}] mismatch: got={got}, exp={exp}"
+        );
+    }
+}
+
+#[test]
+fn t14_stereo_energy_and_max_diff_finite_overflow_and_nan_lane() {
+    use crate::math::dsp::stereo::{
+        compute_energy_avx2, compute_energy_stereo_avx2, compute_max_diff_avx2,
+    };
+
+    let huge = [f32::MAX; 17];
+    let neg_huge = [-f32::MAX; 17];
+    // SAFETY: valid slices; baseline AVX2/FMA on x86-64-v3 / NEON on aarch64.
+    assert_eq!(unsafe { compute_energy_avx2(&huge) }, (0.0, true));
+    assert_eq!(
+        // SAFETY: valid equal-length slices; baseline AVX2/FMA on x86-64-v3 / NEON on aarch64.
+        unsafe { compute_energy_stereo_avx2(&huge, &huge) },
+        (0.0, true)
+    );
+    assert_eq!(
+        // SAFETY: equal-length valid slices; baseline AVX2/FMA on x86-64-v3 / NEON on aarch64.
+        unsafe { compute_max_diff_avx2(&huge, &neg_huge) },
+        (0.0, true)
+    );
+
+    let mut a = [0.0f32; 16];
+    let b = [0.0f32; 16];
+    a[2] = 0.75;
+    a[10] = f32::NAN;
+    // SAFETY: equal-length valid slices; baseline AVX2/FMA on x86-64-v3 / NEON on aarch64.
+    let (diff, has_nf) = unsafe { compute_max_diff_avx2(&a, &b) };
+    assert!(has_nf);
+    assert_eq!(diff, 0.0);
+}
+
+#[test]
+fn t14_crossfade_blend_mono_avx2_finite_extremes_and_parity() {
+    use crate::math::dsp::gain::{crossfade_blend_mono_avx2, crossfade_blend_ramp_mono_avx2};
+
+    let mut out = [-f32::MAX; 19];
+    let pending = [f32::MAX; 19];
+    // SAFETY: baseline AVX2/FMA on x86-64-v3 / NEON on aarch64.
+    unsafe { crossfade_blend_mono_avx2(&mut out, &pending, 0.5) };
+    for (i, &s) in out.iter().enumerate() {
+        assert!(s.is_finite(), "crossfade[{i}] overflowed: {s}");
+        assert!(s.abs() < 1e-6 * f32::MAX, "crossfade[{i}]={s}");
+    }
+
+    let mut out_r = [-f32::MAX; 19];
+    // SAFETY: baseline AVX2/FMA on x86-64-v3 / NEON on aarch64.
+    unsafe { crossfade_blend_ramp_mono_avx2(&mut out_r, &pending, 0.5, 0.0) };
+    for (i, &s) in out_r.iter().enumerate() {
+        assert!(s.is_finite(), "ramp crossfade[{i}] overflowed: {s}");
+        assert!(s.abs() < 1e-6 * f32::MAX, "ramp crossfade[{i}]={s}");
     }
 }

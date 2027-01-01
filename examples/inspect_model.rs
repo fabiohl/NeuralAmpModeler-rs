@@ -37,26 +37,56 @@
 //! - **Metadata** — name, author, gear make/model/type, tone type, training date
 //! - **Compatibility** — engine recognition status, stereo support
 
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process;
 use std::time::Instant;
 
 use neural_amp_modeler_rs::prelude::{LoadedModelPair, ModelLoader, SystemSnapshot};
 
-// ─── SHA-256 ──────────────────────────────────────────────────────────────────
+/// Matches `loader::loaded_model_pair::MAX_MODEL_BYTES` (256 MiB).
+const MAX_MODEL_BYTES: u64 = 256 * 1024 * 1024;
 
-fn sha256_hex(path: &Path) -> String {
-    use sha2::{Digest, Sha256};
-    match std::fs::read(path) {
-        Ok(bytes) => Sha256::digest(&bytes)
-            .iter()
-            .fold(String::with_capacity(64), |mut acc, b| {
-                use std::fmt::Write;
-                let _ = write!(acc, "{:02x}", b);
-                acc
-            }),
-        Err(_) => "(unreadable)".to_string(),
+// ─── Bounded read + SHA-256 ───────────────────────────────────────────────────
+
+fn read_model_bounded(path: &Path) -> Result<Vec<u8>, String> {
+    let file = std::fs::File::open(path).map_err(|e| format!("failed to open file: {e}"))?;
+    let meta = file
+        .metadata()
+        .map_err(|e| format!("failed to inspect file metadata: {e}"))?;
+    if !meta.is_file() {
+        return Err("path is not a regular file".to_string());
     }
+    if meta.len() > MAX_MODEL_BYTES {
+        return Err(format!(
+            "file exceeds maximum size ({} bytes > {} bytes)",
+            meta.len(),
+            MAX_MODEL_BYTES
+        ));
+    }
+    let cap = MAX_MODEL_BYTES.saturating_add(1);
+    let mut bytes = Vec::with_capacity(usize::try_from(meta.len()).unwrap_or(0));
+    file.take(cap)
+        .read_to_end(&mut bytes)
+        .map_err(|e| format!("failed to read file: {e}"))?;
+    if bytes.len() as u64 > MAX_MODEL_BYTES {
+        return Err(format!(
+            "file exceeds maximum size (> {} bytes)",
+            MAX_MODEL_BYTES
+        ));
+    }
+    Ok(bytes)
+}
+
+fn sha256_hex_bytes(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(bytes)
+        .iter()
+        .fold(String::with_capacity(64), |mut acc, b| {
+            use std::fmt::Write;
+            let _ = write!(acc, "{:02x}", b);
+            acc
+        })
 }
 
 // ─── ANSI colour helpers ──────────────────────────────────────────────────────
@@ -137,9 +167,8 @@ fn field_opt(label: &str, value: Option<&str>) {
     field(label, value.unwrap_or(&dim("—")));
 }
 
-fn human_report(path: &Path, pair: &LoadedModelPair, file_size: u64, load_ms: f64) {
+fn human_report(path: &Path, pair: &LoadedModelPair, file_size: u64, sha: &str, load_ms: f64) {
     let info = pair.model_info(path);
-    let sha = sha256_hex(path);
     let ext = path
         .extension()
         .and_then(|e| e.to_str())
@@ -289,7 +318,7 @@ fn human_report(path: &Path, pair: &LoadedModelPair, file_size: u64, load_ms: f6
 
     // ── Integrity ─────────────────────────────────────────────────────────────
     section("INTEGRITY");
-    field("SHA-256", &sha);
+    field("SHA-256", sha);
 
     // ── Compatibility ─────────────────────────────────────────────────────────
     section("COMPATIBILITY");
@@ -317,9 +346,8 @@ fn human_report(path: &Path, pair: &LoadedModelPair, file_size: u64, load_ms: f6
 
 // ─── JSON report ──────────────────────────────────────────────────────────────
 
-fn json_report(path: &Path, pair: &LoadedModelPair, file_size: u64, load_ms: f64) {
+fn json_report(path: &Path, pair: &LoadedModelPair, file_size: u64, sha: &str, load_ms: f64) {
     let info = pair.model_info(path);
-    let sha = sha256_hex(path);
     let ext = path
         .extension()
         .and_then(|e| e.to_str())
@@ -470,9 +498,17 @@ fn main() {
                 entries.push(manifest_error(&path, "file not found"));
                 continue;
             }
-            let file_size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
-            let sha = sha256_hex(&path);
-            match ModelLoader::from_path(&path).load(&sys) {
+            let bytes = match read_model_bounded(&path) {
+                Ok(b) => b,
+                Err(msg) => {
+                    entries.push(manifest_error(&path, &msg));
+                    continue;
+                }
+            };
+            let file_size = bytes.len() as u64;
+            let sha = sha256_hex_bytes(&bytes);
+            let label = path.to_string_lossy();
+            match ModelLoader::from_bytes_named(&bytes, &label).load(&sys) {
                 Ok(pair) => entries.push(manifest_entry(&path, &pair, file_size, &sha)),
                 Err(e) => entries.push(manifest_error(&path, &e.to_string())),
             }
@@ -488,20 +524,24 @@ fn main() {
     let mut had_error = false;
     for filepath in &file_args {
         let path = PathBuf::from(filepath);
-        if !path.exists() {
-            eprintln!("{} File not found: {}", red("Error:"), filepath);
-            had_error = true;
-            continue;
-        }
-        let file_size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+        let bytes = match read_model_bounded(&path) {
+            Ok(b) => b,
+            Err(msg) => {
+                eprintln!("{} {}: {}", red("Error:"), filepath, msg);
+                had_error = true;
+                continue;
+            }
+        };
+        let file_size = bytes.len() as u64;
+        let sha = sha256_hex_bytes(&bytes);
         let t0 = Instant::now();
-        match ModelLoader::from_path(&path).load(&sys) {
+        match ModelLoader::from_bytes_named(&bytes, filepath).load(&sys) {
             Ok(pair) => {
                 let load_ms = t0.elapsed().as_secs_f64() * 1000.0;
                 if json_mode {
-                    json_report(&path, &pair, file_size, load_ms);
+                    json_report(&path, &pair, file_size, &sha, load_ms);
                 } else {
-                    human_report(&path, &pair, file_size, load_ms);
+                    human_report(&path, &pair, file_size, &sha, load_ms);
                 }
             }
             Err(e) => {

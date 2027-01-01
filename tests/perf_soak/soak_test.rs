@@ -25,7 +25,7 @@ use neural_amp_modeler_rs::models::a2::{A2_KERNEL_SIZES, WaveNetA2, a2_weight_co
 use neural_amp_modeler_rs::models::lstm::*;
 
 use super::common;
-use common::alloc_audit::{TrackingGuard, get_alloc_count};
+use common::alloc_audit::{TrackingGuard, get_alloc_count, get_dealloc_count, get_realloc_count};
 use common::io_helpers::model_path;
 use common::model_builders::build_soak_wavenet;
 use std::fs;
@@ -1846,17 +1846,18 @@ fn run_model_soak_signal(
 
         // Zero-alloc audit: verify during first frame (post-prewarm)
         if !zero_alloc_checked {
-            {
+            let (allocs, reallocs, deallocs) = {
                 let _guard = TrackingGuard::new();
                 model.process(
                     std::hint::black_box(&input),
                     std::hint::black_box(&mut output),
                 );
-            }
+                (get_alloc_count(), get_realloc_count(), get_dealloc_count())
+            };
             assert_eq!(
-                get_alloc_count(),
-                0,
-                "{} — heap allocation detected during process() call",
+                (allocs, reallocs, deallocs),
+                (0, 0, 0),
+                "{} — heap activity detected during process() call (alloc={allocs}, realloc={reallocs}, dealloc={deallocs})",
                 label
             );
             zero_alloc_checked = true;

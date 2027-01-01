@@ -510,7 +510,7 @@ pub(crate) unsafe fn activation_row<M: SimdMath>(
 }
 
 /// Head 1x1 projection of one frame: `out[oc] = b[oc] + Σ w[oc][ic] · act[ic]`, with
-/// `head1x1_w` row-major `[head_accum_size][h1_in]` (transposed in `build.rs`) and
+/// `head1x1_w` row-major `[head_accum_size][h1_in]` and
 /// grouped by `bottleneck / h1_in` blocks.
 ///
 /// # Safety
@@ -525,12 +525,14 @@ pub(crate) unsafe fn head1x1_row(
     head_accum_size: usize,
     out: &mut [f32],
 ) {
-    // head1x1_w is [head_accum_size][h1_in] row-major (transposed in build.rs).
-    let h1_in = if head1x1_w.is_empty() {
-        0
-    } else {
-        head1x1_w.len() / head_accum_size
-    };
+    // head1x1_w is [head_accum_size][h1_in] row-major (matches NAMCore Conv1x1).
+    if head_accum_size == 0 || head1x1_w.is_empty() {
+        return;
+    }
+    let h1_in = head1x1_w.len() / head_accum_size;
+    if h1_in == 0 {
+        return;
+    }
     let h1_groups = bottleneck.checked_div(h1_in).unwrap_or(1);
     let ch_per_group = head_accum_size / h1_groups;
     for grp in 0..h1_groups {

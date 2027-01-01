@@ -108,6 +108,21 @@ impl<const H: usize, const H1_IH: usize, const H2_IH: usize, const H_H4: usize>
 
     /// Creates a new 2-layer LSTM model.
     pub fn new() -> Self {
+        assert!(
+            H1_IH == 1 + H,
+            "LstmModel2: H1_IH ({H1_IH}) must equal 1 + H ({})",
+            1 + H
+        );
+        assert!(
+            H2_IH == H + H,
+            "LstmModel2: H2_IH ({H2_IH}) must equal 2 * H ({})",
+            H + H
+        );
+        assert!(
+            H_H4 == 4 * H,
+            "LstmModel2: H_H4 ({H_H4}) must equal 4 * H ({})",
+            4 * H
+        );
         Self {
             layer1: LstmLayer::new(),
             layer2: LstmLayer::new(),

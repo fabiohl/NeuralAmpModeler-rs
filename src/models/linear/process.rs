@@ -273,6 +273,26 @@ impl super::LinearModel {
         }
     }
 
+    /// Maximum forward-overlap frame shift (`out > in`) staged on the stack without
+    /// heap allocation inside `LinearModel::process_raw`.
+    const MAX_FORWARD_OVERLAP_FRAMES: usize = 256;
+
+    /// Returns whether two byte spans `[a, a + len * 4)` and `[b, b + len * 4)`
+    /// overlap (returns `true` conservatively if address arithmetic overflows).
+    #[inline(always)]
+    fn f32_ranges_overlap(a: *const f32, b: *const f32, len: usize) -> bool {
+        let Some(bytes) = len.checked_mul(core::mem::size_of::<f32>()) else {
+            return true;
+        };
+        let a_start = a as usize;
+        let b_start = b as usize;
+        let (Some(a_end), Some(b_end)) = (a_start.checked_add(bytes), b_start.checked_add(bytes))
+        else {
+            return true;
+        };
+        a_start < b_end && b_start < a_end
+    }
+
     /// Processes a block of audio samples via raw multichannel pointers.
     ///
     /// For mono models (`in_channels == 1 && out_channels == 1`), delegates to mono `process`
@@ -284,8 +304,11 @@ impl super::LinearModel {
     ///   each pointing to at least `num_frames` samples.
     /// - `output` must point to an array of at least `out_channels` valid non-null `*mut f32` pointers,
     ///   each pointing to at least `num_frames` writable samples.
-    /// - In-place processing (`input == output` or aliasing between input and output channels) is
-    ///   fully supported and guaranteed not to corrupt data.
+    /// - Disjoint buffers and exact in-place aliasing (`input == output`) are supported.
+    ///   For mono models, frame-aligned partial overlap is supported with zero heap
+    ///   allocation when `out < in` (any shift) or when `out > in` by at most 256 frames.
+    ///   Sub-sample overlap or forward overlap exceeding 256 frames fails closed (output
+    ///   planes are silenced without executing overlapping reads/writes).
     #[inline(always)]
     pub unsafe fn process_raw(
         &mut self,
@@ -318,9 +341,11 @@ impl super::LinearModel {
             // SAFETY: Caller guarantees the input/output pointer arrays hold
             // the mono geometry and each plane covers `num_frames`.
             let (in0, out0) = unsafe { (*input, *output) };
-            if !std::ptr::eq(in0, out0 as *const f32) {
-                // SAFETY: `in0`/`out0` each cover `num_frames` and, in this
-                // branch, do not alias, so shared/mutable views are disjoint.
+            let in0_addr = in0 as usize;
+            let out0_addr = out0 as usize;
+            if !Self::f32_ranges_overlap(in0, out0 as *const f32, num_frames) {
+                // SAFETY: `in0`/`out0` each cover `num_frames` and do not
+                // overlap, so shared/mutable views are disjoint.
                 let (in_slice, out_slice) = unsafe {
                     (
                         core::slice::from_raw_parts(in0, num_frames),
@@ -329,7 +354,7 @@ impl super::LinearModel {
                 };
                 // SAFETY: in_slice/out_slice are valid, distinct, length num_frames.
                 unsafe { self.process(in_slice, out_slice) };
-            } else {
+            } else if in0_addr == out0_addr {
                 // Exact in-place alias: stage the input before writing.
                 let outputs = [out0];
                 // SAFETY: `in0` and the single output plane cover `num_frames`;
@@ -339,6 +364,86 @@ impl super::LinearModel {
                         self.process(inp, outp)
                     });
                 }
+            } else if out0_addr < in0_addr
+                && (in0_addr - out0_addr).is_multiple_of(core::mem::size_of::<f32>())
+            {
+                // Backward partial overlap (`out < in`, frame-aligned):
+                // forward chunked staging writes strictly behind unread input.
+                let mut in_buf = [0.0f32; Self::MAX_FORWARD_OVERLAP_FRAMES];
+                let mut out_buf = [0.0f32; Self::MAX_FORWARD_OVERLAP_FRAMES];
+                let mut pos = 0usize;
+                while pos < num_frames {
+                    let take = (num_frames - pos).min(Self::MAX_FORWARD_OVERLAP_FRAMES);
+                    // SAFETY: `in0 + pos` covers `take` readable samples and
+                    // does not overlap stack buffer `in_buf`.
+                    unsafe {
+                        core::ptr::copy_nonoverlapping(in0.add(pos), in_buf.as_mut_ptr(), take);
+                    }
+                    // SAFETY: `in_buf` and `out_buf` are disjoint stack slices.
+                    unsafe { self.process(&in_buf[..take], &mut out_buf[..take]) };
+                    // SAFETY: `out0 + pos` covers `take` writable samples and
+                    // lies strictly before `in0 + pos + take`, so unread input
+                    // frames at `>= pos + take` are never overwritten.
+                    unsafe {
+                        core::ptr::copy_nonoverlapping(out_buf.as_ptr(), out0.add(pos), take);
+                    }
+                    pos += take;
+                }
+            } else if out0_addr > in0_addr
+                && (out0_addr - in0_addr).is_multiple_of(core::mem::size_of::<f32>())
+                && (out0_addr - in0_addr) / core::mem::size_of::<f32>()
+                    <= Self::MAX_FORWARD_OVERLAP_FRAMES
+            {
+                // Forward partial overlap (`0 < out - in <= MAX_FORWARD_OVERLAP_FRAMES`,
+                // frame-aligned): prefetch `ahead` input frames before writing
+                // `out0[pos]`, so future inputs are captured before overwrite.
+                let ahead = (out0_addr - in0_addr) / core::mem::size_of::<f32>();
+                let mut in_buf = [0.0f32; Self::MAX_FORWARD_OVERLAP_FRAMES];
+                let mut next_buf = [0.0f32; Self::MAX_FORWARD_OVERLAP_FRAMES];
+                let mut out_buf = [0.0f32; Self::MAX_FORWARD_OVERLAP_FRAMES];
+                let initial = num_frames.min(ahead);
+                // SAFETY: `in0` covers `initial` readable samples.
+                unsafe {
+                    core::ptr::copy_nonoverlapping(in0, in_buf.as_mut_ptr(), initial);
+                }
+                let mut pos = 0usize;
+                while pos < num_frames {
+                    let take = (num_frames - pos).min(ahead);
+                    let fetch_start = pos + ahead;
+                    let fetch_len = num_frames.saturating_sub(fetch_start).min(take);
+                    if fetch_len > 0 {
+                        // SAFETY: `in0 + fetch_start` covers `fetch_len` unread
+                        // samples before any write at `out0 + pos` touches them.
+                        unsafe {
+                            core::ptr::copy_nonoverlapping(
+                                in0.add(fetch_start),
+                                next_buf.as_mut_ptr(),
+                                fetch_len,
+                            );
+                        }
+                    }
+                    // SAFETY: `in_buf` and `out_buf` are disjoint stack slices.
+                    unsafe { self.process(&in_buf[..take], &mut out_buf[..take]) };
+                    // SAFETY: `out0 + pos` covers `take` writable samples; all
+                    // overlapping input samples in `[pos, pos + ahead + fetch_len)`
+                    // have already been copied to `in_buf`/`next_buf`.
+                    unsafe {
+                        core::ptr::copy_nonoverlapping(out_buf.as_ptr(), out0.add(pos), take);
+                    }
+                    if fetch_len > 0 {
+                        in_buf[..fetch_len].copy_from_slice(&next_buf[..fetch_len]);
+                    }
+                    if take < ahead {
+                        in_buf.copy_within(take..ahead, 0);
+                    }
+                    pos += take;
+                }
+            } else {
+                // Fail closed on unaligned (sub-sample) overlap or forward shifts
+                // wider than the stack lookahead buffer rather than causing UB
+                // or overwriting unread future samples.
+                // SAFETY: caller guarantees `output` holds one plane of `num_frames`.
+                unsafe { silence_output_planes(1, output, num_frames) };
             }
         }
     }

@@ -34,12 +34,16 @@ pub struct LinearOneToMany {
 impl LinearOneToMany {
     /// Returns the number of heap bytes owned by this multichannel engine.
     ///
-    /// Covers the per-output-channel filter weights and the input history
-    /// ring buffer.
+    /// Covers the per-output-channel filter weights, input history ring buffer,
+    /// and any FFT convolution states.
     #[inline]
     pub fn memory_bytes(&self) -> usize {
         let weights: usize = self.weights.iter().map(|w| w.memory_bytes()).sum();
-        weights + self.history.memory_bytes()
+        let fft: usize = match &self.mode {
+            MultichannelMode::Direct => 0,
+            MultichannelMode::Fft(states) => states.iter().map(|s| s.memory_bytes()).sum(),
+        };
+        weights + self.history.memory_bytes() + fft
     }
 
     /// Returns whether this variant can safely reach its unchecked kernels.
@@ -60,7 +64,15 @@ impl LinearOneToMany {
         match &self.mode {
             MultichannelMode::Direct => true,
             MultichannelMode::Fft(states) => {
-                states.len() >= self.out_channels && states.iter().all(|state| state.is_sound(rf))
+                if states.len() < self.out_channels {
+                    return false;
+                }
+                let p0 = states[0].p;
+                let sc0 = states[0].sample_counter;
+                states
+                    .iter()
+                    .take(self.out_channels)
+                    .all(|state| state.is_sound(rf) && state.p == p0 && state.sample_counter == sc0)
             }
         }
     }

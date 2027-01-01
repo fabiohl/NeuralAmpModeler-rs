@@ -1326,3 +1326,109 @@ fn fft_butterfly_two_groups_n16() {
     assert_slice_approx_eq_f32(&re_simd, &re_scalar, 1e-6);
     assert_slice_approx_eq_f32(&im_simd, &im_scalar, 1e-6);
 }
+
+#[test]
+fn t6_2_external_4byte_fft_float_never_hits_f32_simd() {
+    use core::num::NonZeroU32;
+    use core::ops::{Add, Mul, Neg, Sub};
+
+    // 4-byte non-zero representation whose valid zero encodes as `TAG` (non-zero).
+    // If `FftPlanner` wrongly dispatched to `f32` SIMD by `size_of == 4`, it would
+    // interpret `TAG` as an `f32` or write invalid `0` bit-patterns.
+    const TAG: u32 = 0x1357_9BDF;
+
+    #[repr(transparent)]
+    #[derive(Clone, Copy, Debug)]
+    struct TaggedF32(NonZeroU32);
+
+    impl TaggedF32 {
+        fn encode(v: f32) -> Self {
+            let bits = v.to_bits() ^ TAG;
+            Self(NonZeroU32::new(bits).expect("tag chosen to stay non-zero for test values"))
+        }
+
+        fn decode(self) -> f32 {
+            f32::from_bits(self.0.get() ^ TAG)
+        }
+    }
+
+    impl Add for TaggedF32 {
+        type Output = Self;
+        fn add(self, rhs: Self) -> Self {
+            Self::encode(self.decode() + rhs.decode())
+        }
+    }
+    impl Sub for TaggedF32 {
+        type Output = Self;
+        fn sub(self, rhs: Self) -> Self {
+            Self::encode(self.decode() - rhs.decode())
+        }
+    }
+    impl Mul for TaggedF32 {
+        type Output = Self;
+        fn mul(self, rhs: Self) -> Self {
+            Self::encode(self.decode() * rhs.decode())
+        }
+    }
+    impl Neg for TaggedF32 {
+        type Output = Self;
+        fn neg(self) -> Self {
+            Self::encode(-self.decode())
+        }
+    }
+    impl FftFloat for TaggedF32 {
+        fn tau() -> Self {
+            Self::encode(core::f32::consts::TAU)
+        }
+        fn from_usize(n: usize) -> Self {
+            Self::encode(n as f32)
+        }
+        fn sin(self) -> Self {
+            Self::encode(self.decode().sin())
+        }
+        fn cos(self) -> Self {
+            Self::encode(self.decode().cos())
+        }
+        fn recip(self) -> Self {
+            Self::encode(self.decode().recip())
+        }
+        fn mul_add(self, a: Self, b: Self) -> Self {
+            Self::encode(self.decode().mul_add(a.decode(), b.decode()))
+        }
+    }
+
+    let n = 32;
+    let fft_ref = FftPlanner::<f32>::new(n);
+    let fft_tag = FftPlanner::<TaggedF32>::new(n);
+    let mut re_ref: Vec<f32> = (0..n).map(|i| (i as f32 * 0.3).sin()).collect();
+    let mut im_ref: Vec<f32> = (0..n).map(|i| (i as f32 * 0.2).cos()).collect();
+    let mut re_tag: Vec<TaggedF32> = re_ref.iter().copied().map(TaggedF32::encode).collect();
+    let mut im_tag: Vec<TaggedF32> = im_ref.iter().copied().map(TaggedF32::encode).collect();
+
+    fft_ref.process(&mut re_ref, &mut im_ref);
+    fft_tag.process(&mut re_tag, &mut im_tag);
+
+    for i in 0..n {
+        assert!((re_tag[i].decode() - re_ref[i]).abs() < 1e-4, "re[{i}]");
+        assert!((im_tag[i].decode() - im_ref[i]).abs() < 1e-4, "im[{i}]");
+    }
+
+    // Also exercise RFFT with size 64 (inner complex FFT size 32 -> half >= 8).
+    let rn = 64;
+    let mut rfft_ref = RfftPlanner::<f32>::new(rn);
+    let mut rfft_tag = RfftPlanner::<TaggedF32>::new(rn);
+    let sig_ref: Vec<f32> = (0..rn).map(|i| (i as f32 * 0.17).sin()).collect();
+    let sig_tag: Vec<TaggedF32> = sig_ref.iter().copied().map(TaggedF32::encode).collect();
+    let mut out_re_ref = vec![0.0f32; rn / 2 + 1];
+    let mut out_im_ref = vec![0.0f32; rn / 2 + 1];
+    let mut out_re_tag = vec![TaggedF32::encode(0.0); rn / 2 + 1];
+    let mut out_im_tag = vec![TaggedF32::encode(0.0); rn / 2 + 1];
+
+    rfft_ref.process_forward(&sig_ref, &mut out_re_ref, &mut out_im_ref);
+    rfft_tag.process_forward(&sig_tag, &mut out_re_tag, &mut out_im_tag);
+
+    for i in 0..=rn / 2 {
+        assert!((out_re_tag[i].decode() - out_re_ref[i]).abs() < 1e-4);
+        assert!((out_im_tag[i].decode() - out_im_ref[i]).abs() < 1e-4);
+    }
+}

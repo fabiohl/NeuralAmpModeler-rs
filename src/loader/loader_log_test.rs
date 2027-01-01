@@ -203,8 +203,12 @@ fn test_namb_nan_weight_rejected_with_structured_log() {
     let _guard = LOG_TESTS_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
     ensure_logger();
 
-    let model = synthetic_lstm(vec![0.1, f32::NAN, 0.2]);
-    let namb = encode_namb(&model, 2, WeightsLayout::Original).expect("encode must succeed");
+    let model = synthetic_lstm(vec![0.1, 0.0, 0.2]);
+    let mut namb = encode_namb(&model, 2, WeightsLayout::Original).expect("encode must succeed");
+    let off = std::mem::offset_of!(NambHeader, weights_offset);
+    let weights_offset = u32::from_le_bytes(namb[off..off + 4].try_into().unwrap()) as usize;
+    namb[weights_offset + 4..weights_offset + 8].copy_from_slice(&f32::NAN.to_le_bytes());
+    test_fix_v2_crc(&mut namb);
     let path = temp_path("namb_nan_weight", "namb");
     write_temp(&path, &namb);
 

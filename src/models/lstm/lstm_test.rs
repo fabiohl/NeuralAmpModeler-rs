@@ -214,8 +214,8 @@ mod tests {
     // result as the sequential version (Scalar).
     #[test]
     fn test_lstm_model2_pipelining_parity() {
-        let mut model_simd: LstmModel2<8, 9, 17, 32> = LstmModel2::new();
-        let mut model_scalar: LstmModel2<8, 9, 17, 32> = LstmModel2::new();
+        let mut model_simd: LstmModel2<8, 9, 16, 32> = LstmModel2::new();
+        let mut model_scalar: LstmModel2<8, 9, 16, 32> = LstmModel2::new();
 
         // Assign deterministic weights
         for i in 0..32 {
@@ -232,8 +232,10 @@ mod tests {
                         model_simd.layer1.input_hidden_weights[k][j][i] = w;
                         model_scalar.layer1.input_hidden_weights[k][j][i] = w;
                     }
-                    model_simd.layer2.input_hidden_weights[k][j][i] = w;
-                    model_scalar.layer2.input_hidden_weights[k][j][i] = w;
+                    if j < 16 {
+                        model_simd.layer2.input_hidden_weights[k][j][i] = w;
+                        model_scalar.layer2.input_hidden_weights[k][j][i] = w;
+                    }
                 }
             }
         }
@@ -663,5 +665,52 @@ mod tests {
         assert_static_lstm2_parity::<12, 13, 24, 48>();
         assert_static_lstm2_parity::<16, 17, 32, 64>();
         assert_static_lstm2_parity::<24, 25, 48, 96>();
+    }
+
+    #[test]
+    #[should_panic(expected = "IH")]
+    fn t7_1_static_lstm_rejects_bad_geometry() {
+        let _ = crate::models::lstm::LstmLayer::<1, 2, 4, 8>::new();
+    }
+
+    #[test]
+    fn t7_2_lstm_dyn_set_states_clears_cell_error_and_gate_order() {
+        let mut layer = LstmLayerDyn::new(1, 2).expect("valid layer");
+        layer.cell_error.fill(0.5);
+        layer
+            .set_states(&[0.0, 0.1, -0.2], &[0.3, -0.4])
+            .expect("set states");
+        assert_eq!(&layer.cell_error[..], &[0.0, 0.0]);
+
+        // Asymmetric biases drive [i, f, g, o] distinctly for zero input and state.
+        let mut bias = vec![0.0f32; 8];
+        bias[0] = 2.0; // i_0 large
+        bias[2] = 0.0; // f_0
+        bias[4] = 1.0; // g_0
+        bias[6] = 2.0; // o_0 large
+        bias[1] = -2.0; // i_1 small
+        bias[3] = 0.0; // f_1
+        bias[5] = 1.0; // g_1
+        bias[7] = 2.0; // o_1 large
+        layer
+            .set_weights(&[0.0f32; 3 * 2 * 4], &bias)
+            .expect("set weights");
+        layer.set_states(&[0.0; 3], &[0.0; 2]).expect("zero state");
+        layer.process_sample_scalar(&[0.0]);
+        let h = layer.get_hidden_state();
+        assert!(h[0].is_finite() && h[1].is_finite());
+        assert!(
+            h[0] > h[1],
+            "gate ordering [i,f,g,o] must make h[0] > h[1]: {h:?}"
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "input_size")]
+    fn t7_2_lstm_dyn_rejects_incompatible_layers_mut_swap() {
+        let mut model = crate::models::lstm::LstmModelDyn::new(1, 2).expect("valid model");
+        model.layers_mut()[0] = LstmLayerDyn::new(3, 2).expect("mismatched input_size");
+        let mut out = [0.0f32; 1];
+        model.process(&[0.0], &mut out);
     }
 }

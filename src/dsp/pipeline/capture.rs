@@ -177,10 +177,13 @@ unsafe fn capture_dsp_pipeline_inner<M: SimdMath>(
     }
 
     let model_out_ch = ctx
-        .active_model_l
-        .as_ref()
-        .map_or(1, |m| m.num_output_channels());
-    let output_mono = *ctx.process_mono && model_out_ch <= 1;
+        .sri_l
+        .as_deref()
+        .map(crate::dsp::oversample::SriModelBank::out_channels)
+        .or_else(|| ctx.active_model_l.as_ref().map(|m| m.num_output_channels()))
+        .unwrap_or(1);
+    let ir_is_mono = ctx.conv_pair.as_deref().is_none_or(|p| p.ir_is_mono);
+    let output_mono = *ctx.process_mono && model_out_ch <= 1 && ir_is_mono;
 
     // STAGE 2: THE "BRAIN" (AMP/PEDAL SIMULATION)
     let n_pw = run_inference(
@@ -220,6 +223,11 @@ unsafe fn capture_dsp_pipeline_inner<M: SimdMath>(
             pair.l
                 .process_block(&mut bufs.resamp_out_l[..n_pw], Some(ctx.rt_status));
         } else {
+            if *ctx.process_mono && model_out_ch <= 1 {
+                let (l_slice, r_slice) =
+                    (&bufs.resamp_out_l[..n_pw], &mut bufs.resamp_out_r[..n_pw]);
+                r_slice.copy_from_slice(l_slice);
+            }
             pair.process_block_stereo(
                 &mut bufs.resamp_out_l[..n_pw],
                 &mut bufs.resamp_out_r[..n_pw],
@@ -412,16 +420,22 @@ unsafe fn capture_dsp_pipeline_streaming_inner<M: SimdMath>(
     // without a monitoring bridge to reimplement the whole stage
     // orchestration (F5).
 
-    let model_out_ch = ctx
-        .active_model_l
-        .as_ref()
-        .map_or(1, |m| m.num_output_channels());
-    let output_mono = *ctx.process_mono && model_out_ch <= 1;
-
     // STAGE 1: INPUT AND CLEANUP
     // SAFETY: `samples_l`/`samples_r` are valid mutable slices and the pipeline caller guarantees `M: SimdMath` CPU ISA support.
     let gate_state =
         unsafe { apply_input_stage_inner::<M>(samples_l, samples_r, n_samples, &mut ctx) };
+
+    // Determine effective output topology *after* the input stage updates
+    // `*ctx.process_mono`, so mono<->stereo transitions take effect in the
+    // same block without mirroring L over R.
+    let model_out_ch = ctx
+        .sri_l
+        .as_deref()
+        .map(crate::dsp::oversample::SriModelBank::out_channels)
+        .or_else(|| ctx.active_model_l.as_ref().map(|m| m.num_output_channels()))
+        .unwrap_or(1);
+    let ir_is_mono = ctx.conv_pair.as_deref().is_none_or(|p| p.ir_is_mono);
+    let output_mono = *ctx.process_mono && model_out_ch <= 1 && ir_is_mono;
 
     // STATE MANAGEMENT (SILENCE vs SOUND)
     crate::dsp::gate_flags::report_gate_flags(ctx.rt_status, gate_state);
@@ -542,6 +556,11 @@ unsafe fn capture_dsp_pipeline_streaming_inner<M: SimdMath>(
             pair.l
                 .process_block(&mut bufs.resamp_out_l[..n_pw], Some(ctx.rt_status));
         } else {
+            if *ctx.process_mono && model_out_ch <= 1 {
+                let (l_slice, r_slice) =
+                    (&bufs.resamp_out_l[..n_pw], &mut bufs.resamp_out_r[..n_pw]);
+                r_slice.copy_from_slice(l_slice);
+            }
             pair.process_block_stereo(
                 &mut bufs.resamp_out_l[..n_pw],
                 &mut bufs.resamp_out_r[..n_pw],

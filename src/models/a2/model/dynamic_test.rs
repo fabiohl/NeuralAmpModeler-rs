@@ -2180,3 +2180,62 @@ fn test_wavenet_a2_dyn_gated_blended_wide_and_grouped_parity() {
         }
     }
 }
+
+#[test]
+fn t7_2_a2_dense_head1x1_nonsquare_asymmetric() {
+    // Non-square asymmetric dense head1x1: bottleneck=3 (h1_in=3), head_accum_size=2 (h1_out=2), groups=1.
+    // Raw NAM JSON weight layout is row-major [out][in]:
+    //   row 0: [1, 2, 3]
+    //   row 1: [4, 5, 6]
+    let channels = 3usize;
+    let head_accum = 2usize;
+    let mut model = WaveNetA2Dyn::new(
+        1,
+        channels,
+        channels,
+        1,
+        head_accum,
+        channels,
+        1,
+        &[1],
+        &[1],
+        vec![ActivationType::ReLU],
+        vec![GatingMode::None],
+        vec![None],
+    )
+    .expect("model");
+    model.head1x1_active = true;
+
+    // Stream: rechannel(1*3) + conv_w(3*3*1) + conv_b(3) + mixin(1*3) + l1x1_w(3*3) + l1x1_b(3) + head1x1_w(2*3) + head1x1_b(2) + head_rechannel_w(1*1*2) + head_rechannel_b(1) + head_scale(1)
+    let mut w = Vec::new();
+    w.extend_from_slice(&[0.0; 3]); // rechannel
+    w.extend_from_slice(&[0.0; 9]); // conv_w
+    w.extend_from_slice(&[1.0, 2.0, 3.0]); // conv_b -> z = [1, 2, 3]
+    w.extend_from_slice(&[0.0; 3]); // mixin
+    w.extend_from_slice(&[0.0; 9]); // l1x1_w
+    w.extend_from_slice(&[0.0; 3]); // l1x1_b
+    let h1_raw = [1.0f32, 2.0, 3.0, 4.0, 5.0, 6.0];
+    w.extend_from_slice(&h1_raw); // dense head1x1_w [out=2][in=3]
+    w.extend_from_slice(&[0.5, -0.5]); // head1x1_b
+    w.extend_from_slice(&[1.0, 1.0]); // head_rechannel_w
+    w.extend_from_slice(&[0.0]); // head_rechannel_b
+    w.extend_from_slice(&[1.0]); // head_scale
+
+    model.set_weights(&w).expect("set_weights");
+    assert_eq!(
+        &model.layers[0].head1x1_w[..],
+        &h1_raw,
+        "dense head1x1_w must preserve row-major [out][in] order"
+    );
+
+    let mut out = [0.0f32; 1];
+    model.process(&[0.0], &mut out);
+    // Expected row 0: 1*1 + 2*2 + 3*3 + 0.5 = 14.5
+    // Expected row 1: 4*1 + 5*2 + 6*3 - 0.5 = 31.5
+    // Sum = 46.0 (if transposed as [in][out], row 0 = 1*1+4*2+2*3+0.5 = 15.5, row 1 = 5*1+3*2+6*3-0.5 = 28.5, sum = 44.0)
+    assert!(
+        out[0].is_finite() && (out[0] - 46.0).abs() < 1e-4,
+        "dense asymmetric head1x1 mismatch: got {}, expected 46.0",
+        out[0]
+    );
+}

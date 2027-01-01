@@ -24,7 +24,11 @@ fn compute_esr(reference: &[f32], computed: &[f32]) -> f64 {
     assert_eq!(reference.len(), computed.len());
     let mut ref_energy = 0.0f64;
     let mut err_energy = 0.0f64;
-    for (r, c) in reference.iter().zip(computed.iter()) {
+    for (idx, (r, c)) in reference.iter().zip(computed.iter()).enumerate() {
+        assert!(
+            r.is_finite() && c.is_finite(),
+            "non-finite sample in compute_esr at index {idx}: ref={r}, computed={c}"
+        );
         let diff = *r as f64 - *c as f64;
         ref_energy += (*r as f64) * (*r as f64);
         err_energy += diff * diff;
@@ -590,10 +594,9 @@ fn oversize_sub_block_clamps_and_raises_flag() {
 
 #[test]
 fn mismatched_output_len_clamps_and_raises_flag() {
-    // Cabsim contract guard (F-03): input/output length disagreement must never panic in
-    // release — the adapter clamps to the shortest slice and raises the
-    // contract flag. Debug builds keep `debug_assert_eq!` (loud during
-    // development), so the two modes are asserted separately.
+    // Cabsim contract guard: input/output length disagreement must never panic
+    // in either debug or release — the adapter clamps to the shortest slice and
+    // raises the contract flag.
     let ir = synth_ir(60, 500.0, 10.0, 48000);
     let partition = 64;
     let mut adapter = adapter_from_ir(&ir, partition);
@@ -607,21 +610,27 @@ fn mismatched_output_len_clamps_and_raises_flag() {
         adapter.process_variable(&signal, &mut short_out, Some(&rt));
     }));
 
-    #[cfg(debug_assertions)]
-    {
-        assert!(
-            result.is_err(),
-            "debug build must assert on input/output length mismatch"
-        );
-    }
-    #[cfg(not(debug_assertions))]
-    {
-        assert!(
-            result.is_ok(),
-            "release build must never panic on input/output length mismatch"
-        );
-        assert!(rt.check_flag(RT_STATUS_CABSIM_CONTRACT_VIOLATION));
-    }
+    assert!(
+        result.is_ok(),
+        "process_variable must never panic on input/output length mismatch"
+    );
+    assert!(rt.check_flag(RT_STATUS_CABSIM_CONTRACT_VIOLATION));
+}
+
+#[test]
+fn stereo_block_length_mismatch_raises_flag_without_panicking() {
+    let ir = synth_ir(60, 500.0, 10.0, 48000);
+    let mut pair = CabSimPair::from_samples(&ir, None, 48000, 64).expect("pair");
+    let rt = RtStatusFlags::new();
+    let mut left = vec![0.1f32; 32];
+    let mut right = vec![0.1f32; 16];
+
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        pair.process_block_stereo(&mut left, &mut right, Some(&rt));
+    }));
+
+    assert!(result.is_ok());
+    assert!(rt.check_flag(RT_STATUS_CABSIM_CONTRACT_VIOLATION));
 }
 
 #[test]

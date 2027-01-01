@@ -32,8 +32,10 @@ const SMALL_IN_LEN_THRESHOLD_AVX512: usize = 4;
 ///   and `out_len = out_frames.len() / num_frames`.
 /// - `bias.len()` must be >= `out_len`.
 ///
+/// - The CPU must support AVX-512F, AVX-512VL, and AVX-512DQ (`_mm512_insertf32x8`).
+///
 /// All slices must be valid and accessible for reading/writing.
-#[target_feature(enable = "avx512f,avx512vl")]
+#[target_feature(enable = "avx512f,avx512vl,avx512dq")]
 pub unsafe fn gemv_with_bias_f32_avx512(
     in_frames: &[f32],
     weights: &[f32],
@@ -379,8 +381,10 @@ pub unsafe fn gemv_with_bias_f32_avx512(
 /// - `weights.len()` must be >= `in_len * out_len` where `in_len = in_frames.len() / num_frames`
 ///   and `out_len = out_frames.len() / num_frames`.
 ///
+/// - The CPU must support AVX-512F, AVX-512VL, and AVX-512DQ (`_mm512_insertf32x8`).
+///
 /// All slices must be valid and accessible for reading/writing.
-#[target_feature(enable = "avx512f,avx512vl")]
+#[target_feature(enable = "avx512f,avx512vl,avx512dq")]
 pub unsafe fn gemv_no_bias_f32_avx512(
     in_frames: &[f32],
     weights: &[f32],

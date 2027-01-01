@@ -419,7 +419,19 @@ impl WaveNetModelDyn {
     /// buffers.
     #[inline(always)]
     pub fn buffer_state_count(&self) -> usize {
-        self.arrays.iter().map(|a| a.states.len()).sum()
+        let array_states: usize = self
+            .arrays
+            .iter()
+            .map(|a| {
+                a.states.len()
+                    + usize::from(matches!(
+                        a.head_rechannel,
+                        super::layer_array_dyn::HeadRechannelDyn::Conv1d { .. }
+                    ))
+            })
+            .sum();
+        let head_states = self.post_stack_head.as_ref().map_or(0, |h| h.stages.len());
+        array_states + head_states
     }
 
     /// Sets the effective number of layers on all arrays for soft-degrade.
@@ -437,6 +449,21 @@ impl WaveNetModelDyn {
             for state in &array.states {
                 if *offset < starts.len() {
                     starts[*offset] = state.buffer_start;
+                    *offset += 1;
+                }
+            }
+            if let super::layer_array_dyn::HeadRechannelDyn::Conv1d { state, .. } =
+                &array.head_rechannel
+                && *offset < starts.len()
+            {
+                starts[*offset] = state.buffer_start;
+                *offset += 1;
+            }
+        }
+        if let Some(ref head) = self.post_stack_head {
+            for stage in &head.stages {
+                if *offset < starts.len() {
+                    starts[*offset] = stage.state.buffer_start;
                     *offset += 1;
                 }
             }
@@ -470,6 +497,21 @@ impl WaveNetModelDyn {
                     cursor += 1;
                 }
             }
+            if let super::layer_array_dyn::HeadRechannelDyn::Conv1d { state, .. } =
+                &array.head_rechannel
+                && cursor < starts.len()
+            {
+                valid &= state.start_is_sound(starts[cursor], ch);
+                cursor += 1;
+            }
+        }
+        if let Some(ref head) = self.post_stack_head {
+            for stage in &head.stages {
+                if cursor < starts.len() {
+                    valid &= stage.state.start_is_sound(starts[cursor], stage.conv.in_ch);
+                    cursor += 1;
+                }
+            }
         }
         *offset = cursor;
         if !valid {
@@ -480,6 +522,21 @@ impl WaveNetModelDyn {
             for state in &mut array.states {
                 if cursor < starts.len() {
                     state.buffer_start = starts[cursor];
+                    cursor += 1;
+                }
+            }
+            if let super::layer_array_dyn::HeadRechannelDyn::Conv1d { state, .. } =
+                &mut array.head_rechannel
+                && cursor < starts.len()
+            {
+                state.buffer_start = starts[cursor];
+                cursor += 1;
+            }
+        }
+        if let Some(ref mut head) = self.post_stack_head {
+            for stage in &mut head.stages {
+                if cursor < starts.len() {
+                    stage.state.buffer_start = starts[cursor];
                     cursor += 1;
                 }
             }
@@ -808,7 +865,12 @@ impl WaveNetModelDyn {
         }
 
         if let Some(ref mut head_proc) = self.post_stack_head {
-            head_proc.prewarm();
+            if let Some(last) = self.arrays.last() {
+                let head_dim = last.head.min(last.head_outputs.len());
+                head_proc.prewarm_with_input(&last.head_outputs[..head_dim], self.head_scale);
+            } else {
+                head_proc.prewarm();
+            }
         }
     }
 

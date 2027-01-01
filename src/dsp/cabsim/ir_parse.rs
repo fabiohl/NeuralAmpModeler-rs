@@ -249,22 +249,22 @@ fn parse_wav_inner(
 
     let (data_start, data_size) = find_data_chunk(data, end)?;
 
-    let bytes_per_sample = fmt.alignment as usize;
+    // `ValidatedWavFmt::alignment` is bytes per frame (`channels * bytes_per_sample`).
+    let bytes_per_frame = fmt.alignment as usize;
 
     // `find_chunk` guarantees the declared payload fits in the RIFF container
-    // (`[12, end)`). A payload that is not a whole number of samples is a
+    // (`[12, end)`). A payload that is not a whole number of frames is a
     // malformed stream, not audio to be silently dropped.
     let payload_len = data_size as usize;
-    if !payload_len.is_multiple_of(bytes_per_sample) {
+    if !payload_len.is_multiple_of(bytes_per_frame) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             format!(
-                "IR WAV: 'data' chunk size {} is not a multiple of {} bytes per sample",
-                payload_len, bytes_per_sample
+                "IR WAV: 'data' chunk size {} is not a multiple of {} bytes per frame",
+                payload_len, bytes_per_frame
             ),
         ));
     }
-    let num_samples = payload_len / bytes_per_sample;
     let channels = num_channels as usize;
     if !(1..=2).contains(&channels) {
         return Err(io::Error::new(
@@ -272,20 +272,18 @@ fn parse_wav_inner(
             format!("IR WAV: unsupported channel count {num_channels} (only mono/stereo)"),
         ));
     }
-    if !num_samples.is_multiple_of(channels) {
-        return Err(io::Error::new(
+    let num_frames = payload_len / bytes_per_frame;
+    let num_samples = num_frames.checked_mul(channels).ok_or_else(|| {
+        io::Error::new(
             io::ErrorKind::InvalidData,
-            format!(
-                "IR WAV: {num_samples} interleaved samples are not a multiple of {channels} channels"
-            ),
-        ));
-    }
-    let num_frames = num_samples / channels;
+            "IR WAV: total sample count overflows usize",
+        )
+    })?;
     if num_frames > MAX_IR_LENGTH {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             format!(
-                "IR WAV: too many samples ({} samples/channel, max is {})",
+                "IR WAV: too many frames ({} frames/channel, max is {})",
                 num_frames, MAX_IR_LENGTH
             ),
         ));
@@ -332,8 +330,8 @@ fn parse_wav_inner(
         _ => "unknown",
     };
     debug!(
-        "[Loader] IR WAV parsed: {} channels, {} Hz, fmt={}, {} samples",
-        num_channels, sample_rate, fmt_label, num_samples
+        "[Loader] IR WAV parsed: {} channels, {} Hz, fmt={}, {} frames ({} samples)",
+        num_channels, sample_rate, fmt_label, num_frames, num_samples
     );
 
     if samples.is_empty() {

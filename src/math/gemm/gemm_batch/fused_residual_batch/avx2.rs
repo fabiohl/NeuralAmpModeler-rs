@@ -328,11 +328,12 @@ pub(crate) unsafe fn fused_gemm_residual_batch_f32_avx2(
                         let mut acc3_hi = _mm256_setzero_ps();
 
                         let mut in_c = 0;
-                        let mut wp_base = weights.as_ptr().add(out_c);
+                        let wp_col = weights.as_ptr().add(out_c);
                         gemm_batch_inner_dual_avx2!(
                             in_c,
                             in_len,
                             {
+                                let wp_base = wp_col.add(in_c * out_len);
                                 let vw_lo = _mm256_loadu_ps(wp_base);
                                 let vw_hi = _mm256_loadu_ps(wp_base.add(out_len));
 
@@ -369,11 +370,9 @@ pub(crate) unsafe fn fused_gemm_residual_batch_f32_avx2(
                                 );
                                 acc3_lo = _mm256_fmadd_ps(vs3_lo, vw_lo, acc3_lo);
                                 acc3_hi = _mm256_fmadd_ps(vs3_hi, vw_hi, acc3_hi);
-
-                                wp_base = wp_base.add(out_len * 2);
                             },
                             {
-                                let vw = _mm256_loadu_ps(wp_base);
+                                let vw = _mm256_loadu_ps(wp_col.add(in_c * out_len));
                                 let vs0 =
                                     _mm256_set1_ps(*in_frames.get_unchecked(f * in_len + in_c));
                                 let vs1 = _mm256_set1_ps(
@@ -427,11 +426,10 @@ pub(crate) unsafe fn fused_gemm_residual_batch_f32_avx2(
                             if do_bias {
                                 sum += *bias.get_unchecked(out_c);
                             }
-                            let mut wp = weights.as_ptr().add(out_c);
+                            let wp_col = weights.as_ptr().add(out_c);
                             for in_c in 0..in_len {
-                                let w = *wp;
+                                let w = *wp_col.add(in_c * out_len);
                                 sum += *in_frames.get_unchecked(frame_idx * in_len + in_c) * w;
-                                wp = wp.add(out_len);
                             }
                             *out_frames.get_unchecked_mut(frame_idx * out_len + out_c) = sum;
                         }
@@ -458,12 +456,11 @@ pub(crate) unsafe fn fused_gemm_residual_batch_f32_avx2(
                     if do_bias {
                         accum = _mm256_add_ps(accum, _mm256_loadu_ps(bias.as_ptr().add(out_c)));
                     }
-                    let mut wp = weights.as_ptr().add(out_c);
+                    let wp_col = weights.as_ptr().add(out_c);
                     for in_c in 0..in_len {
                         let vs = _mm256_set1_ps(*in_frame.get_unchecked(in_c));
-                        let vw = _mm256_loadu_ps(wp);
+                        let vw = _mm256_loadu_ps(wp_col.add(in_c * out_len));
                         accum = _mm256_fmadd_ps(vs, vw, accum);
-                        wp = wp.add(out_len);
                     }
                     _mm256_storeu_ps(out_frame.as_mut_ptr().add(out_c), accum);
                     out_c += 8;
@@ -475,10 +472,9 @@ pub(crate) unsafe fn fused_gemm_residual_batch_f32_avx2(
                         0.0
                     };
                     sum += *res_frame.get_unchecked(out_c);
-                    let mut wp = weights.as_ptr().add(out_c);
+                    let wp_col = weights.as_ptr().add(out_c);
                     for in_c in 0..in_len {
-                        sum += *in_frame.get_unchecked(in_c) * *wp;
-                        wp = wp.add(out_len);
+                        sum += *in_frame.get_unchecked(in_c) * *wp_col.add(in_c * out_len);
                     }
                     *out_frame.get_unchecked_mut(out_c) = sum;
                     out_c += 1;

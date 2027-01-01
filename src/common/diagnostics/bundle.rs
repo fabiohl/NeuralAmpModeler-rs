@@ -146,8 +146,15 @@ impl DiagnosticBundle {
     }
 
     /// Returns the model memory footprint in bytes, if known.
+    ///
+    /// Falls back to the process-global active-model metric only when no
+    /// specific `instance_id` is attached, preventing cross-instance bleed in
+    /// multi-instance hosts.
     pub fn model_memory_bytes(&self) -> Option<usize> {
         self.runtime.model_memory_bytes.or_else(|| {
+            if self.instance_id.is_some() {
+                return None;
+            }
             let b = ACTIVE_MODEL_MEMORY_BYTES.load(Ordering::Relaxed);
             if b > 0 { Some(b) } else { None }
         })
@@ -204,12 +211,16 @@ impl DiagnosticBundle {
             .map(|m| m.path_basename.clone())
             .filter(|name| !name.is_empty())
             .unwrap_or_else(|| {
-                ACTIVE_MODEL_NAME
-                    .read()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .clone()
+                if self.instance_id.is_some() {
+                    String::new()
+                } else {
+                    ACTIVE_MODEL_NAME
+                        .read()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .clone()
+                }
             });
-        let active_rate = if self.runtime.audio.sample_rate != 0 {
+        let active_rate = if self.runtime.audio.sample_rate != 0 || self.instance_id.is_some() {
             self.runtime.audio.sample_rate
         } else {
             let r = ACTIVE_SAMPLE_RATE.load(Ordering::Relaxed);

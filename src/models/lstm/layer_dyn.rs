@@ -172,6 +172,7 @@ impl LstmLayerDyn {
         }
         self.state.copy_from_slice(state);
         self.cell_state.copy_from_slice(cell_state);
+        self.cell_error.fill(0.0);
         Ok(())
     }
 }

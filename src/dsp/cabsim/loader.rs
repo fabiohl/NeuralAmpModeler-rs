@@ -82,6 +82,19 @@ impl CabSimLoadedIr {
 
         let mut right = right;
         if needs_resample {
+            if !(ir_parse::MIN_IR_SAMPLE_RATE..=ir_parse::MAX_IR_SAMPLE_RATE)
+                .contains(&effective_rate)
+            {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    format!(
+                        "IR target sample rate {effective_rate} Hz is outside {}..={} Hz",
+                        ir_parse::MIN_IR_SAMPLE_RATE,
+                        ir_parse::MAX_IR_SAMPLE_RATE
+                    ),
+                )
+                .into());
+            }
             let mut channel_lens = vec![left.len()];
             channel_lens.extend(right.as_ref().map(Vec::len));
             ir_resample::validate_channel_output_capacity(
@@ -93,9 +106,17 @@ impl CabSimLoadedIr {
                 "[Loader] Policy IR resampling: {} Hz -> {} Hz (aligned)",
                 original_rate, effective_rate
             );
-            left = ir_resample::resample_ir_aligned(&left, original_rate, effective_rate)?;
             if let Some(ch) = right.as_mut() {
-                *ch = ir_resample::resample_ir_aligned(ch, original_rate, effective_rate)?;
+                let (res_l, res_r) = ir_resample::resample_ir_stereo_aligned(
+                    &left,
+                    ch,
+                    original_rate,
+                    effective_rate,
+                )?;
+                left = res_l;
+                *ch = res_r;
+            } else {
+                left = ir_resample::resample_ir_aligned(&left, original_rate, effective_rate)?;
             }
         }
 
@@ -108,6 +129,17 @@ impl CabSimLoadedIr {
             Some(r) => apply_ir_level_policy_stereo(&mut left, r, policy, effective_rate),
             None => apply_ir_level_policy(&mut left, policy, effective_rate),
         };
+        let all_finite = left.iter().all(|s| s.is_finite())
+            && right
+                .as_ref()
+                .is_none_or(|r| r.iter().all(|s| s.is_finite()));
+        if !all_finite {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "IR level policy produced non-finite sample(s)",
+            )
+            .into());
+        }
         let applied_gain_db = gain_to_db(gain);
 
         info!(

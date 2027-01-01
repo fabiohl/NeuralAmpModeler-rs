@@ -36,14 +36,23 @@ pub fn transpose_wavenet_interleaved4(data: &NamModelData) -> Result<Vec<f32>, M
         ));
     }
 
+    if data.config.head.as_ref().is_some_and(|h| !h.is_null()) {
+        return Err(ModelError::new(
+            NamErrorCode::InvalidModelTopology,
+            "Layout Interleaved4WaveNet does not support post-stack head configs",
+        ));
+    }
+
     let mut cursor: usize = 0;
     let mut out_weights = Vec::with_capacity(data.weights.len());
+    let mut prev_channels: Option<usize> = None;
 
     for (li, layer_cfg) in data.config.layers.iter().enumerate() {
-        let in_ch = layer_cfg.input_size.unwrap_or(1);
+        let in_ch = layer_cfg
+            .input_size
+            .unwrap_or_else(|| prev_channels.unwrap_or(1));
         let ch = layer_cfg.channels.unwrap_or(16);
         let cond_ch = layer_cfg.condition_size.unwrap_or(1);
-        let k = layer_cfg.kernel_size.unwrap_or(3);
         let head_ch = layer_cfg.head_size.unwrap_or(1);
         let dilations = layer_cfg.dilations.as_ref().ok_or_else(|| {
             ModelError::new(
@@ -51,6 +60,44 @@ pub fn transpose_wavenet_interleaved4(data: &NamModelData) -> Result<Vec<f32>, M
                 "WaveNet without dilations",
             )
         })?;
+        let layer_ks: Vec<usize> = match (layer_cfg.kernel_sizes.as_ref(), layer_cfg.kernel_size) {
+            (Some(_), Some(_)) => {
+                return Err(ModelError::new(
+                    NamErrorCode::InvalidModelTopology,
+                    format!(
+                        "Layer {li} declares both kernel_size and kernel_sizes — ambiguous geometry"
+                    ),
+                ));
+            }
+            (Some(ks), None) => {
+                if ks.is_empty() || ks.len() != dilations.len() {
+                    return Err(ModelError::new(
+                        NamErrorCode::InvalidModelTopology,
+                        format!(
+                            "Layer {li} kernel_sizes length ({}) does not match dilations length ({})",
+                            ks.len(),
+                            dilations.len()
+                        ),
+                    ));
+                }
+                if ks.contains(&0) {
+                    return Err(ModelError::new(
+                        NamErrorCode::InvalidModelTopology,
+                        format!("Layer {li} contains kernel_sizes entry 0 — invalid geometry"),
+                    ));
+                }
+                ks.clone()
+            }
+            (None, Some(0)) => {
+                return Err(ModelError::new(
+                    NamErrorCode::InvalidModelTopology,
+                    format!("Layer {li} kernel_size is 0 — invalid geometry"),
+                ));
+            }
+            (None, Some(k)) => vec![k; dilations.len()],
+            (None, None) => vec![3; dilations.len()],
+        };
+        prev_channels = Some(ch);
         let gated = layer_cfg.gated.unwrap_or(false);
         let conv_out_ch = if gated {
             ch.checked_mul(2).ok_or_else(|| {
@@ -91,6 +138,7 @@ pub fn transpose_wavenet_interleaved4(data: &NamModelData) -> Result<Vec<f32>, M
 
         // 2. Dilated Conv1D Layers & Interleaved-4 Reordering
         for (di, _) in dilations.iter().enumerate() {
+            let k = layer_ks[di];
             // Re-indexes Conv1D weights into Interleaved-4 channel blocks (4-wide SIMD vectors).
             let size = conv_out_ch
                 .checked_mul(ch)
@@ -223,10 +271,12 @@ pub fn transpose_wavenet_interleaved4(data: &NamModelData) -> Result<Vec<f32>, M
         // dense would silently reinterpret the weight stream.
         let head_k = layer_cfg.head_kernel_size.unwrap_or(1);
         let head_dilation = layer_cfg.head_dilation.unwrap_or(1);
-        if head_k == 0 {
+        if head_k == 0 || head_dilation == 0 {
             return Err(ModelError::new(
                 NamErrorCode::InvalidModelTopology,
-                format!("Head kernel size is 0 in layer {li} — invalid geometry"),
+                format!(
+                    "Head kernel_size ({head_k}) and head_dilation ({head_dilation}) must be >= 1 in layer {li}"
+                ),
             ));
         }
         if head_k == 1 && head_dilation == 1 {
@@ -296,8 +346,9 @@ pub fn transpose_wavenet_interleaved4(data: &NamModelData) -> Result<Vec<f32>, M
             })?;
         }
 
-        // Head Rechannel additive bias vector (when enabled in layer topology).
-        if layer_cfg.head_bias.unwrap_or(false) {
+        // Head Rechannel additive bias vector (defaults to true only on the last layer array).
+        let is_last_layer = li + 1 == data.config.layers.len();
+        if layer_cfg.head_bias.unwrap_or(is_last_layer) {
             ensure_capacity(
                 &data.weights,
                 cursor,

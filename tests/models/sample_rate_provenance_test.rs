@@ -157,10 +157,10 @@ fn condition_dsp_a2_mismatch_rejected() {
 #[test]
 fn condition_dsp_unknown_rate_rejected_against_known_wavenet() {
     let path = model_path("wavenet_condition_dsp.nam");
-    if !path.exists() {
-        eprintln!("SKIP: wavenet_condition_dsp.nam fixture not found.");
-        return;
-    }
+    assert!(
+        path.exists(),
+        "wavenet_condition_dsp.nam is a required fixture"
+    );
     let json = std::fs::read_to_string(&path).expect("read fixture");
 
     // Sanity: the unmodified fixture (48000 / 48000) is accepted.
@@ -190,10 +190,10 @@ fn condition_dsp_unknown_rate_rejected_against_known_wavenet() {
 #[test]
 fn condition_dsp_mismatch_carries_e1315() {
     let path = model_path("wavenet_condition_dsp.nam");
-    if !path.exists() {
-        eprintln!("SKIP: wavenet_condition_dsp.nam fixture not found.");
-        return;
-    }
+    assert!(
+        path.exists(),
+        "wavenet_condition_dsp.nam is a required fixture"
+    );
     let json = std::fs::read_to_string(&path).expect("read fixture");
     let mut value: serde_json::Value = serde_json::from_str(&json).expect("parse fixture");
     value["config"]["condition_dsp"]["sample_rate"] = serde_json::json!(44100.0);

@@ -64,8 +64,25 @@ impl ConvNetBlock {
                 format!("ConvNetBlock::new ({code}): non-finite activation parameter"),
             ));
         }
+        if in_ch == 0 || out_ch == 0 || kernel == 0 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!(
+                    "ConvNetBlock::new: dimensions must be positive (in_ch={in_ch}, out_ch={out_ch}, kernel={kernel})"
+                ),
+            ));
+        }
         let num_blocks = out_ch.div_ceil(4);
-        let weights_len = num_blocks * kernel * in_ch * 4;
+        let weights_len = num_blocks
+            .checked_mul(kernel)
+            .and_then(|v| v.checked_mul(in_ch))
+            .and_then(|v| v.checked_mul(4))
+            .ok_or_else(|| {
+                std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "ConvNetBlock::new: weight buffer size overflows usize",
+                )
+            })?;
 
         let weights = AlignedVec::new(weights_len, 0.0f32)
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::OutOfMemory, format!("{e}")))?;
@@ -83,10 +100,20 @@ impl ConvNetBlock {
                 )
             })?;
 
-        let bn = BatchNorm1D::from_fused(out_ch, &vec![0.0f32; out_ch], &vec![0.0f32; out_ch])
+        let zeros = AlignedVec::new(out_ch, 0.0f32)
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::OutOfMemory, format!("{e}")))?;
+        let bn = BatchNorm1D::from_fused(out_ch, &zeros, &zeros)
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::OutOfMemory, format!("{e}")))?;
 
-        let receptive_field = (kernel - 1) * dilation;
+        let receptive_field = kernel
+            .checked_sub(1)
+            .and_then(|k| k.checked_mul(dilation))
+            .ok_or_else(|| {
+                std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "ConvNetBlock::new: receptive field overflows usize",
+                )
+            })?;
         let state = WaveNetLayerState::new(in_ch, receptive_field, alloc_num)?;
 
         Ok(Self {
@@ -126,16 +153,48 @@ impl ConvNetBlock {
         (self.conv.kernel - 1) * self.conv.dilation
     }
 
-    /// Loads convolution weights from a flat f32 slice.
+    /// Loads convolution weights from a flat f32 slice (legacy truncating API).
+    ///
+    /// Prefer [`Self::try_set_conv_weights`] for exact-length and finitude validation.
     pub fn set_conv_weights(&mut self, weights: &[f32]) {
         let len = self.conv.weights.len().min(weights.len());
         self.conv.weights[..len].copy_from_slice(&weights[..len]);
     }
 
-    /// Loads convolution bias from a flat f32 slice.
+    /// Validates exact length and finitude before replacing convolution weights.
+    ///
+    /// Leaves existing weights untouched if validation fails.
+    pub fn try_set_conv_weights(&mut self, weights: &[f32]) -> Result<(), NamErrorCode> {
+        if weights.len() != self.conv.weights.len() {
+            return Err(NamErrorCode::WeightCountMismatch);
+        }
+        if !weights.iter().all(|v| v.is_finite()) {
+            return Err(NamErrorCode::NamJsonWeightNotFinite);
+        }
+        self.conv.weights.copy_from_slice(weights);
+        Ok(())
+    }
+
+    /// Loads convolution bias from a flat f32 slice (legacy truncating API).
+    ///
+    /// Prefer [`Self::try_set_conv_bias`] for exact-length and finitude validation.
     pub fn set_conv_bias(&mut self, bias: &[f32]) {
         let len = self.conv.bias.len().min(bias.len());
         self.conv.bias[..len].copy_from_slice(&bias[..len]);
+    }
+
+    /// Validates exact length and finitude before replacing convolution bias.
+    ///
+    /// Leaves existing bias untouched if validation fails.
+    pub fn try_set_conv_bias(&mut self, bias: &[f32]) -> Result<(), NamErrorCode> {
+        if bias.len() != self.conv.bias.len() {
+            return Err(NamErrorCode::WeightCountMismatch);
+        }
+        if !bias.iter().all(|v| v.is_finite()) {
+            return Err(NamErrorCode::NamJsonWeightNotFinite);
+        }
+        self.conv.bias.copy_from_slice(bias);
+        Ok(())
     }
 
     /// Loads pre-fused batch norm parameters.

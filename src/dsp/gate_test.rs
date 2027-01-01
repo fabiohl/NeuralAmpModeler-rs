@@ -668,11 +668,21 @@ mod tests {
         dh.update(0.0, th_open, th_close, &long, 1);
         dh.update(0.0, th_open, th_close, &long, 100);
         assert_eq!(dh.state(), GateState::FadingOut);
+        let mult_before = dh.multiplier();
+        assert!((mult_before - 156.0 / 256.0).abs() < 1e-6);
 
+        // Shrinking fade_frames mid-fade remaps progress proportionally (156/256 -> 19/32)
+        // and continues downward by 8 frames (11/32 = 0.34375), never jumping upward.
         dh.update(0.0, th_open, th_close, &short, 8);
         assert_eq!(dh.state(), GateState::FadingOut);
         assert!((0.0..=1.0).contains(&dh.multiplier()));
-        assert!((dh.multiplier() - 0.75).abs() < 1e-6);
+        assert!(
+            dh.multiplier() < mult_before,
+            "fade-out must remain monotonic when fade_frames shrinks ({} >= {})",
+            dh.multiplier(),
+            mult_before
+        );
+        assert!((dh.multiplier() - 11.0 / 32.0).abs() < 1e-6);
 
         dh.update(0.0, th_open, th_close, &short, 64);
         assert_eq!(dh.state(), GateState::Closed);
@@ -718,5 +728,46 @@ mod tests {
         assert_eq!(dh.state(), GateState::Closed);
         assert_eq!(dh.multiplier(), 0.0);
         assert!(dh.is_steady());
+    }
+
+    #[test]
+    fn test_apply_gain_rt_preserves_buffer_suffix() {
+        const SENTINEL: f32 = 123.456;
+        let params = GateParams::new(-10.0, -20.0, 1, 64, 1e-4);
+
+        // Steady closed gate must zero only the first n_samples.
+        let mut dh = DynamicHysteresis::new_closed();
+        let mut buf = vec![0.5f32; 32];
+        buf[12..].fill(SENTINEL);
+        dh.apply_gain_rt(&mut buf, 12);
+        assert!(buf[..12].iter().all(|&s| s == 0.0));
+        assert!(buf[12..].iter().all(|&s| s == SENTINEL));
+
+        // Active fade ramp across the whole prefix leaves suffix untouched.
+        dh.update(1.0, 0.5, 0.2, &params, 16);
+        let mut buf2 = vec![0.5f32; 32];
+        buf2[16..].fill(SENTINEL);
+        dh.apply_gain_rt(&mut buf2, 16);
+        assert!(buf2[..16].iter().all(|&s| s.is_finite() && s != SENTINEL));
+        assert!(buf2[16..].iter().all(|&s| s == SENTINEL));
+
+        // Partial fade completing before n_samples leaves suffix untouched.
+        dh.update(1.0, 0.5, 0.2, &params, 64);
+        let mut buf3 = vec![0.5f32; 64];
+        buf3[52..].fill(SENTINEL);
+        dh.apply_gain_rt(&mut buf3, 52);
+        assert!(buf3[..52].iter().all(|&s| s.is_finite() && s != SENTINEL));
+        assert!(buf3[52..].iter().all(|&s| s == SENTINEL));
+    }
+
+    #[test]
+    fn test_update_saturates_extreme_n_samples() {
+        let params = GateParams::new(-10.0, -20.0, 100, 64, 1e-4);
+        let mut dh = DynamicHysteresis::new();
+        dh.update(0.0, 1.0, 0.5, &params, usize::MAX);
+        assert_eq!(dh.state(), GateState::FadingOut);
+        dh.update(1.0, 1.0, 0.5, &params, usize::MAX);
+        assert_eq!(dh.state(), GateState::Open);
+        assert_eq!(dh.multiplier(), 1.0);
     }
 }

@@ -533,13 +533,20 @@ impl NamLogger {
             emit_stderr: Mutex::new(config.emit_stderr),
             max_level: Mutex::new(config.level_filter),
         });
+        static NAM_LOGGER_INSTALLED: std::sync::atomic::AtomicBool =
+            std::sync::atomic::AtomicBool::new(false);
         match log::set_logger(logger) {
             Ok(()) => {
+                NAM_LOGGER_INSTALLED.store(true, std::sync::atomic::Ordering::Release);
                 log::set_max_level(config.level_filter);
                 Ok(logger)
             }
             Err(_) => {
-                logger.set_max_level(config.level_filter);
+                // Only update the global `log` max level when `NamLogger` itself
+                // owns the backend; never clobber an external logger's filter.
+                if NAM_LOGGER_INSTALLED.load(std::sync::atomic::Ordering::Acquire) {
+                    logger.set_max_level(config.level_filter);
+                }
                 Ok(logger)
             }
         }

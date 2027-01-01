@@ -116,15 +116,16 @@ thread_local! {
     static ACTIVE_MODEL_PRECISION: std::cell::Cell<Option<ActivationPrecision>> = const { std::cell::Cell::new(None) };
 }
 
-/// RAII Guard that resets the thread-local activation precision override to `None` when dropped.
+/// RAII Guard that restores the previous thread-local activation precision override when dropped.
 pub struct ActivationPrecisionGuard {
-    _private: (),
+    prev: Option<ActivationPrecision>,
 }
 
 impl Drop for ActivationPrecisionGuard {
     #[inline(always)]
     fn drop(&mut self) {
-        ACTIVE_MODEL_PRECISION.with(|p| p.set(None));
+        let prev = self.prev;
+        ACTIVE_MODEL_PRECISION.with(|p| p.set(prev));
     }
 }
 
@@ -148,13 +149,17 @@ pub fn clear_activation_tls() {
 }
 
 /// Temporarily overrides thread-local activation precision and returns a guard
-/// that clears it on drop.
+/// that restores the previous value on drop.
 #[inline]
 pub fn set_thread_local_activation_precision(
     mode: Option<ActivationPrecision>,
 ) -> ActivationPrecisionGuard {
-    ACTIVE_MODEL_PRECISION.with(|p| p.set(mode));
-    ActivationPrecisionGuard { _private: () }
+    let prev = ACTIVE_MODEL_PRECISION.with(|p| {
+        let old = p.get();
+        p.set(mode);
+        old
+    });
+    ActivationPrecisionGuard { prev }
 }
 
 /// Returns the current thread-local activation precision override (if any).

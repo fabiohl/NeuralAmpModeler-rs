@@ -137,23 +137,29 @@ impl FiLMLayer {
         if groups == 0 {
             return Err(NamErrorCode::InvalidModelTopology);
         }
-        let cond_per_group = cond_size / groups;
         let out_rows = if config.shift {
             channels.checked_mul(2)
         } else {
             Some(channels)
         };
-        let needed_rows = out_rows
-            .map(|rows| rows / groups)
-            .and_then(|rows| rows.checked_mul(cond_per_group))
-            .and_then(|rows| rows.checked_mul(groups));
-        let Some(needed_rows) = needed_rows else {
+        let Some(out_rows) = out_rows else {
+            return Err(NamErrorCode::WeightCountMismatch);
+        };
+        let cond_per_group = cond_size / groups;
+        let out_per_group = out_rows / groups;
+        let Some(needed_rows) = out_per_group
+            .checked_mul(cond_per_group)
+            .and_then(|rows| rows.checked_mul(groups))
+        else {
             return Err(NamErrorCode::WeightCountMismatch);
         };
         if weights.len() < needed_rows {
             return Err(NamErrorCode::WeightCountMismatch);
         }
-        let expected_bias = if config.shift { channels * 2 } else { channels };
+        let Some(scale_shift_len) = channels.checked_mul(2) else {
+            return Err(NamErrorCode::WeightCountMismatch);
+        };
+        let expected_bias = out_rows;
         let mut bias_padded = bias;
         if bias_padded.len() < expected_bias {
             bias_padded.resize(expected_bias, 0.0);
@@ -164,7 +170,7 @@ impl FiLMLayer {
             channels,
             weights: AlignedVec::from_vec(weights)?,
             bias: AlignedVec::from_vec(bias_padded)?,
-            scale_shift_buf: AlignedVec::new(channels * 2, 0.0f32)?,
+            scale_shift_buf: AlignedVec::new(scale_shift_len, 0.0f32)?,
             precomputed_modulation: false,
         })
     }
@@ -239,12 +245,30 @@ impl FiLMLayer {
         #[cfg(not(target_arch = "aarch64"))]
         {
             let g = self.config.groups as usize;
-            let cond_per_group = self.cond_size / g;
-            let out_per_group = if self.config.shift {
-                self.channels * 2 / g
+            assert!(g > 0, "FiLMLayer groups must be non-zero");
+            let out_rows = if self.config.shift {
+                self.channels
+                    .checked_mul(2)
+                    .expect("FiLMLayer channels * 2 overflow")
             } else {
-                self.channels / g
+                self.channels
             };
+            let cond_per_group = self.cond_size / g;
+            let out_per_group = out_rows / g;
+            let needed_w = g
+                .checked_mul(out_per_group)
+                .and_then(|v| v.checked_mul(cond_per_group))
+                .expect("FiLMLayer weight extent overflow");
+            assert!(
+                self.weights.len() >= needed_w
+                    && self.bias.len() >= out_rows
+                    && self.scale_shift_buf.len()
+                        >= self
+                            .channels
+                            .checked_mul(2)
+                            .expect("FiLMLayer channels * 2 overflow"),
+                "FiLMLayer buffers inconsistent with geometry"
+            );
 
             if cond_per_group == 1 {
                 for grp in 0..g {

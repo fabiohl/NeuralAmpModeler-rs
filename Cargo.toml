@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
 [package]
 name = "NeuralAmpModeler-rs"
-version = "5.0.0"
+version = "5.1.0"
 edition = "2024"
 rust-version = "1.99.0"
 autobins = false
@@ -58,7 +58,7 @@ thiserror = "2.0"
 rtrb = "0.4.1"
 # .nam (JSON) model deserialization.
 serde = { version = "1.0.230", features = ["derive"] }
-serde_json = "1.0.157"
+serde_json = "1.0.158"
 # SHA-256 for portable asset identity (used by `testing`, examples, and tests).
 sha2 = { version = "0.11", optional = true }
 # Logging facade (zero overhead when disabled).
@@ -69,7 +69,7 @@ log = "0.4.35"
 anyhow = "1.0.105"
 NeuralAmpModeler-rs = { path = ".", features = ["testing"] }
 serde = { version = "1.0.230", features = ["derive"] }
-serde_json = "1.0.157"
+serde_json = "1.0.158"
 sha2 = "0.11"
 # Statistical benchmarking.
 criterion = { version = "0.8.2", default-features = false }
@@ -322,7 +322,13 @@ split-debuginfo = "unpacked"
 # targets document the same surface without the AVX-512 modules. x86_64 is the
 # landing target; the aarch64 targets are documented alongside it.
 # Keep `features` on a single line for `utils/docsrs-check.sh`.
-features = ["testing", "heap-audit", "fft-radix4-planner", "rt-hardening", "avx512"]
+features = [
+    "testing",
+    "heap-audit",
+    "fft-radix4-planner",
+    "rt-hardening",
+    "avx512",
+]
 targets = [
     "x86_64-unknown-linux-gnu",
     "x86_64-pc-windows-msvc",

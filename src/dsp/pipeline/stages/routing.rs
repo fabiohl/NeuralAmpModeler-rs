@@ -8,7 +8,7 @@ use crate::dsp::oversample::{OversampleEngine, SriModelBank};
 use crate::models::{NamModel, StaticModel};
 
 #[inline(always)]
-fn fail_closed_routing(
+pub(crate) fn fail_closed_routing(
     n_out: usize,
     native_out_l: &mut [f32],
     native_out_r: &mut [f32],

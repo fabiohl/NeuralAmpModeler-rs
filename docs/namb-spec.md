@@ -229,7 +229,7 @@ For block b in 0..num_blocks-1:
 
 ### 4.1 Metadata JSON (optional)
 
-UTF-8 between offset 80 (0x50) and `weights_offset`. If `weights_offset > 80`, the intermediate bytes contain the JSON serialization of `NamModelData` **excluding the `weights` field** (serialized via `serde_json`). The encoder always writes this section.
+UTF-8 between offset 80 (0x50) and `weights_offset`. If `weights_offset > 80`, the intermediate bytes contain the JSON serialization of `NamModelData` with `weights` set to `[]` (empty array, because the JSON parser requires the `weights` key; actual weights live in §4.2). The encoder always writes this section.
 
 The decoder accepts an optional null terminator: bytes from the first null onward are ignored (the encoder does not write one). The text is parsed by the same `.nam` JSON parser as plain `.nam` files, so its structural limits apply. If the effective JSON is empty or `weights_offset == 80`, the decoder synthesizes the fallback configuration of [`make_fallback_model_data`](../src/loader/namb/fallback.rs): a two-array WaveNet Standard (`channels = 16`, `head_size = 8`, `kernel_size = 3`, dilations `1, 2, 4, ..., 512`, `Tanh`, `head_scale = 0.02`) with `Original` layout.
 
@@ -253,7 +253,7 @@ The `f32` values are read via `f32::from_le_bytes()` in 4-byte chunks. There is 
 │   JSON Metadata      │  offset 0x0050 .. (weights_offset - 1)  OPTIONAL
 │   (UTF-8, null-term) │
 ├──────────────────────┤
-│   Weights Blob       │  offset weights_offset .. EOF  REQUIRED
+│   Weights Blob       │  offset weights_offset .. EOF  REQUIRED (v1: non-empty; v2+: 0 or more f32)
 │   (contiguous LE f32)│
 └──────────────────────┘
 ```

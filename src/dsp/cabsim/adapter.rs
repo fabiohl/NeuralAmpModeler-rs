@@ -257,7 +257,6 @@ impl CabSimAdapter {
         rt_status: Option<&RtStatusFlags>,
     ) {
         let sub_n = input.len().min(self.partition).min(output.len());
-        debug_assert_eq!(output.len(), input.len());
         let contract_violation = input.len() > self.partition || output.len() != input.len();
         if contract_violation && let Some(rt) = rt_status {
             rt.set_flag(RT_STATUS_CABSIM_CONTRACT_VIOLATION);
@@ -666,11 +665,11 @@ impl CabSimPair {
         samples_r: &mut [f32],
         rt_status: Option<&RtStatusFlags>,
     ) {
-        debug_assert_eq!(
-            samples_l.len(),
-            samples_r.len(),
-            "stereo pipeline contract: L and R host blocks must match"
-        );
+        if samples_l.len() != samples_r.len()
+            && let Some(rt) = rt_status
+        {
+            rt.set_flag(RT_STATUS_CABSIM_CONTRACT_VIOLATION);
+        }
         self.l.process_block(samples_l, rt_status);
         self.r.process_block(samples_r, rt_status);
     }

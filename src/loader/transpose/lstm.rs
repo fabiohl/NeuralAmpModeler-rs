@@ -50,14 +50,17 @@ pub(crate) fn transpose_lstm_gate_major(data: &NamModelData) -> Result<Vec<f32>,
                 ModelError::new(NamErrorCode::ModelBuildFailed, "LSTM layer size overflow")
             })?;
 
-        if cursor + layer_size > data.weights.len() {
-            return Err(ModelError::new(
-                NamErrorCode::WeightCountMismatch,
-                format!("Insufficient weights for LSTM at layer {l}"),
-            ));
-        }
+        super::super::namb_encoder::ensure_capacity(
+            &data.weights,
+            cursor,
+            layer_size,
+            format!("Insufficient weights for LSTM at layer {l}"),
+        )?;
+        let next_cursor = cursor.checked_add(layer_size).ok_or_else(|| {
+            ModelError::new(NamErrorCode::ModelBuildFailed, "LSTM cursor overflow")
+        })?;
 
-        let raw = &data.weights[cursor..cursor + layer_size];
+        let raw = &data.weights[cursor..next_cursor];
         let mut transposed = vec![0.0f32; layer_size];
 
         // 3D tensor transposition: re-indexes weights from [4, H, IH] row-major to [4, IH, H]
@@ -71,33 +74,39 @@ pub(crate) fn transpose_lstm_gate_major(data: &NamModelData) -> Result<Vec<f32>,
             }
         }
         out_weights.extend(transposed);
-        cursor += layer_size;
+        cursor = next_cursor;
 
         let bias_size = (4usize)
             .checked_mul(h)
             .ok_or_else(|| ModelError::new(NamErrorCode::ModelBuildFailed, "LSTM bias overflow"))?;
-        if cursor + bias_size > data.weights.len() {
-            return Err(ModelError::new(
-                NamErrorCode::WeightCountMismatch,
-                format!("Insufficient bias for LSTM at layer {l}"),
-            ));
-        }
-        out_weights.extend_from_slice(&data.weights[cursor..cursor + bias_size]);
-        cursor += bias_size;
+        super::super::namb_encoder::ensure_capacity(
+            &data.weights,
+            cursor,
+            bias_size,
+            format!("Insufficient bias for LSTM at layer {l}"),
+        )?;
+        let next_cursor = cursor.checked_add(bias_size).ok_or_else(|| {
+            ModelError::new(NamErrorCode::ModelBuildFailed, "LSTM cursor overflow")
+        })?;
+        out_weights.extend_from_slice(&data.weights[cursor..next_cursor]);
+        cursor = next_cursor;
 
         // Layer initial state vectors (hidden_init and cell_init: 2 * H floats total).
         // Preserves exact sequential layout expected by `dispatcher/lstm.rs` state decoder.
         let state_size = (2usize).checked_mul(h).ok_or_else(|| {
             ModelError::new(NamErrorCode::ModelBuildFailed, "LSTM state size overflow")
         })?; // hidden_init (h) + cell_init (h)
-        if cursor + state_size > data.weights.len() {
-            return Err(ModelError::new(
-                NamErrorCode::WeightCountMismatch,
-                format!("Insufficient initial states for LSTM at layer {l}"),
-            ));
-        }
-        out_weights.extend_from_slice(&data.weights[cursor..cursor + state_size]);
-        cursor += state_size;
+        super::super::namb_encoder::ensure_capacity(
+            &data.weights,
+            cursor,
+            state_size,
+            format!("Insufficient initial states for LSTM at layer {l}"),
+        )?;
+        let next_cursor = cursor.checked_add(state_size).ok_or_else(|| {
+            ModelError::new(NamErrorCode::ModelBuildFailed, "LSTM cursor overflow")
+        })?;
+        out_weights.extend_from_slice(&data.weights[cursor..next_cursor]);
+        cursor = next_cursor;
 
         current_input_size = hidden_size;
     }
@@ -110,14 +119,17 @@ pub(crate) fn transpose_lstm_gate_major(data: &NamModelData) -> Result<Vec<f32>,
     let head_size = head_w.checked_add(out_channels).ok_or_else(|| {
         ModelError::new(NamErrorCode::ModelBuildFailed, "LSTM head size overflow")
     })?;
-    if cursor + head_size > data.weights.len() {
-        return Err(ModelError::new(
-            NamErrorCode::WeightCountMismatch,
-            "Insufficient head weights for LSTM".to_string(),
-        ));
-    }
-    out_weights.extend_from_slice(&data.weights[cursor..cursor + head_size]);
-    cursor += head_size;
+    super::super::namb_encoder::ensure_capacity(
+        &data.weights,
+        cursor,
+        head_size,
+        "Insufficient head weights for LSTM".to_string(),
+    )?;
+    let next_cursor = cursor
+        .checked_add(head_size)
+        .ok_or_else(|| ModelError::new(NamErrorCode::ModelBuildFailed, "LSTM cursor overflow"))?;
+    out_weights.extend_from_slice(&data.weights[cursor..next_cursor]);
+    cursor = next_cursor;
 
     if cursor != data.weights.len() {
         return Err(ModelError::new(

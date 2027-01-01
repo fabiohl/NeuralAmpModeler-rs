@@ -35,12 +35,9 @@ pub(crate) fn build_model_with_prewarm(
     data: &NamModelData,
     prewarm: bool,
 ) -> Result<Box<StaticModel>, ModelError> {
-    #[cfg(nam_avx512)]
-    {
-        // Force SIMD_MATH LazyLock initialization off-RT during model building
-        // to prevent first-touch CPU feature detection in audio callback (R-03).
-        let _ = std::sync::LazyLock::force(&crate::math::common::SIMD_MATH);
-    }
+    // Force SIMD_MATH LazyLock initialization off-RT during model building
+    // to prevent first-touch CPU feature detection in audio callback.
+    let _ = std::sync::LazyLock::force(&crate::math::common::SIMD_MATH);
 
     match data.architecture.as_str() {
         "WaveNet" => wavenet::build_wavenet(data),
@@ -48,7 +45,7 @@ pub(crate) fn build_model_with_prewarm(
         "SlimmableContainer" => container::build_container(data, prewarm),
         "Linear" => linear::build_linear(data),
         "ConvNet" => convnet::build_convnet(data),
-        "Sequential" => sequential::build_sequential(data),
+        "Sequential" => sequential::build_sequential(data, prewarm),
         other => Err(ModelError::new(
             NamErrorCode::UnsupportedArchitecture,
             format!("Unsupported architecture: '{other}'"),

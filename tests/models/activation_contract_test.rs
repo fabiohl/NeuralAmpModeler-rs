@@ -204,8 +204,8 @@ fn wavenet_a1_dynamic_unknown_activation_is_rejected() {
 
 #[test]
 fn post_stack_head_unknown_activation_is_rejected() {
-    // ConvNet `layers` format reaches the post-stack head builder before reading
-    // the head weights, so a 4-float block weight budget suffices.
+    // ConvNet `layers` format validates expected weight count (4 block + 1 head + 1 head_scale = 6)
+    // before invoking the post-stack head builder.
     let json = r#"{
         "version": "0.5.4",
         "architecture": "ConvNet",
@@ -216,7 +216,7 @@ fn post_stack_head_unknown_activation_is_rejected() {
             "head": {"channels": 1, "out_channels": 1, "kernel_size": 1, "bias": false, "activation": "Gelu"},
             "head_scale": 1.0
         },
-        "weights": [0.0, 0.0, 0.0, 0.0],
+        "weights": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
         "sample_rate": 48000
     }"#;
     let err = build_err(json);

@@ -44,12 +44,19 @@ fn test_nondist_models_validation() {
     };
 
     // Model discovery: manifest-driven when present, filesystem fallback otherwise.
+    let mut missing_manifest = 0usize;
     let models: Vec<PathBuf> = if let Some(ref manifest) = manifest {
-        manifest
-            .iter()
-            .map(|e| nondist_path.join(&e.filename))
-            .filter(|p| p.exists())
-            .collect()
+        let mut found = Vec::with_capacity(manifest.len());
+        for entry in manifest {
+            let candidate = nondist_path.join(&entry.filename);
+            if candidate.exists() {
+                found.push(candidate);
+            } else {
+                missing_manifest += 1;
+                eprintln!("SKIP (missing manifest entry): {}", entry.filename);
+            }
+        }
+        found
     } else {
         println!(
             "NOTE: No manifest.json found in {:?} — falling back to \
@@ -58,6 +65,13 @@ fn test_nondist_models_validation() {
         );
         find_models_in_dir(&nondist_path)
     };
+
+    if missing_manifest > 0 {
+        neural_amp_modeler_rs::testing::report_skip(
+            "nondist_validation",
+            &format!("manifest_entries_missing:{missing_manifest}"),
+        );
+    }
 
     if models.is_empty() {
         neural_amp_modeler_rs::testing::report_skip("nondist_validation", "models_nondist_empty");
@@ -68,6 +82,11 @@ fn test_nondist_models_validation() {
         "Found {} non-distributable models to validate.",
         models.len()
     );
+
+    let mut validated_count = 0usize;
+    let mut read_errs = 0usize;
+    let mut parse_errs = 0usize;
+    let mut build_errs = 0usize;
 
     for model_file in models {
         let filename = model_file
@@ -81,6 +100,7 @@ fn test_nondist_models_validation() {
         let json_data = match fs::read_to_string(&model_file) {
             Ok(d) => d,
             Err(e) => {
+                read_errs += 1;
                 eprintln!("SKIP (read error): {filename}: {e}");
                 continue;
             }
@@ -88,6 +108,7 @@ fn test_nondist_models_validation() {
         let model_data = match parse_nam_json(&json_data) {
             Ok(d) => d,
             Err(e) => {
+                parse_errs += 1;
                 eprintln!("SKIP (parse error): {filename}: {e}");
                 continue;
             }
@@ -95,10 +116,12 @@ fn test_nondist_models_validation() {
         let model = match build_model(&model_data) {
             Ok(m) => m,
             Err(e) => {
+                build_errs += 1;
                 eprintln!("SKIP (dispatch error): {filename}: {e}");
                 continue;
             }
         };
+        validated_count += 1;
 
         let mut model = model;
 
@@ -219,6 +242,34 @@ fn test_nondist_models_validation() {
         println!(
             "✓ Model {} validated successfully across all checks.",
             filename
+        );
+    }
+
+    println!(
+        "nondist_validation summary: validated={validated_count}, missing_manifest={missing_manifest}, read_errs={read_errs}, parse_errs={parse_errs}, build_errs={build_errs}"
+    );
+    if read_errs > 0 {
+        neural_amp_modeler_rs::testing::report_skip(
+            "nondist_validation",
+            &format!("model_read_errors:{read_errs}"),
+        );
+    }
+    if parse_errs > 0 {
+        neural_amp_modeler_rs::testing::report_skip(
+            "nondist_validation",
+            &format!("model_parse_errors:{parse_errs}"),
+        );
+    }
+    if build_errs > 0 {
+        neural_amp_modeler_rs::testing::report_skip(
+            "nondist_validation",
+            &format!("model_build_errors:{build_errs}"),
+        );
+    }
+    if validated_count == 0 {
+        neural_amp_modeler_rs::testing::report_skip(
+            "nondist_validation",
+            "models_nondist_none_validated",
         );
     }
 }

@@ -245,14 +245,14 @@ fn test_post_stack_head_zero_alloc_hot_path() {
     let input = generate_sine_440hz(64);
     let mut output = vec![0.0f32; 64];
 
-    {
+    let allocs = {
         let _guard = TrackingGuard::new();
         model.process(&input, &mut output);
-    }
+        get_alloc_count()
+    };
 
     assert_eq!(
-        get_alloc_count(),
-        0,
+        allocs, 0,
         "canonical post-stack head allocated in the process() hot path"
     );
 }

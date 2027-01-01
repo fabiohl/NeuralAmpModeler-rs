@@ -101,6 +101,9 @@ pub fn compute_energy_avx2(data: &[f32]) -> (f32, bool) {
         i += 1;
     }
 
+    if !total_sum.is_finite() {
+        has_non_finite = true;
+    }
     let energy = if has_non_finite {
         0.0
     } else {
@@ -244,6 +247,9 @@ pub fn compute_energy_stereo_avx2(l: &[f32], r: &[f32]) -> (f32, bool) {
         i += 1;
     }
 
+    if !total_sum_l.is_finite() || !total_sum_r.is_finite() {
+        has_non_finite = true;
+    }
     let energy = if has_non_finite {
         0.0
     } else {
@@ -333,6 +339,9 @@ pub fn compute_energy_stereo_avx512(l: &[f32], r: &[f32]) -> (f32, bool) {
         i += 1;
     }
 
+    if !sum_l.is_finite() || !sum_r.is_finite() {
+        has_non_finite = true;
+    }
     let energy = if has_non_finite {
         0.0
     } else {
@@ -405,6 +414,9 @@ pub fn compute_energy_avx512(data: &[f32]) -> (f32, bool) {
         i += 1;
     }
 
+    if !total_sum.is_finite() {
+        has_non_finite = true;
+    }
     let energy = if has_non_finite {
         0.0
     } else {

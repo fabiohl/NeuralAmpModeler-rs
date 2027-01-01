@@ -384,7 +384,8 @@ pub(super) fn write_layer(
         let h1_groups = shape.bottleneck / h1_in;
         let h1_raw = take(weights, pos, h1_out * h1_in);
         if h1_groups == 1 {
-            transpose_dense_f32(h1_raw, &mut layer.head1x1_w, h1_in, h1_out);
+            // Dense head1x1 keeps row-major `[out][in]` layout to match `head1x1_row`.
+            layer.head1x1_w.copy_from_slice(h1_raw);
         } else {
             // Grouped head1x1 stores contiguous per-output-channel [oc][ic] rows.
             layer.head1x1_w.copy_from_slice(h1_raw);

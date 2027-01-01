@@ -177,6 +177,10 @@ impl Serialize for NamLayerConfig {
 
         // Typed values are authoritative, so raw keys that will be overlaid
         // below are skipped to keep every JSON member unique.
+        let any_head_typed = self.head_size.is_some()
+            || self.head_bias.is_some()
+            || self.head_kernel_size.is_some()
+            || self.head_dilation.is_some();
         let overlaid = [
             ("input_size", self.input_size.is_some()),
             ("condition_size", self.condition_size.is_some()),
@@ -192,6 +196,7 @@ impl Serialize for NamLayerConfig {
             ("head_bias", self.head_bias.is_some()),
             ("bottleneck", self.bottleneck.is_some()),
             ("slimmable", self.slimmable.is_some()),
+            ("head", any_head_typed),
         ];
         if let Some(serde_json::Value::Object(raw)) = &self.layer_raw {
             for (key, value) in raw {
@@ -342,7 +347,9 @@ impl<'de> Deserialize<'de> for NamLayerConfig {
                     if ch_i < 0 {
                         return Err(serde::de::Error::custom("head.out_channels must be >= 0"));
                     }
-                    Some(ch_i as usize)
+                    Some(usize::try_from(ch_i).map_err(|_| {
+                        serde::de::Error::custom("head.out_channels overflows usize")
+                    })?)
                 } else {
                     helper.head_size
                 };
@@ -354,22 +361,27 @@ impl<'de> Deserialize<'de> for NamLayerConfig {
                     if k_i < 1 {
                         return Err(serde::de::Error::custom("head.kernel_size must be >= 1"));
                     }
-                    Some(k_i as usize)
+                    Some(usize::try_from(k_i).map_err(|_| {
+                        serde::de::Error::custom("head.kernel_size overflows usize")
+                    })?)
                 } else {
                     helper.head_kernel_size
                 };
 
-                let dil = if let Some(v) = obj.get("head_dilation") {
-                    let d_i = v.as_i64().ok_or_else(|| {
-                        serde::de::Error::custom("head_dilation must be an integer")
-                    })?;
-                    if d_i < 1 {
-                        return Err(serde::de::Error::custom("head_dilation must be >= 1"));
-                    }
-                    Some(d_i as usize)
-                } else {
-                    helper.head_dilation
-                };
+                let dil =
+                    if let Some(v) = obj.get("head_dilation") {
+                        let d_i = v.as_i64().ok_or_else(|| {
+                            serde::de::Error::custom("head_dilation must be an integer")
+                        })?;
+                        if d_i < 1 {
+                            return Err(serde::de::Error::custom("head_dilation must be >= 1"));
+                        }
+                        Some(usize::try_from(d_i).map_err(|_| {
+                            serde::de::Error::custom("head_dilation overflows usize")
+                        })?)
+                    } else {
+                        helper.head_dilation
+                    };
 
                 let bias = obj
                     .get("bias")
@@ -705,9 +717,28 @@ impl NamConfig {
         if raw_head.is_null() {
             return Ok(None);
         }
-        if !raw_head.is_object() {
+        let Some(head_obj) = raw_head.as_object() else {
             return Err(serde::de::Error::custom(
                 "head must be a JSON object (or null) — fail-closed topology rejection",
+            ));
+        };
+        // Reject present non-null fields with invalid types instead of coercing to defaults.
+        for key in ["channels", "out_channels", "kernel_size"] {
+            if let Some(val) = head_obj.get(key)
+                && !val.is_null()
+                && val.as_u64().and_then(|v| usize::try_from(v).ok()).is_none()
+            {
+                return Err(serde::de::Error::custom(format!(
+                    "head.{key} must be a non-negative integer representable as usize"
+                )));
+            }
+        }
+        if let Some(val) = head_obj.get("bias")
+            && !val.is_null()
+            && !val.is_boolean()
+        {
+            return Err(serde::de::Error::custom(
+                "head.bias must be a boolean (or null)",
             ));
         }
         let Some(head) = self.parse_head() else {
@@ -750,7 +781,16 @@ impl NamConfig {
                     "head.kernel_sizes must be non-empty (NAMCore requires at least one head stage)",
                 ));
             }
-            for &kernel in kernels {
+            const MAX_HEAD_STAGES: usize = 64;
+            if kernels.len() > MAX_HEAD_STAGES {
+                return Err(serde::de::Error::custom(format!(
+                    "head.kernel_sizes has {} stages, exceeding maximum {MAX_HEAD_STAGES}",
+                    kernels.len()
+                )));
+            }
+            let mut stage_in = in_channels;
+            let mut total_head_state = 0usize;
+            for (i, &kernel) in kernels.iter().enumerate() {
                 if kernel == 0 || kernel > MAX_HEAD_KERNEL_SIZE {
                     log::warn!(
                         "head.kernel_sizes entry ({kernel}) is outside 1..={MAX_HEAD_KERNEL_SIZE} — hostile JSON rejection"
@@ -759,6 +799,24 @@ impl NamConfig {
                         "head.kernel_sizes entry ({kernel}) is outside 1..={MAX_HEAD_KERNEL_SIZE} — hostile JSON rejection"
                     )));
                 }
+                let stage_state = kernel
+                    .saturating_sub(1)
+                    .checked_mul(stage_in)
+                    .ok_or_else(|| serde::de::Error::custom("head stage state size overflow"))?;
+                total_head_state = total_head_state.checked_add(stage_state).ok_or_else(|| {
+                    serde::de::Error::custom("aggregate head state size overflow")
+                })?;
+                if total_head_state > super::validation::MAX_TOTAL_STATE_FRAMES {
+                    return Err(serde::de::Error::custom(format!(
+                        "aggregate head state ({total_head_state}) exceeds MAX_TOTAL_STATE_FRAMES ({})",
+                        super::validation::MAX_TOTAL_STATE_FRAMES
+                    )));
+                }
+                stage_in = if i + 1 == kernels.len() {
+                    out_channels
+                } else {
+                    channels
+                };
             }
         } else {
             let kernel_size = head.kernel_size.unwrap_or(3);

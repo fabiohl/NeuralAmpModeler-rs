@@ -85,22 +85,12 @@ impl Conv1dDyn {
                 *tap_f0 = layer_buffer.as_ptr().add(in_start_f0);
                 *tap_f1 = layer_buffer.as_ptr().add(in_start_f1);
 
-                if self.dilation >= 128 {
-                    prefetch_strategy_2stage(
-                        *tap_f0,
-                        self.dilation * self.in_ch,
-                        k,
-                        self.kernel,
-                        self.dilation,
-                    );
-                } else {
-                    prefetch_strategy_simple(
-                        *tap_f0,
-                        self.dilation * self.in_ch,
-                        k,
-                        self.kernel,
-                        self.dilation,
-                    );
+                if let Some(step) = self.dilation.checked_mul(self.in_ch) {
+                    if self.dilation >= 128 {
+                        prefetch_strategy_2stage(*tap_f0, step, k, self.kernel, self.dilation);
+                    } else {
+                        prefetch_strategy_simple(*tap_f0, step, k, self.kernel, self.dilation);
+                    }
                 }
             }
         }

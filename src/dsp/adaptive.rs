@@ -195,6 +195,9 @@ pub struct AdaptiveCompute {
     /// Snapshot taken after the first crossfade pass when `first_eff >
     /// second_eff`, restored after the second pass.
     crossfade_post_first_starts: [usize; WAVENET_CROSSFADE_MAX_STATES],
+    /// Set when the controller transitions back to `Off`/`Auto` so the next
+    /// pipeline block restores reduced models or banks to full quality.
+    needs_full_restore: bool,
 }
 
 const DEGRADE_CONSECUTIVE: u32 = 3;
@@ -229,6 +232,7 @@ impl AdaptiveCompute {
             wavenet_slimmable_capable: false,
             crossfade_backup_starts: [0; WAVENET_CROSSFADE_MAX_STATES],
             crossfade_post_first_starts: [0; WAVENET_CROSSFADE_MAX_STATES],
+            needs_full_restore: false,
         }
     }
 
@@ -262,8 +266,15 @@ impl AdaptiveCompute {
         self.crossfade = CrossfadePhase::Idle;
         self.crossfade_total = 0;
         self.crossfade_elapsed = 0;
+        self.needs_full_restore = true;
         rt_status.clear_flag(crate::common::spsc::RT_STATUS_DEGRADE_REDUCED);
         rt_status.clear_flag(crate::common::spsc::RT_STATUS_DEGRADE_MINIMAL);
+    }
+
+    /// Consumes the pending full-quality restore flag raised by `reset`/`set_mode(Off)`/`set_slim_override(Auto)`.
+    #[inline(always)]
+    pub(crate) fn take_needs_full_restore(&mut self) -> bool {
+        core::mem::replace(&mut self.needs_full_restore, false)
     }
 
     /// Sets the user-facing adaptive compute mode.
@@ -283,6 +294,9 @@ impl AdaptiveCompute {
     /// Sets the manual slim override, forcing a fixed quality level.
     #[inline]
     pub fn set_slim_override(&mut self, ov: SlimOverride) {
+        if ov == SlimOverride::Auto && self.slim_override != SlimOverride::Auto {
+            self.needs_full_restore = true;
+        }
         self.slim_override = ov;
     }
 
@@ -968,6 +982,21 @@ impl AdaptiveCompute {
     /// at the end of the output stage.
     #[inline(always)]
     pub fn crossfade_ramp_bounds(&self, frame_advance: usize) -> (f32, f32) {
+        self.crossfade_ramp_bounds_at(0, frame_advance)
+    }
+
+    /// Returns `(t_start, t_end)` starting at `elapsed_offset` host-rate frames
+    /// past `crossfade_elapsed`, without mutating the crossfade clock.
+    ///
+    /// Used when a single host block is split across multiple model-rate
+    /// subchunks so each subchunk continues the ramp seamlessly instead of
+    /// replaying the beginning of the block.
+    #[inline(always)]
+    pub(crate) fn crossfade_ramp_bounds_at(
+        &self,
+        elapsed_offset: usize,
+        frame_advance: usize,
+    ) -> (f32, f32) {
         match self.crossfade {
             CrossfadePhase::Idle => {
                 if self.state() == AdaptiveState::Full {
@@ -981,13 +1010,10 @@ impl AdaptiveCompute {
                 if total == 0 {
                     (1.0, 1.0)
                 } else {
-                    let t_start = (self.crossfade_elapsed as f32 / total as f32).min(1.0);
-                    let t_end = (self
-                        .crossfade_elapsed
-                        .saturating_add(frame_advance)
-                        .min(total) as f32
-                        / total as f32)
-                        .min(1.0);
+                    let start = self.crossfade_elapsed.saturating_add(elapsed_offset);
+                    let end = start.saturating_add(frame_advance).min(total);
+                    let t_start = (start.min(total) as f32 / total as f32).min(1.0);
+                    let t_end = (end as f32 / total as f32).min(1.0);
                     (t_start, t_end)
                 }
             }

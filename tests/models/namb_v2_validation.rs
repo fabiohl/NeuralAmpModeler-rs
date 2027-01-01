@@ -47,9 +47,11 @@ fn compute_mse(a: &[f32], b: &[f32]) -> f64 {
 #[test]
 fn test_lstm_v2_gate_major_parity() {
     let path = model_path("BossLSTM-1x16.nam");
-    if !path.exists() {
-        return;
-    }
+    assert!(
+        path.exists(),
+        "required fixture missing: {}",
+        path.display()
+    );
 
     let json_data = fs::read_to_string(&path).unwrap();
     let original_data = parse_nam_json(&json_data).unwrap();
@@ -97,9 +99,11 @@ fn test_lstm_v2_gate_major_parity() {
 #[test]
 fn test_wavenet_v2_interleaved4_parity() {
     let path = model_path("BossWN-nano.nam");
-    if !path.exists() {
-        return;
-    }
+    assert!(
+        path.exists(),
+        "required fixture missing: {}",
+        path.display()
+    );
 
     let json_data = fs::read_to_string(&path).unwrap();
     let original_data = parse_nam_json(&json_data).unwrap();

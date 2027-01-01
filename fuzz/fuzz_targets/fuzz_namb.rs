@@ -12,6 +12,7 @@ use neural_amp_modeler_rs::loader::namb::parse_namb;
 use neural_amp_modeler_rs::loader::{
     LoadOptions, LoadedModelPair, load_and_build_model_from_bytes,
 };
+use neural_amp_modeler_rs::models::NamModel;
 use std::sync::LazyLock;
 
 const BLOCK_SIZE: usize = 64;
@@ -29,16 +30,27 @@ fn run_one_block(pair: &mut LoadedModelPair) {
         return;
     }
 
-    let in_plane = [0.1_f32; BLOCK_SIZE];
+    let block_len = model
+        .max_process_frames()
+        .map_or(BLOCK_SIZE, |m| m.min(BLOCK_SIZE));
+    if block_len == 0 {
+        return;
+    }
+    let in_plane = vec![0.1_f32; block_len];
     let in_refs: Vec<&[f32]> = (0..in_ch).map(|_| in_plane.as_slice()).collect();
-    let mut out_planes = vec![vec![0.0_f32; BLOCK_SIZE]; out_ch];
+    let mut out_planes = vec![vec![0.0_f32; block_len]; out_ch];
     let mut out_refs: Vec<&mut [f32]> = out_planes.iter_mut().map(|b| b.as_mut_slice()).collect();
 
-    if let Ok(frames) = model.process_multichannel(&in_refs, &mut out_refs) {
-        for plane in &out_planes {
-            for &sample in &plane[..frames.min(plane.len())] {
-                assert!(sample.is_finite(), "non-finite model output: {sample}");
-            }
+    let frames = model
+        .process_multichannel(&in_refs, &mut out_refs)
+        .expect("process_multichannel must succeed for valid channel and frame bounds");
+    assert_eq!(
+        frames, block_len,
+        "process_multichannel returned incomplete frame count: {frames} != {block_len}"
+    );
+    for plane in &out_planes {
+        for &sample in &plane[..frames] {
+            assert!(sample.is_finite(), "non-finite model output: {sample}");
         }
     }
 }

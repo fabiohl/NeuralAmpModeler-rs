@@ -313,26 +313,20 @@ fn dynamic_runtime_updates_reject_atomically() {
 }
 
 #[test]
-fn failed_reload_invalidates_the_runtime_weight_layout_until_successful_load() {
+fn failed_reload_preserves_the_previous_runtime_weight_layout() {
     let mut model = make_model(5, 7, GatingMode::None, 2, 1);
     let initial = weights(count(&model), 17);
     let mut too_long = initial.clone();
     too_long.push(0.0);
     for invalid in [&initial[..initial.len() - 1], &too_long] {
         model.set_weights(&initial).unwrap();
+        let before = stored_weights(&model);
         assert_eq!(model.runtime_weight_count(), Ok(initial.len()));
         assert!(model.set_weights(invalid).is_err());
-        assert_eq!(
-            model.runtime_weight_count(),
-            Err(A2WeightUpdateError::NotLoaded)
-        );
-        assert_eq!(
-            model.update_weights(&initial),
-            Err(A2WeightUpdateError::NotLoaded)
-        );
+        assert_eq!(stored_weights(&model), before);
+        assert_eq!(model.runtime_weight_count(), Ok(initial.len()));
+        model.update_weights(&initial).unwrap();
     }
-    model.set_weights(&initial).unwrap();
-    model.update_weights(&initial).unwrap();
 }
 
 #[test]
@@ -522,6 +516,44 @@ fn runtime_update_crossfade_rejects_multi_input_topology() {
         model.update_weights_crossfaded(&initial, &input, &mut output, &mut scratch),
         Err(A2WeightUpdateError::UnsupportedTopology)
     );
+}
+
+#[test]
+fn set_weights_preserves_previous_model_on_length_errors() {
+    let mut model = make_model(4, 4, GatingMode::None, 3, 2);
+    let total = count(&model);
+    let initial = weights(total, 11);
+    model.set_weights(&initial).unwrap();
+
+    let input: Vec<f32> = (0..64).map(|i| (i as f32 * 0.13).sin()).collect();
+    let mut baseline = [0.0f32; 64];
+    model.process(&input, &mut baseline);
+    let baseline_rechannel = model.rechannel_w_f32.to_vec();
+    let baseline_count = model.runtime_weight_count();
+
+    let mut trailing = weights(total, 99);
+    trailing.push(0.25);
+    assert_eq!(
+        model.set_weights(&trailing).unwrap_err().code(),
+        crate::common::diagnostics::NamErrorCode::WeightCountMismatch
+    );
+    assert_eq!(&*model.rechannel_w_f32, baseline_rechannel.as_slice());
+    assert_eq!(model.runtime_weight_count(), baseline_count);
+
+    let truncated = weights(total - 1, 77);
+    assert!(model.set_weights(&truncated).is_err());
+    assert_eq!(&*model.rechannel_w_f32, baseline_rechannel.as_slice());
+    assert_eq!(model.runtime_weight_count(), baseline_count);
+
+    let mut after = [0.0f32; 64];
+    let mut expected_model = make_model(4, 4, GatingMode::None, 3, 2);
+    expected_model.set_weights(&initial).unwrap();
+    let mut expected = [0.0f32; 64];
+    expected_model.process(&input, &mut expected);
+    assert_eq!(baseline.map(f32::to_bits), expected.map(f32::to_bits));
+    model.process(&input, &mut after);
+    expected_model.process(&input, &mut expected);
+    assert_eq!(after.map(f32::to_bits), expected.map(f32::to_bits));
 }
 
 #[test]

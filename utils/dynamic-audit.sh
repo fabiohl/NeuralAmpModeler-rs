@@ -3,7 +3,7 @@
 # Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
 # dynamic-audit.sh — Out-of-band Miri, ASan, TSan and Fuzz dynamic audit. Classe D.
 # Uso: utils/dynamic-audit.sh [--only <fase[,…]>] [--fuzz-seconds <n>]
-# Orçamento: 290  # +20: sequential multi-seed Miri verification (preemption active) and TSan testing/rt-hardening features
+# Orçamento: 315  # +20: sequential multi-seed Miri & TSan features; +10: record_fail continue-on-failure; +15: explicit GAP for missing seed/dict
 set -x; PS4='+ ${BASH_SOURCE##*/}:${LINENO}: '
 set -eEuo pipefail
 cd "$(dirname "$0")/.."
@@ -78,6 +78,12 @@ fail_closed() {
   exit "$rc"
 }
 
+record_fail() {
+  local rc="$1" phase_label="$2" msg="${3:-}"
+  FAILS+=("$phase_label")
+  emit "PHASE: $phase_label FAIL rc=$rc${msg:+ ($msg)}"
+}
+
 run_logged_phase() {
   local label="$1" min_tests="$2" log="$LOG_DIR/dynamic-audit-${1}.log" rc=0 trc=0
   shift 2
@@ -89,10 +95,12 @@ run_logged_phase() {
     fail_closed "$trc" "log-$label" "tee failed log=$log"
   fi
   if [ "$rc" -ne 0 ]; then
-    FAILS+=("$label"); emit "PHASE: $label FAIL rc=$rc log=$log"; finish || true; exit 1
+    record_fail "$rc" "$label" "log=$log"
+    return 1
   fi
   if [ "$min_tests" -gt 0 ] && ! assert_ran_tests "$log" "$min_tests"; then
-    FAILS+=("$label"); emit "PHASE: $label FAIL rc=1 log=$log (expected >= $min_tests passed tests)"; finish || true; exit 1
+    record_fail 1 "$label" "log=$log (expected >= $min_tests passed tests)"
+    return 1
   fi
   emit "PHASE: $label PASS log=$log"
 }
@@ -106,7 +114,7 @@ run_miri_target() {
     local cleaned_extra="${extra//-Zmiri-many-seeds=${s_start}..${s_end}/}"
     cleaned_extra="$(printf '%s' "$cleaned_extra" | tr -s ' ' | sed -E 's/^ //; s/ $//')"
     [ "$s_end" -gt "$s_start" ] || fail_closed 1 "$label" "invalid seed range ${s_start}..${s_end}"
-    local log="$LOG_DIR/dynamic-audit-${label}.log" seed_log rc trc seed
+    local log="$LOG_DIR/dynamic-audit-${label}.log" seed_log rc trc seed failed=0
     seed_log="$(mktemp "${TMPDIR:-/tmp}/nam-miri-seed-XXXXXX")"
     : > "$log"
     PHASE_NAME="$label"; emit "PHASE: $label"
@@ -119,12 +127,16 @@ run_miri_target() {
       set -e; trap 'trap_fail $?' ERR
       cat "$seed_log" >> "$log" || true
       if [ "$trc" -ne 0 ]; then rm -f "$seed_log"; fail_closed "$trc" "log-$label" "tee failed log=$log"; fi
-      if [ "$rc" -ne 0 ]; then rm -f "$seed_log"; fail_closed 1 "$label" "seed=$seed failed log=$log"; fi
-      if ! assert_ran_tests "$seed_log" "$min"; then
-        rm -f "$seed_log"; fail_closed 1 "$label" "seed=$seed log=$log (expected >= $min passed tests)"
+      if [ "$rc" -ne 0 ] || ! assert_ran_tests "$seed_log" "$min"; then
+        failed=1
+        break
       fi
     done
     rm -f "$seed_log"
+    if [ "$failed" -ne 0 ]; then
+      record_fail 1 "$label" "seed=$seed failed or < $min passed tests log=$log"
+      return 1
+    fi
     emit "PHASE: $label PASS log=$log"
     return 0
   fi
@@ -136,29 +148,29 @@ run_miri_target() {
 
 phase_miri() {
   PHASE_NAME="miri-preflight"
-  require_nightly miri rust-src || fail_closed $? "miri-preflight" "missing nightly/miri/rust-src"
+  require_nightly miri rust-src || { record_fail $? "miri-preflight" "missing nightly/miri/rust-src"; return 0; }
   export CARGO_TARGET_DIR="$PWD/target/dynamic-audit/miri"
-  run_logged_phase "miri-setup" 0 env CARGO_BUILD_WARNINGS=allow cargo +nightly miri setup
+  run_logged_phase "miri-setup" 0 env CARGO_BUILD_WARNINGS=allow cargo +nightly miri setup || return 0
 
   # Minimums calibrated against real runs. dsp::limiter has no unsafe and takes
   # ~46 min under Miri, so it is covered by ASan instead of Miri.
-  run_miri_target "miri-gc-overflow"         1  "-Zmiri-ignore-leaks -Zmiri-many-seeds=0..4"   --locked --test perf_soak test_overflow_concurrent_push_drain_small
-  run_miri_target "miri-spsc"                42 "-Zmiri-ignore-leaks -Zmiri-many-seeds=0..4"   --locked --lib common::spsc
-  run_miri_target "miri-spsc-tb"             42 "-Zmiri-ignore-leaks -Zmiri-tree-borrows"      --locked --lib common::spsc
-  run_miri_target "miri-bridge"              10 "-Zmiri-many-seeds=0..4"                       --locked --lib dsp::pipeline::bridge
-  run_miri_target "miri-bridge-tb"           10 "-Zmiri-tree-borrows"                          --locked --lib dsp::pipeline::bridge
-  run_miri_target "miri-mirror-buf"          5  ""                                             --locked --lib dsp::mirror_buf
-  run_miri_target "miri-smoother"            9  ""                                             --locked --lib dsp::smoother
-  run_miri_target "miri-delay-line"          16 ""                                             --locked --lib dsp::utils::delay_line
-  run_miri_target "miri-fifo"                7  ""                                             --locked --lib dsp::resampling::fifo
-  run_miri_target "miri-math-common"         25 ""                                             --locked --lib math::common::common_test
-  run_miri_target "miri-dot-4x"              9  ""                                             --locked --lib math::gemm::dot_4x
-  run_miri_target "miri-dot-8x"              10 ""                                             --locked --lib math::gemm::dot_8x
-  run_miri_target "miri-dot-16x"             10 ""                                             --locked --lib math::gemm::dot_16x
-  run_miri_target "miri-cabsim-conv-block1"  1  ""                                             --locked --lib dsp::cabsim::conv::conv_test::block_size_one
-  run_miri_target "miri-gate"                19 ""                                             --locked --lib dsp::gate
-  run_miri_target "miri-noise-gate"          9  ""                                             --locked --lib dsp::noise_gate
-  run_miri_target "miri-musical-gate"        5  ""                                             --locked --lib dsp::musical_gate
+  run_miri_target "miri-gc-overflow"         1  "-Zmiri-ignore-leaks -Zmiri-many-seeds=0..4"   --locked --test perf_soak test_overflow_concurrent_push_drain_small || true
+  run_miri_target "miri-spsc"                42 "-Zmiri-ignore-leaks -Zmiri-many-seeds=0..4"   --locked --lib common::spsc || true
+  run_miri_target "miri-spsc-tb"             42 "-Zmiri-ignore-leaks -Zmiri-tree-borrows"      --locked --lib common::spsc || true
+  run_miri_target "miri-bridge"              10 "-Zmiri-many-seeds=0..4"                       --locked --lib dsp::pipeline::bridge || true
+  run_miri_target "miri-bridge-tb"           10 "-Zmiri-tree-borrows"                          --locked --lib dsp::pipeline::bridge || true
+  run_miri_target "miri-mirror-buf"          5  ""                                             --locked --lib dsp::mirror_buf || true
+  run_miri_target "miri-smoother"            9  ""                                             --locked --lib dsp::smoother || true
+  run_miri_target "miri-delay-line"          16 ""                                             --locked --lib dsp::utils::delay_line || true
+  run_miri_target "miri-fifo"                7  ""                                             --locked --lib dsp::resampling::fifo || true
+  run_miri_target "miri-math-common"         25 ""                                             --locked --lib math::common::common_test || true
+  run_miri_target "miri-dot-4x"              9  ""                                             --locked --lib math::gemm::dot_4x || true
+  run_miri_target "miri-dot-8x"              10 ""                                             --locked --lib math::gemm::dot_8x || true
+  run_miri_target "miri-dot-16x"             10 ""                                             --locked --lib math::gemm::dot_16x || true
+  run_miri_target "miri-cabsim-conv-block1"  1  ""                                             --locked --lib dsp::cabsim::conv::conv_test::block_size_one || true
+  run_miri_target "miri-gate"                19 ""                                             --locked --lib dsp::gate || true
+  run_miri_target "miri-noise-gate"          9  ""                                             --locked --lib dsp::noise_gate || true
+  run_miri_target "miri-musical-gate"        5  ""                                             --locked --lib dsp::musical_gate || true
 }
 
 phase_asan() {
@@ -166,7 +178,7 @@ phase_asan() {
     PHASE_NAME="asan"; gap "asan:unsupported-os"; return 0
   fi
   PHASE_NAME="asan-preflight"
-  require_nightly rust-src || fail_closed $? "asan-preflight" "missing nightly/rust-src"
+  require_nightly rust-src || { record_fail $? "asan-preflight" "missing nightly/rust-src"; return 0; }
   local host_triple asan_flags asan_opts
   host_triple="$(rustc +nightly -vV | sed -n 's/^host: //p')"
   asan_flags="${ARCH_FLAGS:+$ARCH_FLAGS }-Zsanitizer=address -Copt-level=1 -Cdebug-assertions=on -Cdebuginfo=1 -Cforce-frame-pointers=yes"
@@ -183,7 +195,7 @@ phase_asan() {
       ${SYM_BIN:+ASAN_SYMBOLIZER_PATH="$SYM_BIN"} \
       ${lsan_opts:+LSAN_OPTIONS="$lsan_opts"} \
       cargo +nightly test --locked -Zbuild-std --target "$host_triple" \
-        --features testing,rt-hardening,pinned --no-fail-fast "$@"
+        --features testing,rt-hardening,pinned --no-fail-fast "$@" || true
   }
   run_asan_target "asan"                  2600 --lib --tests
   run_asan_target "asan-concurrency-soak" 6    --test perf_soak concurrency_stress:: -- --include-ignored
@@ -195,7 +207,7 @@ phase_tsan() {
     PHASE_NAME="tsan"; gap "tsan:unsupported-os"; return 0
   fi
   PHASE_NAME="tsan-preflight"
-  require_nightly rust-src || fail_closed $? "tsan-preflight" "missing nightly/rust-src"
+  require_nightly rust-src || { record_fail $? "tsan-preflight" "missing nightly/rust-src"; return 0; }
   local host_triple tsan_flags tsan_opts
   host_triple="$(rustc +nightly -vV | sed -n 's/^host: //p')"
   tsan_flags="${ARCH_FLAGS:+$ARCH_FLAGS }-Zsanitizer=thread -Copt-level=1 -Cdebug-assertions=on -Cdebuginfo=1 -Cforce-frame-pointers=yes"
@@ -212,7 +224,7 @@ phase_tsan() {
       TSAN_OPTIONS="$tsan_opts" \
       ${SYM_BIN:+TSAN_SYMBOLIZER_PATH="$SYM_BIN"} \
       setarch "$HOST_ARCH" -R cargo +nightly test --locked -Zbuild-std \
-        --target "$host_triple" --features testing,rt-hardening --no-fail-fast "$@"
+        --target "$host_triple" --features testing,rt-hardening --no-fail-fast "$@" || true
   }
   run_tsan_target "tsan-spsc"             49 --lib common::spsc
   run_tsan_target "tsan-bridge"           11 --lib dsp::pipeline::bridge -- --include-ignored
@@ -227,13 +239,13 @@ phase_tsan() {
 assert_fuzz_ran() {
   local log="$1" clean
   clean="$(sed -E 's/\x1b\[[0-9;]*[A-Za-z]//g' "$log")"
-  grep -qE 'stat::number_of_executed_units: [1-9]|\bDONE\b' <<<"$clean"
+  grep -qE 'stat::number_of_executed_units: [1-9][0-9]*' <<<"$clean"
 }
 
 phase_fuzz() {
   PHASE_NAME="fuzz-preflight"
-  require_nightly fuzz rust-src || fail_closed $? "fuzz-preflight" "missing nightly/fuzz/rust-src"
-  [ -f "fuzz/Cargo.toml" ] || fail_closed 2 "fuzz-preflight" "missing fuzz/Cargo.toml"
+  require_nightly fuzz rust-src || { record_fail $? "fuzz-preflight" "missing nightly/fuzz/rust-src"; return 0; }
+  [ -f "fuzz/Cargo.toml" ] || { record_fail 2 "fuzz-preflight" "missing fuzz/Cargo.toml"; return 0; }
   unset CARGO_TARGET_DIR
   local spec t dict_file seed_dir log rc trc
   for spec in fuzz_nam_json:nam_json.dict fuzz_namb:namb.dict fuzz_wav_ir:wav.dict fuzz_dsp_process_structured:; do
@@ -241,9 +253,20 @@ phase_fuzz() {
     mkdir -p "fuzz/corpus/$t"
     local args=("$t" "fuzz/corpus/$t")
     seed_dir="fuzz/seeds/$t"
-    [ -d "$seed_dir" ] && args+=("$seed_dir")
+    if [ -d "$seed_dir" ]; then
+      args+=("$seed_dir")
+    else
+      gap "fuzz-seeds-missing:$t"
+    fi
     local fuzzer_args=("-max_total_time=$FUZZ_SECONDS" "-max_len=65536" "-rss_limit_mb=2048" "-timeout=10")
-    [ -n "$dict_file" ] && [ -f "fuzz/dict/$dict_file" ] && fuzzer_args+=("-dict=fuzz/dict/$dict_file")
+    if [ -n "$dict_file" ]; then
+      if [ -f "fuzz/dict/$dict_file" ]; then
+        fuzzer_args+=("-dict=fuzz/dict/$dict_file")
+      else
+        record_fail 2 "fuzz-$t" "missing declared dictionary fuzz/dict/$dict_file"
+        continue
+      fi
+    fi
     log="$LOG_DIR/dynamic-audit-fuzz-${t}.log"
     PHASE_NAME="fuzz-$t"; emit "PHASE: fuzz-$t"
     set +e; trap - ERR
@@ -253,10 +276,12 @@ phase_fuzz() {
     set -e; trap 'trap_fail $?' ERR
     [ "$trc" -eq 0 ] || fail_closed "$trc" "log-fuzz-$t" "tee failed log=$log"
     if [ "$rc" -ne 0 ]; then
-      FAILS+=("fuzz-$t"); emit "PHASE: fuzz-$t FAIL rc=$rc log=$log"; finish || true; exit 1
+      record_fail "$rc" "fuzz-$t" "log=$log"
+      continue
     fi
     if ! assert_fuzz_ran "$log"; then
-      FAILS+=("fuzz-$t"); emit "PHASE: fuzz-$t FAIL rc=1 log=$log (no libFuzzer execution proof)"; finish || true; exit 1
+      record_fail 1 "fuzz-$t" "log=$log (no libFuzzer execution proof)"
+      continue
     fi
     emit "PHASE: fuzz-$t PASS log=$log"
   done

@@ -617,10 +617,10 @@ fn assert_farina_baseline(label: &str, measured: &FarinaBaseline, fixture: &Fari
 /// Validates a single model against the committed baseline fixture.
 fn validate_model_against_baseline(filename: &str, label: &str, sr: u32) {
     let path = common::io_helpers::model_path(filename);
-    if !path.exists() {
-        eprintln!("  SKIP {label}: model file not found at {path:?}");
-        return;
-    }
+    assert!(
+        path.exists(),
+        "{label}: required fixture missing at {path:?}"
+    );
 
     let fixture = SpectralFidelityBaseline::load();
     let fixture_entry = fixture.models.get(label).unwrap_or_else(|| {

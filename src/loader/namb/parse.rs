@@ -66,6 +66,12 @@ fn validate_layout_for_model(
 /// [`NambError::MetadataNotUtf8`] / [`NambError::MetadataJson`] for a malformed
 /// optional JSON metadata section.
 pub fn parse_namb(data: &[u8]) -> std::result::Result<NamModelData, NambError> {
+    if (data.len() as u64) > crate::loader::loaded_model_pair::MAX_MODEL_BYTES {
+        return Err(NambError::WeightsTooLarge {
+            got: data.len() / 4,
+            max: super::MAX_FLOAT_COUNT,
+        });
+    }
     let header_size = std::mem::size_of::<NambHeader>();
 
     // 1. Reads the header (alignment-safe, validated magic + version)
@@ -102,6 +108,19 @@ pub fn parse_namb(data: &[u8]) -> std::result::Result<NamModelData, NambError> {
     // CRC because that section is not part of the checksum.
     let version = header.version;
     let crc32_header = header.crc32;
+
+    if version >= 2 && (hdr_flags & 0xE0) != 0 {
+        log::warn!(
+            "[Loader] Invalid header flags rejected: field='flags', value=0x{:02X} (reserved bits 5-7 set, v{})",
+            hdr_flags,
+            version
+        );
+        return Err(NambError::InvalidHeaderField {
+            field: "flags",
+            value: hdr_flags as f32,
+            reason: "reserved flag bits 5-7 must be zero in NAMB v2+",
+        });
+    }
 
     if version >= 2 && hdr_flags & FLAG_HAS_CRC32 == 0 {
         // Structured rejection diagnostic (CRC integrity policy).

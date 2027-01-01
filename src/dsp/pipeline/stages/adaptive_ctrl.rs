@@ -84,11 +84,12 @@ fn configure_target<T: AdaptiveTarget + ?Sized>(
         return;
     };
     match adaptive.state() {
-        // Full quality mode: execute all layers with the maximum negotiated channel width.
+        // Full quality mode: restore every layer array to its own full depth
+        // (`usize::MAX` clamps per array, avoiding truncation when `array2` is
+        // deeper than `array1`) and set the maximum negotiated channel width.
         AdaptiveState::Full => {
-            let layers = t.layer_count();
             if !hold_layers {
-                t.set_effective_layers(layers);
+                t.set_effective_layers(usize::MAX);
             }
             t.set_slimmable_size(adaptive.slimmable_size(), Some(rt_status));
         }
@@ -120,13 +121,39 @@ pub(crate) fn configure_adaptive_model(
     model_r: &mut Option<Box<StaticModel>>,
     sri_l: Option<&mut SriModelBank>,
     sri_r: Option<&mut SriModelBank>,
-    adaptive: &AdaptiveCompute,
+    adaptive: &mut AdaptiveCompute,
     rt_status: &RtStatusFlags,
 ) -> bool {
     // If adaptive compute is disabled and no manual slimmable override is requested,
-    // bypass all dynamic adjustments immediately to preserve zero overhead.
+    // restore any previously reduced models/banks to Full once, then stay zero-overhead.
     if adaptive.mode() == AdaptiveComputeMode::Off && adaptive.slim_override() == SlimOverride::Auto
     {
+        if adaptive.take_needs_full_restore() {
+            let legacy_l = if sri_l.is_some() {
+                None
+            } else {
+                model_l.as_deref_mut()
+            };
+            let legacy_r = if sri_r.is_some() {
+                None
+            } else {
+                model_r.as_deref_mut()
+            };
+            configure_target(legacy_l, adaptive, false, rt_status);
+            configure_target(legacy_r, adaptive, false, rt_status);
+            configure_target(
+                sri_l.map(|b| b as &mut SriModelBank),
+                adaptive,
+                false,
+                rt_status,
+            );
+            configure_target(
+                sri_r.map(|b| b as &mut SriModelBank),
+                adaptive,
+                false,
+                rt_status,
+            );
+        }
         return false;
     }
 

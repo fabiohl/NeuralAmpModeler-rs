@@ -130,3 +130,49 @@ fn test_diagnostic_bundle_honest_scheduler_and_windows_pii_redaction() {
         );
     }
 }
+
+#[test]
+fn t14_bundle_with_instance_id_does_not_bleed_global_state() {
+    use crate::common::diagnostics::{
+        ACTIVE_MODEL_MEMORY_BYTES, ACTIVE_MODEL_NAME, ACTIVE_SAMPLE_RATE,
+    };
+    use std::sync::atomic::Ordering;
+
+    let prev_name = ACTIVE_MODEL_NAME
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    let prev_rate = ACTIVE_SAMPLE_RATE.load(Ordering::Relaxed);
+    let prev_mem = ACTIVE_MODEL_MEMORY_BYTES.load(Ordering::Relaxed);
+
+    if let Ok(mut name) = ACTIVE_MODEL_NAME.write() {
+        *name = "other_instance_amp.nam".to_string();
+    }
+    ACTIVE_SAMPLE_RATE.store(96_000, Ordering::Relaxed);
+    ACTIVE_MODEL_MEMORY_BYTES.store(123_456, Ordering::Relaxed);
+
+    let bundle = DiagnosticBundle::capture().with_instance_id(42);
+    let mem = bundle.model_memory_bytes();
+    let rendered = bundle.render();
+
+    if let Ok(mut name) = ACTIVE_MODEL_NAME.write() {
+        *name = prev_name;
+    }
+    ACTIVE_SAMPLE_RATE.store(prev_rate, Ordering::Relaxed);
+    ACTIVE_MODEL_MEMORY_BYTES.store(prev_mem, Ordering::Relaxed);
+
+    assert_eq!(mem, None);
+    assert!(rendered.contains("instance_id=42"), "{rendered}");
+    assert!(
+        !rendered.contains("other_instance_amp.nam"),
+        "global model name bled into instance bundle: {rendered}"
+    );
+    assert!(
+        !rendered.contains("sample_rate=96000"),
+        "global sample rate bled into instance bundle: {rendered}"
+    );
+    assert!(
+        !rendered.contains("model.memory_bytes=123456"),
+        "global model memory bled into instance bundle: {rendered}"
+    );
+}

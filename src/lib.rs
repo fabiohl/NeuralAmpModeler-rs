@@ -86,7 +86,7 @@
 //!
 //! ```toml
 //! [dependencies]
-//! NeuralAmpModeler-rs = "5.0"
+//! NeuralAmpModeler-rs = "5.1"
 //! ```
 //!
 //! On `x86_64`, the crate requires the `x86-64-v3` feature set at compile time.
@@ -102,7 +102,7 @@
 //!
 //! ```toml
 //! [dependencies]
-//! NeuralAmpModeler-rs = { version = "5.0", features = ["testing"] }
+//! NeuralAmpModeler-rs = { version = "5.1", features = ["testing"] }
 //! ```
 //!
 //! ```no_run

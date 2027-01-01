@@ -472,8 +472,8 @@ fn image_rejection_db(in_rate: u32, out_rate: u32, linear: bool) -> f64 {
 
 /// OOB-tone aliasing rejection for downsampling: deterministic tones between
 /// destination Nyquist and source Nyquist; residual folded images at
-/// `in−f` (< dst Nyq) in dB rel. to the 0.1 source tone.
-fn oob_alias_rejection_db(in_rate: u32, out_rate: u32, linear: bool) -> f64 {
+/// `|f − k·out_rate|` (< dst Nyq) in dB rel. to the 0.1 source tone.
+fn oob_alias_rejection_db(in_rate: u32, out_rate: u32, linear: bool) -> (f64, usize) {
     let dst_nyq = out_rate as f64 * 0.5;
     let src_nyq = in_rate as f64 * 0.5;
     let t0 = dst_nyq * 1.01;
@@ -491,16 +491,19 @@ fn oob_alias_rejection_db(in_rate: u32, out_rate: u32, linear: bool) -> f64 {
     }
     let out = rust_convert(in_rate, out_rate, &input, linear);
     let mut worst = f64::NEG_INFINITY;
+    let mut measured = 0usize;
     for f in tones {
-        let fold = in_rate as f64 - f;
+        let k = (f / out_rate as f64).round();
+        let fold = (f - k * out_rate as f64).abs();
         if fold <= 0.0 || fold >= dst_nyq - 1.0 {
             continue;
         }
         let (img_amp, _) = tone_at(&out, fold, out_rate);
         let db = 20.0 * (img_amp / 0.1f64).log10();
         worst = worst.max(db);
+        measured += 1;
     }
-    worst
+    (worst, measured)
 }
 
 /// Deterministic phase-continuous 0.5 s sweep 20 Hz → 0.45 × Nyquist.
@@ -1091,10 +1094,22 @@ fn test_s12_cross_engine_characterization() {
 
         // ── OOB aliasing axis (downsampling only) ───────────────────────
         if dst < src {
-            let db_min = oob_alias_rejection_db(src, dst, false);
-            let db_lin = oob_alias_rejection_db(src, dst, true);
+            let (db_min, n_min) = oob_alias_rejection_db(src, dst, false);
+            let (db_lin, n_lin) = oob_alias_rejection_db(src, dst, true);
+            assert_eq!(
+                n_min, 8,
+                "{src}->{dst} min-phase OOB alias check measured {n_min}/8 folded tones"
+            );
+            assert_eq!(
+                n_lin, 8,
+                "{src}->{dst} linear OOB alias check measured {n_lin}/8 folded tones"
+            );
+            assert!(
+                db_min.is_finite() && db_lin.is_finite(),
+                "{src}->{dst} OOB alias rejection must be finite: min={db_min}, lin={db_lin}"
+            );
             lines.push(format!(
-                "{src}->{dst} OOB alias rejection (worst fold): min-phase {db_min:.1} | linear {db_lin:.1} dB"
+                "{src}->{dst} OOB alias rejection (worst fold, 8/8 tones): min-phase {db_min:.1} | linear {db_lin:.1} dB"
             ));
         }
     }

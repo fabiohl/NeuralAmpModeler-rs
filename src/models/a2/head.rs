@@ -130,7 +130,23 @@ impl A2HeadConv {
             "output slice smaller than num_frames"
         );
         assert!(
-            head_history.len() >= (ring_mask + 1) * self.num_channels,
+            self.kernel_size > 0,
+            "A2HeadConv kernel_size must be positive"
+        );
+        let required_w = self
+            .kernel_size
+            .checked_mul(self.num_channels)
+            .expect("A2HeadConv weight count overflow");
+        assert!(
+            self.head_w.len() >= required_w,
+            "A2HeadConv head_w shorter than kernel_size * num_channels"
+        );
+        let required_hist = ring_mask
+            .checked_add(1)
+            .and_then(|n| n.checked_mul(self.num_channels))
+            .expect("A2HeadConv head_history capacity overflow");
+        assert!(
+            head_history.len() >= required_hist,
             "head_history buffer smaller than ring buffer capacity"
         );
 

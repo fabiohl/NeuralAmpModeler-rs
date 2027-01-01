@@ -353,12 +353,16 @@ fn build_dynamic_model(ch: usize, k: usize, head: usize) -> WaveNetModelDyn {
 }
 
 /// Magnitude comparison of two model outputs using max absolute error.
-/// For bit-exact parity, max_error should be 0.0.
+/// Fails on length mismatch or non-finite values (never suppresses NaN via `f32::max`).
 fn max_abs_error(a: &[f32], b: &[f32]) -> f32 {
-    a.iter()
-        .zip(b.iter())
-        .map(|(x, y)| (x - y).abs())
-        .fold(0.0f32, f32::max)
+    assert_eq!(a.len(), b.len(), "output length mismatch");
+    a.iter().zip(b.iter()).fold(0.0f32, |acc, (&x, &y)| {
+        assert!(
+            x.is_finite() && y.is_finite(),
+            "non-finite value in parity comparison: x={x}, y={y}"
+        );
+        acc.max((x - y).abs())
+    })
 }
 
 macro_rules! parity_test {
@@ -736,19 +740,13 @@ fn test_wavenet_a1_activation_precision_fast_vs_standard() {
         s_std, s_std_again,
         "Standard path must remain deterministic"
     );
+    assert!(s_std.iter().all(|v| v.is_finite()));
+    assert!(d_std.iter().all(|v| v.is_finite()));
     assert!(s_fast.iter().all(|v| v.is_finite()));
     assert!(d_fast.iter().all(|v| v.is_finite()));
 
-    let max_diff_static = s_std
-        .iter()
-        .zip(s_fast.iter())
-        .map(|(a, b)| (a - b).abs())
-        .fold(0.0f32, f32::max);
-    let max_diff_dyn = d_std
-        .iter()
-        .zip(d_fast.iter())
-        .map(|(a, b)| (a - b).abs())
-        .fold(0.0f32, f32::max);
+    let max_diff_static = max_abs_error(&s_std, &s_fast);
+    let max_diff_dyn = max_abs_error(&d_std, &d_fast);
 
     assert!(
         max_diff_static > 1e-6,
@@ -759,11 +757,7 @@ fn test_wavenet_a1_activation_precision_fast_vs_standard() {
         "Dynamic WaveNet A1 Fast must actually use Padé tanh (diff={max_diff_dyn})"
     );
 
-    let max_static_vs_dyn_fast = s_fast
-        .iter()
-        .zip(d_fast.iter())
-        .map(|(a, b)| (a - b).abs())
-        .fold(0.0f32, f32::max);
+    let max_static_vs_dyn_fast = max_abs_error(&s_fast, &d_fast);
     assert!(
         max_static_vs_dyn_fast < 1e-5,
         "Static vs Dynamic Fast parity diverged: {max_static_vs_dyn_fast}"

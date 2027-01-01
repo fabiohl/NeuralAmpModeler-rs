@@ -244,3 +244,37 @@ fn resample_rejects_zero_rates_without_panicking() {
     assert!(resample_ir_aligned(&input, 0, 48_000).is_err());
     assert!(resample_ir_aligned(&input, 48_000, 0).is_err());
 }
+
+#[test]
+fn stereo_resample_preserves_equal_length_and_lr_delay() {
+    let mut left = vec![0.0f32; 64];
+    let mut right = vec![0.0f32; 64];
+    left[0] = 1.0;
+    right[12] = 1.0;
+    let (out_l, out_r) =
+        resample_ir_stereo_aligned(&left, &right, 48_000, 96_000).expect("stereo resample");
+    assert_eq!(out_l.len(), out_r.len());
+    let peak_idx = |buf: &[f32]| -> usize {
+        buf.iter()
+            .enumerate()
+            .fold((0usize, 0.0f32), |(bi, bp), (i, &v)| {
+                if v.abs() > bp { (i, v.abs()) } else { (bi, bp) }
+            })
+            .0
+    };
+    let pl = peak_idx(&out_l);
+    let pr = peak_idx(&out_r);
+    let delta = pr as isize - pl as isize;
+    // 12 samples at 48 kHz -> ~24 samples at 96 kHz
+    assert!(
+        (delta - 24).abs() <= 1,
+        "expected ~24-sample L-R delay at 96 kHz, got pl={pl}, pr={pr}, delta={delta}"
+    );
+}
+
+#[test]
+fn resample_rejects_extreme_finite_overflow() {
+    let input = vec![f32::MAX; 16];
+    let err = resample_ir_aligned(&input, 96_000, 48_000).expect_err("overflow must fail closed");
+    assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+}

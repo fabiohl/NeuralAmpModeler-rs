@@ -22,6 +22,37 @@ use crate::math::common::dispatch_simd;
 use std::f64::consts::TAU;
 use std::ops::{Add, Mul, Neg, Sub};
 
+/// Unforgeable type-equality witness used to gate `f32` SIMD butterfly dispatch
+/// without requiring `T: 'static` or sealing [`FftFloat`].
+///
+/// The fields are private and constructed only inside this module for `f32`,
+/// so external implementations of [`FftFloat`] cannot forge a witness for
+/// another type even when `size_of::<T>() == size_of::<f32>()`.
+#[doc(hidden)]
+#[derive(Clone, Copy)]
+pub struct FftF32Witness<T> {
+    as_f32_slice: fn(&[T]) -> &[f32],
+    as_f32_slice_mut: fn(&mut [T]) -> &mut [f32],
+}
+
+impl FftF32Witness<f32> {
+    #[inline(always)]
+    fn f32_identity() -> Self {
+        #[inline(always)]
+        fn id_ref(s: &[f32]) -> &[f32] {
+            s
+        }
+        #[inline(always)]
+        fn id_mut(s: &mut [f32]) -> &mut [f32] {
+            s
+        }
+        Self {
+            as_f32_slice: id_ref,
+            as_f32_slice_mut: id_mut,
+        }
+    }
+}
+
 /// Minimal float abstraction for `f32` and `f64` FFT operations.
 pub trait FftFloat:
     Copy
@@ -48,12 +79,26 @@ pub trait FftFloat:
 
     /// Fused multiply-add: `self * a + b`.
     fn mul_add(self, a: Self, b: Self) -> Self;
+
+    /// Internal SIMD dispatch witness. External implementations must leave this
+    /// at its default `None`; `FftF32Witness` cannot be forged for non-`f32`
+    /// types in safe Rust.
+    #[doc(hidden)]
+    #[inline(always)]
+    fn __f32_witness() -> Option<FftF32Witness<Self>> {
+        None
+    }
 }
 
 impl FftFloat for f32 {
     #[inline]
     fn tau() -> Self {
         core::f32::consts::TAU
+    }
+
+    #[inline(always)]
+    fn __f32_witness() -> Option<FftF32Witness<Self>> {
+        Some(FftF32Witness::f32_identity())
     }
 
     #[inline]
@@ -311,24 +356,33 @@ impl<T: FftFloat> FftPlanner<T> {
             let half = len / 2;
             let step = n / len;
 
-            if core::mem::size_of::<T>() == core::mem::size_of::<f32>()
+            if let Some(witness) = T::__f32_witness()
                 && half >= Self::AVX2_SIMD_WIDTH
             {
                 // SAFETY: `stage_idx < num_stages == self.stage_offsets.len()`
                 // (one entry per butterfly stage).
                 let tw_offset = unsafe { *self.stage_offsets.get_unchecked(stage_idx) };
-                // SAFETY: `tw_offset + half <= self.stage_twiddle_re.len()`
-                // (each stage's twiddles are laid out contiguously), so the
-                // pointer stays within the allocation.
-                let tw_re_ptr =
-                    unsafe { self.stage_twiddle_re.as_ptr().add(tw_offset) as *const f32 };
-                // SAFETY: `tw_offset + half <= self.stage_twiddle_im.len()`
-                // (each stage's twiddles are laid out contiguously), so the
-                // pointer stays within the allocation.
-                let tw_im_ptr =
-                    unsafe { self.stage_twiddle_im.as_ptr().add(tw_offset) as *const f32 };
-                let re_ptr = re.as_mut_ptr() as *mut f32;
-                let im_ptr = im.as_mut_ptr() as *mut f32;
+                // `FftF32Witness` is only constructible inside this module for
+                // `f32`, so converting slices here avoids raw pointer casts
+                // and cannot misinterpret arbitrary `size_of == 4` types.
+                let tw_re_slice = (witness.as_f32_slice)(&self.stage_twiddle_re);
+                let tw_im_slice = (witness.as_f32_slice)(&self.stage_twiddle_im);
+                let re_slice = (witness.as_f32_slice_mut)(re);
+                let im_slice = (witness.as_f32_slice_mut)(im);
+                if tw_offset.saturating_add(half) > tw_re_slice.len()
+                    || tw_offset.saturating_add(half) > tw_im_slice.len()
+                    || re_slice.len() < n
+                    || im_slice.len() < n
+                {
+                    return;
+                }
+                // SAFETY: bounds verified immediately above; pointers remain
+                // within their respective `f32` allocations.
+                let tw_re_ptr = unsafe { tw_re_slice.as_ptr().add(tw_offset) };
+                // SAFETY: bounds verified immediately above.
+                let tw_im_ptr = unsafe { tw_im_slice.as_ptr().add(tw_offset) };
+                let re_ptr = re_slice.as_mut_ptr();
+                let im_ptr = im_slice.as_mut_ptr();
 
                 #[cfg(nam_avx512)]
                 {

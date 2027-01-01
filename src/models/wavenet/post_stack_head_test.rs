@@ -354,3 +354,42 @@ fn test_multi_channel_in_out() {
     assert!((output[1] - 1.0f32.tanh()).abs() < 1e-4);
     assert!((output[2] - 0.3f32.tanh()).abs() < 1e-4);
 }
+
+#[test]
+fn t7_2_legacy_prelu_validates_output_width_and_prewarm_with_input_seeds_state() {
+    use crate::loader::nam_json::model::HeadConfig;
+
+    let cfg = HeadConfig {
+        channels: Some(2),
+        out_channels: Some(3),
+        kernel_size: Some(1),
+        kernel_sizes: None,
+        bias: Some(true),
+        activation: Some(serde_json::json!({
+            "type": "PReLU",
+            "negative_slopes": [0.1, 0.2, 0.3]
+        })),
+    };
+    let mut head =
+        PostStackHead::from_config(&cfg, 2).expect("legacy PReLU length == out_ch (3) must pass");
+    head.prewarm_with_input(&[0.5, -0.5], 1.0);
+    assert!(
+        head.stages[0].state.layer_buffer[..2]
+            .iter()
+            .all(|v| v.is_finite())
+            && head.stages[0].state.layer_buffer.iter().any(|&v| v != 0.0),
+        "prewarm_with_input must seed non-zero steady state"
+    );
+
+    let bad_cfg = HeadConfig {
+        activation: Some(serde_json::json!({
+            "type": "PReLU",
+            "negative_slopes": [0.1, 0.2]
+        })),
+        ..cfg
+    };
+    assert!(
+        PostStackHead::from_config(&bad_cfg, 2).is_err(),
+        "legacy PReLU length == channels (2) != out_ch (3) must fail"
+    );
+}

@@ -359,3 +359,39 @@ fn stereo_to_mono_transition_keeps_buffers_and_bridge_coherent() {
     assert_eq!(mono.bridge_l, mono.buffers_l);
     assert_eq!(mono.bridge_r, mono.buffers_r);
 }
+
+#[test]
+fn mono_input_with_distinct_stereo_ir_preserves_both_channels() {
+    for streaming in [false, true] {
+        let mut fixture = MonoFixture::new(streaming, 1.0, false);
+        let ir_l = [1.0f32, 0.0, 0.0, 0.0];
+        let ir_r = [0.0f32, 0.0, 0.5, 0.0];
+        let make = |ir: &[f32]| {
+            CabSimAdapter::new(Box::new(
+                ConvEngine::new(ir, N).expect("test convolution engine"),
+            ))
+            .expect("test cab adapter")
+        };
+        fixture.conv_pair = Some(CabSimPair {
+            l: Box::new(make(&ir_l)),
+            r: Box::new(make(&ir_r)),
+            sample_rate: 48_000,
+            ir_is_mono: false,
+        });
+
+        let input = mono_input();
+        // Prime past the B-sample adapter FIFO latency.
+        let _warmup = fixture.run(&input, &input);
+        let out = fixture.run(&input, &input);
+        assert!(
+            fixture.process_mono,
+            "streaming={streaming}: identical L/R input stays mono into amp"
+        );
+        assert_ne!(
+            out.buffers_l, out.buffers_r,
+            "streaming={streaming}: distinct stereo IR must not be overwritten by mono L mirror"
+        );
+        assert_eq!(out.bridge_l, out.buffers_l);
+        assert_eq!(out.bridge_r, out.buffers_r);
+    }
+}

@@ -702,6 +702,12 @@ mod tests {
         for &s in &samples_r {
             assert!(s.is_finite());
         }
+        let energy_l: f64 = samples_l.iter().map(|&s| (s as f64) * (s as f64)).sum();
+        let energy_r: f64 = samples_r.iter().map(|&s| (s as f64) * (s as f64)).sum();
+        assert!(
+            energy_l > 0.0 && energy_r > 0.0,
+            "streaming pipeline must deliver non-silent finite output (energy_l={energy_l}, energy_r={energy_r})"
+        );
     }
 
     /// Non-finite containment guard (F-PERF-16):

@@ -19,8 +19,11 @@ use crate::math::activations::kernel_macro::activation_simd_avx512;
 pub unsafe fn simd_softsign_avx2(x: __m256) -> __m256 {
     let one = _mm256_set1_ps(1.0);
     let two = _mm256_set1_ps(2.0);
+    let sign_mask = _mm256_set1_ps(-0.0);
+    let huge = _mm256_set1_ps(1.0e19);
+    let max_val = _mm256_set1_ps(f32::MAX);
     // abs_x = x & 0x7FFFFFFF
-    let abs_x = _mm256_andnot_ps(_mm256_set1_ps(-0.0), x);
+    let abs_x = _mm256_andnot_ps(sign_mask, x);
     let den = _mm256_add_ps(one, abs_x);
 
     // Reciprocal with double Newton-Raphson (saturates f32)
@@ -28,7 +31,15 @@ pub unsafe fn simd_softsign_avx2(x: __m256) -> __m256 {
     res = _mm256_mul_ps(res, _mm256_fnmadd_ps(den, res, two));
     res = _mm256_mul_ps(res, _mm256_fnmadd_ps(den, res, two));
 
-    _mm256_mul_ps(x, res)
+    let y = _mm256_mul_ps(x, res);
+    // For finite |x| > 1e19, 1 + |x| loses 1.0 (or overflows to +inf near f32::MAX)
+    // and rcp(den) can underflow/flush to 0 under FTZ/DAZ; exact softsign is copysign(1.0, x).
+    let is_huge_finite = _mm256_and_ps(
+        _mm256_cmp_ps(abs_x, huge, _CMP_GT_OQ),
+        _mm256_cmp_ps(abs_x, max_val, _CMP_LE_OQ),
+    );
+    let signed_one = _mm256_or_ps(_mm256_and_ps(x, sign_mask), one);
+    _mm256_blendv_ps(y, signed_one, is_huge_finite)
 }
 
 /// Vector approximation of `Softsign(x)` (Dual, 16 floats).
@@ -41,6 +52,8 @@ pub unsafe fn simd_softsign_dual_avx2(x1: __m256, x2: __m256) -> (__m256, __m256
     let one = _mm256_set1_ps(1.0);
     let two = _mm256_set1_ps(2.0);
     let zero_minus = _mm256_set1_ps(-0.0);
+    let huge = _mm256_set1_ps(1.0e19);
+    let max_val = _mm256_set1_ps(f32::MAX);
 
     let abs_x1 = _mm256_andnot_ps(zero_minus, x1);
     let abs_x2 = _mm256_andnot_ps(zero_minus, x2);
@@ -57,7 +70,22 @@ pub unsafe fn simd_softsign_dual_avx2(x1: __m256, x2: __m256) -> (__m256, __m256
     res1 = _mm256_mul_ps(res1, _mm256_fnmadd_ps(den1, res1, two));
     res2 = _mm256_mul_ps(res2, _mm256_fnmadd_ps(den2, res2, two));
 
-    (_mm256_mul_ps(x1, res1), _mm256_mul_ps(x2, res2))
+    let y1 = _mm256_mul_ps(x1, res1);
+    let y2 = _mm256_mul_ps(x2, res2);
+    let huge1 = _mm256_and_ps(
+        _mm256_cmp_ps(abs_x1, huge, _CMP_GT_OQ),
+        _mm256_cmp_ps(abs_x1, max_val, _CMP_LE_OQ),
+    );
+    let huge2 = _mm256_and_ps(
+        _mm256_cmp_ps(abs_x2, huge, _CMP_GT_OQ),
+        _mm256_cmp_ps(abs_x2, max_val, _CMP_LE_OQ),
+    );
+    let signed_one1 = _mm256_or_ps(_mm256_and_ps(x1, zero_minus), one);
+    let signed_one2 = _mm256_or_ps(_mm256_and_ps(x2, zero_minus), one);
+    (
+        _mm256_blendv_ps(y1, signed_one1, huge1),
+        _mm256_blendv_ps(y2, signed_one2, huge2),
+    )
 }
 
 /// Vector approximation of `Softsign(x) = x / (1 + |x|)` using AVX-512.
@@ -74,9 +102,12 @@ pub unsafe fn simd_softsign_dual_avx2(x1: __m256, x2: __m256) -> (__m256, __m256
 pub unsafe fn simd_softsign_avx512(x: __m512) -> __m512 {
     let one = _mm512_set1_ps(1.0);
     let two = _mm512_set1_ps(2.0);
+    let sign_mask = _mm512_set1_ps(-0.0);
+    let huge = _mm512_set1_ps(1.0e19);
+    let max_val = _mm512_set1_ps(f32::MAX);
 
     // _mm512_andnot_ps requires AVX-512DQ. With the feature enabled in context, the call is safe.
-    let abs_x = _mm512_andnot_ps(_mm512_set1_ps(-0.0), x);
+    let abs_x = _mm512_andnot_ps(sign_mask, x);
     let den = _mm512_add_ps(one, abs_x);
 
     // Reciprocal with double Newton-Raphson (saturates f32)
@@ -84,7 +115,11 @@ pub unsafe fn simd_softsign_avx512(x: __m512) -> __m512 {
     res = _mm512_mul_ps(res, _mm512_fnmadd_ps(den, res, two));
     res = _mm512_mul_ps(res, _mm512_fnmadd_ps(den, res, two));
 
-    _mm512_mul_ps(x, res)
+    let y = _mm512_mul_ps(x, res);
+    let is_huge_finite = _mm512_cmp_ps_mask(abs_x, huge, _CMP_GT_OQ)
+        & _mm512_cmp_ps_mask(abs_x, max_val, _CMP_LE_OQ);
+    let signed_one = _mm512_or_ps(_mm512_and_ps(x, sign_mask), one);
+    _mm512_mask_blend_ps(is_huge_finite, y, signed_one)
 }
 
 /// Applies Softsign activation to a slice of f32 using AVX2 optimization.

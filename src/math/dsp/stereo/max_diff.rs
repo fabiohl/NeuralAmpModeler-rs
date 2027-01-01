@@ -42,7 +42,7 @@ pub unsafe fn compute_max_diff_avx2(a: &[f32], b: &[f32]) -> (f32, bool) {
             let vb = _mm256_loadu_ps(b.as_ptr().add(i));
             let diff = _mm256_sub_ps(va, vb);
             let abs_diff = _mm256_andnot_ps(sign_mask, diff);
-            max_v = _mm256_max_ps(max_v, abs_diff);
+            max_v = _mm256_max_ps(abs_diff, max_v);
 
             let ord_a = _mm256_cmp_ps(va, va, _CMP_ORD_Q);
             let abs_a = _mm256_and_ps(va, abs_mask);
@@ -88,6 +88,9 @@ pub unsafe fn compute_max_diff_avx2(a: &[f32], b: &[f32]) -> (f32, bool) {
         i += 1;
     }
 
+    if !max_diff.is_finite() {
+        has_non_finite = true;
+    }
     let res = if has_non_finite { 0.0 } else { max_diff };
     (res, has_non_finite)
 }
@@ -126,7 +129,7 @@ pub unsafe fn compute_max_diff_avx512(a: &[f32], b: &[f32]) -> (f32, bool) {
             let vb = _mm512_loadu_ps(b.as_ptr().add(i));
             let diff = _mm512_sub_ps(va, vb);
             let abs_diff = _mm512_andnot_ps(sign_mask, diff);
-            max_v = _mm512_max_ps(max_v, abs_diff);
+            max_v = _mm512_max_ps(abs_diff, max_v);
 
             let ord_a = _mm512_cmp_ps_mask(va, va, _CMP_ORD_Q);
             let abs_a = _mm512_and_ps(va, abs_mask);
@@ -161,6 +164,9 @@ pub unsafe fn compute_max_diff_avx512(a: &[f32], b: &[f32]) -> (f32, bool) {
         i += 1;
     }
 
+    if !max_diff.is_finite() {
+        has_non_finite = true;
+    }
     let res = if has_non_finite { 0.0 } else { max_diff };
     (res, has_non_finite)
 }

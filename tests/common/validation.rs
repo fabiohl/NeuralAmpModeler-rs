@@ -551,7 +551,9 @@ fn report_dsp_fidelity_impl(
         signal_power += r64 * r64;
         noise_power += diff * diff;
         let abs_diff = diff.abs();
-        if abs_diff > max_abs_diff {
+        if abs_diff.is_nan() {
+            max_abs_diff = f64::NAN;
+        } else if abs_diff > max_abs_diff {
             max_abs_diff = abs_diff;
         }
         if r64.abs() > peak_ref {

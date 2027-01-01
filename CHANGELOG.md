@@ -12,6 +12,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [Unreleased]
+
+### Fixed
+
+- Hardened pipeline model-rate bounds, adaptive restore, FFT witness checks, `HugePageVec` ZST handling, SPSC reader reentrancy containment, and Linear aliasing invariants.
+- Hardened kernel pointer/ISA bounds, fixed A2 dense `head1x1` layout, and tightened model prewarm/state invariants.
+- Hardened loader/topology budgets, CabSim WAV/SRC/stereo handling, and non-vacuous validation tests.
+- Fixed `DspBridge` reentrancy test provenance to use raw pointers under Tree Borrows.
+- Added missing `NamModel` trait imports in `fuzz_nam_json`, `fuzz_namb`, and `fuzz_wav_ir`.
+
 ## [5.0.0] - 2026-12-28
 
 This is a major release with incompatible changes to the public API. The migration table maps every `4.x → 5.0` change to its replacement; the detailed entries follow by category. The `4.1.0` development line was never published, so its additions are part of `5.0.0`. The release adds allocation-free runtime A2 weight updates, host-precomputed FiLM modulation, real-time incremental `ContainerModel` transitions, stricter `.namb` layout/CRC validation, typed errors across the public API, and pipeline/API hygiene fixes.

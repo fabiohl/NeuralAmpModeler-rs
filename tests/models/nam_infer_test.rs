@@ -208,10 +208,7 @@ fn build_synthetic_wavenet_standard() -> WaveNetStandard {
 fn test_wavenet_model_json_parsing() {
     let path = model_path("BossWN-standard.nam");
 
-    if !path.exists() {
-        eprintln!("SKIP: WaveNet test model not found at {path:?}. Skipping parsing.");
-        return;
-    }
+    assert!(path.exists(), "WaveNet test model not found at {path:?}");
 
     let json_data = fs::read_to_string(path).expect("Failed to read JSON file");
     let model_data = parse_nam_json(&json_data).expect("Failed in parser_nam_json");
@@ -311,10 +308,7 @@ fn test_wavenet_computational_stability() {
 fn test_wavenet_stability_feather() {
     let path = model_path("BossWN-feather.nam");
 
-    if !path.exists() {
-        eprintln!("SKIP: BossWN-feather.nam not found at {path:?}. Skipping Feather stability.");
-        return;
-    }
+    assert!(path.exists(), "BossWN-feather.nam not found at {path:?}");
 
     let json_data = fs::read_to_string(&path).expect("Failed to read WaveNet Feather model");
     let model_data = parse_nam_json(&json_data).expect("Failed in JSON parser");
@@ -373,10 +367,7 @@ fn test_wavenet_stability_feather() {
 fn test_wavenet_stability_nano() {
     let path = model_path("BossWN-nano.nam");
 
-    if !path.exists() {
-        eprintln!("SKIP: BossWN-nano.nam not found at {path:?}. Skipping Nano stability.");
-        return;
-    }
+    assert!(path.exists(), "BossWN-nano.nam not found at {path:?}");
 
     let json_data = fs::read_to_string(&path).expect("Failed to read WaveNet Nano model");
     let model_data = parse_nam_json(&json_data).expect("Failed in JSON parser");
@@ -433,10 +424,7 @@ fn test_wavenet_stability_nano() {
 fn test_wavenet_stability_a2_full() {
     let path = model_path("wavenet_a2_full.nam");
 
-    if !path.exists() {
-        eprintln!("SKIP: wavenet_a2_full.nam not found at {path:?}. Skipping A2-Full stability.");
-        return;
-    }
+    assert!(path.exists(), "wavenet_a2_full.nam not found at {path:?}");
 
     let json_data = fs::read_to_string(&path).expect("Failed to read WaveNet A2-Full model");
     let model_data = parse_nam_json(&json_data).expect("Failed in JSON parser");
@@ -491,10 +479,7 @@ fn test_wavenet_stability_a2_full() {
 fn test_wavenet_stability_a2_lite() {
     let path = model_path("wavenet_a2_lite.nam");
 
-    if !path.exists() {
-        eprintln!("SKIP: wavenet_a2_lite.nam not found at {path:?}. Skipping A2-Lite stability.");
-        return;
-    }
+    assert!(path.exists(), "wavenet_a2_lite.nam not found at {path:?}");
 
     let json_data = fs::read_to_string(&path).expect("Failed to read WaveNet A2-Lite model");
     let model_data = parse_nam_json(&json_data).expect("Failed in JSON parser");
@@ -551,10 +536,7 @@ fn test_wavenet_stability_a2_lite() {
 fn test_lstm_stability_2x8() {
     let path = model_path("BossLSTM-2x8.nam");
 
-    if !path.exists() {
-        eprintln!("SKIP: BossLSTM-2x8.nam not found at {path:?}. Skipping LSTM 2x8 stability.");
-        return;
-    }
+    assert!(path.exists(), "BossLSTM-2x8.nam not found at {path:?}");
 
     let json_data = fs::read_to_string(&path).expect("Failed to read LSTM 2x8 model");
     let model_data = parse_nam_json(&json_data).expect("Failed in JSON parser");
@@ -795,10 +777,7 @@ fn test_denormal_stability_silence() {
 #[test]
 fn test_wavenet_variable_block_sizes() {
     let path = model_path("BossWN-standard.nam");
-    if !path.exists() {
-        eprintln!("SKIP: BossWN-standard.nam not found.");
-        return;
-    }
+    assert!(path.exists(), "BossWN-standard.nam not found at {path:?}");
 
     let json_data = fs::read_to_string(&path).expect("Failed to read JSON");
     let model_data = parse_nam_json(&json_data).expect("Failed in parser");
@@ -856,10 +835,7 @@ fn test_wavenet_variable_block_sizes() {
 #[test]
 fn test_lstm_variable_block_sizes() {
     let path = model_path("BossLSTM-1x16.nam");
-    if !path.exists() {
-        eprintln!("SKIP: BossLSTM-1x16.nam not found.");
-        return;
-    }
+    assert!(path.exists(), "BossLSTM-1x16.nam not found at {path:?}");
 
     let json_data = fs::read_to_string(&path).expect("Failed to read JSON");
     let model_data = parse_nam_json(&json_data).expect("Failed in parser");

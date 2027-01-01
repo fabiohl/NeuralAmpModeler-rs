@@ -255,13 +255,18 @@ mod neon {
                 [zero; BLOCKS]
             };
 
-            let mut p0 = w0.add(out_c);
-            let mut p1 = w1.add(out_c);
-            let mut p2 = w2.add(out_c);
-            let mut p3 = w3.add(out_c);
+            let w0_col = w0.add(out_c);
+            let w1_col = w1.add(out_c);
+            let w2_col = w2.add(out_c);
+            let w3_col = w3.add(out_c);
 
             macro_rules! step_lane {
-                ($iv:ident, $lane:literal) => {{
+                ($iv:ident, $row:expr, $lane:literal) => {{
+                    let row_off = ($row) * out_len;
+                    let p0 = w0_col.add(row_off);
+                    let p1 = w1_col.add(row_off);
+                    let p2 = w2_col.add(row_off);
+                    let p3 = w3_col.add(row_off);
                     for b in 0..BLOCKS {
                         let off = b * 4;
                         a0[b] = vfmaq_laneq_f32::<$lane>(a0[b], vld1q_f32(p0.add(off)), $iv);
@@ -269,10 +274,6 @@ mod neon {
                         a2[b] = vfmaq_laneq_f32::<$lane>(a2[b], vld1q_f32(p2.add(off)), $iv);
                         a3[b] = vfmaq_laneq_f32::<$lane>(a3[b], vld1q_f32(p3.add(off)), $iv);
                     }
-                    p0 = p0.add(out_len);
-                    p1 = p1.add(out_len);
-                    p2 = p2.add(out_len);
-                    p3 = p3.add(out_len);
                 }};
             }
 
@@ -280,14 +281,19 @@ mod neon {
             let mut in_c = 0usize;
             while in_c < in4 {
                 let iv = vld1q_f32(in_ptr.add(in_c));
-                step_lane!(iv, 0);
-                step_lane!(iv, 1);
-                step_lane!(iv, 2);
-                step_lane!(iv, 3);
+                step_lane!(iv, in_c, 0);
+                step_lane!(iv, in_c + 1, 1);
+                step_lane!(iv, in_c + 2, 2);
+                step_lane!(iv, in_c + 3, 3);
                 in_c += 4;
             }
             while in_c < in_len {
                 let sv = vdupq_n_f32(*in_ptr.add(in_c));
+                let row_off = in_c * out_len;
+                let p0 = w0_col.add(row_off);
+                let p1 = w1_col.add(row_off);
+                let p2 = w2_col.add(row_off);
+                let p3 = w3_col.add(row_off);
                 for b in 0..BLOCKS {
                     let off = b * 4;
                     a0[b] = vfmaq_f32(a0[b], vld1q_f32(p0.add(off)), sv);
@@ -295,10 +301,6 @@ mod neon {
                     a2[b] = vfmaq_f32(a2[b], vld1q_f32(p2.add(off)), sv);
                     a3[b] = vfmaq_f32(a3[b], vld1q_f32(p3.add(off)), sv);
                 }
-                p0 = p0.add(out_len);
-                p1 = p1.add(out_len);
-                p2 = p2.add(out_len);
-                p3 = p3.add(out_len);
                 in_c += 1;
             }
 

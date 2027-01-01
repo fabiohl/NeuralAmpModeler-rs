@@ -378,9 +378,11 @@ pub trait NamModel: Send + Sync + sealed::Sealed {
     ///
     /// # Per-family semantics of `num_samples`
     ///
-    /// - **LSTM, Linear, and Container:** honor `num_samples` — the recurrent/FIR state is primed by
-    ///   processing exactly `num_samples` zeroed samples. Use [`prewarm_samples`](NamModel::prewarm_samples)
+    /// - **LSTM and Container:** honor `num_samples` — the recurrent state is primed by
+    ///   processing `num_samples` zeroed samples. Use [`prewarm_samples`](NamModel::prewarm_samples)
     ///   for the recommended count (LSTM returns half the expected sample rate).
+    /// - **Linear:** clears FIR history and FFT tail directly in `O(ring)` regardless of
+    ///   `num_samples` (see `LinearModel::prewarm_reset` for split-flow accounting).
     /// - **WaveNet A1/A2 and ConvNet:** ignore `num_samples`; the implementation performs a fixed
     ///   one-shot prewarm (inherent method) that fills the full receptive field regardless of the
     ///   argument. The value passed is irrelevant to the outcome.

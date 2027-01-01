@@ -651,7 +651,7 @@ fn test_value_budget_rejects_excessive_nesting() {
 
     match parse_nam_json_with_budget(&json, 1024 * 1024) {
         Err(crate::loader::nam_json::JsonError::JsonValueTooDeep { depth, max_depth }) => {
-            assert!(depth > max_depth);
+            assert!(depth >= max_depth);
             assert_eq!(max_depth, super::validation::MAX_JSON_VALUE_DEPTH);
         }
         other => panic!("expected JsonValueTooDeep, got: {other:?}"),
@@ -1016,4 +1016,83 @@ fn test_training_budget_on_real_nam_namb_and_peek_paths() {
     )
     .expect("peek accepts valid training below the limit");
     assert!(meta.training.is_some());
+}
+
+#[test]
+fn test_json_error_partial_eq_covers_budget_and_depth_variants() {
+    use crate::loader::nam_json::JsonError;
+    let e_budget = JsonError::JsonValueExceedsLimit { cost: 10, max: 5 };
+    assert_eq!(
+        e_budget,
+        JsonError::JsonValueExceedsLimit { cost: 10, max: 5 }
+    );
+    assert_ne!(
+        e_budget,
+        JsonError::JsonValueExceedsLimit { cost: 11, max: 5 }
+    );
+
+    let e_depth = JsonError::JsonValueTooDeep {
+        depth: 64,
+        max_depth: 64,
+    };
+    assert_eq!(
+        e_depth,
+        JsonError::JsonValueTooDeep {
+            depth: 64,
+            max_depth: 64,
+        }
+    );
+    assert_ne!(
+        e_depth,
+        JsonError::JsonValueTooDeep {
+            depth: 65,
+            max_depth: 64,
+        }
+    );
+}
+
+#[test]
+fn test_validate_head_rejects_invalid_typed_fields() {
+    use crate::loader::nam_json::NamConfig;
+    let cfg = NamConfig {
+        head: Some(serde_json::json!({ "channels": "not-an-int" })),
+        ..NamConfig::default()
+    };
+    assert!(cfg.validate_head(8).is_err());
+
+    let cfg_bias = NamConfig {
+        head: Some(serde_json::json!({ "bias": 123 })),
+        ..NamConfig::default()
+    };
+    assert!(cfg_bias.validate_head(8).is_err());
+}
+
+#[test]
+fn test_wavenet_kernel_zero_is_rejected_not_defaulted() {
+    let json = r#"{
+        "version": "0.5.4",
+        "architecture": "WaveNet",
+        "config": {
+            "layers": [{
+                "input_size": 1,
+                "condition_size": 1,
+                "head_size": 1,
+                "channels": 4,
+                "kernel_size": 0,
+                "dilations": [1],
+                "activation": "Tanh",
+                "gated": false,
+                "head_bias": true
+            }],
+            "head": null,
+            "head_scale": 1.0
+        },
+        "weights": []
+    }"#;
+    let data = crate::loader::nam_json::parse_nam_json(json).expect("JSON parses");
+    let topo = crate::loader::nam_json::get_wavenet_topology(&data);
+    assert!(matches!(
+        topo,
+        crate::loader::nam_json::WavenetTopologyResult::Rejected { .. }
+    ));
 }

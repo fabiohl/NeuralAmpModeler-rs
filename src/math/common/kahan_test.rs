@@ -204,3 +204,87 @@ fn test_horizontal_sum_drift_reduction() {
         improvement_ratio
     );
 }
+
+#[test]
+fn t7_1_neumaier_add_f64_matches_struct_on_cancellation() {
+    let seq = [1e16_f64, 1.0, -1e16];
+    let mut acc = NeumaierF64::new(0.0);
+    let mut sum = 0.0_f64;
+    let mut comp = 0.0_f64;
+    for &x in &seq {
+        acc.add(x);
+        (sum, comp) = neumaier_add_f64(sum, comp, x);
+    }
+    assert_eq!(acc.value(), 1.0);
+    assert_eq!(sum + comp, 1.0);
+    assert_eq!(sum + comp, acc.value());
+    // Also exercise non-zero incoming compensation across cancellation.
+    let (s2, c2) = neumaier_add_f64(1e16, 0.25, 1.0);
+    let mut a2 = NeumaierF64 {
+        sum: 1e16,
+        compensation: 0.25,
+    };
+    a2.add(1.0);
+    assert_eq!(s2 + c2, a2.value());
+}
+
+#[test]
+fn t7_1_aligned_vec_resize_within_capacity_and_scalar_ref_no_bias() {
+    use crate::math::common::AlignedVec;
+    use crate::math::common::scalar_ref::gemm::{
+        fused_add_gemv_fallback, fused_gemm_residual_batch_fallback, gemv_overwrite_fallback,
+    };
+
+    let mut v: AlignedVec<f32> = AlignedVec::with_capacity(16).expect("alloc");
+    v.resize(4, 1.5).expect("grow inside cap");
+    let ptr_before = v.as_ptr();
+    v.resize(12, 2.5).expect("grow inside cap without realloc");
+    assert_eq!(v.as_ptr(), ptr_before, "resize within cap must not realloc");
+    assert_eq!(&v[..4], &[1.5; 4]);
+    assert_eq!(&v[4..12], &[2.5; 8]);
+
+    let inp = [2.0f32, 3.0];
+    let w = [1.0f32, 10.0, 2.0, 20.0]; // in_len=2, out_len=2
+    let empty_bias: [f32; 0] = [];
+    let mut out = [100.0f32, 200.0];
+    // SAFETY: valid slices with do_bias=false; weights has 2*2 elements.
+    unsafe {
+        gemv_overwrite_fallback(&inp, &w, &empty_bias, &mut out, false);
+        assert_eq!(out, [8.0, 80.0]);
+        fused_add_gemv_fallback(&inp, &w, &empty_bias, &mut out, false);
+        assert_eq!(out, [16.0, 160.0]);
+        let res = [1.0f32, 2.0];
+        fused_gemm_residual_batch_fallback(&inp, &w, &empty_bias, &res, &mut out, 1, false);
+        assert_eq!(out, [9.0, 82.0]);
+    }
+}
+
+#[test]
+fn t7_2_activation_precision_guard_restores_nested_overrides() {
+    use crate::math::activations::{
+        ActivationPrecision, set_thread_local_activation_precision,
+        thread_local_activation_precision,
+    };
+
+    let prev_initial = thread_local_activation_precision();
+    {
+        let _outer = set_thread_local_activation_precision(Some(ActivationPrecision::Fast));
+        assert_eq!(
+            thread_local_activation_precision(),
+            Some(ActivationPrecision::Fast)
+        );
+        {
+            let _inner = set_thread_local_activation_precision(Some(ActivationPrecision::Standard));
+            assert_eq!(
+                thread_local_activation_precision(),
+                Some(ActivationPrecision::Standard)
+            );
+        }
+        assert_eq!(
+            thread_local_activation_precision(),
+            Some(ActivationPrecision::Fast),
+            "inner guard drop must restore outer precision"
+        );
+    }
+    assert_eq!(thread_local_activation_precision(), prev_initial);
+}

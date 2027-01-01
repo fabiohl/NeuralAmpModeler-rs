@@ -417,15 +417,30 @@ impl WaveNetA2Dyn {
             })?;
             per_layer_lookbacks.push(lookback);
         }
-        rf += head_kernel_size.saturating_sub(1);
+        rf = rf
+            .checked_add(head_kernel_size.saturating_sub(1))
+            .ok_or_else(|| {
+                ModelError::new(
+                    NamErrorCode::ModelBuildFailed,
+                    "WaveNetA2Dyn::new: receptive field sum overflows usize",
+                )
+            })?;
 
-        let head_ring_cap = rf.checked_add(max_buf + 1).ok_or_else(|| {
+        let head_ring_cap = max_buf
+            .checked_add(1)
+            .and_then(|n| rf.checked_add(n))
+            .ok_or_else(|| {
+                ModelError::new(
+                    NamErrorCode::ModelBuildFailed,
+                    "WaveNetA2Dyn::new: head ring capacity overflows usize",
+                )
+            })?;
+        let head_ring_size = head_ring_cap.checked_next_power_of_two().ok_or_else(|| {
             ModelError::new(
                 NamErrorCode::ModelBuildFailed,
-                "WaveNetA2Dyn::new: head ring capacity overflows usize",
+                "WaveNetA2Dyn::new: head ring power-of-two overflows usize",
             )
         })?;
-        let head_ring_size = head_ring_cap.next_power_of_two();
         let head_ring_mask = head_ring_size - 1;
 
         let mut layer_buffers = Vec::with_capacity(num_layers);
@@ -630,9 +645,35 @@ impl WaveNetA2Dyn {
             negotiated_max_buffer_size: max_buf,
             layer_raw: None,
             condition_size: 1,
-            z_scratch: AlignedVec::new(bottleneck * 2, 0.0f32)?,
-            z_block_scratch: AlignedVec::new(max_buf * Z_BLOCK_MAX_CH.min(bottleneck * 2), 0.0f32)?,
-            mixin_scratch: AlignedVec::new(bottleneck * 2, 0.0f32)?,
+            z_scratch: AlignedVec::new(
+                bottleneck.checked_mul(2).ok_or_else(|| {
+                    ModelError::new(
+                        NamErrorCode::ModelBuildFailed,
+                        "WaveNetA2Dyn::new: bottleneck * 2 overflows usize",
+                    )
+                })?,
+                0.0f32,
+            )?,
+            z_block_scratch: AlignedVec::new(
+                max_buf
+                    .checked_mul(Z_BLOCK_MAX_CH.min(bottleneck.saturating_mul(2)))
+                    .ok_or_else(|| {
+                        ModelError::new(
+                            NamErrorCode::ModelBuildFailed,
+                            "WaveNetA2Dyn::new: z_block_scratch size overflows usize",
+                        )
+                    })?,
+                0.0f32,
+            )?,
+            mixin_scratch: AlignedVec::new(
+                bottleneck.checked_mul(2).ok_or_else(|| {
+                    ModelError::new(
+                        NamErrorCode::ModelBuildFailed,
+                        "WaveNetA2Dyn::new: mixin_scratch size overflows usize",
+                    )
+                })?,
+                0.0f32,
+            )?,
             l1x1_scratch: AlignedVec::new(channels, 0.0f32)?,
             cond_scratch: AlignedVec::new(1, 0.0f32)?,
             cond_blk_scratch: AlignedVec::new(0, 0.0f32)?,
@@ -934,7 +975,13 @@ impl WaveNetA2Dyn {
         } else {
             0
         };
-        self.condition_dsp_output = AlignedVec::new(cond_size * max_buf, 0.0f32)?;
+        let cond_buf_len = cond_size.checked_mul(max_buf).ok_or_else(|| {
+            ModelError::new(
+                NamErrorCode::ModelBuildFailed,
+                "WaveNetA2Dyn::set_condition_dsp: condition buffer size overflows usize",
+            )
+        })?;
+        self.condition_dsp_output = AlignedVec::new(cond_buf_len, 0.0f32)?;
         self.condition_dsp = cond_dsp;
         Ok(())
     }

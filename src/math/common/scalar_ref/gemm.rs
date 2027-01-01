@@ -54,9 +54,14 @@ pub unsafe fn fused_add_gemv_fallback(
     let in_len = in_frame.len();
 
     // For each output "neuron"...
-    for (out_c, &b) in bias.iter().enumerate().take(out_len) {
+    for out_c in 0..out_len {
         // We start with the 'bias' (offset) or with zero.
-        let mut sum = if do_bias { b } else { 0.0 };
+        let mut sum = if do_bias {
+            // SAFETY: caller guarantees `bias.len() >= out_len` when `do_bias` is true.
+            unsafe { *bias.get_unchecked(out_c) }
+        } else {
+            0.0
+        };
 
         // We iterate through all inputs and corresponding weights.
         for in_c in 0..in_len {
@@ -88,8 +93,13 @@ pub unsafe fn gemv_overwrite_fallback(
 ) {
     let out_len = out_frame.len();
     let in_len = in_frame.len();
-    for (out_c, &b) in bias.iter().enumerate().take(out_len) {
-        let mut sum = if do_bias { b } else { 0.0 };
+    for out_c in 0..out_len {
+        let mut sum = if do_bias {
+            // SAFETY: caller guarantees `bias.len() >= out_len` when `do_bias` is true.
+            unsafe { *bias.get_unchecked(out_c) }
+        } else {
+            0.0
+        };
         for in_c in 0..in_len {
             // SAFETY: Preconditions (alignment, bounds, size) are guaranteed by caller of this SIMD/unsafe function.
             unsafe {
@@ -128,8 +138,12 @@ pub unsafe fn fused_gemm_residual_batch_fallback(
     for frame_idx in 0..num_frames {
         // SAFETY: Preconditions (alignment, bounds, size) are guaranteed by caller of this SIMD/unsafe function.
         unsafe {
-            for (out_c, &b) in bias.iter().enumerate().take(out_len) {
-                let mut sum = if do_bias { b } else { 0.0 };
+            for out_c in 0..out_len {
+                let mut sum = if do_bias {
+                    *bias.get_unchecked(out_c)
+                } else {
+                    0.0
+                };
                 for in_c in 0..in_len {
                     let w = *weights.get_unchecked(in_c * out_len + out_c);
                     sum += *in_frames.get_unchecked(frame_idx * in_len + in_c) * w;

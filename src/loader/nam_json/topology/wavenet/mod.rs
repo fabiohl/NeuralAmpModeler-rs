@@ -381,6 +381,11 @@ pub fn get_wavenet_topology(data: &NamModelData) -> WavenetTopologyResult {
         let parent_in_ok =
             data.config.in_channels.unwrap_or(1) == 1 && layers[0].input_size.unwrap_or(1) == 1;
         let catalog_compatible = parent_in_ok
+            && data
+                .config
+                .head
+                .as_ref()
+                .is_none_or(serde_json::Value::is_null)
             && !layers[0].gated.unwrap_or(false)
             && !layers[1].gated.unwrap_or(false)
             && !layers[0].head_bias.unwrap_or(false)
@@ -590,10 +595,16 @@ fn extract_layer_metadata(layers: &[NamLayerConfig]) -> Result<LayerMetadata, To
                 }
                 ks.clone()
             }
-            (None, Some(k)) if k > 0 => vec![k; dils.len()],
+            (None, Some(k @ 1..)) => vec![k; dils.len()],
+            (None, Some(0)) => {
+                return Err(topo_err(format!(
+                    "Layer {} kernel_size is 0 — must be >= 1.",
+                    i
+                )));
+            }
             // Historical Rust catalog/free-geometry default: a missing kernel
             // field resolves to kernel 3, matching the const-generic builders.
-            (None, _) => vec![3; dils.len()],
+            (None, None) => vec![3; dils.len()],
         };
 
         if i == 0 {

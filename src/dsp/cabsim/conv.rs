@@ -133,6 +133,10 @@ impl ConvEngine {
         let n_bins = fft_size / 2 + 1;
         let output_start = fft_size - partition_size;
 
+        if ir.iter().any(|s| !s.is_finite()) {
+            return Err(NamErrorCode::NonFiniteInputContained);
+        }
+
         // Partition IR: P = ceil(N / B)
         let num_partitions = if ir.is_empty() {
             0
@@ -168,6 +172,9 @@ impl ConvEngine {
 
             let base = p * n_bins;
             for k in 0..n_bins {
+                if !tmp_re[k].is_finite() || !tmp_im[k].is_finite() {
+                    return Err(NamErrorCode::NonFiniteInputContained);
+                }
                 h_fdl_re[base + k] = tmp_re[k];
                 h_fdl_im[base + k] = tmp_im[k];
             }

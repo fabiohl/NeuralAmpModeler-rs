@@ -452,3 +452,68 @@ fn test_load_and_build_model_rejects_missing_envelope_keys() {
         other => panic!("expected LoadError::Json(InvalidEnvelope), got: {other:?}"),
     }
 }
+
+fn build_stereo_wav_f32(num_frames: usize) -> Vec<u8> {
+    let channels: u16 = 2;
+    let bits: u16 = 32;
+    let block_align: u16 = channels * (bits / 8); // 8 bytes per frame
+    let sample_rate: u32 = 48_000;
+    let byte_rate: u32 = sample_rate * u32::from(block_align);
+    let data_len: u32 = (num_frames * usize::from(block_align)) as u32;
+    let riff_len: u32 = 36 + data_len;
+
+    let mut wav = Vec::with_capacity((44 + data_len as usize).min(4 * 1024 * 1024));
+    wav.extend_from_slice(b"RIFF");
+    wav.extend_from_slice(&riff_len.to_le_bytes());
+    wav.extend_from_slice(b"WAVE");
+    wav.extend_from_slice(b"fmt ");
+    wav.extend_from_slice(&16u32.to_le_bytes());
+    wav.extend_from_slice(&3u16.to_le_bytes()); // IEEE float
+    wav.extend_from_slice(&channels.to_le_bytes());
+    wav.extend_from_slice(&sample_rate.to_le_bytes());
+    wav.extend_from_slice(&byte_rate.to_le_bytes());
+    wav.extend_from_slice(&block_align.to_le_bytes());
+    wav.extend_from_slice(&bits.to_le_bytes());
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&data_len.to_le_bytes());
+    wav.resize(44 + data_len as usize, 0);
+    wav
+}
+
+#[test]
+fn stereo_wav_frame_alignment_odd_and_max_boundaries() {
+    use crate::dsp::cabsim::ir_parse::{MAX_IR_LENGTH, parse_wav_stereo};
+
+    // Odd frame count (1 frame = 8 bytes) must be accepted for stereo float32.
+    let odd = build_stereo_wav_f32(1);
+    let (l, r, sr) = parse_wav_stereo(&odd).expect("1-frame stereo WAV must be accepted");
+    assert_eq!(sr, 48_000);
+    assert_eq!(l.len(), 1);
+    assert_eq!(r.expect("right channel").len(), 1);
+
+    let odd3 = build_stereo_wav_f32(3);
+    let (l3, r3, _) = parse_wav_stereo(&odd3).expect("3-frame stereo WAV must be accepted");
+    assert_eq!(l3.len(), 3);
+    assert_eq!(r3.expect("right channel").len(), 3);
+
+    // Non-frame-divisible stereo payload (4 extra bytes = half frame) must be rejected.
+    let mut bad_payload = build_stereo_wav_f32(2);
+    let bad_data_len = 2u32 * 8 + 4;
+    let bad_riff_len = 36 + bad_data_len;
+    bad_payload[4..8].copy_from_slice(&bad_riff_len.to_le_bytes());
+    bad_payload[40..44].copy_from_slice(&bad_data_len.to_le_bytes());
+    bad_payload.extend_from_slice(&[0u8; 4]);
+    assert!(parse_wav_stereo(&bad_payload).is_err());
+
+    // Exact MAX_IR_LENGTH frames accepted; MAX_IR_LENGTH + 1 rejected.
+    let at_max = build_stereo_wav_f32(MAX_IR_LENGTH);
+    let (lm, rm, _) = parse_wav_stereo(&at_max).expect("stereo WAV at MAX_IR_LENGTH accepted");
+    assert_eq!(lm.len(), MAX_IR_LENGTH);
+    assert_eq!(rm.expect("right channel").len(), MAX_IR_LENGTH);
+
+    let over_max = build_stereo_wav_f32(MAX_IR_LENGTH + 1);
+    assert!(
+        parse_wav_stereo(&over_max).is_err(),
+        "stereo WAV at MAX_IR_LENGTH + 1 must be rejected"
+    );
+}

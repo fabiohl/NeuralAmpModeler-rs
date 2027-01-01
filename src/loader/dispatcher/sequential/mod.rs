@@ -38,7 +38,10 @@ use crate::models::ModelError;
 use crate::models::{NamModel, StaticModel, sequential::SequentialModel};
 
 /// Builds a `Sequential` chain from already-validated model data.
-pub(crate) fn build_sequential(data: &NamModelData) -> Result<Box<StaticModel>, ModelError> {
+pub(crate) fn build_sequential(
+    data: &NamModelData,
+    prewarm: bool,
+) -> Result<Box<StaticModel>, ModelError> {
     if get_sequential_topology(data)?.is_none() {
         return Err(ModelError::new(
             NamErrorCode::ModelBuildFailed,
@@ -68,7 +71,7 @@ pub(crate) fn build_sequential(data: &NamModelData) -> Result<Box<StaticModel>, 
         declared_rates.push(crate::loader::sample_rate::effective_known_rate(
             &child_data,
         )?);
-        match super::build_model(&child_data) {
+        match super::build_model_with_prewarm(&child_data, prewarm) {
             // Unbox into stage storage: the chain keeps plain `StaticModel`
             // stages so stage calls never chase a second indirection.
             Ok(model) => stages.push(*model),

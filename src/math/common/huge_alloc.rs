@@ -270,11 +270,27 @@ pub struct HugePageVec<T: Copy> {
     huge_page_status: HugePageStatus,
 }
 
+/// Returns a non-null, 64-byte-aligned dangling pointer with no provenance for
+/// empty and ZST `HugePageVec` allocations.
+///
+/// Using `without_provenance_mut(64)` avoids forming `&mut [T]` over an
+/// immutable `static` (strict provenance / Miri sound for zero-byte accesses)
+/// while keeping `as_ptr() % HugePageVec::ALIGN == 0`.
+#[inline(always)]
+fn aligned_dangling<T: Copy>() -> NonNull<T> {
+    let raw = core::ptr::without_provenance_mut::<T>(HugePageVec::<T>::ALIGN);
+    // SAFETY: `HugePageVec::ALIGN` (64) is non-zero.
+    unsafe { NonNull::new_unchecked(raw) }
+}
+
 impl<T: Copy> HugePageVec<T> {
     /// The default guaranteed alignment (64 bytes).
     pub const ALIGN: usize = 64;
 
     /// Creates a new huge-page-backed buffer filled with `default`.
+    ///
+    /// For zero-sized `T`, no allocation is performed, `capacity()` is
+    /// `usize::MAX`, `len()` is `len`, and `as_ptr()` remains 64-byte aligned.
     ///
     /// # Errors
     /// Returns `NamErrorCode::OutOfMemory` if allocation fails or if capacity
@@ -286,6 +302,18 @@ impl<T: Copy> HugePageVec<T> {
                 "HugePageVec element alignment must not exceed 64 bytes"
             );
         };
+        if std::mem::size_of::<T>() == 0 {
+            return Ok((
+                Self {
+                    ptr: aligned_dangling::<T>(),
+                    len,
+                    cap: usize::MAX,
+                    alloc_info: AllocInfo::Heap,
+                    huge_page_status: HugePageStatus::Heap,
+                },
+                HugePageStatus::Heap,
+            ));
+        }
         let (mut vec, status) = Self::with_capacity(len)?;
         #[cfg(debug_assertions)]
         {
@@ -322,10 +350,22 @@ impl<T: Copy> HugePageVec<T> {
                 "HugePageVec element alignment must not exceed 64 bytes"
             );
         };
-        if capacity == 0 || std::mem::size_of::<T>() == 0 {
+        if std::mem::size_of::<T>() == 0 {
             return Ok((
                 Self {
-                    ptr: NonNull::dangling(),
+                    ptr: aligned_dangling::<T>(),
+                    len: 0,
+                    cap: usize::MAX,
+                    alloc_info: AllocInfo::Heap,
+                    huge_page_status: HugePageStatus::Heap,
+                },
+                HugePageStatus::Heap,
+            ));
+        }
+        if capacity == 0 {
+            return Ok((
+                Self {
+                    ptr: aligned_dangling::<T>(),
                     len: 0,
                     cap: 0,
                     alloc_info: AllocInfo::Heap,
@@ -409,32 +449,26 @@ impl<T: Copy> Deref for HugePageVec<T> {
     type Target = [T];
 
     fn deref(&self) -> &Self::Target {
-        if self.len == 0 {
-            &[]
-        } else {
-            // SAFETY: self.ptr is non-null with 64-byte alignment (guaranteed by allocate_huge_pages
-            // and compile-time assertion align_of::<T>() <= Self::ALIGN). Empty case guarded by
-            // len==0 above. self.len ≤ capacity, and elements [0..len) are properly initialized.
-            unsafe { std::slice::from_raw_parts(self.ptr.as_ptr(), self.len) }
-        }
+        // SAFETY: self.ptr is always non-null and 64-byte aligned (either from
+        // `allocate_huge_pages` or `without_provenance_mut(Self::ALIGN)`).
+        // Returning from `self.ptr` even when `len == 0` preserves the 64-byte
+        // alignment invariant on `as_ptr()` for empty and ZST buffers.
+        unsafe { std::slice::from_raw_parts(self.ptr.as_ptr(), self.len) }
     }
 }
 
 impl<T: Copy> DerefMut for HugePageVec<T> {
     fn deref_mut(&mut self) -> &mut Self::Target {
-        if self.len == 0 {
-            &mut []
-        } else {
-            // SAFETY: Same pointer/size invariants as Deref: ptr is 64-byte aligned (align_of::<T>() <= 64
-            // guaranteed by const assertion). &mut self ensures exclusive access, so no aliasing occurs.
-            unsafe { std::slice::from_raw_parts_mut(self.ptr.as_ptr(), self.len) }
-        }
+        // SAFETY: Same invariants as Deref; for ZSTs or `len == 0`, the
+        // dangling aligned pointer represents a valid zero-byte slice under
+        // strict provenance and Miri.
+        unsafe { std::slice::from_raw_parts_mut(self.ptr.as_ptr(), self.len) }
     }
 }
 
 impl<T: Copy> Drop for HugePageVec<T> {
     fn drop(&mut self) {
-        if self.cap > 0 {
+        if self.cap > 0 && std::mem::size_of::<T>() > 0 {
             // SAFETY: self.ptr was allocated via allocate_huge_pages (or the fallback heap
             // path) for self.cap elements, tracked by self.alloc_info. Deallocation uses
             // the full allocated capacity, preventing leaks when len == 0. Drop consumes self;

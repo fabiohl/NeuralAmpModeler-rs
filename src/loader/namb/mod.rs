@@ -21,7 +21,8 @@ pub use header::{
 pub use parse::parse_namb;
 
 /// Maximum number of floats in the weight section (MAX_MODEL_BYTES / 4).
-pub(crate) const MAX_FLOAT_COUNT: usize = (256 * 1024 * 1024 / 4) as usize;
+pub(crate) const MAX_FLOAT_COUNT: usize =
+    (crate::loader::loaded_model_pair::MAX_MODEL_BYTES / 4) as usize;
 
 /// Test-only: recomputes the v2 whole-file CRC after mutating header or
 /// metadata bytes. Uses the real header offset instead of hardcoded slices so

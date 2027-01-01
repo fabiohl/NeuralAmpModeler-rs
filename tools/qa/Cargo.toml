@@ -57,5 +57,5 @@ path = "src/bin/nam_perf_gate.rs"
 [dependencies]
 NeuralAmpModeler-rs = { path = "../..", features = ["testing"] }
 serde = { version = "1.0.230", features = ["derive"] }
-serde_json = "1.0.157"
+serde_json = "1.0.158"
 sha2 = "0.11"

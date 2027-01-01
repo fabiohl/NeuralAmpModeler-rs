@@ -162,6 +162,20 @@ impl PartialEq for JsonError {
                 },
             ) => a == c && b == d,
             (
+                Self::JsonValueExceedsLimit { cost: a, max: b },
+                Self::JsonValueExceedsLimit { cost: c, max: d },
+            ) => a == c && b == d,
+            (
+                Self::JsonValueTooDeep {
+                    depth: a,
+                    max_depth: b,
+                },
+                Self::JsonValueTooDeep {
+                    depth: c,
+                    max_depth: d,
+                },
+            ) => a == c && b == d,
+            (
                 Self::WeightNotFinite { index: a, value: b },
                 Self::WeightNotFinite { index: c, value: d },
             ) => a == c && b == d,

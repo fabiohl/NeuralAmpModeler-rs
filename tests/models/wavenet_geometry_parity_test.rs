@@ -213,11 +213,11 @@ fn test_per_layer_kernels_zero_alloc_hot_path() {
     let input = generate_sine_440hz(BLOCK);
     let mut output = vec![0.0f32; BLOCK];
 
-    {
+    let allocs = {
         let _guard = TrackingGuard::new();
         model.process(&input, &mut output);
-    }
-    let allocs = get_alloc_count();
+        get_alloc_count()
+    };
     assert_eq!(allocs, 0, "hot path allocated {allocs} times");
 }
 

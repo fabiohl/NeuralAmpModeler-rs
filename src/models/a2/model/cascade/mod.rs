@@ -17,6 +17,7 @@
 //! When `condition_dsp` is `Some`, the raw audio input is first
 //! pre-processed by the nested DSP before reaching the arrays.
 
+use crate::common::diagnostics::NamErrorCode;
 use crate::math::common::{AlignedVec, SimdMath};
 use crate::models::ModelError;
 use crate::models::NamModel;
@@ -88,6 +89,13 @@ impl WaveNetA2Cascade {
         condition_dsp: Option<Box<StaticModel>>,
         condition_size: usize,
     ) -> Result<Self, ModelError> {
+        if arrays.is_empty() {
+            return Err(ModelError::new(
+                NamErrorCode::InvalidModelTopology,
+                "WaveNetA2Cascade::try_new: arrays must be non-empty",
+            ));
+        }
+
         let rf = arrays
             .iter()
             .map(|a| a.receptive_field_size)
@@ -96,9 +104,16 @@ impl WaveNetA2Cascade {
         let max_hs = arrays.iter().map(|a| a.head_size).max().unwrap_or(1);
         let cond_buf_size = if condition_dsp.is_some() {
             condition_size
+                .checked_mul(WAVENET_MAX_NUM_FRAMES)
+                .ok_or_else(|| {
+                    ModelError::new(
+                        NamErrorCode::ModelBuildFailed,
+                        "WaveNetA2Cascade::try_new: condition buffer size overflows usize",
+                    )
+                })?
         } else {
             0
-        } * WAVENET_MAX_NUM_FRAMES;
+        };
 
         // H-05/F-10: when the cascade feeds a processed condition, each array's
         // `condition_dsp_output` must be pre-allocated off-RT — the processing
@@ -108,8 +123,17 @@ impl WaveNetA2Cascade {
         let mut arrays = arrays;
         if condition_dsp.is_some() {
             for arr in arrays.iter_mut() {
-                arr.condition_dsp_output =
-                    AlignedVec::new(arr.condition_size.max(1) * WAVENET_MAX_NUM_FRAMES, 0.0f32)?;
+                let len = arr
+                    .condition_size
+                    .max(1)
+                    .checked_mul(WAVENET_MAX_NUM_FRAMES)
+                    .ok_or_else(|| {
+                        ModelError::new(
+                            NamErrorCode::ModelBuildFailed,
+                            "WaveNetA2Cascade::try_new: subarray condition buffer overflows usize",
+                        )
+                    })?;
+                arr.condition_dsp_output = AlignedVec::new(len, 0.0f32)?;
             }
         }
 
@@ -358,11 +382,12 @@ impl WaveNetA2Cascade {
             // `self.clear_state()` first, which would double-zero every
             // subarray buffer and nested condition model.
             if arr.set_max_buffer_size(self.max_buffer_size).is_err() {
-                return;
+                arr.clear_state();
             }
+            let prev_policy = arr.prewarm_on_reset;
             arr.set_prewarm_on_reset(false);
             arr.prewarm_reset();
-            arr.set_prewarm_on_reset(true);
+            arr.set_prewarm_on_reset(prev_policy);
         }
 
         // Clear only cascade-level scratch buffers and reset the cascade's own

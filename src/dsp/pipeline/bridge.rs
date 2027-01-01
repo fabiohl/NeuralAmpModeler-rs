@@ -7,7 +7,7 @@
 //! `DspBridgeReader` and the constants `MAX_BRIDGE_BUF` / `MAX_RESAMP_BUF`.
 
 use crate::common::atomics::{AtomicExt, AtomicU32, AtomicU64, AtomicUsize};
-use core::cell::UnsafeCell;
+use core::cell::{Cell, UnsafeCell};
 use core::sync::atomic::Ordering;
 
 /// Maximum intermediate buffer size between the two streams (capture → playback).
@@ -144,8 +144,9 @@ pub struct DspBridge {
     /// Generation counter — incremented on each write by the capture callback.
     /// Playback compares with its local copy to detect new data.
     pub generation: AtomicU64,
-    /// Counter of dropped frames (overwritten without consumption).
-    /// Incremented by RT callbacks, drained via `drain_dropped_frames()` by the main loop.
+    /// Counter of dropped publication events (overwritten without consumption).
+    /// Incremented once per skipped `write_block`/`write_silence` call (saturates
+    /// at `u32::MAX`) and drained via `drain_dropped_frames()` by the main loop.
     pub dropped_frames: AtomicU32,
     /// Padding to isolate writer-owned atomic fields to their own 128-byte cache line.
     /// 128 bytes match the Apple P-core line size; a 64-byte block would place the
@@ -220,11 +221,35 @@ impl DspBridge {
         }
     }
 
-    /// Drains the dropped frames counter, returning the accumulated value and resetting it.
+    /// Drains the dropped publication counter, returning the accumulated value and resetting it.
     ///
     /// RT-Safe for the reader: uses atomic `swap` without locks.
     pub fn drain_dropped_frames(&self) -> u32 {
         self.dropped_frames.swap(0, Ordering::Relaxed)
+    }
+
+    /// Returns a diagnostic snapshot of the producer generation (`Relaxed`).
+    #[inline(always)]
+    pub fn generation_snapshot(&self) -> u64 {
+        self.generation.load(Ordering::Relaxed)
+    }
+
+    /// Returns a diagnostic snapshot of the consumer generation (`Relaxed`).
+    #[inline(always)]
+    pub fn consumed_gen_snapshot(&self) -> u64 {
+        self.consumed_gen.load(Ordering::Relaxed)
+    }
+
+    /// Returns a diagnostic snapshot of the active reader buffer index (`Relaxed`).
+    #[inline(always)]
+    pub fn active_read_idx_snapshot(&self) -> usize {
+        self.active_read_idx.load(Ordering::Relaxed)
+    }
+
+    /// Returns a diagnostic snapshot of the pending dropped-publication counter (`Relaxed`).
+    #[inline(always)]
+    pub fn dropped_frames_snapshot(&self) -> u32 {
+        self.dropped_frames.load(Ordering::Relaxed)
     }
 
     /// Raw publication generation as written by the capture producer.
@@ -343,7 +368,7 @@ impl DspBridge {
     pub fn prime_silence(&mut self, frames: usize) {
         let current_gen = self.generation.load(Ordering::Relaxed);
         let consumed_gen = self.consumed_gen.load(Ordering::Acquire);
-        if current_gen > consumed_gen {
+        if current_gen.wrapping_sub(consumed_gen) != 0 {
             return;
         }
 
@@ -499,9 +524,13 @@ impl DspBridgeWriter {
     ///   `DspBridge` allocation that outlives both returned endpoints.
     /// - **SPSC uniqueness**: no other `DspBridgeWriter` or `DspBridgeReader`
     ///   may exist concurrently for the underlying `DspBridge`.
+    /// - **Quiescent teardown**: neither endpoint may be used while
+    ///   [`DspBridge::reset_to_silence`] or [`DspBridge::prime_silence`] holds
+    ///   `&mut DspBridge` (endpoints store raw pointers and do not borrow the
+    ///   owner lifetime).
     #[inline(always)]
     pub unsafe fn split_spsc(r: BridgeRef) -> Option<(Self, DspBridgeReader)> {
-        std::ptr::NonNull::new(r.0).map(|ptr| (Self(ptr), DspBridgeReader(ptr)))
+        std::ptr::NonNull::new(r.0).map(|ptr| (Self(ptr), DspBridgeReader::from_non_null(ptr)))
     }
 
     /// Writes a stereo sample block into the bridge's active back-buffer.
@@ -581,14 +610,14 @@ impl DspBridgeWriter {
 
             let current_gen = (*bridge).generation.load(Ordering::Relaxed);
             let consumed_gen = (*bridge).consumed_gen.load(Ordering::Acquire);
-            if current_gen > consumed_gen {
+            if current_gen.wrapping_sub(consumed_gen) != 0 {
                 let _ = (*bridge)
                     .dropped_frames
                     .saturating_inc(Ordering::Relaxed, Ordering::Relaxed);
                 return;
             }
 
-            let next_gen = current_gen + 1;
+            let next_gen = current_gen.wrapping_add(1);
             let back_idx = 1 - (*bridge).active_read_idx.load(Ordering::Relaxed);
             let back_buf = (*bridge).buffers[back_idx].get();
 
@@ -642,14 +671,14 @@ impl DspBridgeWriter {
 
             let current_gen = (*bridge).generation.load(Ordering::Relaxed);
             let consumed_gen = (*bridge).consumed_gen.load(Ordering::Acquire);
-            if current_gen > consumed_gen {
+            if current_gen.wrapping_sub(consumed_gen) != 0 {
                 let _ = (*bridge)
                     .dropped_frames
                     .saturating_inc(Ordering::Relaxed, Ordering::Relaxed);
                 return;
             }
 
-            let next_gen = current_gen + 1;
+            let next_gen = current_gen.wrapping_add(1);
             let back_idx = 1 - (*bridge).active_read_idx.load(Ordering::Relaxed);
             let back_buf = (*bridge).buffers[back_idx].get();
             (*back_buf).n_samples = 0;
@@ -702,7 +731,25 @@ pub enum BridgeRead<R> {
 /// fn assert_sync<T: Sync>() {}
 /// fn main() { assert_sync::<DspBridgeReader>(); }
 /// ```
-pub struct DspBridgeReader(std::ptr::NonNull<DspBridge>);
+/// Scope guard clearing [`DspBridgeReader::in_read`] even if the caller's
+/// closure panics.
+struct ReadReentrancyGuard<'a>(&'a Cell<bool>);
+
+impl Drop for ReadReentrancyGuard<'_> {
+    #[inline(always)]
+    fn drop(&mut self) {
+        self.0.set(false);
+    }
+}
+
+/// Read face of `DspBridge` exposed exclusively to the single SPSC playback thread.
+pub struct DspBridgeReader {
+    bridge: std::ptr::NonNull<DspBridge>,
+    /// Rejects reentrant `read_block*` calls on the same reader while a
+    /// closure still holds slices into the front-buffer. Safe without atomics
+    /// because `DspBridgeReader` is `!Sync`, `!Clone`, and `!Copy`.
+    in_read: Cell<bool>,
+}
 
 /// SAFETY: `DspBridgeReader` owns exclusive consumer access to a
 /// `NonNull<DspBridge>` pointing to a heap-immortal allocation (same lifecycle
@@ -712,6 +759,14 @@ pub struct DspBridgeReader(std::ptr::NonNull<DspBridge>);
 unsafe impl Send for DspBridgeReader {}
 
 impl DspBridgeReader {
+    #[inline(always)]
+    fn from_non_null(bridge: std::ptr::NonNull<DspBridge>) -> Self {
+        Self {
+            bridge,
+            in_read: Cell::new(false),
+        }
+    }
+
     /// Creates a `DspBridgeReader` from a raw pointer to `DspBridge`.
     ///
     /// # Safety
@@ -723,6 +778,8 @@ impl DspBridgeReader {
     ///   may exist concurrently for the same `DspBridge` (two readers mutating
     ///   `consumed_gen` or advancing past the front-buffer simultaneously breaks
     ///   the SPSC protocol).
+    /// - **Quiescent teardown**: must not be used concurrently with
+    ///   [`DspBridge::reset_to_silence`] or [`DspBridge::prime_silence`].
     ///
     /// The null check is a `debug_assert!` (loud in dev builds, compiled out in
     /// release): a null pointer here is a programming error on the
@@ -736,7 +793,7 @@ impl DspBridgeReader {
         // SAFETY: the caller contract of this `unsafe fn` guarantees `ptr` is
         // non-null (checked above) and points to heap-immortal memory that
         // outlives the reader.
-        Self(unsafe { std::ptr::NonNull::new_unchecked(ptr) })
+        Self::from_non_null(unsafe { std::ptr::NonNull::new_unchecked(ptr) })
     }
 
     /// Creates a `DspBridgeReader` from a `BridgeRef`.
@@ -749,9 +806,11 @@ impl DspBridgeReader {
     /// - **SPSC single-consumer uniqueness**: the caller must ensure at most
     ///   one `DspBridgeReader` exists and is used at any time for the
     ///   underlying `DspBridge`.
+    /// - **Quiescent teardown**: must not be used concurrently with
+    ///   [`DspBridge::reset_to_silence`] or [`DspBridge::prime_silence`].
     #[inline(always)]
     pub unsafe fn from_ref(r: BridgeRef) -> Option<Self> {
-        std::ptr::NonNull::new(r.0).map(Self)
+        std::ptr::NonNull::new(r.0).map(Self::from_non_null)
     }
 
     /// Attempts to read an audio block from the bridge, passing references to L and R channels to a closure.
@@ -788,7 +847,11 @@ impl DspBridgeReader {
     where
         F: FnOnce(&[f32], &[f32]) -> R,
     {
-        // SAFETY: self.0 is NonNull<DspBridge> into heap-immortal memory. The
+        if self.in_read.replace(true) {
+            return None;
+        }
+        let _reentrancy_guard = ReadReentrancyGuard(&self.in_read);
+        // SAFETY: self.bridge is NonNull<DspBridge> into heap-immortal memory. The
         // pointer is narrowed only to field places and the front-buffer raw
         // pointer (`UnsafeCell::get`) — no whole-struct `&DspBridge` is
         // materialized, so access concurrent with the single writer stays within
@@ -797,7 +860,7 @@ impl DspBridgeReader {
         // complementary back-buffer. Acquire loads synchronize with the writer's
         // Release stores.
         unsafe {
-            let bridge = self.0.as_ptr();
+            let bridge = self.bridge.as_ptr();
             let current_gen = (*bridge).generation.load(Ordering::Acquire);
             if current_gen == *last_bridge_gen {
                 return None;
@@ -845,11 +908,15 @@ impl DspBridgeReader {
     where
         F: FnOnce(&[f32], &[f32]) -> R,
     {
+        if self.in_read.replace(true) {
+            return None;
+        }
+        let _reentrancy_guard = ReadReentrancyGuard(&self.in_read);
         // SAFETY: same pointer/projection and single-consumer contract as
         // `read_block_stamped`; the front-buffer is read exclusively here while
         // the single writer mutates only the complementary back-buffer.
         unsafe {
-            let bridge = self.0.as_ptr();
+            let bridge = self.bridge.as_ptr();
             let current_gen = (*bridge).generation.load(Ordering::Acquire);
             if current_gen == *last_bridge_gen {
                 return None;

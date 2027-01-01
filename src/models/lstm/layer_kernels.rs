@@ -91,6 +91,10 @@ macro_rules! define_lstm_process_impl {
         $(#[$target_meta])+
         pub(crate) unsafe fn $fn_name(&mut self, input: &[f32]) {
             assert!(
+                IH == I + H && H4 == 4 * H,
+                "LstmLayer::process_sample: inconsistent geometry (I={I}, H={H}, IH={IH}, H4={H4})"
+            );
+            assert!(
                 input.len() >= I,
                 "LstmLayer::process_sample: input slice too short ({} < {})",
                 input.len(),
@@ -248,6 +252,10 @@ impl<const I: usize, const H: usize, const IH: usize, const H4: usize> LstmLayer
     #[inline]
     #[target_feature(enable = "neon")]
     pub(crate) unsafe fn process_sample_neon_with_precision(&mut self, input: &[f32], is_hf: bool) {
+        assert!(
+            IH == I + H && H4 == 4 * H,
+            "LstmLayer::process_sample_neon_with_precision: inconsistent geometry (I={I}, H={H}, IH={IH}, H4={H4})"
+        );
         if input.len() < I {
             return;
         }
@@ -313,6 +321,10 @@ impl<const I: usize, const H: usize, const IH: usize, const H4: usize> LstmLayer
     /// the SIMD-accelerated kernels.
     #[inline(always)]
     pub fn process_sample_scalar(&mut self, input: &[f32]) {
+        assert!(
+            IH == I + H && H4 == 4 * H,
+            "LstmLayer::process_sample_scalar: inconsistent geometry (I={I}, H={H}, IH={IH}, H4={H4})"
+        );
         let ih = I + H;
         let h = H;
         self.state[..I].copy_from_slice(&input[..I]);

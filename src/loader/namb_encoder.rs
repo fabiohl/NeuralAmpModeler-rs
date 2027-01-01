@@ -52,6 +52,51 @@ pub fn encode_namb(
         ));
     }
 
+    // Reject non-finite weights on all layouts (including same-layout copies).
+    if let Some((idx, &val)) = data
+        .weights
+        .iter()
+        .enumerate()
+        .find(|(_, w)| !w.is_finite())
+    {
+        return Err(ModelError::new(
+            NamErrorCode::NambNonFiniteWeight,
+            format!("Weight at index {idx} is not finite ({val})"),
+        ));
+    }
+
+    let sample_rate = data
+        .sample_rate
+        .unwrap_or(super::loaded_model_pair::DEFAULT_SAMPLE_RATE);
+    if !sample_rate.is_finite() || sample_rate <= 0.0 || sample_rate.fract() != 0.0 {
+        return Err(ModelError::new(
+            NamErrorCode::NambInvalidHeaderField,
+            format!("Invalid sample_rate header field: {sample_rate}"),
+        ));
+    }
+    let input_level_dbu = data
+        .metadata
+        .as_ref()
+        .and_then(|m| m.input_level_dbu)
+        .unwrap_or(super::loaded_model_pair::DEFAULT_INPUT_LEVEL_DBU);
+    if !input_level_dbu.is_finite() {
+        return Err(ModelError::new(
+            NamErrorCode::NambInvalidHeaderField,
+            format!("Non-finite input_level_dbu header field: {input_level_dbu}"),
+        ));
+    }
+    let output_level_dbu = data
+        .metadata
+        .as_ref()
+        .and_then(|m| m.output_level_dbu)
+        .unwrap_or(-6.0);
+    if !output_level_dbu.is_finite() {
+        return Err(ModelError::new(
+            NamErrorCode::NambInvalidHeaderField,
+            format!("Non-finite output_level_dbu header field: {output_level_dbu}"),
+        ));
+    }
+
     let mut buffer = Vec::new();
 
     // 1. Prepares the transposed weights. The transposers consume
@@ -126,6 +171,21 @@ pub fn encode_namb(
         0
     };
 
+    let weights_offset_usize = std::mem::size_of::<NambHeader>()
+        .checked_add(json_bytes.len())
+        .ok_or_else(|| {
+            ModelError::new(
+                NamErrorCode::ModelBuildFailed,
+                "NAMB weights_offset overflow",
+            )
+        })?;
+    let weights_offset = u32::try_from(weights_offset_usize).map_err(|_| {
+        ModelError::new(
+            NamErrorCode::ModelBuildFailed,
+            format!("NAMB weights_offset {weights_offset_usize} exceeds u32::MAX"),
+        )
+    })?;
+
     // 3. Builds the Header
     let mut header = NambHeader {
         magic: 0x4E414D42,
@@ -133,24 +193,14 @@ pub fn encode_namb(
         layout_type: target_layout as u8,
         flags: header_flags,
         reserved_v2: [0; 4],
-        weights_offset: (std::mem::size_of::<NambHeader>() + json_bytes.len()) as u32,
+        weights_offset,
         reserved1: [0; 2],
         crc32: v1_crc,
         reserved2: 0,
         version_str: [0; 32],
-        sample_rate: data
-            .sample_rate
-            .unwrap_or(super::loaded_model_pair::DEFAULT_SAMPLE_RATE),
-        input_level_dbu: data
-            .metadata
-            .as_ref()
-            .and_then(|m| m.input_level_dbu)
-            .unwrap_or(super::loaded_model_pair::DEFAULT_INPUT_LEVEL_DBU),
-        output_level_dbu: data
-            .metadata
-            .as_ref()
-            .and_then(|m| m.output_level_dbu)
-            .unwrap_or(-6.0),
+        sample_rate,
+        input_level_dbu,
+        output_level_dbu,
         reserved3: [0; 1],
     };
 

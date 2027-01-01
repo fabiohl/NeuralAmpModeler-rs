@@ -426,3 +426,55 @@ fn test_convnet_split_prewarm_matches_integral_and_advances_monotonically() {
         );
     }
 }
+
+#[test]
+fn t7_2_convnet_cold_reset_clears_pending_prewarm_and_try_set_rejects_bad_inputs() {
+    use crate::common::diagnostics::NamErrorCode;
+    use crate::models::NamModel;
+
+    let mut block = ConvNetBlock::new(1, 2, 3, 1, true, ActivationType::Tanh, 0).expect("block");
+    assert_eq!(
+        block.try_set_conv_weights(&[0.0; 1]),
+        Err(NamErrorCode::WeightCountMismatch)
+    );
+    let mut bad_w = vec![0.0f32; block.conv().weights.len()];
+    bad_w[0] = f32::NAN;
+    assert_eq!(
+        block.try_set_conv_weights(&bad_w),
+        Err(NamErrorCode::NamJsonWeightNotFinite)
+    );
+    assert_eq!(
+        block.try_set_conv_bias(&[f32::INFINITY, 0.0]),
+        Err(NamErrorCode::NamJsonWeightNotFinite)
+    );
+    assert!(ConvNetBlock::new(0, 2, 3, 1, false, ActivationType::Tanh, 0).is_err());
+    assert!(ConvNetBlock::new(1, 2, 0, 1, false, ActivationType::Tanh, 0).is_err());
+
+    let conv_w = vec![0.25f32; block.conv().weights.len()];
+    block.try_set_conv_weights(&conv_w).expect("finite weights");
+    block.try_set_conv_bias(&[0.1, -0.1]).expect("finite bias");
+    block.set_bn_params(&[1.0, 1.0], &[0.0, 0.0]).expect("bn");
+
+    let rf = block.receptive_field();
+    let mut model = ConvNetModel::from_parts(
+        vec![block],
+        1.0,
+        rf,
+        None,
+        AlignedVec::new(2 * WAVENET_MAX_NUM_FRAMES, 0.0).unwrap(),
+        AlignedVec::new(2 * WAVENET_MAX_NUM_FRAMES, 0.0).unwrap(),
+        AlignedVec::new(2 * WAVENET_MAX_NUM_FRAMES, 0.0).unwrap(),
+        None,
+    );
+    let mut dirty = [0.0f32; 4];
+    model.process(&[1.0, -1.0, 0.5, -0.5], &mut dirty);
+    model.prewarm_reset();
+    assert!(!model.prewarm_complete());
+    model.set_prewarm_on_reset(false);
+    model.reset(48000, 64).expect("cold reset");
+    assert!(
+        model.prewarm_complete(),
+        "cold reset must clear pending deferred prewarm latch"
+    );
+    assert!(model.memory_bytes() >= model.blocks.capacity() * std::mem::size_of::<ConvNetBlock>());
+}

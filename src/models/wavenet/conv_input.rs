@@ -111,11 +111,10 @@ pub(crate) unsafe fn store_16_accums(out: &mut [f32], out_c: usize, r: [f32; 16]
         // SAFETY: same fast-path guard as above — the store at `out_c + 8` stays
         // within `out`; `_mm256_storeu_ps` needs no alignment.
         unsafe { _mm256_storeu_ps(out.as_mut_ptr().add(out_c + 8), v1) };
-    } else if out_c + 11 < out_n {
+    } else if out_c + 12 == out_n {
         // 8+4 SIMD path: ymm (lanes 0-7) + xmm (lanes 8-11).
-        // Activated for CH=12 (out_n=12, out_c=0): 2 SIMD stores instead of
-        // 12 scalar writes. Lanes 12-15 (zero-padding) are not written — the
-        // output buffer only has out_n=12 positions.
+        // Activated only when exactly 12 lanes remain (e.g. CH=12, out_c=0):
+        // lanes 13-15 fall through to the scalar tail instead of being dropped.
         //
         // Safety:
         //   - ymm write [out_c..out_c+8]: valid since out_c+11 < out_n ≤ out.len()

@@ -83,7 +83,7 @@ WaveNet_Standard_CH16_64samp_48kHz
    * Bounds (`A` and `C`) define the margin within which true mean performance lies with 95% certainty.
 2. **Relative Change & Statistical Significance (`change: [...] (p = X)`):**
    * Shows the percentage delta against the saved baseline on the same machine (negative values represent speedup).
-   * The **p-value** ($p$) measures the probability that the observed change was accidental. If $p < 0.05$, Criterion considers the variation statistically significant rather than background noise.
+   * The **p-value** ($p$) is the probability of observing a difference at least as extreme as the measured one under the null hypothesis (no true change). It is not the probability that the change was accidental. If $p < 0.05$, Criterion considers the variation statistically significant rather than background noise.
 3. **Outliers & Jitter:**
    * High-severity outliers in real-time DSP often indicate CPU frequency throttling, OS thread preemption, or cache-line invalidation. Core pinning and setting the CPU governor to `performance` mitigate these anomalies.
 4. **Baselines Storage:**
@@ -192,7 +192,7 @@ Two dedicated AWS EC2 Nitro VM contracts — both refreshed at the **same commit
 * **Same-commit comparison (`d4373c7`, `rustc 1.101.0`):** All three environments share the same commit, compiler, and contract roster. Peak RT deadline consumption is **12.92%** on `zen3_laptop`, **10.45%** on `c8i` (~9.6× headroom), and **20.31%** on `c8g` (~4.9× headroom) in `RT_DSP_Pipeline_HQ_4xOS`. Every single-model target stays **≤ 5.5%** across all three architectures.
 * **Server impact of stage-major FiLM block batching:** Relative to the prior cloud baselines (`bb045b6`/`ff35e7e`), `RT_A2_FiLM_Full_CH8` dropped from `141.78 → 24.19 µs` (**−82.9%**) on `c8i` and `85.38 → 41.82 µs` (**−51.0%**) on `c8g`, while `RT_A2_Max_CH4` dropped from `96.15 → 57.51 µs` (**−40.2%**) on `c8i` and settled at `71.32 µs` on `c8g`.
 * **Where Graviton4 NEON excels:** Neoverse-V2 outperforms `c8i` Xeon AVX2 on `RT_A2_Dyn_Blended_CH3` (`-33.4%`), `RT_A2_Lite_CH3` (`-19.7%`), `RT_LSTM_Dyn_1x7` (`-3.8%`), `RT_WaveNet_ConditionDsp` (`-2.7%`), and `RT_Sequential_Chain` (`-1.1%`).
-* **NEON bottlenecks exposed by the 30-target suite:** Relative to `c8i` AVX2, `c8g.4xlarge` shows a ~1.7×–2.0× slowdown on `RT_WaveNet_Std_CH16` (`66.58` vs `33.67 µs`, `+97.7%` — propagating into the three WaveNet-Standard pipelines at `+90.7%` to `+101.4%` and `RT_Block32_WaveNet_Standard` at `+102.5%`), on `RT_A2_FiLM_Full_CH8` (`+72.9%`), and on static LSTM (`RT_LSTM_1x16` `+65.6%`, `RT_LSTM_2x24` `+101.3%`). Switching `WaveNet Standard CH16` to `Fast` activation cuts latency on Graviton4 by **11.8%** (`66.58` $\to$ `58.75 µs`), pointing to activation cost and the `"NEON (AVX2-compatible layer)"` 128-bit pairing overhead as the primary future `aarch64` optimization targets.
+* **NEON bottlenecks exposed by the 30-target suite:** Relative to `c8i` AVX2, `c8g.4xlarge` shows a ~1.7×–2.0× slowdown on `RT_WaveNet_Std_CH16` (`66.58` vs `33.67 µs`, `+97.7%` — propagating into the three WaveNet-Standard pipelines at `+90.7%` to `+101.4%` and `RT_Block32_WaveNet_Standard` at `+102.5%`), on `RT_A2_FiLM_Full_CH8` (`+72.9%`), and on static LSTM (`RT_LSTM_1x16` `+65.6%`, `RT_LSTM_2x24` `+101.3%`). Switching `WaveNet Standard CH16` to `Fast` activation cuts latency on Graviton4 by **11.8%** (`66.58` $\to$ `58.75 µs`), which suggests activation cost and the `"NEON (AVX2-compatible layer)"` 128-bit pairing overhead as hypotheses for future `aarch64` tuning (no controlled paired experiment has isolated those causes yet).
 * **Cross-ISA numerical equivalence:** All 35 contract models (**23/35** `f64`-oracle anchored, including `slim-a2-example` at `7.180e-14` on `x86` and `8.490e-14` on `c8g`) match tightly across `zen3_laptop`, `c8i`, and `c8g`: SNR `110.00–150.30 dB` on `x86` (`worst_esr_parity.measured = 9.995106992892204e-12`) and `110.75–150.30 dB` on `c8g` NEON (`8.412351146204952e-12`).
 
 ---
@@ -1377,7 +1377,7 @@ claimed until native ARM receipts are collected.
 
 ## 11. Reference Assembly Artifacts
 
-Generated with `cargo rustc --release --lib -- --emit asm` (host x86-64, default `x86-64-v3` codegen) and the same command with `--target aarch64-apple-darwin`. Stored under `target/asm-ref/` (not committed) and used as the code-generation baseline for kernel tasks.
+Generated with `cargo rustc --release --lib -- --emit asm` (host x86-64, default `x86-64-v3` codegen) and the same command with `--target aarch64-apple-darwin`. Historical record from an earlier snapshot stored locally under `target/asm-ref/` (not committed and not present in a clean checkout).
 
 | Artifact                                                           | Bytes      | SHA-256 (prefix)   |
 | ------------------------------------------------------------------ | ----------:| ------------------ |

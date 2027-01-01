@@ -185,6 +185,27 @@ impl LstmModelDyn {
         if self.layers.is_empty() || self.in_channels == 0 || self.out_channels == 0 {
             return;
         }
+        assert!(
+            self.layers[0].input_size == self.in_channels,
+            "LstmModelDyn: layer[0].input_size ({}) != in_channels ({})",
+            self.layers[0].input_size,
+            self.in_channels
+        );
+        for i in 1..self.layers.len() {
+            assert!(
+                self.layers[i].input_size == self.layers[i - 1].hidden_size,
+                "LstmModelDyn: layer[{i}].input_size ({}) != layer[{}].hidden_size ({})",
+                self.layers[i].input_size,
+                i - 1,
+                self.layers[i - 1].hidden_size
+            );
+        }
+        let last_h = self.layers[self.layers.len() - 1].hidden_size;
+        assert!(
+            self.head_weights_f32.len() >= self.out_channels.saturating_mul(last_h)
+                && self.head_bias.len() >= self.out_channels,
+            "LstmModelDyn: head dimensions inconsistent with last layer hidden_size ({last_h})"
+        );
         let in_ch = self.in_channels;
         let out_ch = self.out_channels;
         let n_layers = self.layers.len();
@@ -265,6 +286,27 @@ impl LstmModelDyn {
         if self.layers.is_empty() || self.in_channels == 0 || self.out_channels == 0 {
             return;
         }
+        assert!(
+            self.layers[0].input_size == self.in_channels,
+            "LstmModelDyn: layer[0].input_size ({}) != in_channels ({})",
+            self.layers[0].input_size,
+            self.in_channels
+        );
+        for i in 1..self.layers.len() {
+            assert!(
+                self.layers[i].input_size == self.layers[i - 1].hidden_size,
+                "LstmModelDyn: layer[{i}].input_size ({}) != layer[{}].hidden_size ({})",
+                self.layers[i].input_size,
+                i - 1,
+                self.layers[i - 1].hidden_size
+            );
+        }
+        let last_h = self.layers[self.layers.len() - 1].hidden_size;
+        assert!(
+            self.head_weights_f32.len() >= self.out_channels.saturating_mul(last_h)
+                && self.head_bias.len() >= self.out_channels,
+            "LstmModelDyn: head dimensions inconsistent with last layer hidden_size ({last_h})"
+        );
         let in_ch = self.in_channels;
         let out_ch = self.out_channels;
         let n_layers = self.layers.len();
@@ -273,7 +315,11 @@ impl LstmModelDyn {
         let layers_ptr = self.layers.as_mut_ptr();
 
         let hidden_size = if n_layers > 1 {
-            self.layers[0].hidden_size
+            self.layers[..n_layers - 1]
+                .iter()
+                .map(|l| l.hidden_size)
+                .max()
+                .unwrap_or(0)
         } else {
             0
         };

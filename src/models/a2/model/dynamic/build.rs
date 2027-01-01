@@ -19,6 +19,23 @@ use crate::models::a2::weights_layout::{
 
 use super::WaveNetA2Dyn;
 
+enum StagedHead {
+    Mono(A2HeadConv),
+    Multi {
+        w: AlignedVec<f32>,
+        b: AlignedVec<f32>,
+        scale: AlignedVec<f32>,
+    },
+}
+
+struct StagedWeights {
+    rechannel_w_f32: AlignedVec<f32>,
+    layers: Vec<A2Layer>,
+    head: StagedHead,
+    #[cfg(target_arch = "aarch64")]
+    cond_packed_scratch: AlignedVec<f32>,
+}
+
 impl WaveNetA2Dyn {
     /// Loads weights after rejecting non-finite values before any mutation.
     ///
@@ -28,12 +45,12 @@ impl WaveNetA2Dyn {
     /// [`NamErrorCode::NamJsonWeightNotFinite`] and leaves coefficients,
     /// cached layout and streaming state untouched.
     ///
-    /// Finite streams keep the exact [`Self::set_weights`] semantics. Errors
-    /// other than non-finite values (for example a wrong count) retain the
-    /// legacy contract and are not guaranteed to be state-preserving.
+    /// [`Self::set_weights`] stages and validates the complete stream before
+    /// committing, so errors leave the previously loaded weights and cached
+    /// layout intact.
     ///
     /// [`Self::set_weights`] remains available for compatibility and does not
-    /// validate every coefficient.
+    /// scan every coefficient for non-finiteness up front.
     pub fn try_set_weights_finite(&mut self, weights: &[f32]) -> Result<(), ModelError> {
         super::super::set_weights::ensure_finite_weights(weights, "try_set_weights_finite")?;
         self.set_weights(weights)
@@ -41,13 +58,13 @@ impl WaveNetA2Dyn {
 
     /// Loads weights from a flat f32 slice in A2 stream order.
     ///
-    /// Convenience wrapper: starts at position 0 and checks exhaustion.
+    /// Convenience wrapper: starts at position 0 and checks exhaustion before
+    /// committing so wrong-length or malformed streams leave `self` untouched.
     pub fn set_weights(&mut self, weights: &[f32]) -> Result<(), ModelError> {
         let total = weights.len();
         let mut pos: usize = 0;
-        self.load_weights_inner(weights, &mut pos, total)?;
+        let staged = self.stage_weights_inner(weights, &mut pos, total)?;
         if pos != total {
-            self.runtime_weight_layout = Err(super::super::A2WeightUpdateError::NotLoaded);
             return Err(ModelError::new(
                 NamErrorCode::WeightCountMismatch,
                 format!(
@@ -58,6 +75,7 @@ impl WaveNetA2Dyn {
                 ),
             ));
         }
+        self.commit_staged_weights(staged);
         Ok(())
     }
 
@@ -66,14 +84,29 @@ impl WaveNetA2Dyn {
     /// Advances `*pos` past the consumed weights. Does NOT check for
     /// exhaustion — the caller is responsible for managing the total
     /// weight stream (used for multi-array cascade loading).
+    ///
+    /// Stages every allocation and validation step before mutating `self`,
+    /// so any error leaves the previous weights and cached layout unchanged.
     pub(crate) fn load_weights_inner(
         &mut self,
         weights: &[f32],
         pos: &mut usize,
         total: usize,
     ) -> Result<(), ModelError> {
-        self.runtime_weight_layout = Err(super::super::A2WeightUpdateError::NotLoaded);
-        self.load_rechannel_weights(weights, pos, total)?;
+        let staged = self.stage_weights_inner(weights, pos, total)?;
+        self.commit_staged_weights(staged);
+        Ok(())
+    }
+
+    /// Parses, validates, and allocates all replacement buffers using `&self`
+    /// so a failure can never leave the model partially mutated.
+    fn stage_weights_inner(
+        &self,
+        weights: &[f32],
+        pos: &mut usize,
+        total: usize,
+    ) -> Result<StagedWeights, ModelError> {
+        let rechannel_w_f32 = self.load_rechannel_weights(weights, pos, total)?;
 
         let mut layers = Vec::with_capacity(self.num_layers);
         for i in 0..self.num_layers {
@@ -81,67 +114,88 @@ impl WaveNetA2Dyn {
             layers.push(layer);
         }
 
-        self.load_head_conv_and_scale(weights, pos, total)?;
+        let head = self.load_head_conv_and_scale(weights, pos, total)?;
 
-        self.layers = layers;
         #[cfg(target_arch = "aarch64")]
-        {
-            if self.condition_size > 1 {
-                let packed_len = self
-                    .max_buffer_size
+        let cond_packed_scratch = {
+            let packed_len = if self.condition_size > 1 {
+                self.max_buffer_size
                     .checked_mul(self.condition_size)
                     .ok_or_else(|| {
                         ModelError::new(
                             NamErrorCode::ModelBuildFailed,
                             "A2 condition packed scratch size overflow",
                         )
-                    })?;
-                self.cond_packed_scratch = AlignedVec::new(packed_len, 0.0f32).map_err(|e| {
-                    ModelError::new(
-                        NamErrorCode::OutOfMemory,
-                        format!("A2 condition packed scratch allocation failed: {e}"),
-                    )
-                })?;
+                    })?
             } else {
-                self.cond_packed_scratch = AlignedVec::new(0, 0.0f32).map_err(|e| {
-                    ModelError::new(
-                        NamErrorCode::OutOfMemory,
-                        format!("A2 condition packed scratch allocation failed: {e}"),
-                    )
-                })?;
+                0
+            };
+            AlignedVec::new(packed_len, 0.0f32).map_err(|e| {
+                ModelError::new(
+                    NamErrorCode::OutOfMemory,
+                    format!("A2 condition packed scratch allocation failed: {e}"),
+                )
+            })?
+        };
+
+        Ok(StagedWeights {
+            rechannel_w_f32,
+            layers,
+            head,
+            #[cfg(target_arch = "aarch64")]
+            cond_packed_scratch,
+        })
+    }
+
+    /// Infallibly swaps validated weight buffers into `self` and rebuilds the
+    /// runtime weight layout.
+    fn commit_staged_weights(&mut self, staged: StagedWeights) {
+        self.runtime_weight_layout = Err(super::super::A2WeightUpdateError::NotLoaded);
+        self.rechannel_w_f32 = staged.rechannel_w_f32;
+        self.layers = staged.layers;
+        match staged.head {
+            StagedHead::Mono(head_conv) => {
+                self.head_conv = Some(head_conv);
             }
+            StagedHead::Multi { w, b, scale } => {
+                self.head_rechannel_w = w;
+                self.head_rechannel_b = b;
+                self.head_rechannel_scale = scale;
+            }
+        }
+        #[cfg(target_arch = "aarch64")]
+        {
+            self.cond_packed_scratch = staged.cond_packed_scratch;
             self.cond_packed_frames = 0;
         }
         self.prepare_runtime_weight_layout();
-
-        Ok(())
     }
 
     /// Loads rechannel weights from the stream: `Conv1x1(input_channels → channels)` (no bias).
     fn load_rechannel_weights(
-        &mut self,
+        &self,
         weights: &[f32],
         pos: &mut usize,
         total: usize,
-    ) -> Result<(), ModelError> {
+    ) -> Result<AlignedVec<f32>, ModelError> {
         let channels = self.channels;
         let in_ch = self.input_channels;
         let rw_count = in_ch * channels;
         let rw_f32 =
             super::super::set_weights::read_slice(weights, pos, rw_count, total, "rechannel_w")?;
-        self.rechannel_w_f32 = AlignedVec::new(rw_count, 0.0f32).map_err(|e| {
+        let mut rechannel_w_f32 = AlignedVec::new(rw_count, 0.0f32).map_err(|e| {
             ModelError::new(
                 NamErrorCode::OutOfMemory,
                 format!("A2 weight buffer allocation failed: {e}"),
             )
         })?;
-        self.rechannel_w_f32.copy_from_slice(rw_f32);
-        Ok(())
+        rechannel_w_f32.copy_from_slice(rw_f32);
+        Ok(rechannel_w_f32)
     }
 
     /// Loads a single layer's weights (conv, mixin, l1x1, optional FiLM).
     fn load_per_layer_weights(
-        &mut self,
+        &self,
         weights: &[f32],
         pos: &mut usize,
         total: usize,
@@ -522,14 +576,15 @@ impl WaveNetA2Dyn {
             }
             w
         } else {
-            // Un-grouped dense head1x1 transposes `[out][in]` -> `[in][out]` for GEMV SIMD loads.
+            // Un-grouped dense head1x1 keeps row-major `[out][in]` layout to match
+            // `head1x1_row` (`process_frame.rs`) and NAMCore `Conv1x1`.
             let mut w = AlignedVec::new(h1_w_count, 0.0f32).map_err(|e| {
                 ModelError::new(
                     NamErrorCode::OutOfMemory,
                     format!("A2 weight buffer allocation failed: {e}"),
                 )
             })?;
-            transpose_dense_f32(h1_w_f32, &mut w, h1_in, h1_out);
+            w.copy_from_slice(h1_w_f32);
             w
         };
         let h1_b_f32 = super::super::set_weights::read_slice(
@@ -568,11 +623,11 @@ impl WaveNetA2Dyn {
     /// multi-channel output), loads a full Conv1D per output channel:
     /// `head_size × K × head_accum_size` weights + `head_size` bias + `head_size` scale.
     fn load_head_conv_and_scale(
-        &mut self,
+        &self,
         weights: &[f32],
         pos: &mut usize,
         total: usize,
-    ) -> Result<(), ModelError> {
+    ) -> Result<StagedHead, ModelError> {
         let channels = self.head_accum_size;
         let head_k = self.head_kernel_size;
         let head_size = self.head_size;
@@ -616,9 +671,9 @@ impl WaveNetA2Dyn {
                 s[0]
             };
 
-            self.head_conv = Some(A2HeadConv::new_with_kernel(
+            Ok(StagedHead::Mono(A2HeadConv::new_with_kernel(
                 head_w, head_b, head_scale, channels, head_k,
-            ));
+            )))
         } else {
             // Multi-channel head: full Conv1D per output channel.
             let per_oc_w_count = head_k * channels;
@@ -680,11 +735,11 @@ impl WaveNetA2Dyn {
                 )
             })?;
 
-            self.head_rechannel_w = head_w;
-            self.head_rechannel_b = head_b;
-            self.head_rechannel_scale = head_scale;
+            Ok(StagedHead::Multi {
+                w: head_w,
+                b: head_b,
+                scale: head_scale,
+            })
         }
-
-        Ok(())
     }
 }

@@ -93,7 +93,18 @@ impl<const IN: usize, const OUT: usize, const K: usize> Conv1d<IN, OUT, K> {
         }
         let interleave_width = select_interleave_width(OUT);
         let num_blocks = OUT.div_ceil(interleave_width);
-        let padded_total = num_blocks * interleave_width * IN * K;
+        let padded_total = num_blocks
+            .checked_mul(interleave_width)
+            .and_then(|v| v.checked_mul(IN))
+            .and_then(|v| v.checked_mul(K))
+            .ok_or_else(|| {
+                ModelError::new(
+                    NamErrorCode::InvalidModelTopology,
+                    format!(
+                        "Conv1d weight layout size overflow (IN={IN}, OUT={OUT}, K={K}, width={interleave_width})"
+                    ),
+                )
+            })?;
         if weights.len() < padded_total {
             return Err(ModelError::new(
                 NamErrorCode::WeightCountMismatch,
@@ -226,22 +237,24 @@ impl<const IN: usize, const OUT: usize, const K: usize> Conv1d<IN, OUT, K> {
             // `.add(in_slice_start)` is valid; `_mm_prefetch` only touches the address, not the
             // memory contents.
             unsafe {
-                if self.dilation >= 128 {
-                    prefetch_strategy_2stage(
-                        layer_buffer.as_ptr().add(in_slice_start),
-                        self.dilation * IN,
-                        k,
-                        K,
-                        self.dilation,
-                    );
-                } else {
-                    prefetch_strategy_simple(
-                        layer_buffer.as_ptr().add(in_slice_start),
-                        self.dilation * IN,
-                        k,
-                        K,
-                        self.dilation,
-                    );
+                if let Some(step) = self.dilation.checked_mul(IN) {
+                    if self.dilation >= 128 {
+                        prefetch_strategy_2stage(
+                            layer_buffer.as_ptr().add(in_slice_start),
+                            step,
+                            k,
+                            K,
+                            self.dilation,
+                        );
+                    } else {
+                        prefetch_strategy_simple(
+                            layer_buffer.as_ptr().add(in_slice_start),
+                            step,
+                            k,
+                            K,
+                            self.dilation,
+                        );
+                    }
                 }
             }
         }
@@ -440,22 +453,24 @@ impl<const IN: usize, const OUT: usize, const K: usize> Conv1d<IN, OUT, K> {
             // `.add(in_slice_start)` is valid; `_mm_prefetch` only touches the address, not the
             // memory contents.
             unsafe {
-                if self.dilation >= 128 {
-                    prefetch_strategy_2stage(
-                        layer_buffer.as_ptr().add(in_slice_start),
-                        self.dilation * IN,
-                        k,
-                        K,
-                        self.dilation,
-                    );
-                } else {
-                    prefetch_strategy_simple(
-                        layer_buffer.as_ptr().add(in_slice_start),
-                        self.dilation * IN,
-                        k,
-                        K,
-                        self.dilation,
-                    );
+                if let Some(step) = self.dilation.checked_mul(IN) {
+                    if self.dilation >= 128 {
+                        prefetch_strategy_2stage(
+                            layer_buffer.as_ptr().add(in_slice_start),
+                            step,
+                            k,
+                            K,
+                            self.dilation,
+                        );
+                    } else {
+                        prefetch_strategy_simple(
+                            layer_buffer.as_ptr().add(in_slice_start),
+                            step,
+                            k,
+                            K,
+                            self.dilation,
+                        );
+                    }
                 }
             }
         }

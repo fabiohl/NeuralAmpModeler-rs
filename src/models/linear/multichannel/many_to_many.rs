@@ -34,12 +34,16 @@ pub struct LinearManyToManyShared {
 impl LinearManyToManyShared {
     /// Returns the number of heap bytes owned by this multichannel engine.
     ///
-    /// Covers the shared filter weights and the per-channel history ring
-    /// buffers.
+    /// Covers the shared filter weights, per-channel history ring buffers, and
+    /// any FFT convolution states.
     #[inline]
     pub fn memory_bytes(&self) -> usize {
         let histories: usize = self.histories.iter().map(|h| h.memory_bytes()).sum();
-        self.weights.memory_bytes() + histories
+        let fft: usize = match &self.mode {
+            MultichannelMode::Direct => 0,
+            MultichannelMode::Fft(states) => states.iter().map(|s| s.memory_bytes()).sum(),
+        };
+        self.weights.memory_bytes() + histories + fft
     }
 
     /// Returns whether this variant can safely reach its unchecked kernels.
@@ -59,7 +63,15 @@ impl LinearManyToManyShared {
         match &self.mode {
             MultichannelMode::Direct => true,
             MultichannelMode::Fft(states) => {
-                states.len() >= chs && states.iter().all(|state| state.is_sound(rf))
+                if states.len() < chs {
+                    return false;
+                }
+                let p0 = states[0].p;
+                let sc0 = states[0].sample_counter;
+                states
+                    .iter()
+                    .take(chs)
+                    .all(|state| state.is_sound(rf) && state.p == p0 && state.sample_counter == sc0)
             }
         }
     }

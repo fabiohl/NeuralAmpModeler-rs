@@ -10,13 +10,21 @@
 
 /// Maximum absolute sample-wise difference over the common prefix of `a` and `b`.
 ///
-/// Returns `0.0` when either input is empty. Callers should pass equal-length
-/// slices; only the shared prefix is compared.
+/// Returns `0.0` when either input is empty, and `NaN` if any compared sample
+/// pair produces a `NaN` difference (never masked by `f64::max`). Callers
+/// should pass equal-length slices; only the shared prefix is compared.
 pub fn max_abs_diff(a: &[f32], b: &[f32]) -> f64 {
-    a.iter()
-        .zip(b.iter())
-        .map(|(x, y)| ((*x as f64) - (*y as f64)).abs())
-        .fold(0.0f64, f64::max)
+    let mut max = 0.0f64;
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        let d = ((x as f64) - (y as f64)).abs();
+        if d.is_nan() {
+            return f64::NAN;
+        }
+        if d > max {
+            max = d;
+        }
+    }
+    max
 }
 
 /// Exact percentile of `samples` (`p` in `[0.0, 1.0]`), sorting in place.

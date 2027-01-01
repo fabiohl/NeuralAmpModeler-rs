@@ -181,8 +181,10 @@ pub fn prefetch_strategy_2stage(
         // SAFETY: Speculative prefetch using wrapping_add is safe from out-of-bounds UB.
         prefetch_t0(base_ptr, step);
 
-        if k + 2 < k_limit {
-            prefetch_t1(base_ptr, 2 * step);
+        if k + 2 < k_limit
+            && let Some(step2) = step.checked_mul(2)
+        {
+            prefetch_t1(base_ptr, step2);
         }
     }
 }
@@ -234,8 +236,10 @@ pub unsafe fn set_daz_ftz() {
 }
 
 /// Sets FPCR.FZ (bit 24) for the calling thread (aarch64: `mrs`/`msr fpcr`).
-/// FZ flushes both denormal inputs and outputs of single- and
-/// double-precision arithmetic, the equivalent of x86 DAZ + FTZ.
+/// Under default `FPCR.AH=0`, `FZ` flushes denormal inputs and outputs of
+/// single- and double-precision arithmetic (equivalent to x86 DAZ + FTZ).
+/// When `FEAT_AFP` is active with `AH=1`, `FZ` flushes outputs only while
+/// `FIZ` controls input flushing.
 ///
 /// # Safety
 ///

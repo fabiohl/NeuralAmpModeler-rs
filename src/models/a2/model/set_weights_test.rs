@@ -261,6 +261,104 @@ fn test_transpose_head_w_ch3_k4() {
 }
 
 #[test]
+fn t7_2_transpose_dense_nonsquare_and_conv1d_exact_indices() {
+    // Non-square asymmetric 2x3 -> 3x2 matrix.
+    let raw_dense = [1.0f32, 2.0, 3.0, 4.0, 5.0, 6.0];
+    let mut dense_out = [0.0f32; 6];
+    transpose_dense_f32(&raw_dense, &mut dense_out, 3, 2);
+    assert_eq!(dense_out, [1.0, 4.0, 2.0, 5.0, 3.0, 6.0]);
+
+    // Non-multiple-of-4 channels (out_ch=5, in_ch=3, kernel=2): pre-fill with sentinel
+    // to prove padding lanes are actively zeroed and every active lane matches exact index.
+    let in_ch = 3usize;
+    let out_ch = 5usize;
+    let kernel = 2usize;
+    let raw_conv: Vec<f32> = (0..(out_ch * in_ch * kernel))
+        .map(|i| (i + 1) as f32)
+        .collect();
+    let num_blocks = out_ch.div_ceil(4);
+    let mut out_conv = vec![-999.0f32; num_blocks * 4 * in_ch * kernel];
+    transpose_conv1d_interleaved_4wide(&raw_conv, &mut out_conv, in_ch, out_ch, kernel);
+    for b in 0..num_blocks {
+        for k in 0..kernel {
+            for in_c in 0..in_ch {
+                for lane in 0..4 {
+                    let out_c = b * 4 + lane;
+                    let idx = b * (kernel * in_ch * 4) + k * (in_ch * 4) + in_c * 4 + lane;
+                    if out_c < out_ch {
+                        let expected = raw_conv[(out_c * in_ch + in_c) * kernel + k];
+                        assert_eq!(
+                            out_conv[idx], expected,
+                            "mismatch at ({b},{k},{in_c},{lane})"
+                        );
+                    } else {
+                        assert_eq!(out_conv[idx], 0.0, "padding lane must be zeroed");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn t7_1_a2_film_rejects_non_divisible_groups_and_layer_rejects_active_film() {
+    use crate::models::a2::conv1d::A2Conv1d;
+    use crate::models::a2::film::{FiLMConfig, FiLMLayer};
+    use crate::models::a2::layer::{A2Layer, A2LayerError};
+    use crate::models::wavenet::conv1d_dyn::Conv1dDyn;
+
+    let cfg = FiLMConfig {
+        active: true,
+        shift: true,
+        groups: 0,
+    };
+    let err = FiLMLayer::load(cfg, 4, 4, vec![0.0; 32], vec![0.0; 8]).err();
+    assert!(err.is_some(), "groups == 0 must fail");
+
+    let conv = Conv1dDyn::try_from_parts(
+        AlignedVec::new(16, 0.0f32).unwrap(),
+        AlignedVec::new(2, 0.0f32).unwrap(),
+        false,
+        1,
+        2,
+        2,
+        1,
+        4,
+    )
+    .expect("conv");
+    let mut layer = A2Layer::new(
+        A2Conv1d::Standard(conv),
+        AlignedVec::new(2, 0.0f32).unwrap(),
+        AlignedVec::new(4, 0.0f32).unwrap(),
+        AlignedVec::new(2, 0.0f32).unwrap(),
+    );
+    let film = FiLMLayer::load(
+        FiLMConfig {
+            active: true,
+            shift: false,
+            groups: 1,
+        },
+        1,
+        2,
+        vec![1.0, 1.0],
+        vec![0.0, 0.0],
+    )
+    .expect("valid film");
+    layer.conv_post_film = Some(film);
+    let hist = [0.5f32; 4];
+    let mut head = [123.0f32; 4];
+    let mut z = [456.0f32; 2];
+    let mut res = [789.0f32; 2];
+    let err3 = layer.try_process_single_frame::<crate::math::common::Avx2Math>(
+        &hist, 0, 1.0, &mut head, 0, &mut z, &mut res, true, true,
+    );
+    assert_eq!(err3, Err(A2LayerError::FilmActive));
+    assert_eq!(head, [123.0; 4]);
+    assert_eq!(z, [456.0; 2]);
+    assert_eq!(res, [789.0; 2]);
+}
+
+#[test]
 fn test_transpose_head_w_ch8_k2() {
     // channels=8, kernel=2
     let raw: Vec<f32> = (0..16).map(|i| (i * 10) as f32).collect();

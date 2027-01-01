@@ -199,16 +199,18 @@ impl LinearFftState {
         let Some(fdl_total) = self.num_partitions.checked_mul(num_bins) else {
             return false;
         };
+        // `RfftPlanner::process_forward` and `process_inverse` assert exact
+        // buffer lengths for the FFT scratch and output arrays.
         if self.h_fdl_re.len() < fdl_total
             || self.h_fdl_im.len() < fdl_total
             || self.fdl_re.len() < fdl_total
             || self.fdl_im.len() < fdl_total
             || self.input_buf.len() < block
-            || self.fft_re.len() < num_bins
-            || self.fft_im.len() < num_bins
-            || self.acc_re.len() < num_bins
-            || self.acc_im.len() < num_bins
-            || self.output_buf.len() < block
+            || self.fft_re.len() != num_bins
+            || self.fft_im.len() != num_bins
+            || self.acc_re.len() != num_bins
+            || self.acc_im.len() != num_bins
+            || self.output_buf.len() != block
             || self.tail_output_buf.len() < p
             || self.sample_counter > p
             || self.fdl_write_idx >= self.num_partitions.max(1)

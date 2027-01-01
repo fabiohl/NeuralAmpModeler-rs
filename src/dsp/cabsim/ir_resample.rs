@@ -132,9 +132,72 @@ pub fn resample_ir_aligned(
     }
     let scale = f64::from(input_rate) / f64::from(output_rate);
     for sample in &mut output {
-        *sample = (f64::from(*sample) * scale) as f32;
+        let scaled = (f64::from(*sample) * scale) as f32;
+        if !scaled.is_finite() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "IR resample produced non-finite sample ({input_rate} Hz → {output_rate} Hz)"
+                ),
+            ));
+        }
+        *sample = scaled;
     }
     Ok(output)
+}
+
+/// Resamples a stereo IR pair jointly, trimming both channels by the same
+/// leading-silence skip so inter-channel L–R delay and equal length are preserved.
+pub(crate) fn resample_ir_stereo_aligned(
+    left: &[f32],
+    right: &[f32],
+    input_rate: u32,
+    output_rate: u32,
+) -> io::Result<(Vec<f32>, Vec<f32>)> {
+    let (mut out_l, _gd_l) = resample_impl(left, input_rate, output_rate)?;
+    let (mut out_r, _gd_r) = resample_impl(right, input_rate, output_rate)?;
+    let probe_peak = impulse_peak_delay(input_rate, output_rate).unwrap_or(0);
+
+    let leading_null = |buf: &[f32]| -> usize {
+        let max_abs = buf
+            .iter()
+            .fold(0.0f64, |acc, &s| acc.max(f64::from(s).abs()));
+        if max_abs <= 0.0 {
+            return 0;
+        }
+        let threshold = 1e-9 * max_abs;
+        buf.iter()
+            .take_while(|&&s| f64::from(s).abs() <= threshold)
+            .count()
+    };
+
+    let skip = leading_null(&out_l)
+        .min(leading_null(&out_r))
+        .min(probe_peak)
+        .min(out_l.len().saturating_sub(1))
+        .min(out_r.len().saturating_sub(1));
+    if skip > 0 {
+        out_l.drain(..skip);
+        out_r.drain(..skip);
+    }
+
+    let scale = f64::from(input_rate) / f64::from(output_rate);
+    for (name, buf) in [("left", &mut out_l), ("right", &mut out_r)] {
+        for sample in buf.iter_mut() {
+            let scaled = (f64::from(*sample) * scale) as f32;
+            if !scaled.is_finite() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!(
+                        "IR stereo resample ({name}) produced non-finite sample ({input_rate} Hz → {output_rate} Hz)"
+                    ),
+                ));
+            }
+            *sample = scaled;
+        }
+    }
+
+    Ok((out_l, out_r))
 }
 
 /// Returns the output index of the resampled unit impulse (the kernel peak).

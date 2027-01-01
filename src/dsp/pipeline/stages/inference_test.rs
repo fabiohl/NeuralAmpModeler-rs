@@ -693,3 +693,310 @@ fn test_wavenet_crossfade_oversampled_sine_continuity_and_zero_alloc() {
         );
     }
 }
+
+#[test]
+fn t6_1_streaming_crossfade_44k1_to_48k_short_scratch_fails_closed() {
+    let mut model = load_test_model("BossWN-nano.nam");
+    model.prewarm(2048);
+    let mut model_opt: Option<Box<StaticModel>> = Some(model);
+    let mut model_r_opt: Option<Box<StaticModel>> = None;
+
+    let host = 44_100;
+    let model_rate = 48_000;
+    let block = 256;
+    let mut stream = StreamingResampleBuffer::new(host, model_rate, block).unwrap();
+    let mut resampler = NamResampler::new(host, model_rate).unwrap();
+    let mut os_l = OversampleEngine::new(OversampleFactor::Off, MAX_RESAMP_BUF).unwrap();
+    let mut os_r = OversampleEngine::new(OversampleFactor::Off, MAX_RESAMP_BUF).unwrap();
+    let gate_params = GateParams::default();
+    let mut silence_h = DynamicHysteresis::new();
+    let mut mono_h = DynamicHysteresis::new();
+    let mut process_mono = true;
+    let rt_status = RtStatusFlags::default();
+    let mut adaptive = AdaptiveCompute::new(AdaptiveComputeMode::Aggressive);
+    for _ in 0..3 {
+        adaptive.update(90, 100, host, &rt_status);
+    }
+    assert!(adaptive.is_crossfading());
+
+    let mut ctx = DspPipelineContext::from_parts(
+        &mut resampler,
+        &mut os_l,
+        &mut os_r,
+        &mut model_opt,
+        &mut model_r_opt,
+        1.0,
+        1.0,
+        &gate_params,
+        &mut silence_h,
+        &mut mono_h,
+        0.0,
+        0.0,
+        &mut process_mono,
+        &rt_status,
+        &mut adaptive,
+    );
+
+    let max_model = StreamingResampleBuffer::max_model_samples(block, host, model_rate);
+    assert!(max_model > block);
+    // Explicitly shorter than `max_model` to reproduce V50/V57 without OOB.
+    let mut short_scratch_l = vec![0.0f32; block];
+    let mut short_scratch_r = vec![0.0f32; block];
+    let mut os_buf = vec![0.0f32; max_model];
+    let (os_in_l, os_in_r, os_model_l, os_model_r) = (
+        &mut os_buf[..],
+        &mut vec![0.0f32; max_model][..],
+        &mut vec![0.0f32; max_model][..],
+        &mut vec![0.0f32; max_model][..],
+    );
+    let in_l = vec![0.25f32; block];
+    let in_r = vec![0.10f32; block];
+    let mut out_l = vec![f32::NAN; block];
+    let mut out_r = vec![f32::NAN; block];
+
+    let written = run_inference_streaming(
+        &in_l,
+        &in_r,
+        &mut out_l,
+        &mut out_r,
+        block,
+        &mut ctx,
+        &mut stream,
+        os_in_l,
+        os_in_r,
+        os_model_l,
+        os_model_r,
+        &mut short_scratch_l,
+        &mut short_scratch_r,
+    );
+    assert_eq!(written, 0);
+    assert!(rt_status.check_flag(RT_STATUS_HOST_CONTRACT_VIOLATION));
+    assert!(out_l.iter().all(|&s| s == 0.0));
+    assert!(out_r.iter().all(|&s| s == 0.0));
+}
+
+#[test]
+fn t6_1_streaming_crossfade_44k1_to_48k_block_8192_scratch_8192_os_modes() {
+    let host = 44_100;
+    let model_rate = 48_000;
+    let block = MAX_RESAMP_BUF;
+
+    for factor in [
+        OversampleFactor::Off,
+        OversampleFactor::X2,
+        OversampleFactor::X4,
+    ] {
+        let mut model = load_test_model("BossWN-nano.nam");
+        model.prewarm(2048);
+        let mut model_opt: Option<Box<StaticModel>> = Some(model);
+        let mut model_r_opt: Option<Box<StaticModel>> = None;
+
+        let mut stream = StreamingResampleBuffer::new(host, model_rate, block).unwrap();
+        let mut resampler = NamResampler::new(host, model_rate).unwrap();
+        let os_cap = block * factor.multiplier().max(1);
+        let mut os_l = OversampleEngine::new(factor, block).unwrap();
+        let mut os_r = OversampleEngine::new(factor, block).unwrap();
+        let gate_params = GateParams::default();
+        let mut silence_h = DynamicHysteresis::new();
+        let mut mono_h = DynamicHysteresis::new();
+        let mut process_mono = true;
+        let rt_status = RtStatusFlags::default();
+        let mut adaptive = AdaptiveCompute::new(AdaptiveComputeMode::Aggressive);
+        for _ in 0..3 {
+            adaptive.update(90, 100, host, &rt_status);
+        }
+        assert!(adaptive.is_crossfading());
+
+        let mut ctx = DspPipelineContext::from_parts(
+            &mut resampler,
+            &mut os_l,
+            &mut os_r,
+            &mut model_opt,
+            &mut model_r_opt,
+            1.0,
+            1.0,
+            &gate_params,
+            &mut silence_h,
+            &mut mono_h,
+            0.0,
+            0.0,
+            &mut process_mono,
+            &rt_status,
+            &mut adaptive,
+        );
+
+        let mut os_in_l = vec![0.0f32; os_cap];
+        let mut os_in_r = vec![0.0f32; os_cap];
+        let mut os_model_l = vec![0.0f32; os_cap];
+        let mut os_model_r = vec![0.0f32; os_cap];
+        let mut scratch_l = vec![0.0f32; MAX_RESAMP_BUF];
+        let mut scratch_r = vec![0.0f32; MAX_RESAMP_BUF];
+        let in_l: Vec<f32> = (0..block).map(|i| (i as f32 * 0.03).sin() * 0.2).collect();
+        let in_r = vec![0.0f32; block];
+        let mut out_l = vec![f32::NAN; block];
+        let mut out_r = vec![f32::NAN; block];
+
+        let _guard = TrackingGuard::new();
+        let written = run_inference_streaming(
+            &in_l,
+            &in_r,
+            &mut out_l,
+            &mut out_r,
+            block,
+            &mut ctx,
+            &mut stream,
+            &mut os_in_l,
+            &mut os_in_r,
+            &mut os_model_l,
+            &mut os_model_r,
+            &mut scratch_l,
+            &mut scratch_r,
+        );
+        let allocs = get_alloc_count();
+        assert_eq!(written, block, "factor={factor:?}");
+        assert_eq!(allocs, 0, "zero RT alloc for factor={factor:?}");
+        assert!(
+            !rt_status.check_flag(RT_STATUS_HOST_CONTRACT_VIOLATION),
+            "unexpected contract violation for factor={factor:?}"
+        );
+        assert!(out_l.iter().all(|s| s.is_finite()), "factor={factor:?}");
+    }
+}
+
+#[test]
+fn t6_1_adaptive_off_restores_full_and_crossfade_offsets_partition_consistently() {
+    let mut model = load_test_model("BossWN-nano.nam");
+    let full_layers = model.layer_count();
+    let mut model_ref = load_test_model("BossWN-nano.nam");
+    model.set_effective_layers(full_layers.saturating_sub(2).max(1));
+
+    let mut model_opt: Option<Box<StaticModel>> = Some(model);
+    let mut model_r_opt: Option<Box<StaticModel>> = None;
+    let rt_status = RtStatusFlags::default();
+    let mut adaptive = AdaptiveCompute::new(AdaptiveComputeMode::Aggressive);
+    for _ in 0..3 {
+        adaptive.update(90, 100, 48_000, &rt_status);
+    }
+    assert!(adaptive.is_crossfading());
+
+    // Partitioned ramp bounds across 700 frames (256 + 256 + 188) must be continuous.
+    let (s_full, e_full) = adaptive.crossfade_ramp_bounds_at(0, 700);
+    let (s0, e0) = adaptive.crossfade_ramp_bounds_at(0, 256);
+    let (s1, e1) = adaptive.crossfade_ramp_bounds_at(256, 256);
+    let (s2, e2) = adaptive.crossfade_ramp_bounds_at(512, 188);
+    assert!((s0 - s_full).abs() < 1e-6);
+    assert!((e0 - s1).abs() < 1e-6);
+    assert!((e1 - s2).abs() < 1e-6);
+    assert!((e2 - e_full).abs() < 1e-6);
+
+    // Turning adaptive off must restore full layer count on the next call,
+    // matching a fresh full-layer reference model.
+    adaptive.set_mode(AdaptiveComputeMode::Off, &rt_status);
+    let _ = configure_adaptive_model(
+        &mut model_opt,
+        &mut model_r_opt,
+        None,
+        None,
+        &mut adaptive,
+        &rt_status,
+    );
+    let probe: Vec<f32> = (0..64).map(|i| (i as f32 * 0.1).sin() * 0.25).collect();
+    let mut out_restored = [0.0f32; 64];
+    let mut out_ref = [0.0f32; 64];
+    model_opt
+        .as_deref_mut()
+        .unwrap()
+        .process(&probe, &mut out_restored);
+    model_ref.process(&probe, &mut out_ref);
+    assert_eq!(out_restored, out_ref);
+}
+
+#[test]
+fn t6_1_mixed_sri_legacy_short_right_scratch_fails_closed_without_advancing_left() {
+    use crate::dsp::oversample::SriModelBank;
+
+    let mut bank_l = SriModelBank::from_models(
+        OversampleFactor::X2,
+        64,
+        vec![
+            *load_test_model("BossWN-nano.nam"),
+            *load_test_model("BossWN-nano.nam"),
+        ],
+    )
+    .unwrap();
+    let model_r = load_test_model("BossWN-nano.nam");
+    let mut model_r_ref = load_test_model("BossWN-nano.nam");
+    let mut model_l_opt: Option<Box<StaticModel>> = None;
+    let mut model_r_opt: Option<Box<StaticModel>> = Some(model_r);
+    let mut resampler = NamResampler::new(48_000, 48_000).unwrap();
+    let mut os_l = OversampleEngine::new(OversampleFactor::Off, 64).unwrap();
+    let mut os_r = OversampleEngine::new(OversampleFactor::Off, 64).unwrap();
+    let gate_params = GateParams::default();
+    let mut silence_h = DynamicHysteresis::new();
+    let mut mono_h = DynamicHysteresis::new();
+    let mut process_mono = false;
+    let rt_status = RtStatusFlags::default();
+    let mut adaptive = AdaptiveCompute::new(AdaptiveComputeMode::Aggressive);
+    for _ in 0..3 {
+        adaptive.update(90, 100, 48_000, &rt_status);
+    }
+
+    let mut ctx = DspPipelineContext::from_parts(
+        &mut resampler,
+        &mut os_l,
+        &mut os_r,
+        &mut model_l_opt,
+        &mut model_r_opt,
+        1.0,
+        1.0,
+        &gate_params,
+        &mut silence_h,
+        &mut mono_h,
+        0.0,
+        0.0,
+        &mut process_mono,
+        &rt_status,
+        &mut adaptive,
+    );
+    ctx.sri_l = Some(&mut bank_l);
+
+    let in_l = [0.2f32; 32];
+    let in_r = [0.3f32; 32];
+    let mut out_l = [1.0f32; 32];
+    let mut out_r = [1.0f32; 32];
+    let mut os_dummy = [0.0f32; 64];
+    let mut os_dummy2 = [0.0f32; 64];
+    let mut os_dummy3 = [0.0f32; 64];
+    let mut os_dummy4 = [0.0f32; 64];
+    let mut scr_l = [0.0f32; 32];
+    let mut short_scr_r = [0.0f32; 8];
+
+    let ok = process_sri_channels(
+        &in_l,
+        &in_r,
+        &mut out_l,
+        &mut out_r,
+        &mut os_dummy,
+        &mut os_dummy2,
+        &mut os_dummy3,
+        &mut os_dummy4,
+        &mut scr_l,
+        &mut short_scr_r,
+        0,
+        &mut ctx,
+    );
+    assert!(!ok);
+    assert!(rt_status.check_flag(RT_STATUS_HOST_CONTRACT_VIOLATION));
+    assert!(out_l.iter().all(|&s| s == 0.0));
+    assert!(out_r.iter().all(|&s| s == 0.0));
+
+    // Confirm legacy R was not mutated either.
+    let mut a = [0.0f32; 16];
+    let mut b = [0.0f32; 16];
+    model_r_opt
+        .as_deref_mut()
+        .unwrap()
+        .process(&in_r[..16], &mut a);
+    model_r_ref.process(&in_r[..16], &mut b);
+    assert_eq!(a, b);
+}

@@ -98,22 +98,24 @@ impl<const IN: usize, const OUT: usize, const K: usize> Conv1d<IN, OUT, K> {
                     in_taps_f1[k].as_mut_ptr(),
                     IN,
                 );
-                if self.dilation >= 128 {
-                    prefetch_strategy_2stage(
-                        layer_buffer.as_ptr().add(in_start_f0),
-                        self.dilation * IN,
-                        k,
-                        K,
-                        self.dilation,
-                    );
-                } else {
-                    prefetch_strategy_simple(
-                        layer_buffer.as_ptr().add(in_start_f0),
-                        self.dilation * IN,
-                        k,
-                        K,
-                        self.dilation,
-                    );
+                if let Some(step) = self.dilation.checked_mul(IN) {
+                    if self.dilation >= 128 {
+                        prefetch_strategy_2stage(
+                            layer_buffer.as_ptr().add(in_start_f0),
+                            step,
+                            k,
+                            K,
+                            self.dilation,
+                        );
+                    } else {
+                        prefetch_strategy_simple(
+                            layer_buffer.as_ptr().add(in_start_f0),
+                            step,
+                            k,
+                            K,
+                            self.dilation,
+                        );
+                    }
                 }
             }
         }

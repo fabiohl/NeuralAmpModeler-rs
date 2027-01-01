@@ -37,7 +37,7 @@ impl BudgetedValueVisitor {
     where
         E: serde::de::Error,
     {
-        if self.depth > MAX_JSON_VALUE_DEPTH {
+        if self.depth >= MAX_JSON_VALUE_DEPTH {
             record_last_typed_parse_error(JsonError::JsonValueTooDeep {
                 depth: self.depth,
                 max_depth: MAX_JSON_VALUE_DEPTH,

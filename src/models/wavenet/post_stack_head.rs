@@ -143,6 +143,10 @@ impl PostStackHead {
         if in_channels == 0 || channels == 0 || out_channels == 0 || kernels.is_empty() {
             return Err(NamErrorCode::InvalidModelTopology);
         }
+        const MAX_HEAD_STAGES: usize = 64;
+        if kernels.len() > MAX_HEAD_STAGES {
+            return Err(NamErrorCode::InvalidModelTopology);
+        }
         if channels > MAX_WAVENET_FREE_CHANNELS || in_channels > MAX_WAVENET_FREE_CHANNELS {
             return Err(NamErrorCode::InvalidModelTopology);
         }
@@ -173,13 +177,19 @@ impl PostStackHead {
             max_stage_out = max_stage_out.max(stage_out);
 
             let activation = crate::loader::nam_json::try_parse_activation(activation_spec)?;
+            let act_width = if config.is_canonical() {
+                stage_in
+            } else {
+                stage_out
+            };
             if let ActivationType::PReLU {
                 ref negative_slopes,
             } = activation
                 && (negative_slopes.is_empty()
-                    || (negative_slopes.len() != 1 && negative_slopes.len() != stage_in))
+                    || (negative_slopes.len() != 1 && negative_slopes.len() != act_width))
             {
-                // The activation operates on this stage's input width.
+                // Canonical heads activate before conv (`stage_in`); legacy
+                // single-stage heads activate after conv (`stage_out`).
                 return Err(NamErrorCode::InvalidModelTopology);
             }
 
@@ -452,11 +462,30 @@ impl PostStackHead {
         // SAFETY: `dispatch_simd!` dispatches on runtime CPUID feature checks
         // to a matching `#[target_feature]` backend `M`; the prewarm only
         // touches the head's own state buffers.
+        self.prewarm_with_input(&[], 1.0);
+    }
+
+    /// Steady-state prewarm seeded with the final layer array's steady output.
+    ///
+    /// When `steady_input` is empty, zeros are used (matching [`Self::prewarm`]).
+    /// Zero-allocation on the hot path for all channel widths up to 512.
+    pub(crate) fn prewarm_with_input(&mut self, steady_input: &[f32], scale: f32) {
+        // SAFETY: `dispatch_simd!` validates CPU features before invoking the kernel.
         unsafe {
             if self.canonical {
-                crate::math::common::dispatch_simd!(self, prewarm_canonical_internal);
+                crate::math::common::dispatch_simd!(
+                    self,
+                    prewarm_canonical_internal_with_input,
+                    steady_input,
+                    scale
+                );
             } else {
-                crate::math::common::dispatch_simd!(self, prewarm_internal);
+                crate::math::common::dispatch_simd!(
+                    self,
+                    prewarm_internal_with_input,
+                    steady_input,
+                    scale
+                );
             }
         }
     }
@@ -469,6 +498,22 @@ impl PostStackHead {
     /// Must be called via `dispatch_simd!` macro. The state buffer must be
     /// properly allocated and the ring buffer start pointer must be valid.
     pub unsafe fn prewarm_internal<M: SimdMath>(&mut self) {
+        // SAFETY: caller satisfies `dispatch_simd!` and buffer validity contracts.
+        unsafe {
+            self.prewarm_internal_with_input::<M>(&[], 1.0);
+        }
+    }
+
+    /// Internal steady-state legacy prewarm seeded with optional steady input.
+    ///
+    /// # Safety
+    /// Must be called via `dispatch_simd!`; the ring buffer must be valid.
+    pub(crate) unsafe fn prewarm_internal_with_input<M: SimdMath>(
+        &mut self,
+        steady_input: &[f32],
+        _scale: f32,
+    ) {
+        const STACK_PREWARM: usize = 512;
         let Some(stage) = self.stages.first_mut() else {
             return;
         };
@@ -478,11 +523,12 @@ impl PostStackHead {
 
         let buf_start = stage.state.buffer_start * in_ch;
 
-        stage
-            .state
-            .layer_buffer
-            .window_mut(buf_start, in_ch)
-            .fill(0.0);
+        let win = stage.state.layer_buffer.window_mut(buf_start, in_ch);
+        if steady_input.len() >= in_ch {
+            win.copy_from_slice(&steady_input[..in_ch]);
+        } else {
+            win.fill(0.0);
+        }
 
         let start_idx = stage.state.buffer_start * in_ch;
         let src_range = start_idx..start_idx + in_ch;
@@ -494,14 +540,21 @@ impl PostStackHead {
                 .copy_within(src_range.clone(), dst_idx);
         }
 
-        let mut out_frame = vec![0.0f32; out_ch];
+        let mut stack_out = [0.0f32; STACK_PREWARM];
+        let mut heap_out = Vec::new();
+        let out_frame: &mut [f32] = if out_ch <= STACK_PREWARM {
+            &mut stack_out[..out_ch]
+        } else {
+            heap_out.resize(out_ch, 0.0f32);
+            &mut heap_out[..out_ch]
+        };
         // SAFETY: `out_frame` has `out_ch` f32s, the state buffer covers the
         // receptive field, and `M` is guaranteed by the `dispatch_simd!`
         // caller.
         unsafe {
             stage.conv.process_single_frame::<M>(
                 &stage.state.layer_buffer,
-                &mut out_frame,
+                out_frame,
                 stage.state.buffer_start,
                 None,
             );
@@ -509,7 +562,7 @@ impl PostStackHead {
         // SAFETY: `out_frame` has `out_ch` f32s and `M`'s instructions are
         // available per the dispatch.
         unsafe {
-            stage.activation.apply_simd::<M>(&mut out_frame);
+            stage.activation.apply_simd::<M>(out_frame);
         }
 
         stage.state.advance_frames(1, in_ch);
@@ -526,39 +579,91 @@ impl PostStackHead {
     /// # Safety
     /// Must be called via `dispatch_simd!`; the ring buffers must be valid.
     pub unsafe fn prewarm_canonical_internal<M: SimdMath>(&mut self) {
+        // SAFETY: caller satisfies `dispatch_simd!` and buffer validity contracts.
+        unsafe {
+            self.prewarm_canonical_internal_with_input::<M>(&[], 1.0);
+        }
+    }
+
+    /// Internal steady-state canonical prewarm seeded with optional steady input.
+    ///
+    /// # Safety
+    /// Must be called via `dispatch_simd!`; the ring buffers must be valid.
+    pub(crate) unsafe fn prewarm_canonical_internal_with_input<M: SimdMath>(
+        &mut self,
+        steady_input: &[f32],
+        scale: f32,
+    ) {
+        const STACK_PREWARM: usize = 512;
         if self.stages.is_empty() {
             return;
         }
 
-        let mut input = vec![0.0f32; self.stages[0].conv.in_ch];
+        let mut buf_a = [0.0f32; STACK_PREWARM];
+        let mut buf_b = [0.0f32; STACK_PREWARM];
+        let mut heap_a = Vec::new();
+        let mut heap_b = Vec::new();
+
+        let first_in = self.stages[0].conv.in_ch;
+        let max_ch = self
+            .stages
+            .iter()
+            .fold(first_in, |m, s| m.max(s.conv.in_ch).max(s.conv.out_ch));
+        let (in_buf, out_buf): (&mut [f32], &mut [f32]) = if max_ch <= STACK_PREWARM {
+            (&mut buf_a[..max_ch], &mut buf_b[..max_ch])
+        } else {
+            heap_a.resize(max_ch, 0.0f32);
+            heap_b.resize(max_ch, 0.0f32);
+            (&mut heap_a[..max_ch], &mut heap_b[..max_ch])
+        };
+
+        let mut cur_len = first_in;
+        if steady_input.len() >= first_in {
+            for (dst, &src) in in_buf[..first_in]
+                .iter_mut()
+                .zip(steady_input[..first_in].iter())
+            {
+                *dst = src * scale;
+            }
+        } else {
+            in_buf[..first_in].fill(0.0);
+        }
+
         for stage in &mut self.stages {
+            let in_ch = stage.conv.in_ch;
+            let out_ch = stage.conv.out_ch;
+            if in_ch != cur_len {
+                in_buf[..in_ch].fill(0.0);
+            }
             // Activation is applied before this stage's convolution.
-            // SAFETY: `input` has exactly this stage's input channel count.
+            // SAFETY: `in_buf[..in_ch]` has exactly this stage's input channel count.
             unsafe {
-                stage.activation.apply_simd::<M>(&mut input);
+                stage.activation.apply_simd::<M>(&mut in_buf[..in_ch]);
             }
 
-            let in_ch = stage.conv.in_ch;
             let kernel = stage.conv.kernel;
             let buf_start = stage.state.buffer_start * in_ch;
             for offset in 0..=kernel {
                 let start = buf_start - offset * in_ch;
-                stage.state.layer_buffer.write_slice_at(start, &input);
+                stage
+                    .state
+                    .layer_buffer
+                    .write_slice_at(start, &in_buf[..in_ch]);
             }
 
-            let mut out_frame = vec![0.0f32; stage.conv.out_ch];
-            // SAFETY: `out_frame` has `out_ch` f32s, the state buffer covers
+            // SAFETY: `out_buf[..out_ch]` has `out_ch` f32s, the state buffer covers
             // the receptive field, and `M` is guaranteed by the dispatch.
             unsafe {
                 stage.conv.process_single_frame::<M>(
                     &stage.state.layer_buffer,
-                    &mut out_frame,
+                    &mut out_buf[..out_ch],
                     stage.state.buffer_start,
                     None,
                 );
             }
             stage.state.advance_frames(1, in_ch);
-            input = out_frame;
+            in_buf[..out_ch].copy_from_slice(&out_buf[..out_ch]);
+            cur_len = out_ch;
         }
     }
 }

@@ -168,6 +168,9 @@ pub enum A2LayerError {
         /// Required grouped-padded length.
         required: usize,
     },
+    /// The layer has an active FiLM modulation slot, which the dense single-frame helper does not execute.
+    #[error("A2 layer single-frame helper does not support active FiLM modulation")]
+    FilmActive,
     /// A checked size or index computation overflowed `usize`.
     #[error("A2 layer size or index arithmetic overflowed usize")]
     SizeOverflow,
@@ -847,6 +850,17 @@ impl A2Layer {
     ) -> Result<(), A2LayerError> {
         if self.head1x1_active {
             return Err(A2LayerError::HeadProjectionActive);
+        }
+        if self.conv_pre_film.is_some()
+            || self.conv_post_film.is_some()
+            || self.input_mixin_pre_film.is_some()
+            || self.input_mixin_post_film.is_some()
+            || self.activation_pre_film.is_some()
+            || self.activation_post_film.is_some()
+            || self.layer1x1_post_film.is_some()
+            || self.head1x1_post_film.is_some()
+        {
+            return Err(A2LayerError::FilmActive);
         }
 
         let in_ch = self.conv.in_ch();

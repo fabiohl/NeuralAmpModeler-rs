@@ -203,7 +203,7 @@ impl Conv1dDyn {
         if self.kernel == 0 || self.kernel > MAX_KERNEL {
             return false;
         }
-        if self.dilation > isize::MAX as usize {
+        if self.dilation > isize::MAX as usize || self.dilation.checked_mul(self.in_ch).is_none() {
             return false;
         }
         // `num_blocks` is a descriptive field (the kernels derive their own
@@ -275,10 +275,12 @@ impl Conv1dDyn {
             unsafe {
                 let ptr = layer_buffer.as_ptr().add(in_start);
                 tap.write(ptr);
-                if self.dilation >= 128 {
-                    prefetch_strategy_2stage(ptr, self.dilation * in_ch, k, kernel, self.dilation);
-                } else {
-                    prefetch_strategy_simple(ptr, self.dilation * in_ch, k, kernel, self.dilation);
+                if let Some(step) = self.dilation.checked_mul(in_ch) {
+                    if self.dilation >= 128 {
+                        prefetch_strategy_2stage(ptr, step, k, kernel, self.dilation);
+                    } else {
+                        prefetch_strategy_simple(ptr, step, k, kernel, self.dilation);
+                    }
                 }
             }
         }

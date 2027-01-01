@@ -44,8 +44,11 @@ pub fn compute_peak_abs_stereo_avx2(left: &[f32], right: &[f32]) -> (f32, f32) {
             let vr = _mm256_loadu_ps(right.as_ptr().add(i));
             let abs_l = _mm256_andnot_ps(sign_mask, vl);
             let abs_r = _mm256_andnot_ps(sign_mask, vr);
-            max_l = _mm256_max_ps(max_l, abs_l);
-            max_r = _mm256_max_ps(max_r, abs_r);
+            // Operand order `(abs, max)` matches scalar `if abs > max { max = abs }`:
+            // on x86 MAXPS returns the second operand when either is NaN, preserving
+            // the running finite peak instead of letting a later lane erase it.
+            max_l = _mm256_max_ps(abs_l, max_l);
+            max_r = _mm256_max_ps(abs_r, max_r);
             i += 8;
         }
 
@@ -124,8 +127,9 @@ pub fn compute_peak_abs_stereo_avx512(left: &[f32], right: &[f32]) -> (f32, f32)
             let vr = _mm512_loadu_ps(right.as_ptr().add(i));
             let abs_l = _mm512_andnot_ps(sign_mask, vl);
             let abs_r = _mm512_andnot_ps(sign_mask, vr);
-            max_l = _mm512_max_ps(max_l, abs_l);
-            max_r = _mm512_max_ps(max_r, abs_r);
+            // Operand order `(abs, max)` preserves the running finite peak on NaN lanes.
+            max_l = _mm512_max_ps(abs_l, max_l);
+            max_r = _mm512_max_ps(abs_r, max_r);
             i += 16;
         }
 

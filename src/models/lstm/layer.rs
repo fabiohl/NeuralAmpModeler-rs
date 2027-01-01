@@ -35,6 +35,16 @@ impl<const I: usize, const H: usize, const IH: usize, const H4: usize> LstmLayer
 
     /// Creates a new zero-initialized LSTM layer.
     pub fn new() -> Self {
+        assert!(
+            IH == I + H,
+            "LstmLayer: IH ({IH}) must equal I + H ({})",
+            I + H
+        );
+        assert!(
+            H4 == 4 * H,
+            "LstmLayer: H4 ({H4}) must equal 4 * H ({})",
+            4 * H
+        );
         Self {
             input_hidden_weights: Aligned64([[[0.0f32; H]; IH]; 4]),
             bias: Aligned64([0.0; H4]),

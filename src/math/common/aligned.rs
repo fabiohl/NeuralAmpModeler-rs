@@ -277,6 +277,25 @@ impl<T: Copy> AlignedVec<T> {
             self.cap = self.cap.max(new_len);
             return Ok(());
         }
+        if new_len <= self.cap {
+            // SAFETY: `self.len < new_len <= self.cap` and `elem_size > 0`, so
+            // `self.ptr` points to a live allocation valid for writes through
+            // `self.cap`. `write_bytes` is valid per `Zeroable`.
+            unsafe {
+                let ptr = self.ptr.as_ptr();
+                if default.is_zero() {
+                    let fill_start = ptr.add(self.len) as *mut u8;
+                    let fill_bytes = (new_len - self.len) * elem_size;
+                    std::ptr::write_bytes(fill_start, 0u8, fill_bytes);
+                } else {
+                    for i in self.len..new_len {
+                        ptr.add(i).write(default);
+                    }
+                }
+            }
+            self.len = new_len;
+            return Ok(());
+        }
         let mut new_vec = Self::with_capacity(new_len)?;
         // SAFETY: elem_size > 0 and new_len > self.len. When self.len > 0, old_ptr is a live
         // heap allocation valid for self.len reads. new_vec.ptr is a freshly allocated 64-byte

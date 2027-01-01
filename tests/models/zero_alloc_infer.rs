@@ -49,14 +49,14 @@ fn test_zero_alloc_process_wavenet() {
     let input = generate_sine_440hz(64);
     let mut output = vec![0.0f32; 64];
 
-    {
+    let allocs = {
         let _guard = TrackingGuard::new();
         model.process(&input, &mut output);
-    }
+        get_alloc_count()
+    };
 
     assert_eq!(
-        get_alloc_count(),
-        0,
+        allocs, 0,
         "Allocations detected in Static WaveNet hot path!"
     );
 }
@@ -82,16 +82,13 @@ fn test_zero_alloc_process_lstm() {
     let input = generate_sine_440hz(64);
     let mut output = vec![0.0f32; 64];
 
-    {
+    let allocs = {
         let _guard = TrackingGuard::new();
         model.process(&input, &mut output);
-    }
+        get_alloc_count()
+    };
 
-    assert_eq!(
-        get_alloc_count(),
-        0,
-        "Allocations detected in LSTM hot path!"
-    );
+    assert_eq!(allocs, 0, "Allocations detected in LSTM hot path!");
 }
 
 /// Zero-Allocation Verification Test for Dynamic WaveNet
@@ -123,12 +120,11 @@ fn test_zero_alloc_process_wavenet_dynamic() {
     let input = generate_sine_440hz(64);
     let mut output = vec![0.0f32; 64];
 
-    {
+    let count = {
         let _guard = TrackingGuard::new();
         model.process(&input, &mut output);
-    }
-
-    let count = get_alloc_count();
+        get_alloc_count()
+    };
     assert_eq!(
         count, 0,
         "Allocations detected in Dynamic WaveNet hot path! count={count} — \
@@ -278,12 +274,11 @@ fn test_zero_alloc_capture_pipeline() {
         crossfade_scratch_r,
     };
 
-    {
+    let count = {
         let _guard = TrackingGuard::new();
         capture_dsp_pipeline(&mut samples_l, &mut samples_r, n, ctx, bufs, 48000);
-    }
-
-    let count = get_alloc_count();
+        get_alloc_count()
+    };
     assert_eq!(
         count, 0,
         "Allocation in capture_dsp_pipeline! The entire pipeline must be zero-alloc."
@@ -580,12 +575,11 @@ fn test_zero_alloc_process_wavenet_lstm_condition_dsp() {
     let input = generate_sine_440hz(64);
     let mut output = vec![0.0f32; 64];
 
-    {
+    let count = {
         let _guard = TrackingGuard::new();
         model.process(&input, &mut output);
-    }
-
-    let count = get_alloc_count();
+        get_alloc_count()
+    };
     assert_eq!(
         count, 0,
         "Allocations detected in WaveNet+LSTM condition_dsp hot path! count={count}"

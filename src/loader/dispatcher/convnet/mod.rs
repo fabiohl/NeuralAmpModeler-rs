@@ -55,6 +55,21 @@ fn build_convnet_flat_cpp(
         topo.activation.as_ref().unwrap_or(&default_activation),
     )?;
 
+    let expected = topo
+        .expected_weights()
+        .map_err(|code| ModelError::new(code, "ConvNet FlatCpp expected weight count overflow"))?;
+    if data.weights_layout == crate::loader::nam_json::WeightsLayout::Original
+        && data.weights.len() != expected
+    {
+        return Err(ModelError::new(
+            NamErrorCode::WeightCountMismatch,
+            format!(
+                "ConvNet FlatCpp weight count mismatch: got {}, expected {expected}",
+                data.weights.len()
+            ),
+        ));
+    }
+
     let mut cursor = WeightCursor::new(&data.weights, data.weights_layout);
     let mut blocks = Vec::with_capacity(topo.num_blocks);
     let mut total_rf = 0usize;
@@ -304,12 +319,26 @@ fn build_convnet_layers(
     data: &NamModelData,
     topo: &crate::loader::nam_json::ConvNetTopology,
 ) -> Result<Box<StaticModel>, ModelError> {
-    if topo.in_channels != 1 || topo.groups != 1 {
+    if topo.in_channels != 1 || topo.out_channels != 1 || topo.groups != 1 {
         return Err(ModelError::new(
             NamErrorCode::InvalidModelTopology,
             format!(
-                "ConvNet layers format: in_channels={} groups={} not supported (multi-I/O is FlatCpp-only; E1305)",
-                topo.in_channels, topo.groups,
+                "ConvNet layers format: in_channels={} out_channels={} groups={} not supported (multi-I/O is FlatCpp-only; E1305)",
+                topo.in_channels, topo.out_channels, topo.groups,
+            ),
+        ));
+    }
+    let expected = topo
+        .expected_weights()
+        .map_err(|code| ModelError::new(code, "ConvNet layers expected weight count overflow"))?;
+    if data.weights_layout == crate::loader::nam_json::WeightsLayout::Original
+        && data.weights.len() != expected
+    {
+        return Err(ModelError::new(
+            NamErrorCode::WeightCountMismatch,
+            format!(
+                "ConvNet layers weight count mismatch: got {}, expected {expected}",
+                data.weights.len()
             ),
         ));
     }

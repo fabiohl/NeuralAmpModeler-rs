@@ -45,6 +45,13 @@ pub(crate) fn parse_nam_json_with_budget(
     json_str: &str,
     max_value_cost: usize,
 ) -> Result<NamModelData, JsonError> {
+    let max_bytes = crate::loader::loaded_model_pair::MAX_MODEL_BYTES;
+    if (json_str.len() as u64) > max_bytes {
+        return Err(JsonError::JsonValueExceedsLimit {
+            cost: json_str.len(),
+            max: usize::try_from(max_bytes).unwrap_or(usize::MAX),
+        });
+    }
     clear_last_typed_parse_error();
     let _budget = install_json_budget(max_value_cost);
     let data: NamModelData = match serde_json::from_str(json_str) {

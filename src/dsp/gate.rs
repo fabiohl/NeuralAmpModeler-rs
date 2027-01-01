@@ -221,6 +221,7 @@ pub struct DynamicHysteresis {
     current_multiplier: f32,
     ramp_start_multiplier: f32,
     ramp_samples: usize,
+    last_fade_frames: Option<usize>,
 }
 
 impl Default for DynamicHysteresis {
@@ -240,6 +241,7 @@ impl DynamicHysteresis {
             current_multiplier: 1.0,
             ramp_start_multiplier: 1.0,
             ramp_samples: 0,
+            last_fade_frames: None,
         }
     }
 
@@ -253,6 +255,7 @@ impl DynamicHysteresis {
             current_multiplier: 0.0,
             ramp_start_multiplier: 0.0,
             ramp_samples: 0,
+            last_fade_frames: None,
         }
     }
 
@@ -290,11 +293,18 @@ impl DynamicHysteresis {
     /// based on the current audio volume.
     ///
     /// # Parameters
-    /// - `value`: The currently detected volume.
+    /// - `value`: The currently detected volume. On the direct API, `NaN`
+    ///   inputs fail threshold comparisons (`false`) without triggering state
+    ///   transitions; callers that sanitize upstream (e.g. the main pipeline)
+    ///   should continue to filter non-finite samples before detection.
     /// - `threshold_open`: The volume threshold to "open" the gate.
     /// - `threshold_close`: The volume below which the gate should start to "close".
     /// - `params`: Timing settings (how long to wait and how slow to close).
-    /// - `n_samples`: Number of sound samples being processed now.
+    ///   Hold duration is quantized to block boundaries (`hold_counter` advances
+    ///   by `n_samples`).
+    /// - `n_samples`: Number of sound samples being processed now. Passing `0`
+    ///   still evaluates threshold transitions and sets `ramp_samples = 0`
+    ///   without advancing hold/fade counters.
     pub fn update(
         &mut self,
         value: f32,
@@ -308,9 +318,30 @@ impl DynamicHysteresis {
         // never per sample. Same expression as `GateParams::new`, so coherent parameters yield
         // bit-identical multipliers, while direct mutation of `inv_fade_frames` is ignored.
         let inv_fade = 1.0 / params.fade_frames.max(1) as f32;
-        // A parameter change mid-ramp may leave `fade_counter` above the new duration; clamping
-        // keeps every multiplier inside [0, 1] instead of amplifying the signal.
-        self.fade_counter = self.fade_counter.min(params.fade_frames);
+        // A parameter change mid-fade remaps progress proportionally so changing
+        // `fade_frames` never reverses ramp direction or jumps above the current
+        // multiplier during a fade-out (e.g. shrinking 256 -> 32 mid-fade).
+        if matches!(self.state, GateState::FadingIn | GateState::FadingOut) {
+            if let Some(prev_frames) = self.last_fade_frames {
+                if prev_frames != params.fade_frames {
+                    if params.fade_frames == 0 {
+                        self.fade_counter = 0;
+                    } else if prev_frames > 0 {
+                        let scaled = (self.fade_counter as u128)
+                            .saturating_mul(params.fade_frames as u128)
+                            / (prev_frames as u128);
+                        self.fade_counter = (scaled as usize).min(params.fade_frames);
+                    }
+                    self.current_multiplier = self.fade_counter as f32 * inv_fade;
+                    self.ramp_start_multiplier = self.current_multiplier;
+                }
+            } else {
+                self.fade_counter = self.fade_counter.min(params.fade_frames);
+            }
+        } else {
+            self.fade_counter = self.fade_counter.min(params.fade_frames);
+        }
+        self.last_fade_frames = Some(params.fade_frames);
         match self.state {
             GateState::Open => self.update_open(value, threshold_close, params, n_samples),
             GateState::FadingOut => {
@@ -344,7 +375,7 @@ impl DynamicHysteresis {
         n_samples: usize,
     ) {
         if value < threshold_close {
-            self.hold_counter += n_samples;
+            self.hold_counter = self.hold_counter.saturating_add(n_samples);
             if self.hold_counter >= params.hold_frames {
                 if params.fade_frames == 0 {
                     self.state = GateState::Closed;
@@ -384,8 +415,8 @@ impl DynamicHysteresis {
     ) {
         if value >= threshold_open {
             self.state = GateState::FadingIn;
-            if self.fade_counter + n_samples < params.fade_frames {
-                self.fade_counter += n_samples;
+            if self.fade_counter.saturating_add(n_samples) < params.fade_frames {
+                self.fade_counter = self.fade_counter.saturating_add(n_samples);
                 self.current_multiplier = self.fade_counter as f32 * inv_fade;
                 self.ramp_samples = n_samples;
             } else {
@@ -482,8 +513,8 @@ impl DynamicHysteresis {
                 self.current_multiplier = 0.0;
                 self.fade_counter = 0;
             }
-        } else if self.fade_counter + n_samples < params.fade_frames {
-            self.fade_counter += n_samples;
+        } else if self.fade_counter.saturating_add(n_samples) < params.fade_frames {
+            self.fade_counter = self.fade_counter.saturating_add(n_samples);
             self.current_multiplier = self.fade_counter as f32 * inv_fade;
             self.ramp_samples = n_samples;
         } else {
@@ -512,15 +543,16 @@ impl DynamicHysteresis {
         if n == 0 {
             return;
         }
+        let buf = &mut buffer[..n];
 
         if self.ramp_samples == 0 {
             // Volume is stable (not in the middle of a fade).
             if self.current_multiplier == 0.0 {
                 // Total silence.
-                buffer.fill(0.0);
+                buf.fill(0.0);
             } else if (self.current_multiplier - 1.0).abs() > 1e-6 {
                 // Applies a constant volume (e.g., 50%).
-                crate::math::dsp::gain::apply_gain_simd(buffer, self.current_multiplier);
+                crate::math::dsp::gain::apply_gain_simd(buf, self.current_multiplier);
             }
             // If volume is 1.0 (100%), nothing needs to be done.
             return;
@@ -532,14 +564,14 @@ impl DynamicHysteresis {
         if self.ramp_samples >= n {
             // The smooth volume change will span the entire block.
             if (start_mult - end_mult).abs() < 1e-6 {
-                crate::math::dsp::gain::apply_gain_simd(buffer, end_mult);
+                crate::math::dsp::gain::apply_gain_simd(buf, end_mult);
             } else {
                 // Computes the volume "step" for each sound sample.
                 // NOTE: If n = 1, step = (end - start) / 1.0.
                 // The resulting value will be applied to the single sample, which is the
                 // expected behavior for sample-accurate transitions in host block subdivision.
                 let step = (end_mult - start_mult) / (n as f32);
-                crate::math::dsp::gain::apply_ramp_simd(buffer, start_mult, step);
+                crate::math::dsp::gain::apply_ramp_simd(buf, start_mult, step);
             }
         } else {
             // Special case: the volume change finishes before the end of the block.
@@ -547,7 +579,7 @@ impl DynamicHysteresis {
             // `ramp_len` is clamped to the buffer length (defensive): a buffer shorter
             // than the remaining ramp still gets a panic-free, complete ramp.
             let ramp_len = self.ramp_samples.min(n);
-            let (ramp_part, const_part) = buffer.split_at_mut(ramp_len);
+            let (ramp_part, const_part) = buf.split_at_mut(ramp_len);
 
             if (start_mult - end_mult).abs() < 1e-6 {
                 crate::math::dsp::gain::apply_gain_simd(ramp_part, end_mult);

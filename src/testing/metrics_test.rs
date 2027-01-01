@@ -12,6 +12,9 @@ fn max_abs_diff_basic() {
     assert_eq!(max_abs_diff(&[], &[]), 0.0);
     // Only the common prefix is compared.
     assert_eq!(max_abs_diff(&[1.0, 2.0], &[1.0]), 0.0);
+    // NaN differences must propagate instead of being masked by f64::max.
+    assert!(max_abs_diff(&[0.0, f32::NAN], &[0.0, 0.0]).is_nan());
+    assert!(max_abs_diff(&[0.0, 1.0], &[0.0, f32::NAN]).is_nan());
 }
 
 #[test]
