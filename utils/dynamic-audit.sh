@@ -258,7 +258,7 @@ phase_fuzz() {
     else
       gap "fuzz-seeds-missing:$t"
     fi
-    local fuzzer_args=("-max_total_time=$FUZZ_SECONDS" "-max_len=65536" "-rss_limit_mb=2048" "-timeout=10")
+    local fuzzer_args=("-max_total_time=$FUZZ_SECONDS" "-max_len=65536" "-rss_limit_mb=2048" "-timeout=10" "-print_final_stats=1")
     if [ -n "$dict_file" ]; then
       if [ -f "fuzz/dict/$dict_file" ]; then
         fuzzer_args+=("-dict=fuzz/dict/$dict_file")

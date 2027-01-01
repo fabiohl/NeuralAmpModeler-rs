@@ -13,7 +13,7 @@ use super::routing::{
 use crate::common::spsc::{RT_STATUS_HOST_CONTRACT_VIOLATION, RtStatusFlags};
 use crate::dsp::oversample::OversampleEngine;
 use crate::dsp::resampler::NamResampler;
-use crate::dsp::resampling::StreamingResampleBuffer;
+use crate::dsp::resampling::{MAX_STREAM_BLOCK, StreamingResampleBuffer};
 use crate::math::dsp::gain::crossfade_blend_ramp_mono_simd;
 use crate::models::{NamModel, StaticModel};
 
@@ -1199,18 +1199,16 @@ pub fn run_inference_streaming(
     };
     let max_block = stream.max_block();
     let max_chunk = max_block.min(MAX_RESAMP_BUF);
-    // Size model-rate scratch and oversampling checks against the maximum
-    // model-rate frames producible for `max_chunk` (capped to `MAX_RESAMP_BUF`
-    // because the callback below splits larger bursts into safe subchunks).
+    // `StreamingResampleBuffer::build` clamps `max_block` to `MAX_STREAM_BLOCK`,
+    // so `max_model_block()` matches `max_model_samples(max_chunk, ...)` with
+    // zero integer division on the real-time audio path.
+    const {
+        assert!(MAX_STREAM_BLOCK <= MAX_RESAMP_BUF);
+    }
     let max_model_chunk = if stream.is_bypass() {
         max_chunk
     } else {
-        StreamingResampleBuffer::max_model_samples(
-            max_chunk,
-            stream.host_rate(),
-            stream.model_rate(),
-        )
-        .min(MAX_RESAMP_BUF)
+        stream.max_model_block().min(MAX_RESAMP_BUF)
     };
     if factor_l > 1 {
         capacity_valid = capacity_valid

@@ -401,6 +401,13 @@ impl StreamingResampleBuffer {
         self.max_block
     }
 
+    /// Precomputed worst-case model-rate samples producible from `max_block`
+    /// host samples (zero-cost on the hot path; avoids integer division).
+    #[inline]
+    pub(crate) fn max_model_block(&self) -> usize {
+        self.mid_in[0].len()
+    }
+
     /// Declared initial latency in host-rate samples.
     ///
     /// This is the nominal group delay of the filter chain (input + output
