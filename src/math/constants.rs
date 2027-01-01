@@ -73,7 +73,3 @@ pub const POLY_EXP_C3: f32 = 1.6666667163372e-01;
 pub const POLY_EXP_C2: f32 = 0.5;
 /// Domain clamp for polynomial activation inputs (prevents exp overflow).
 pub const POLY_ACTIVATION_CLAMP: f32 = 20.0;
-
-// --- Polynomial Tanh Rational [11,10] (exp-based high precision) ---
-// tanh(x) = (e^x − e^{-x}) / (e^x + e^{-x}) evaluated via the polynomial exp kernel.
-// Max absolute error: ≤ 2.4e-7 vs f32::tanh on [-20, 20].  Throughput: ~19 SIMD ops.

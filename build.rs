@@ -29,7 +29,7 @@ fn main() {
     // (and vice versa) until something else forced a rerun.
     println!("cargo:rerun-if-env-changed=DOCS_RS");
 
-    if std::env::var("DOCS_RS").is_ok() {
+    if env_flag_enabled("DOCS_RS") {
         return;
     }
 
@@ -38,7 +38,6 @@ fn main() {
 
     let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     let target_env = std::env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
-
     let target_arch = std::env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
 
     let is_linux_elf = target_os == "linux" && target_env == "gnu";
@@ -87,11 +86,8 @@ fn check_x86_64_v3() {
 
     if !missing_features.is_empty() {
         let missing_str = missing_features.join(", ");
-        let role_id = if is_primary_build() {
-            "primary"
-        } else {
-            "dependency"
-        };
+        let primary = is_primary_build();
+        let role_id = if primary { "primary" } else { "dependency" };
         write_contract(&[
             ("schema", "1"),
             ("status", "reject"),
@@ -105,7 +101,7 @@ fn check_x86_64_v3() {
         // dropped by the line-based stdout parser, so the multi-line fix is
         // emitted as one warning per line. The `.cargo/config.toml` snippet
         // mirrors README.md verbatim so consumers can copy it as-is.
-        let role = if is_primary_build() {
+        let role = if primary {
             "NeuralAmpModeler-rs requires full x86-64-v3 target support."
         } else {
             "NeuralAmpModeler-rs is compiled as a dependency and requires full x86-64-v3 target support."
@@ -123,7 +119,7 @@ fn check_x86_64_v3() {
             "To build documentation only without target flags, prefix cargo doc with DOCS_RS=1."
                 .to_string(),
         ];
-        if !is_primary_build() {
+        if !primary {
             msg_lines
                 .push("See README.md, section \"SIMD Baseline per Architecture\".".to_string());
         }
@@ -163,6 +159,14 @@ fn write_contract(fields: &[(&str, &str)]) {
             path.display()
         );
     }
+}
+
+/// Normalizes boolean environment flags (`1`/`true` enable; empty/`0`/`false` disable).
+fn env_flag_enabled(name: &str) -> bool {
+    std::env::var(name).is_ok_and(|value| {
+        let trimmed = value.trim();
+        trimmed == "1" || trimmed.eq_ignore_ascii_case("true")
+    })
 }
 
 /// Returns true when this package is the build root (the repository itself),

@@ -152,7 +152,7 @@ pub const MAX_STREAM_BLOCK: usize = 8192;
 /// Guards against extreme host↔model rate ratios that would otherwise scale
 /// per-instance allocation to tens of MB (e.g. host 4 kHz → model 384 kHz).
 /// Covers the supported matrix up to 44.1 kHz → 192 kHz with headroom.
-pub const MAX_MODEL_CAP: usize = MAX_STREAM_BLOCK * 8;
+const MAX_MODEL_CAP: usize = MAX_STREAM_BLOCK * 8;
 
 /// Result of a single [`pull_output`](StreamingResampleBuffer::pull_output) call.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

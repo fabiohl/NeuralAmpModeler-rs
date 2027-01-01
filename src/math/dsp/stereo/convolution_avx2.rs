@@ -7,9 +7,6 @@
 //! that decompose stereo convolution into single-channel 256-bit SIMD passes
 //! using AVX2+FMA intrinsics.
 
-// Architecture-specific AVX2 convolution helpers and parameter lists.
-#![allow(clippy::too_many_arguments)]
-
 use crate::arch::simd::*;
 use crate::math::dsp::stereo::conv_kernels::impl_convolve_mono;
 use crate::math::dsp::stereo::conv_kernels::impl_convolve_mono_dual;

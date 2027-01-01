@@ -190,16 +190,16 @@ pub fn parse_namb(data: &[u8]) -> std::result::Result<NamModelData, NambError> {
     model_data.weights_layout = layout;
 
     // 7. Reads the binary weights
-    let pesos_raw = &data[weights_offset..];
-    if !pesos_raw.len().is_multiple_of(4) {
-        let expected_len = weights_offset + pesos_raw.len() + (4 - pesos_raw.len() % 4);
+    let weights_raw = &data[weights_offset..];
+    if !weights_raw.len().is_multiple_of(4) {
+        let expected_len = weights_offset + weights_raw.len() + (4 - weights_raw.len() % 4);
         return Err(NambError::Truncated {
             got: data.len(),
             need: expected_len,
         });
     }
-    let float_count = pesos_raw.len() / 4;
-    // Defense-in-depth: cap to MAX_MODEL_BYTES / 4 (already protected by build.rs, duplicated here)
+    let float_count = weights_raw.len() / 4;
+    // Defense-in-depth: cap to MAX_MODEL_BYTES / 4 (already protected by src/loader/build.rs, duplicated here)
     if float_count > super::MAX_FLOAT_COUNT {
         return Err(NambError::WeightsTooLarge {
             got: float_count,
@@ -208,7 +208,7 @@ pub fn parse_namb(data: &[u8]) -> std::result::Result<NamModelData, NambError> {
     }
     let mut weights = Vec::with_capacity(float_count);
 
-    for (i, chunk) in pesos_raw.chunks_exact(4).enumerate() {
+    for (i, chunk) in weights_raw.chunks_exact(4).enumerate() {
         let val = f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
         if !val.is_finite() {
             // Structured rejection diagnostic for off-RT triage. The byte

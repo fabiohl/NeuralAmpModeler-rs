@@ -100,14 +100,6 @@ pub(crate) unsafe fn run_staged_io(
         );
         return;
     }
-    debug_assert!(
-        in_ch <= STAGE_SAMPLES,
-        "run_staged_io: in_ch ({in_ch}) exceeds staging capacity ({STAGE_SAMPLES})"
-    );
-    debug_assert!(
-        out_ch <= STAGE_SAMPLES,
-        "run_staged_io: out_ch ({out_ch}) exceeds staging capacity ({STAGE_SAMPLES})"
-    );
 
     // Partial/shifted overlap between an input plane and an output plane is a
     // contract violation: staging only covers the exact-alias case. Detect it

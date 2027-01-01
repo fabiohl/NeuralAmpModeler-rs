@@ -108,13 +108,7 @@ fn configure_target<T: AdaptiveTarget + ?Sized>(
     }
 }
 
-/// Evaluates adaptive compute FSM state and updates model effective layer count or slimmable size.
-///
-/// Returns `true` if model processing should be skipped for this block (e.g., minimal mode on LSTM).
-///
-/// The polyphase banks (`sri_l` / `sri_r`) take precedence over the legacy model
-/// slots: when a bank is attached it owns the channel's model, so the legacy
-/// slot for that channel is left untouched by this function.
+/// Restores any reduced legacy models and polyphase banks back to full quality.
 #[cold]
 #[inline(never)]
 fn restore_all_to_full(
@@ -206,6 +200,13 @@ fn configure_adaptive_model_active(
     false
 }
 
+/// Evaluates adaptive compute FSM state and updates model effective layer count or slimmable size.
+///
+/// Returns `true` if model processing should be skipped for this block (e.g., minimal mode on LSTM).
+///
+/// The polyphase banks (`sri_l` / `sri_r`) take precedence over the legacy model
+/// slots: when a bank is attached it owns the channel's model, so the legacy
+/// slot for that channel is left untouched by this function.
 #[inline(always)]
 pub(crate) fn configure_adaptive_model(
     model_l: &mut Option<Box<StaticModel>>,

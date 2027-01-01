@@ -51,23 +51,10 @@ use super::sinc_kernel::{generate_polyphase_bank, generate_polyphase_bank_linear
 mod core;
 mod delay_line;
 
+use crate::dsp::sinc_kernel::PhaseType;
 use core::ResamplerCore;
 
 pub use core::ResamplerProgress;
-
-#[derive(Debug)]
-enum PhaseType {
-    Minimum,
-    Linear,
-}
-
-impl Copy for PhaseType {}
-
-impl Clone for PhaseType {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
 
 /// RT-safe wrapper for bidirectional Minimum-Phase Polyphase Sinc FIR resampling.
 ///

@@ -209,8 +209,7 @@ pub unsafe fn layer_forward_ch8_block(
 
     #[cfg(target_arch = "aarch64")]
     {
-        const M_ACT_PRE_ONLY: u8 = 1 << 3;
-        if mask == M_ACT_PRE_ONLY
+        if mask == FilmBlock::MASK_ACT_PRE
             && let Some(ref act_pre) = film.activation_pre_film
         {
             let film_mode = if let Some((scale, shift)) = act_pre.precomputed_scale_shift()
@@ -281,20 +280,10 @@ pub unsafe fn layer_forward_ch8_block(
         &mut z_buf[..num_frames * ch],
     );
 
-    // Snapshot presence once per block — the `Option`s below are load-time
-    // fixed, so a single `u8` test per insertion point per frame replaces
-    // 6 pointer-discriminant tests and keeps one predictable branch.
-    const M_CONV_POST: u8 = 1 << 0;
-    const M_MIXIN_PRE: u8 = 1 << 1;
-    const M_MIXIN_POST: u8 = 1 << 2;
-    const M_ACT_PRE: u8 = 1 << 3;
-    const M_ACT_POST: u8 = 1 << 4;
-    const M_L1X1_POST: u8 = 1 << 5;
-
     // 1b. FiLM: conv_post_film (post-conv, pre-mixin). Batch over the whole
     // block: bit-exact with the per-frame `process` loop, but reuses each
     // weight across frames instead of re-reading it per frame.
-    if mask & M_CONV_POST != 0
+    if mask & FilmBlock::MASK_CONV_POST != 0
         && let Some(ref mut film) = film.conv_post_film
     {
         // SAFETY: AVX2+FMA / NEON build contract; `film_block_apply` validates
@@ -315,9 +304,9 @@ pub unsafe fn layer_forward_ch8_block(
     // Presence is hoisted: `has_*` are plain bools computed once, so the
     // per-frame loop sees one predictable test per insertion point instead
     // of an `Option` discriminant load per frame.
-    let has_mixin_pre = mask & M_MIXIN_PRE != 0;
-    let has_mixin_post = mask & M_MIXIN_POST != 0;
-    let has_act_pre = mask & M_ACT_PRE != 0;
+    let has_mixin_pre = mask & FilmBlock::MASK_MIXIN_PRE != 0;
+    let has_mixin_post = mask & FilmBlock::MASK_MIXIN_POST != 0;
+    let has_act_pre = mask & FilmBlock::MASK_ACT_PRE != 0;
     {
         // When `input_mixin_post_film` is active, build the whole block's
         // mixin vectors into a contiguous `[nf][ch]` scratch and FiLM them in
@@ -404,7 +393,7 @@ pub unsafe fn layer_forward_ch8_block(
     }
 
     // 3b. FiLM: activation_post_film (post-activation). Batched over the block.
-    if mask & M_ACT_POST != 0
+    if mask & FilmBlock::MASK_ACT_POST != 0
         && let Some(ref mut film) = film.activation_post_film
     {
         // SAFETY: AVX2+FMA / NEON build contract; `film_block_apply` validates
@@ -442,7 +431,7 @@ pub unsafe fn layer_forward_ch8_block(
 
     // 5. Layer1x1 residual (skipped on last layer) — isolated scratch buffer.
     if !is_last {
-        let has_l1x1_post = mask & M_L1X1_POST != 0;
+        let has_l1x1_post = mask & FilmBlock::MASK_L1X1_POST != 0;
         let lin = layer_in.as_mut_ptr();
         let l1x1_b_v = _mm256_loadu_ps(l1x1_b.as_ptr());
         let l1x1_w_ptr = l1x1_w.as_ptr();
@@ -817,7 +806,8 @@ pub unsafe fn layer_forward_ch8_block_simdmath<M: SimdMath>(
     // no-Film tail for mixin/activation/head/l1x1. The conv step above used
     // `M::dot_product_8x_f32`; here only the post-conv tail is shared, which
     // is bit-exact (mask == 0 ⇒ no FiLM arithmetic, `use_blending` moot).
-    if film.active_mask() == 0 {
+    let mask = film.active_mask();
+    if mask == 0 {
         // SAFETY: `z_buf[..num_frames*ch]` holds the conv outputs computed
         // above; remaining slices satisfy the `no_film` tail contract
         // (same capacities as the caller-verified inputs).
@@ -842,7 +832,7 @@ pub unsafe fn layer_forward_ch8_block_simdmath<M: SimdMath>(
     // 1b. FiLM: conv_post_film (post-conv, pre-mixin). Batched over the block;
     // `film_block_apply` is the same primitive `layer_forward_ch8_block` uses,
     // so AVX-512 and AVX2 stay bit-identical.
-    if film.active_mask() & (1 << 0) != 0
+    if mask & FilmBlock::MASK_CONV_POST != 0
         && let Some(ref mut film) = film.conv_post_film
     {
         // SAFETY: AVX2 / NEON build contract; `film_block_apply` validates
@@ -859,9 +849,9 @@ pub unsafe fn layer_forward_ch8_block_simdmath<M: SimdMath>(
     }
 
     // 2. Post-conv: mixin (isolated scratch buffer).
-    let has_mixin_pre = film.active_mask() & (1 << 1) != 0;
-    let has_mixin_post = film.active_mask() & (1 << 2) != 0;
-    let has_act_pre = film.active_mask() & (1 << 3) != 0;
+    let has_mixin_pre = mask & FilmBlock::MASK_MIXIN_PRE != 0;
+    let has_mixin_post = mask & FilmBlock::MASK_MIXIN_POST != 0;
+    let has_act_pre = mask & FilmBlock::MASK_ACT_PRE != 0;
     {
         // Contiguous `[nf][ch]` mixin scratch, allocated only when the
         // post-mixin FiLM is active (see `layer_forward_ch8_block`).
@@ -945,7 +935,7 @@ pub unsafe fn layer_forward_ch8_block_simdmath<M: SimdMath>(
     }
 
     // 3b. FiLM: activation_post_film (post-activation). Batched over the block.
-    if film.active_mask() & (1 << 4) != 0
+    if mask & FilmBlock::MASK_ACT_POST != 0
         && let Some(ref mut film) = film.activation_post_film
     {
         // SAFETY: AVX2 / NEON build contract; `film_block_apply` validates lengths.
@@ -982,7 +972,7 @@ pub unsafe fn layer_forward_ch8_block_simdmath<M: SimdMath>(
 
     // 5. Layer1x1 residual (skipped on last layer) — isolated scratch buffer.
     if !is_last {
-        let has_l1x1_post = film.active_mask() & (1 << 5) != 0;
+        let has_l1x1_post = mask & FilmBlock::MASK_L1X1_POST != 0;
         let lin = layer_in.as_mut_ptr();
         let l1x1_b_v = _mm256_loadu_ps(l1x1_b.as_ptr());
         let l1x1_w_ptr = l1x1_w.as_ptr();

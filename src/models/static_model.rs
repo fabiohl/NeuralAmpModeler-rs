@@ -174,8 +174,6 @@ impl StaticModel {
             Self::Lstm1x40(m) => m.process_scalar(input, output),
             Self::Lstm2x24(m) => m.process_scalar(input, output),
             Self::LstmDyn(m) => m.process_scalar(input, output),
-            Self::ConvNet(m) => m.process(input, output),
-            Self::WavenetA2Cascade(m) => m.process(input, output),
             other => other.process(input, output),
         }
     }

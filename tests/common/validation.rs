@@ -21,7 +21,6 @@ thread_local! {
 
 thread_local! {
     static METRIC_MODEL: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
-    static METRIC_MODE: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
     static METRIC_KIND: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
     // Per-thread override for the JSONL metric sink. When set, the current
     // thread's `report_dsp_fidelity*` appends to this path instead of reading
@@ -38,18 +37,6 @@ thread_local! {
 pub fn set_metric_model(model: String) {
     METRIC_MODEL.with(|c| {
         *c.borrow_mut() = Some(model);
-    });
-}
-
-pub fn set_metric_mode(mode: String) {
-    METRIC_MODE.with(|c| {
-        *c.borrow_mut() = Some(mode);
-    });
-}
-
-pub fn set_metric_kind(kind: String) {
-    METRIC_KIND.with(|c| {
-        *c.borrow_mut() = Some(kind);
     });
 }
 

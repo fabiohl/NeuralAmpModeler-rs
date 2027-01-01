@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
 
 // Scalar reference implementations mirror SIMD function signatures.
-#![allow(unsafe_op_in_unsafe_fn, clippy::too_many_arguments)]
+#![allow(unsafe_op_in_unsafe_fn)]
 
 //! Scalar Reference Implementations for DSP math kernels.
 //!

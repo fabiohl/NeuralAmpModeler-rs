@@ -66,14 +66,8 @@ impl LstmLike for LstmModelDyn {
     }
 }
 
-// Generic prewarm implementation for LSTM-based models.
-/// Zeros only the input slots, preserving the hidden and cell states
-/// loaded from the NAM file (`_xh` and `_c`), and processes silence for stabilization.
-pub(super) fn lstm_prewarm_common(model: &mut impl LstmLike, num_samples: usize) {
-    // 1. Zero only each layer's input slot, preserving _xh and _c from the file.
-    model.reset_input_slots();
-
-    // 2. Process zero-value samples.
+/// Feeds `num_samples` zero-input frames through `model` in fixed stack chunks.
+fn pump_silence(model: &mut impl LstmLike, num_samples: usize) {
     let in_ch = model.num_input_channels().max(1);
     let out_ch = model.num_output_channels().max(1);
     const BUF_CAP: usize = 1024;
@@ -87,6 +81,17 @@ pub(super) fn lstm_prewarm_common(model: &mut impl LstmLike, num_samples: usize)
         model.process(&zero_in[..n * in_ch], &mut zero_out[..n * out_ch]);
         rem -= n;
     }
+}
+
+// Generic prewarm implementation for LSTM-based models.
+/// Zeros only the input slots, preserving the hidden and cell states
+/// loaded from the NAM file (`_xh` and `_c`), and processes silence for stabilization.
+pub(super) fn lstm_prewarm_common(model: &mut impl LstmLike, num_samples: usize) {
+    // 1. Zero only each layer's input slot, preserving _xh and _c from the file.
+    model.reset_input_slots();
+
+    // 2. Process zero-value samples.
+    pump_silence(model, num_samples);
 }
 
 /// Zero phase of the deferred split stabilization pass for LSTM models.
@@ -114,19 +119,7 @@ pub(super) fn lstm_prewarm_split_step(model: &mut impl LstmLike, samples: usize)
     let pending = *model.prewarm_pending_slot();
     let n = samples.min(pending);
     if n > 0 {
-        let in_ch = model.num_input_channels().max(1);
-        let out_ch = model.num_output_channels().max(1);
-        const BUF_CAP: usize = 1024;
-        let zero_in = [0.0f32; BUF_CAP];
-        let mut zero_out = [0.0f32; BUF_CAP];
-        let chunk_frames = (BUF_CAP / in_ch.max(out_ch)).max(1);
-        let mut rem = n;
-
-        while rem > 0 {
-            let take = rem.min(chunk_frames);
-            model.process(&zero_in[..take * in_ch], &mut zero_out[..take * out_ch]);
-            rem -= take;
-        }
+        pump_silence(model, n);
         *model.prewarm_pending_slot() = pending - n;
     }
     *model.prewarm_pending_slot()

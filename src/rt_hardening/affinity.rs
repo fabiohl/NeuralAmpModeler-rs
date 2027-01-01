@@ -422,6 +422,44 @@ fn bounded_cpu_list(text: &str, path: &str) -> Vec<usize> {
     }
 }
 
+fn compute_housekeeping_cpus(
+    allowed_cpus: &[usize],
+    target: usize,
+    siblings: &[usize],
+) -> Vec<usize> {
+    let housekeeping: Vec<usize> = allowed_cpus
+        .iter()
+        .copied()
+        .filter(|&c| c != target && !siblings.contains(&c))
+        .collect();
+    if housekeeping.is_empty() {
+        allowed_cpus.to_vec()
+    } else {
+        housekeeping
+    }
+}
+
+fn compare_candidates(
+    a: &CpuCoreTopology,
+    b: &CpuCoreTopology,
+    prefer_nohz: bool,
+) -> std::cmp::Ordering {
+    let a_primary = a.smt_siblings.first() == Some(&a.logical_id);
+    let b_primary = b.smt_siblings.first() == Some(&b.logical_id);
+    let base = if prefer_nohz {
+        a.is_nohz_full
+            .cmp(&b.is_nohz_full)
+            .then_with(|| a_primary.cmp(&b_primary))
+            .then_with(|| a.capacity.cmp(&b.capacity))
+    } else {
+        a.capacity
+            .cmp(&b.capacity)
+            .then_with(|| a_primary.cmp(&b_primary))
+    };
+    base.then_with(|| b.irq_count.cmp(&a.irq_count))
+        .then_with(|| a.logical_id.cmp(&b.logical_id))
+}
+
 /// Selects the optimal CPU core given an explicit request and a topology source.
 pub fn select_cpu_with_source<S: SysfsTopologySource>(
     requested_cpu: Option<usize>,
@@ -509,16 +547,7 @@ pub fn select_cpu_with_source<S: SysfsTopologySource>(
             let core_id = target_topo.and_then(|t| t.core_id);
             let siblings = target_topo.map_or_else(|| vec![target], |t| t.smt_siblings.clone());
 
-            let housekeeping_cpus: Vec<usize> = allowed_cpus
-                .iter()
-                .copied()
-                .filter(|&c| c != target && !siblings.contains(&c))
-                .collect();
-            let final_housekeeping = if housekeeping_cpus.is_empty() {
-                allowed_cpus.clone()
-            } else {
-                housekeeping_cpus
-            };
+            let final_housekeeping = compute_housekeeping_cpus(&allowed_cpus, target, &siblings);
 
             let receipt = CpuSelectionReceipt {
                 selected_cpu: target,
@@ -582,27 +611,12 @@ pub fn select_cpu_with_source<S: SysfsTopologySource>(
         .filter(|t| t.is_isolated)
         .collect();
 
-    if let Some(&chosen) = isolated_candidates.iter().max_by(|a, b| {
-        let a_primary = a.smt_siblings.first() == Some(&a.logical_id);
-        let b_primary = b.smt_siblings.first() == Some(&b.logical_id);
-
-        a.is_nohz_full
-            .cmp(&b.is_nohz_full)
-            .then_with(|| a_primary.cmp(&b_primary))
-            .then_with(|| a.capacity.cmp(&b.capacity))
-            .then_with(|| b.irq_count.cmp(&a.irq_count))
-            .then_with(|| a.logical_id.cmp(&b.logical_id))
-    }) {
-        let housekeeping_cpus: Vec<usize> = allowed_cpus
-            .iter()
-            .copied()
-            .filter(|&c| c != chosen.logical_id && !chosen.smt_siblings.contains(&c))
-            .collect();
-        let final_housekeeping = if housekeeping_cpus.is_empty() {
-            allowed_cpus.clone()
-        } else {
-            housekeeping_cpus
-        };
+    if let Some(&chosen) = isolated_candidates
+        .iter()
+        .max_by(|a, b| compare_candidates(a, b, true))
+    {
+        let final_housekeeping =
+            compute_housekeeping_cpus(&allowed_cpus, chosen.logical_id, &chosen.smt_siblings);
 
         let receipt = CpuSelectionReceipt {
             selected_cpu: chosen.logical_id,
@@ -638,29 +652,12 @@ pub fn select_cpu_with_source<S: SysfsTopologySource>(
     let chosen = candidates
         .iter()
         .copied()
-        .max_by(|a, b| {
-            let a_primary = a.smt_siblings.first() == Some(&a.logical_id);
-            let b_primary = b.smt_siblings.first() == Some(&b.logical_id);
-
-            a.capacity
-                .cmp(&b.capacity)
-                .then_with(|| a_primary.cmp(&b_primary))
-                .then_with(|| b.irq_count.cmp(&a.irq_count))
-                .then_with(|| a.logical_id.cmp(&b.logical_id))
-        })
+        .max_by(|a, b| compare_candidates(a, b, false))
         .cloned()
         .unwrap_or_else(|| candidates[0].clone());
 
-    let housekeeping_cpus: Vec<usize> = allowed_cpus
-        .iter()
-        .copied()
-        .filter(|&c| c != chosen.logical_id && !chosen.smt_siblings.contains(&c))
-        .collect();
-    let final_housekeeping = if housekeeping_cpus.is_empty() {
-        allowed_cpus
-    } else {
-        housekeeping_cpus
-    };
+    let final_housekeeping =
+        compute_housekeeping_cpus(&allowed_cpus, chosen.logical_id, &chosen.smt_siblings);
 
     let receipt = CpuSelectionReceipt {
         selected_cpu: chosen.logical_id,

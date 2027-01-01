@@ -35,6 +35,57 @@ impl super::LinearFftState {
         self.sample_counter = 0;
     }
 
+    /// Accumulates partition 0 (current spectrum) and circular FDL partitions
+    /// `1..K` into `(acc_re, acc_im)` using backend `M`.
+    ///
+    /// # Safety
+    /// Caller must ensure `M`'s target CPU features are available and all
+    /// FFT/FDL/accumulator slices cover `num_partitions * num_bins`.
+    #[inline(always)]
+    unsafe fn accumulate_partitions<M: SimdMath>(&mut self) {
+        let num_bins = self.num_bins;
+        let num_partitions = self.num_partitions;
+
+        // Partition 0 (delays P..2P−1)
+        // SAFETY: caller validated CPU features and `num_bins` buffer extents.
+        unsafe {
+            M::complex_mac_accumulate(
+                &self.h_fdl_re[..num_bins],
+                &self.h_fdl_im[..num_bins],
+                &self.fft_re[..num_bins],
+                &self.fft_im[..num_bins],
+                &mut self.acc_re[..num_bins],
+                &mut self.acc_im[..num_bins],
+            );
+        }
+
+        // Partitions 1..K−1 (delays 2P..K×P) via wrapping decrement counter
+        let mut input_idx = if self.fdl_write_idx == 0 {
+            num_partitions - 1
+        } else {
+            self.fdl_write_idx - 1
+        };
+        for k in 1..num_partitions {
+            let fdl_start = input_idx * num_bins;
+            let h_start = k * num_bins;
+            // SAFETY: caller validated CPU features; `fdl_*` and `h_fdl_*` partitions hold `num_bins`.
+            unsafe {
+                M::complex_mac_accumulate(
+                    &self.h_fdl_re[h_start..h_start + num_bins],
+                    &self.h_fdl_im[h_start..h_start + num_bins],
+                    &self.fdl_re[fdl_start..fdl_start + num_bins],
+                    &self.fdl_im[fdl_start..fdl_start + num_bins],
+                    &mut self.acc_re[..num_bins],
+                    &mut self.acc_im[..num_bins],
+                );
+            }
+            if input_idx == 0 {
+                input_idx = num_partitions;
+            }
+            input_idx -= 1;
+        }
+    }
+
     /// Processes one block of tail convolution using overlap-save FFT.
     ///
     /// `input_window` must be a contiguous slice of the last `2P` input
@@ -116,134 +167,16 @@ impl super::LinearFftState {
         self.acc_im[..num_bins].fill(0.0);
 
         #[cfg(nam_avx512)]
-        {
-            match self.isa {
-                InstructionSet::Avx512 => {
-                    // Partition 0 (delays P..2P−1)
-                    // SAFETY: self.isa guarantees AVX-512 support; all buffers are sized to num_bins.
-                    unsafe {
-                        Avx512Math::complex_mac_accumulate(
-                            &self.h_fdl_re[..num_bins],
-                            &self.h_fdl_im[..num_bins],
-                            &self.fft_re[..num_bins],
-                            &self.fft_im[..num_bins],
-                            &mut self.acc_re[..num_bins],
-                            &mut self.acc_im[..num_bins],
-                        );
-                    }
-
-                    // Partitions 1..K−1 (delays 2P..K×P) via wrapping decrement counter
-                    let mut input_idx = if self.fdl_write_idx == 0 {
-                        num_partitions - 1
-                    } else {
-                        self.fdl_write_idx - 1
-                    };
-                    for k in 1..num_partitions {
-                        let fdl_start = input_idx * num_bins;
-                        let h_start = k * num_bins;
-                        // SAFETY: self.isa guarantees AVX-512 support; fdl and h_fdl partitions have length num_bins.
-                        unsafe {
-                            Avx512Math::complex_mac_accumulate(
-                                &self.h_fdl_re[h_start..h_start + num_bins],
-                                &self.h_fdl_im[h_start..h_start + num_bins],
-                                &self.fdl_re[fdl_start..fdl_start + num_bins],
-                                &self.fdl_im[fdl_start..fdl_start + num_bins],
-                                &mut self.acc_re[..num_bins],
-                                &mut self.acc_im[..num_bins],
-                            );
-                        }
-                        if input_idx == 0 {
-                            input_idx = num_partitions;
-                        }
-                        input_idx -= 1;
-                    }
-                }
-                InstructionSet::Avx2 => {
-                    // Partition 0 (delays P..2P−1)
-                    // SAFETY: x86-64-v3 baseline guarantees AVX2 support; all buffers are sized to num_bins.
-                    unsafe {
-                        Avx2Math::complex_mac_accumulate(
-                            &self.h_fdl_re[..num_bins],
-                            &self.h_fdl_im[..num_bins],
-                            &self.fft_re[..num_bins],
-                            &self.fft_im[..num_bins],
-                            &mut self.acc_re[..num_bins],
-                            &mut self.acc_im[..num_bins],
-                        );
-                    }
-
-                    // Partitions 1..K−1 (delays 2P..K×P) via wrapping decrement counter
-                    let mut input_idx = if self.fdl_write_idx == 0 {
-                        num_partitions - 1
-                    } else {
-                        self.fdl_write_idx - 1
-                    };
-                    for k in 1..num_partitions {
-                        let fdl_start = input_idx * num_bins;
-                        let h_start = k * num_bins;
-                        // SAFETY: x86-64-v3 baseline guarantees AVX2 support; fdl and h_fdl partitions have length num_bins.
-                        unsafe {
-                            Avx2Math::complex_mac_accumulate(
-                                &self.h_fdl_re[h_start..h_start + num_bins],
-                                &self.h_fdl_im[h_start..h_start + num_bins],
-                                &self.fdl_re[fdl_start..fdl_start + num_bins],
-                                &self.fdl_im[fdl_start..fdl_start + num_bins],
-                                &mut self.acc_re[..num_bins],
-                                &mut self.acc_im[..num_bins],
-                            );
-                        }
-                        if input_idx == 0 {
-                            input_idx = num_partitions;
-                        }
-                        input_idx -= 1;
-                    }
-                }
-            }
+        match self.isa {
+            // SAFETY: self.isa guarantees AVX-512 support; all buffers are sized to num_bins.
+            InstructionSet::Avx512 => unsafe { self.accumulate_partitions::<Avx512Math>() },
+            // SAFETY: x86-64-v3 / NEON baseline guarantees Avx2Math support; all buffers are sized to num_bins.
+            InstructionSet::Avx2 => unsafe { self.accumulate_partitions::<Avx2Math>() },
         }
         #[cfg(not(nam_avx512))]
-        {
-            // SAFETY: all slices have length num_bins, guaranteed by construction.
-            // Baseline x86-64-v3 (Avx2Math) used directly without runtime branching.
-            // ISA was captured at construction time; hoisted outside partition loop.
-
-            // Partition 0 (delays P..2P−1)
-            // SAFETY: x86-64-v3 baseline guarantees AVX2 support; all buffers are sized to num_bins.
-            unsafe {
-                Avx2Math::complex_mac_accumulate(
-                    &self.h_fdl_re[..num_bins],
-                    &self.h_fdl_im[..num_bins],
-                    &self.fft_re[..num_bins],
-                    &self.fft_im[..num_bins],
-                    &mut self.acc_re[..num_bins],
-                    &mut self.acc_im[..num_bins],
-                );
-            }
-
-            // Partitions 1..K−1 (delays 2P..K×P) via wrapping decrement counter
-            let mut input_idx = if self.fdl_write_idx == 0 {
-                num_partitions - 1
-            } else {
-                self.fdl_write_idx - 1
-            };
-            for k in 1..num_partitions {
-                let fdl_start = input_idx * num_bins;
-                let h_start = k * num_bins;
-                // SAFETY: x86-64-v3 baseline guarantees AVX2 support; fdl and h_fdl partitions have length num_bins.
-                unsafe {
-                    Avx2Math::complex_mac_accumulate(
-                        &self.h_fdl_re[h_start..h_start + num_bins],
-                        &self.h_fdl_im[h_start..h_start + num_bins],
-                        &self.fdl_re[fdl_start..fdl_start + num_bins],
-                        &self.fdl_im[fdl_start..fdl_start + num_bins],
-                        &mut self.acc_re[..num_bins],
-                        &mut self.acc_im[..num_bins],
-                    );
-                }
-                if input_idx == 0 {
-                    input_idx = num_partitions;
-                }
-                input_idx -= 1;
-            }
+        // SAFETY: x86-64-v3 / NEON baseline guarantees Avx2Math support; all buffers are sized to num_bins.
+        unsafe {
+            self.accumulate_partitions::<Avx2Math>();
         }
 
         // ── Step 3: Store new input spectrum in FDL ──

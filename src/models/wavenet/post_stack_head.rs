@@ -281,19 +281,13 @@ impl PostStackHead {
     /// Loads the first stage convolution weights from a flat f32 slice
     /// (legacy single-stage path).
     pub fn set_weights(&mut self, weights: &[f32]) {
-        if let Some(stage) = self.stages.first_mut() {
-            let len = stage.conv.weights.len().min(weights.len());
-            stage.conv.weights[..len].copy_from_slice(&weights[..len]);
-        }
+        self.set_stage_weights(0, weights);
     }
 
     /// Loads the first stage convolution bias from a flat f32 slice (legacy
     /// single-stage path).
     pub fn set_bias(&mut self, bias: &[f32]) {
-        if let Some(stage) = self.stages.first_mut() {
-            let len = stage.conv.bias.len().min(bias.len());
-            stage.conv.bias[..len].copy_from_slice(&bias[..len]);
-        }
+        self.set_stage_bias(0, bias);
     }
 
     /// Loads one stage's interleaved-4 convolution weights.
@@ -459,9 +453,6 @@ impl PostStackHead {
     /// Public prewarm wrapper with SIMD dispatch.
     #[cold]
     pub fn prewarm(&mut self) {
-        // SAFETY: `dispatch_simd!` dispatches on runtime CPUID feature checks
-        // to a matching `#[target_feature]` backend `M`; the prewarm only
-        // touches the head's own state buffers.
         self.prewarm_with_input(&[], 1.0);
     }
 

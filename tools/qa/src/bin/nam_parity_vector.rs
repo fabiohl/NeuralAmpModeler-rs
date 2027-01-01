@@ -210,7 +210,7 @@ fn cmd_generate(args: &[String]) -> ExitCode {
     let model_json = match std::str::from_utf8(&model_bytes) {
         Ok(s) => s,
         Err(e) => {
-            eprintln!("Erro ao decodificar JSON do modelo: {e}");
+            eprintln!("Failed to decode model JSON as UTF-8: {e}");
             return ExitCode::from(2);
         }
     };
@@ -218,7 +218,7 @@ fn cmd_generate(args: &[String]) -> ExitCode {
     let model_data = match parse_nam_json(model_json) {
         Ok(d) => d,
         Err(e) => {
-            eprintln!("Erro ao parsear modelo NAM: {e}");
+            eprintln!("Failed to parse NAM model: {e}");
             return ExitCode::from(2);
         }
     };
@@ -226,7 +226,7 @@ fn cmd_generate(args: &[String]) -> ExitCode {
     let mut model = match build_model(&model_data) {
         Ok(m) => m,
         Err(e) => {
-            eprintln!("Erro ao instanciar motor DSP do modelo: {e}");
+            eprintln!("Failed to instantiate model DSP engine: {e}");
             return ExitCode::from(2);
         }
     };

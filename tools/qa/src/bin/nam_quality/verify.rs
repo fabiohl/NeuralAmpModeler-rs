@@ -15,19 +15,12 @@ use neural_amp_modeler_rs::testing::qa::render::{
     RenderStyle, parse_quality_report_file, render_quality_report,
 };
 use neural_amp_modeler_rs::testing::qa::verify::{
-    FidelityOutcome, FidelityVerdict, MalformedReason, Metric as MetricId, MetricOutcome,
-    PROVENANCE_PHASE, PerfResult, PerformanceVerdict, ProvenanceVerdict, VerifyOutcome,
-    parse_verify_report_file, verify_contract,
+    FidelityOutcome, FidelityVerdict, MANDATORY_FIDELITY_PHASES, MalformedReason,
+    Metric as MetricId, MetricOutcome, PROVENANCE_PHASE, PerfResult, PerformanceVerdict,
+    ProvenanceVerdict, VerifyOutcome, parse_verify_report_file, verify_contract,
 };
 
 use crate::cli::{HELP_REQUEST, parse_flags, required, run_error, usage_error};
-
-/// Mandatory fidelity phases of the dashboard suite — a FAIL here refuses
-/// `save` and fails the fidelity domain of `verify`. This is deliberately a
-/// subset of the long-suite [`neural_amp_modeler_rs::testing::receipt::FIDELITY_PHASE_IDS`]:
-/// the two suites cover different phase rosters, so the identifiers are not
-/// interchangeable.
-const FIDELITY_PHASES: [&str; 3] = ["golden_vectors", "reference_oracle_f64", "quick_parity"];
 
 pub(crate) fn cmd_verify(args: &[String]) {
     let flags = match parse_flags(
@@ -119,7 +112,7 @@ fn render_outcome(
     for phase in &report.phases {
         out.push_str(&format!("  phase {}: {}\n", phase.phase_id, phase.status));
     }
-    for phase_id in FIDELITY_PHASES {
+    for phase_id in MANDATORY_FIDELITY_PHASES {
         let status = report
             .phases
             .iter()
@@ -142,9 +135,10 @@ fn render_outcome(
             .map(|p| p.status.as_str())
             .unwrap_or("NOT_RUN");
         let historical_mandatory_fail =
-            FIDELITY_PHASES.contains(&phase.phase_id.as_str()) && latest_status == "PASS";
+            MANDATORY_FIDELITY_PHASES.contains(&phase.phase_id.as_str()) && latest_status == "PASS";
         if phase.status == "FAIL"
-            && (!FIDELITY_PHASES.contains(&phase.phase_id.as_str()) || historical_mandatory_fail)
+            && (!MANDATORY_FIDELITY_PHASES.contains(&phase.phase_id.as_str())
+                || historical_mandatory_fail)
             && phase.phase_id != "regression_gate"
             && phase.phase_id != PROVENANCE_PHASE
         {

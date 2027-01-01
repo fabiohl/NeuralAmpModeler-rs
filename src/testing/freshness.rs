@@ -14,13 +14,13 @@
 use std::collections::HashSet;
 use std::fmt;
 use std::fs;
-use std::io::{self, Read};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::str::FromStr;
 use std::time::SystemTime;
 
-use sha2::{Digest, Sha256};
+use super::catalog::compute_sha256_file as sha256_file;
 
 /// Gating mode for the freshness check.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -523,25 +523,6 @@ fn check_freshness_manifest(
         toolchain_provenance_ok,
         reason,
     })
-}
-
-/// Compute the SHA-256 hex digest of a file, lower-case.
-fn sha256_file(path: &Path) -> io::Result<String> {
-    let mut file = fs::File::open(path)?;
-    let mut hasher = Sha256::new();
-    let mut buffer = [0u8; 8192];
-    loop {
-        let n = file.read(&mut buffer)?;
-        if n == 0 {
-            break;
-        }
-        hasher.update(&buffer[..n]);
-    }
-    Ok(hasher
-        .finalize()
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect())
 }
 
 /// Toolchain fingerprint extracted from manifest comments or the current host.

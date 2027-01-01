@@ -170,6 +170,17 @@ pub fn setup_spsc(capacity: usize) -> Result<SpscChannels, SpscSetupError> {
     })
 }
 
+/// Stores `value` into a slot the caller has proven empty, without emitting a
+/// `drop_glue` call for the overwritten `None` on the RT thread.
+#[inline(always)]
+pub(super) fn park_without_drop<T>(slot: &mut Option<T>, value: T) {
+    debug_assert!(
+        slot.is_none(),
+        "parked payload slot must be empty before parking"
+    );
+    std::mem::forget(slot.replace(value));
+}
+
 #[cfg(test)]
 #[path = "spsc_test.rs"]
 mod spsc_test;

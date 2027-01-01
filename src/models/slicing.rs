@@ -679,15 +679,9 @@ pub fn try_slimmable_rebuild_from_pending(
     };
 
     if let Some(targets) = targets {
-        if try_slimmable_rebuild_single(model, &targets, max_buffer_size, on_gc, on_slice_error) {
-            // Success: the replacement model already carries
-            // `pending_slim_channel = None` (cleared in `_single`); nothing
-            // left to consume.
-            true
-        } else {
-            // Failure (or no-op): keep the pending request for retry.
-            false
-        }
+        // On success, the replacement model already clears `pending_slim_channel`;
+        // on failure or no-op, the pending request stays armed for retry.
+        try_slimmable_rebuild_single(model, &targets, max_buffer_size, on_gc, on_slice_error)
     } else {
         false
     }

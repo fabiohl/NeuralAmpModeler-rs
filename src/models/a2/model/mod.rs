@@ -33,6 +33,37 @@ use crate::models::a2::params::{
 #[cfg(test)]
 use crate::models::wavenet::common::WAVENET_MAX_NUM_FRAMES;
 
+/// Expands `dsp_ch` condition-DSP output channels in-place into `cond_size`
+/// slots per frame (repeating cyclically when `dsp_ch > 1`).
+#[inline(always)]
+pub(crate) fn expand_condition_channels(
+    buf: &mut [f32],
+    nf: usize,
+    dsp_ch: usize,
+    cond_size: usize,
+) {
+    if dsp_ch == 0 || dsp_ch >= cond_size {
+        return;
+    }
+    if dsp_ch == 1 {
+        for f in (0..nf).rev() {
+            let val = buf[f];
+            for c in 0..cond_size {
+                buf[f * cond_size + c] = val;
+            }
+        }
+    } else {
+        for f in (0..nf).rev() {
+            for c in (0..dsp_ch).rev() {
+                buf[f * cond_size + c] = buf[f * dsp_ch + c];
+            }
+            for c in dsp_ch..cond_size {
+                buf[f * cond_size + c] = buf[f * cond_size + (c % dsp_ch)];
+            }
+        }
+    }
+}
+
 /// Computes the receptive field size for the A2 architecture.
 ///
 /// Sum of `(kernel_size - 1) * dilation` across all 23 layers,

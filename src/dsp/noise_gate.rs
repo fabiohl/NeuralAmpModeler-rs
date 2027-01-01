@@ -599,7 +599,6 @@ impl UnifiedNoiseGate {
         let mut gr = m.gr_db;
         let mut hold = m.hold_counter;
         let mut open = m.open;
-        // Sample-by-sample S-curve crossfade ramp during FadingIn / FadingOut transitions.
         let gains = &mut self.gains[..n];
 
         for (i, gain) in gains.iter_mut().enumerate() {
@@ -746,7 +745,6 @@ impl UnifiedNoiseGate {
         // Sample-by-sample S-curve crossfade ramp during FadingIn / FadingOut transitions.
         let gains = &mut self.gains[..n];
         for gain in gains.iter_mut() {
-            // Block-level FSM transitions; Closed saturates up to cleanup_samples to arm just_reopened state resets.
             match self.eco.phase {
                 EcoPhase::Open => {
                     self.eco.open_mult = 1.0;

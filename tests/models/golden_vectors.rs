@@ -34,7 +34,6 @@ use common::*;
 
 fn gv_metric(label: &str) {
     set_metric_model(format!("{label} @48000 Live"));
-    set_metric_mode("Live".to_string());
 }
 
 /// Runs a v2 golden test across a specific set of sample rates.
@@ -144,7 +143,6 @@ fn run_v2_golden_test(
         }
 
         set_metric_model(format!("{label} @{sr} (v2) Live"));
-        set_metric_mode("Live".to_string());
 
         let report_label = format!("{label} @ {sr} Hz (v2)");
         if check_lufs_gate {

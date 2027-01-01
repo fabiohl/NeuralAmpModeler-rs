@@ -7,7 +7,6 @@
 //! Shared alignment math and platform backend dispatch for [`MirroredBuffer`].
 
 use super::{MirrorSafe, MirroredBuffer};
-#[cfg(unix)]
 #[cfg(target_os = "linux")]
 use crate::math::common::huge_alloc::HUGE_PAGE_2M;
 use std::marker::PhantomData;

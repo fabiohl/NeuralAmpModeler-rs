@@ -87,7 +87,7 @@ pub use utility::*;
 /// - **Baseline (`x86-64-v3`):** The crate compiles unconditionally with AVX2 + FMA + BMI2
 ///   support. [`Avx2Math`] is the default baseline backend.
 /// - **Upward-only Dispatch:** Runtime CPU feature detection (`SIMD_MATH` via `detect_best_simd`)
-///   checks for AVX-512 (`avx512f` + `avx512vl`). If supported and the `avx512` Cargo feature is enabled,
+///   checks for AVX-512 (`avx512f` + `avx512vl` + `avx512bw` + `avx512dq`). If supported and the `avx512` Cargo feature is enabled,
 ///   [`InstructionSet::Avx512`] is active.
 /// - **Production Inference is `f32`:** Runtime detection never selects a BF16 backend; the
 ///   [`InstructionSet::Avx512`] path runs [`Avx512Math`] (f32) to ensure numerical parity with C++ NAMCore.

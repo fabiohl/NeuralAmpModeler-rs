@@ -7,7 +7,6 @@ use super::WeightCursor;
 use crate::loader::nam_json::{ConvNetFormat, NamModelData, get_convnet_topology};
 use crate::math::common::AlignedVec;
 use crate::models::StaticModel;
-use crate::models::a2::ActivationType;
 use crate::models::convnet::{ConvNetBlock, ConvNetModel, LinearHead};
 use crate::models::wavenet::PostStackHead;
 use crate::models::wavenet::common::WAVENET_MAX_NUM_FRAMES;
@@ -366,19 +365,8 @@ fn build_convnet_layers(
 
         let do_bias = true;
 
-        let layer_opt = data.config.layers.get(i);
-        let activation = match layer_opt
-            .and_then(|l| l.layer_raw.as_ref())
-            .and_then(|raw| raw.get("activation"))
-        {
-            Some(val) => crate::loader::nam_json::try_parse_activation(val)?,
-            None => match layer_opt.and_then(|l| l.activation.as_deref()) {
-                Some(name) => crate::loader::nam_json::try_parse_activation(
-                    &serde_json::Value::String(name.to_string()),
-                )?,
-                None => ActivationType::Tanh,
-            },
-        };
+        let activation =
+            super::wavenet::static_factory::resolve_layer_activation(data.config.layers.get(i))?;
 
         let mut block = ConvNetBlock::new(
             in_ch, out_ch, kernel, dilation, do_bias, activation, alloc_num,

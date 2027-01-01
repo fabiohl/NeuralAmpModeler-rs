@@ -907,8 +907,8 @@ impl LongAuditReceipt {
             return "FAIL";
         }
 
-        if let Some(exp) = expected_run_id.filter(|s| !s.is_empty()) {
-            if !exp.is_empty() && !matched_run_id {
+        if expected_run_id.is_some_and(|s| !s.is_empty()) {
+            if !matched_run_id {
                 return "NOT_RUN";
             }
         } else if !recency_ok {

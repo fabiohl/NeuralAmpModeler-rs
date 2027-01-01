@@ -32,9 +32,7 @@
 //! stores per 16 samples, doubling the store throughput and removing the
 //! scalar write tail.
 
-#[cfg(target_arch = "x86_64")]
-use crate::arch::simd::*;
-#[cfg(target_arch = "aarch64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 use crate::arch::simd::*;
 
 /// Deinterleaves an `x2` oversampled stream into two contiguous phase planes.

@@ -79,7 +79,7 @@ pub(crate) unsafe fn store_8_accums(out: &mut [f32], out_c: usize, r: [f32; 8], 
 /// | Condition                       | Path            | Use case             |
 /// |---------------------------------|-----------------|----------------------|
 /// | `out_n % 16 == 0` or full block | 2×`vmovups ymm` | CH=16 (all lanes)    |
-/// | `out_c + 11 < out_n`            | `ymm` + `xmm`  | CH=12 pad-to-16      |
+/// | `out_c + 12 == out_n`           | `ymm` + `xmm`  | CH=12 pad-to-16      |
 /// | otherwise                       | scalar tail     | other partial widths |
 ///
 /// The 8+4 path (ymm + xmm) completes the
@@ -89,7 +89,7 @@ pub(crate) unsafe fn store_8_accums(out: &mut [f32], out_c: usize, r: [f32; 8], 
 ///
 /// # Safety
 /// `out_c` must be `< out.len()`. On the fast path, `out_c + 15 < out.len()`.
-/// On the 8+4 path, `out_c + 11 < out.len()`.
+/// On the 8+4 path, `out_c + 12 == out_n` (so `out_c + 11 < out.len()`).
 #[inline(always)]
 #[expect(
     clippy::needless_range_loop,

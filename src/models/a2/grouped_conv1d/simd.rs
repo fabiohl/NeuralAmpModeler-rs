@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
 
-// SIMD kernel implementation using specialized parameter lists.
-#![allow(clippy::too_many_arguments)]
-
 //! SIMD (AVX2/FMA, NEON) kernels for grouped dilated causal Conv1D.
 //!
 //! The depthwise kernel reads the tap-major SoA tail (`[kernel][channel]`)
@@ -356,20 +353,7 @@ pub(crate) unsafe fn grouped_conv1d_single_frame_simd(
             let dilation = conv.dilation;
             let num_blocks_per_group = conv.num_blocks_per_group;
 
-            let mut tap_ptrs = [core::ptr::null::<f32>(); MAX_KERNEL];
-            let k_limit = kernel.min(MAX_KERNEL);
-            for (k, tap) in tap_ptrs.iter_mut().enumerate().take(k_limit) {
-                let offset = (dilation as isize) * ((k as isize) + 1 - (kernel as isize));
-                let in_start = ((frame_idx as isize) + offset) as usize * conv.in_ch;
-                // SAFETY: the release asserts above prove the tap base is in bounds.
-                *tap = layer_buffer.as_ptr().add(in_start);
-                let step = dilation * conv.in_ch;
-                if dilation >= 128 {
-                    prefetch_strategy_2stage(*tap, step, k, kernel, dilation);
-                } else {
-                    prefetch_strategy_simple(*tap, step, k, kernel, dilation);
-                }
-            }
+            let tap_ptrs = build_tap_ptrs(layer_buffer, frame_idx, conv.in_ch, kernel, dilation);
 
             let w_ptr = conv.weights.as_ptr();
 

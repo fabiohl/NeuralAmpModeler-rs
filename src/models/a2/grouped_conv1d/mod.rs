@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
 
-// Grouped convolution module using internal helper signatures.
-#![allow(clippy::too_many_arguments)]
-
 //! Grouped dilated causal Conv1D (`groups > 1`) for the A2 architecture.
 //!
 //! FiLM modulation requires `_cond_to_scale_shift` — a `Conv1x1` that maps
@@ -120,6 +117,10 @@ impl A2GroupedConv1d {
     /// would panic the host process in release builds too.
     /// Rejection logging happens at the off-RT loader call site (this file also
     /// hosts the SIMD hot-path kernels, so no `log::` calls are allowed here).
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Public grouped convolution constructor exposes explicit geometry without wrapper struct"
+    )]
     pub fn new(
         raw_weights: &[f32],
         raw_bias: &[f32],
@@ -193,19 +194,14 @@ impl A2GroupedConv1d {
             .ok_or(NamErrorCode::InvalidModelTopology)?;
         let mut weights = AlignedVec::new(total_alloc, 0.0f32)?;
 
-        // Bias contract (R-18):
+        // Bias contract:
         // When `do_bias` is true, `raw_bias` must hold exactly `out_ch` elements.
         // If `raw_bias` is absent/empty or short (`raw_bias.len() < out_ch`), the
         // constructor rejects it with `WeightCountMismatch` before SIMD accesses.
         // When `do_bias` is false, `raw_bias` may be empty (in which case `bias`
         // is safely pre-allocated with `out_ch` zeros for alignment and safe bounds),
         // or hold exactly `out_ch` elements; any non-empty mismatched slice is rejected.
-        let bias = if do_bias {
-            if raw_bias.len() != out_ch {
-                return Err(NamErrorCode::WeightCountMismatch);
-            }
-            AlignedVec::from_vec(raw_bias.to_vec())?
-        } else if raw_bias.is_empty() {
+        let bias = if !do_bias && raw_bias.is_empty() {
             AlignedVec::new(out_ch, 0.0f32)?
         } else {
             if raw_bias.len() != out_ch {
@@ -441,12 +437,9 @@ impl A2GroupedConv1d {
     ///
     /// # Safety
     /// `layer_buffer` must contain valid elements for the dilated tap indices.
-    /// `out_frame` must have length at least `self.out_ch`.
+    /// `out_frame` must have length at least `self.out_ch`, and optional `mixin`
+    /// must satisfy the layer's channel bounds under the active SIMD CPU features.
     #[inline(always)]
-    /// # Safety
-    ///
-    /// Caller must ensure `layer_buffer`, `out_frame`, and optional `mixin` satisfy
-    /// the layer's channel and frame-index bounds and active SIMD CPU features.
     pub unsafe fn process_single_frame(
         &self,
         layer_buffer: &[f32],
@@ -625,6 +618,10 @@ pub(crate) fn make_layer_buffer(buf_frames: usize, in_ch: usize, seed: u32) -> V
 /// Repacks raw NAM JSON `[out_ch][in_ch][kernel]` weights into
 /// grouped-interleaved-4-wide storage plus the optional depthwise SoA tail.
 #[inline]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Internal weight repacker takes pre-validated grouped convolution dimensions directly"
+)]
 fn pack_grouped_weights(
     weights: &mut [f32],
     raw_weights: &[f32],

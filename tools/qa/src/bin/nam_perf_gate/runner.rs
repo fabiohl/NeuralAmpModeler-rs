@@ -88,9 +88,12 @@ impl RunCtx {
             exit(2);
         });
         let is_strict = flags.get_bool("strict");
-        let explicit_flag = flags.get("bench-core");
-        let env_core = env::var("NAM_BENCH_CORE").ok();
-        let explicit_str = explicit_flag.or(env_core.as_deref());
+        let core_raw = crate::cli::bench_core(flags);
+        let explicit_str = if core_raw.is_empty() {
+            None
+        } else {
+            Some(core_raw.as_str())
+        };
         let sysfs = flags.get("sysfs").map(Path::new);
         let resolved_core = resolve_bench_core(explicit_str, sysfs);
 
@@ -196,10 +199,6 @@ fn format_duration_ms(ms: u64) -> String {
         let rem = (ms % 1000) / 100;
         format!("{s}.{rem}s")
     }
-}
-
-fn current_utc_iso() -> String {
-    neural_amp_modeler_rs::common::diagnostics::format::timestamp()
 }
 
 fn locked_cargo_bench(suite: &str, extra_args: &[&str]) -> Command {
@@ -453,7 +452,7 @@ fn run_benchmark_process(
     if let Some(parent) = Path::new(&ctx.log_path).parent() {
         fs::create_dir_all(parent)?;
     }
-    let date_str = current_utc_iso();
+    let date_str = neural_amp_modeler_rs::common::diagnostics::format::timestamp();
     let exe_display = bench_exe
         .map(|p| p.display().to_string())
         .unwrap_or_else(|| format!("cargo bench --bench {}", ctx.suite));

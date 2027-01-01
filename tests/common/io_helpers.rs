@@ -348,6 +348,7 @@ pub static FIXTURE_CATALOG: FixtureCatalog = FixtureCatalog {
         FixtureEntry { name: "golden_a2_example.bin",             origin: FixtureOrigin::DistributedCore,       execution_profile: ExecutionProfile::RequiredLocal,  applicable_oracles: ApplicableOracle::NAMCORE_F32, description: "SlimmableContainer A2 Example v1 golden" },
     ],
 };
+/// Reads a binary golden fixture file produced by `wav_to_golden`.
 ///
 /// Returns `Some((input, expected_output))` or `None` if the file does not exist
 /// or is malformed.
@@ -411,31 +412,6 @@ pub fn read_golden_bin(path: &Path) -> Option<(Vec<f32>, Vec<f32>)> {
 }
 
 /// Writes a `.golden.bin` file with the standard binary format:
-///
-/// ```text
-/// [u32 num_samples LE]
-/// [f32×N input samples LE]
-/// [f32×N expected output LE]
-/// ```
-pub fn write_golden_bin(path: &Path, input: &[f32], output: &[f32]) -> std::io::Result<()> {
-    assert_eq!(
-        input.len(),
-        output.len(),
-        "write_golden_bin: input and output must have same length"
-    );
-    let mut file = std::fs::File::create(path)?;
-    let num_samples = input.len() as u32;
-    file.write_all(&num_samples.to_le_bytes())?;
-    for sample in input {
-        file.write_all(&sample.to_le_bytes())?;
-    }
-    for sample in output {
-        file.write_all(&sample.to_le_bytes())?;
-    }
-    file.flush()?;
-    Ok(())
-}
-
 /// Resolves the path to the `tests/fixtures/` directory.
 ///
 /// Search order:

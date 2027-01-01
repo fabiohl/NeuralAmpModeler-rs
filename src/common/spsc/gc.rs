@@ -397,14 +397,6 @@ impl Default for GcOverflowBuffer {
     }
 }
 
-/// Stores `value` into a slot the caller has proven empty, without emitting a
-/// `drop_glue` call for the overwritten `None` on the RT thread.
-#[inline(always)]
-fn park_without_drop(slot: &mut Option<GcItem>, value: Option<GcItem>) {
-    debug_assert!(slot.is_none(), "park_without_drop requires an empty slot");
-    std::mem::forget(std::mem::replace(slot, value));
-}
-
 #[inline(always)]
 fn flush_gc_parking_lot_inner(
     gc_producer: &mut rtrb::Producer<GcItem>,
@@ -415,7 +407,7 @@ fn flush_gc_parking_lot_inner(
         match gc_producer.push(parked) {
             Ok(()) => {}
             Err(rtrb::PushError::Full(returned)) => {
-                park_without_drop(slot, Some(returned));
+                super::park_without_drop(slot, returned);
                 return true;
             }
         }
@@ -504,14 +496,13 @@ pub fn gc_cascade(
     }
 
     if let Some(i) = item.take() {
-        let mut i_opt = Some(i);
         for slot in parking_lot.iter_mut() {
             if slot.is_none() {
-                park_without_drop(slot, i_opt.take());
+                super::park_without_drop(slot, i);
                 return;
             }
         }
-        item = i_opt;
+        item = Some(i);
     }
 
     if let Some(i) = item.take() {

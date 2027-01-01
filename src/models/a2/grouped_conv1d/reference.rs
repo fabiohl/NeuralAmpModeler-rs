@@ -10,6 +10,10 @@
 ///
 /// Uses the same grouped-interleaved-4-wide weight layout as `A2GroupedConv1d`.
 /// Each weight read uses f64 multiplication + accumulation for maximal precision.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Scalar reference oracle mirrors flat A2GroupedConv1d geometry parameters"
+)]
 pub fn grouped_conv1d_single_frame_ref(
     weights: &[f32],
     bias: &[f32],
@@ -88,6 +92,10 @@ pub fn grouped_conv1d_single_frame_ref(
 }
 
 /// Scalar reference for a block of consecutive frames.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Scalar block reference oracle mirrors flat A2GroupedConv1d geometry parameters"
+)]
 pub fn grouped_conv1d_block_ref(
     weights: &[f32],
     bias: &[f32],

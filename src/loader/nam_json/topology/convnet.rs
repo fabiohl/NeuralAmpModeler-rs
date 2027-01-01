@@ -165,7 +165,7 @@ impl ConvNetTopology {
 /// are missing for both formats.
 /// Returns `Err` with a typed [`TopologyError`] for invalid structural parameters:
 /// - `in_channels % groups != 0` or `channels % groups != 0` (E1316 [`NamErrorCode::InvalidFeatureTopology`])
-/// - Dimension violations, ceilings, zeros (E1300 [`NamErrorCode::InvalidModelTopology`])
+/// - Dimension violations, ceilings, zeros (E1305 [`NamErrorCode::InvalidModelTopology`])
 pub fn get_convnet_topology(data: &NamModelData) -> Result<Option<ConvNetTopology>, TopologyError> {
     if data.architecture != "ConvNet" {
         return Ok(None);

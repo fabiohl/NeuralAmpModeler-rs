@@ -68,19 +68,7 @@ fn read_and_validate_model_bytes(
             super::error::LoadError::Io(e)
         })?;
 
-    if bytes.len() as u64 > MAX_MODEL_BYTES {
-        error!(
-            "[Loader] Model build failed: file='{}', size={} bytes, code={:?} — \
-             model file is too large ({} bytes, max is {} bytes). Please check the file \
-             size and ensure it is a valid NAM model.",
-            path_str,
-            bytes.len(),
-            NamErrorCode::ModelTooLarge,
-            bytes.len(),
-            MAX_MODEL_BYTES
-        );
-        return Err(super::error::LoadError::ModelTooLarge);
-    }
+    validate_bytes_size(&bytes, path_str)?;
     Ok(bytes)
 }
 
@@ -262,6 +250,13 @@ pub fn load_and_build_model_from_bytes(
         .channel_mode(ChannelMode::from_dual_mono(dual_mono))
         .prewarm(options.prewarm)
         .load(sys)
+}
+
+fn nested_invalid_sample_rate(value: Option<f32>) -> nam_json::JsonError {
+    nam_json::JsonError::InvalidSampleRate {
+        value: value.unwrap_or(0.0),
+        reason: "nested declared sample rate must be a positive integer exactly representable as u32",
+    }
 }
 
 fn validate_bytes_size(bytes: &[u8], source_label: &str) -> Result<(), LoadError> {
@@ -563,19 +558,13 @@ fn build_model_pair_from_data(
                 source_label, file_size, e, e
             );
             if e == NamErrorCode::NamJsonInvalidSampleRate {
-                nam_json::JsonError::InvalidSampleRate {
-                    value: model_data.sample_rate.unwrap_or(0.0),
-                    reason: "nested declared sample rate must be a positive integer exactly representable as u32",
-                }
-                .into()
+                nested_invalid_sample_rate(model_data.sample_rate).into()
             } else {
                 // Preserve the typed code (e.g. E1309 SequentialSampleRateMismatch)
                 // instead of collapsing it into a generic build failure.
                 LoadError::InvalidTopology {
                     code: e,
-                    reason: format!(
-                        "effective sample rate resolution failed: {e}"
-                    ),
+                    reason: format!("effective sample rate resolution failed: {e}"),
                 }
             }
         })?;
@@ -742,10 +731,9 @@ fn build_and_prewarm_channel(
             source_label, file_size, code, channel_label, e
         );
         if map_invalid_sample_rate && code == NamErrorCode::NamJsonInvalidSampleRate {
-            LoadFailure::from(LoadError::from(nam_json::JsonError::InvalidSampleRate {
-                value: model_data.sample_rate.unwrap_or(0.0),
-                reason: "nested declared sample rate must be a positive integer exactly representable as u32",
-            }))
+            LoadFailure::from(LoadError::from(nested_invalid_sample_rate(
+                model_data.sample_rate,
+            )))
         } else {
             let legacy = if is_topo {
                 LoadError::InvalidTopology {

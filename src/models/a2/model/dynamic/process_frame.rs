@@ -292,7 +292,7 @@ pub(crate) unsafe fn process_frame_dyn<M: SimdMath, const DO_CONV: bool>(
 /// Mixin accumulate: `z[..z_out_ch] += W · cond` for one frame (no post-mixin FiLM).
 ///
 /// Weights are col-major `[in_pg][out_per_g]` per group (col-major transposition in
-/// `builder.rs`). Each condition channel broadcasts into 8-wide SIMD FMA over the
+/// `build.rs`). Each condition channel broadcasts into 8-wide SIMD FMA over the
 /// contiguous output weights.
 ///
 /// # Safety

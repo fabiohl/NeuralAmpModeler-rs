@@ -79,7 +79,7 @@ impl LinearManyToManyShared {
     /// Constructs a new `LinearManyToManyShared` instance.
     pub fn new(topo: LinearTopology, weights: &[f32], biases: &[f32]) -> std::io::Result<Self> {
         validate_kernel_layout(&topo, weights)?;
-        if !(topo.in_channels == topo.out_channels) {
+        if topo.in_channels != topo.out_channels {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidInput,
                 "Linear N->N engine requires equal input and output channels",

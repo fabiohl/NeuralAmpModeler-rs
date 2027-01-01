@@ -184,6 +184,10 @@ unsafe fn process_block_depthwise_avx2(
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2,fma")]
 #[inline]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "AVX2 depthwise tile kernel takes raw pointers and strides to avoid wrapper indirection"
+)]
 unsafe fn depthwise_tile<const T: usize>(
     buf: *const f32,
     w_ptr: *const f32,
@@ -395,6 +399,10 @@ unsafe fn store_block8(dst: *mut f32, v: __m256, valid0: usize, valid1: usize) {
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2,fma")]
 #[inline]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "AVX2 grouped block kernel takes raw pointers and strides to avoid wrapper indirection"
+)]
 unsafe fn grouped_block_frames<const PAIR: bool>(
     taps: &GroupedTaps,
     buf: *const f32,
@@ -465,6 +473,10 @@ unsafe fn grouped_block_frames<const PAIR: bool>(
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2,fma")]
 #[inline]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "AVX2 grouped tile kernel takes raw pointers and strides to avoid wrapper indirection"
+)]
 unsafe fn grouped_tile<const T: usize, const PAIR: bool>(
     taps: &GroupedTaps,
     buf: *const f32,

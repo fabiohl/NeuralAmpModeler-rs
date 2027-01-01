@@ -5,7 +5,6 @@
 
 use std::collections::HashMap;
 use std::env;
-use std::process::exit;
 
 use neural_amp_modeler_rs::testing::qa::baseline_store::DEFAULT_BASELINE_NAME;
 use neural_amp_modeler_rs::testing::qa::verdict::DEFAULT_NOISE_THRESHOLD;
@@ -27,19 +26,8 @@ pub(crate) fn default_criterion_root() -> String {
 /// Regression phase receipt (bash `REGRESSION_RECEIPT`).
 pub(crate) const DEFAULT_RECEIPT: &str = "target/logs/regression_phase_receipt.jsonl";
 
-/// Status values accepted by `receipt append` (matching the dashboard receipt
-/// schema plus `NOT_VERIFIED`, matching `nam_quality`).
-pub(crate) const RECEIPT_STATUSES: [&str; 6] = [
-    "PASS",
-    "FAIL",
-    "SKIP_CAPABILITY",
-    "SKIP_OPTIONAL_FIXTURE",
-    "NOT_RUN",
-    "NOT_VERIFIED",
-];
-
-/// Sentinel used internally to forward a `--help` request from `parse_flags`.
-pub(crate) const HELP_REQUEST: &str = "__help__";
+pub(crate) use nam_qa::cli::{Flags, HELP_REQUEST, required, run_error};
+pub(crate) use nam_qa::phase_receipt::RECEIPT_STATUSES;
 
 pub(crate) fn print_help() {
     println!("NeuralAmpModeler-rs Performance Gate");
@@ -107,20 +95,6 @@ pub(crate) fn print_help() {
 
 // ── Strict flag parsing (fail-closed: unknown flag ⇒ exit 2) ─────────────────
 
-pub(crate) struct Flags {
-    map: HashMap<String, String>,
-}
-
-impl Flags {
-    pub(crate) fn get(&self, name: &str) -> Option<&str> {
-        self.map.get(name).map(String::as_str)
-    }
-
-    pub(crate) fn get_bool(&self, name: &str) -> bool {
-        self.map.get(name).map(|v| v == "true").unwrap_or(false)
-    }
-}
-
 pub(crate) fn parse_flags(args: &[String], allowed: &[&str]) -> Result<Flags, String> {
     parse_flags_full(args, allowed, &[])
 }
@@ -170,7 +144,7 @@ pub(crate) fn parse_flags_full(
             return Err(format!("unknown flag: --{name}"));
         }
     }
-    Ok(Flags { map })
+    Ok(Flags::new(map))
 }
 
 pub(crate) fn parse_f64(flags: &Flags, name: &str, context: &str) -> Option<f64> {
@@ -187,47 +161,12 @@ pub(crate) fn parse_f64(flags: &Flags, name: &str, context: &str) -> Option<f64>
 }
 
 pub(crate) fn usage_error(context: &str, message: &str) -> ! {
-    eprintln!("{context}: {message}");
-    eprintln!("Run `nam_perf_gate --help` for usage.");
-    exit(2);
-}
-
-pub(crate) fn run_error(message: String) -> ! {
-    eprintln!("ERROR: {message}");
-    exit(1);
-}
-
-pub(crate) fn required<'a>(flags: &'a Flags, name: &str) -> Result<&'a str, String> {
-    flags
-        .get(name)
-        .ok_or_else(|| format!("missing required flag --{name}"))
+    nam_qa::cli::usage_error_for("nam_perf_gate", context, message)
 }
 
 /// Parses a non-negative integer flag value.
-///
-/// Values produced by shell `grep -c` pipelines may carry multiple
-/// lines. The FIRST non-empty, trimmed line must be the plain count — the
-/// embedded newline is tolerated instead of failing the whole gate. A
-/// non-numeric value (including the `file:count` form of a multi-file grep,
-/// which is rejected fail-closed) still fails with a usage error.
 pub(crate) fn parse_u32(flags: &Flags, name: &str, context: &str) -> u32 {
-    match flags.get(name) {
-        None => 0,
-        Some(v) => {
-            let first_line = v
-                .lines()
-                .map(str::trim)
-                .find(|l| !l.is_empty())
-                .unwrap_or("");
-            match first_line.parse() {
-                Ok(n) => n,
-                Err(_) => usage_error(
-                    context,
-                    &format!("--{name} must be a non-negative integer (got '{first_line}')"),
-                ),
-            }
-        }
-    }
+    nam_qa::cli::parse_u32_for("nam_perf_gate", flags, name, context)
 }
 
 /// Parses the verdict noise-band flag (a positive fraction, e.g. `0.05`),

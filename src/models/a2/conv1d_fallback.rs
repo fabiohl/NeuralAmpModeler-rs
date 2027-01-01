@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
 
-// Internal fallback convolution helper retains full signature.
-#![allow(clippy::too_many_arguments)]
-
 //! Scalar reference implementation for the A2 dilated causal Conv1D.
 //!
 //! This is the oracle used in parity tests: every SIMD kernel must produce

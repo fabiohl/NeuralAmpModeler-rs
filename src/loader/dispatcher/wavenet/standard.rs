@@ -39,7 +39,7 @@ use log::info;
 
 /// Builds a `WaveNetModel<CH, K, HEAD>` with sequentially read weights.
 ///
-/// Layout dos pesos (C++ WaveNet.h `SetWeights`):
+/// Weight layout (C++ WaveNet.h `SetWeights`):
 /// ```text
 /// [array1.rechannel] [array1.layers...] [array1.head_rechannel]
 /// [array2.rechannel] [array2.layers...] [array2.head_rechannel]

@@ -537,12 +537,8 @@ pub fn regularized_incomplete_beta(x: f64, a: f64, b: f64) -> f64 {
         return 1.0;
     }
 
-    let bt = if x == 0.0 || x == 1.0 {
-        0.0
-    } else {
-        let ln_beta = ln_gamma(a) + ln_gamma(b) - ln_gamma(a + b);
-        (a * x.ln() + b * (1.0 - x).ln() - ln_beta).exp()
-    };
+    let ln_beta = ln_gamma(a) + ln_gamma(b) - ln_gamma(a + b);
+    let bt = (a * x.ln() + b * (1.0 - x).ln() - ln_beta).exp();
 
     if x < (a + 1.0) / (a + b + 2.0) {
         bt * betacf(a, b, x) / a
@@ -636,14 +632,9 @@ pub fn ln_gamma(z: f64) -> f64 {
 
 /// Probe logical CPU count.
 fn num_cpus() -> u32 {
-    let output = std::process::Command::new("nproc").output();
-    if let Ok(out) = output
-        && let Ok(text) = String::from_utf8(out.stdout)
-        && let Ok(num) = text.trim().parse::<u32>()
-    {
-        return num;
-    }
-    1
+    std::thread::available_parallelism()
+        .map(|n| n.get() as u32)
+        .unwrap_or(1)
 }
 
 /// Probe CPU frequency in MHz.
@@ -681,18 +672,7 @@ fn probe_kernel_version() -> String {
 
 /// Generate UTC ISO-8601 formatted timestamp string.
 fn utc_timestamp_iso8601() -> String {
-    let output = std::process::Command::new("date")
-        .args(["-u", "+%Y-%m-%dT%H:%M:%SZ"])
-        .output();
-    if let Ok(out) = output
-        && let Ok(text) = String::from_utf8(out.stdout)
-    {
-        let trimmed = text.trim();
-        if !trimmed.is_empty() {
-            return trimmed.to_string();
-        }
-    }
-    "1970-01-01T00:00:00Z".to_string()
+    neural_amp_modeler_rs::common::diagnostics::format::timestamp()
 }
 
 /// Prints a formatted audit table to stdout.

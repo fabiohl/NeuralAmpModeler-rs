@@ -13,6 +13,97 @@ use crate::common::diagnostics::NamErrorCode;
 use crate::loader::nam_json::{NamModelData, is_a2_model};
 use crate::models::ModelError;
 
+/// Advances `cursor` by `size` using checked arithmetic.
+fn advance_cursor(cursor: usize, size: usize, label: &str) -> Result<usize, ModelError> {
+    cursor.checked_add(size).ok_or_else(|| {
+        ModelError::new(
+            NamErrorCode::ModelBuildFailed,
+            format!("Cursor overflow after {label}"),
+        )
+    })
+}
+
+/// Copies a raw `[size]` slice from `weights[cursor..]` into `out_weights`.
+fn push_raw_slice(
+    weights: &[f32],
+    cursor: &mut usize,
+    size: usize,
+    out_weights: &mut Vec<f32>,
+    label: &str,
+) -> Result<(), ModelError> {
+    ensure_capacity(weights, *cursor, size, label.to_string())?;
+    out_weights.extend_from_slice(&weights[*cursor..*cursor + size]);
+    *cursor = advance_cursor(*cursor, size, label)?;
+    Ok(())
+}
+
+/// Transposes a row-major `[out_ch][in_ch]` matrix to `[in_ch][out_ch]` and appends it.
+fn push_transposed_dense(
+    weights: &[f32],
+    cursor: &mut usize,
+    out_ch: usize,
+    in_ch: usize,
+    out_weights: &mut Vec<f32>,
+    label: &str,
+) -> Result<(), ModelError> {
+    let size = out_ch.checked_mul(in_ch).ok_or_else(|| {
+        ModelError::new(
+            NamErrorCode::ModelBuildFailed,
+            format!("{label} size overflow"),
+        )
+    })?;
+    ensure_capacity(weights, *cursor, size, label.to_string())?;
+    let raw = &weights[*cursor..*cursor + size];
+    for in_c in 0..in_ch {
+        for out_c in 0..out_ch {
+            out_weights.push(raw[out_c * in_ch + in_c]);
+        }
+    }
+    *cursor = advance_cursor(*cursor, size, label)?;
+    Ok(())
+}
+
+/// Reorders a Conv1D tensor `[out_ch][in_ch][kernel]` into Interleaved-4
+/// `[block][tap][in_ch][4]` blocks (zero-padded to multiples of 4 outputs).
+fn push_interleaved4_conv(
+    weights: &[f32],
+    cursor: &mut usize,
+    out_ch: usize,
+    in_ch: usize,
+    kernel: usize,
+    out_weights: &mut Vec<f32>,
+    label: &str,
+) -> Result<(), ModelError> {
+    let size = out_ch
+        .checked_mul(in_ch)
+        .and_then(|x| x.checked_mul(kernel))
+        .ok_or_else(|| {
+            ModelError::new(
+                NamErrorCode::ModelBuildFailed,
+                format!("{label} size overflow"),
+            )
+        })?;
+    ensure_capacity(weights, *cursor, size, label.to_string())?;
+    let raw = &weights[*cursor..*cursor + size];
+    let num_blocks = out_ch.div_ceil(4);
+    for b in 0..num_blocks {
+        for ki in 0..kernel {
+            for in_c in 0..in_ch {
+                for lane in 0..4 {
+                    let out_c = b * 4 + lane;
+                    if out_c < out_ch {
+                        out_weights.push(raw[(out_c * in_ch + in_c) * kernel + ki]);
+                    } else {
+                        out_weights.push(0.0);
+                    }
+                }
+            }
+        }
+    }
+    *cursor = advance_cursor(*cursor, size, label)?;
+    Ok(())
+}
+
 /// Transposes WaveNet weight tensors into Interleaved-4 memory layout.
 ///
 /// In standard `.nam` JSON files, Conv1D weights are serialized in PyTorch row-major format
@@ -110,155 +201,58 @@ pub fn transpose_wavenet_interleaved4(data: &NamModelData) -> Result<Vec<f32>, M
             ch
         };
 
-        // 1. Rechannel projection: Transposes [Output Channels][Input Channels] -> [Input][Output].
-        let size = ch.checked_mul(in_ch).ok_or_else(|| {
-            ModelError::new(
-                NamErrorCode::ModelBuildFailed,
-                format!("Rechannel weights size overflow in layer {li}"),
-            )
-        })?;
-        ensure_capacity(
+        // 1. Rechannel projection: [OUT][IN] -> [IN][OUT].
+        push_transposed_dense(
             &data.weights,
-            cursor,
-            size,
-            format!("Array {li} Rechannel Weights"),
+            &mut cursor,
+            ch,
+            in_ch,
+            &mut out_weights,
+            &format!("Array {li} Rechannel Weights"),
         )?;
-        let raw = &data.weights[cursor..cursor + size];
-        for in_c in 0..in_ch {
-            for out_c in 0..ch {
-                out_weights.push(raw[out_c * in_ch + in_c]);
-            }
-        }
-        cursor = cursor.checked_add(size).ok_or_else(|| {
-            ModelError::new(
-                NamErrorCode::ModelBuildFailed,
-                format!("Cursor overflow after rechannel weights in layer {li}"),
-            )
-        })?;
 
         // 2. Dilated Conv1D Layers & Interleaved-4 Reordering
         for (di, _) in dilations.iter().enumerate() {
             let k = layer_ks[di];
-            // Re-indexes Conv1D weights into Interleaved-4 channel blocks (4-wide SIMD vectors).
-            let size = conv_out_ch
-                .checked_mul(ch)
-                .and_then(|x| x.checked_mul(k))
-                .ok_or_else(|| {
-                    ModelError::new(
-                        NamErrorCode::ModelBuildFailed,
-                        format!("Conv1D weights size overflow in layer {li} dilation {di}"),
-                    )
-                })?;
-            ensure_capacity(
+            push_interleaved4_conv(
                 &data.weights,
-                cursor,
-                size,
-                format!("Array {li} Layer {di} Conv1D Weights"),
-            )?;
-            let raw = &data.weights[cursor..cursor + size];
-            let num_blocks = conv_out_ch.div_ceil(4);
-            for b in 0..num_blocks {
-                for ki in 0..k {
-                    for in_c in 0..ch {
-                        for lane in 0..4 {
-                            let out_c = b * 4 + lane;
-                            if out_c < conv_out_ch {
-                                out_weights.push(raw[(out_c * ch + in_c) * k + ki]);
-                            } else {
-                                out_weights.push(0.0);
-                            }
-                        }
-                    }
-                }
-            }
-            cursor = cursor.checked_add(size).ok_or_else(|| {
-                ModelError::new(
-                    NamErrorCode::ModelBuildFailed,
-                    format!("Cursor overflow after Conv1D weights in layer {li} dilation {di}"),
-                )
-            })?;
-
-            // Conv1D filter additive bias vector.
-            ensure_capacity(
-                &data.weights,
-                cursor,
+                &mut cursor,
                 conv_out_ch,
-                format!("Array {li} Layer {di} Conv1D Bias"),
-            )?;
-            out_weights.extend_from_slice(&data.weights[cursor..cursor + conv_out_ch]);
-            cursor = cursor.checked_add(conv_out_ch).ok_or_else(|| {
-                ModelError::new(
-                    NamErrorCode::ModelBuildFailed,
-                    format!("Cursor overflow after Conv1D bias in layer {li} dilation {di}"),
-                )
-            })?;
-
-            // Input Mixin projection: Linear mapping from conditioning state to channel dimension.
-            let size = ch.checked_mul(cond_ch).ok_or_else(|| {
-                ModelError::new(
-                    NamErrorCode::ModelBuildFailed,
-                    format!("Input Mixin weights size overflow in layer {li} dilation {di}"),
-                )
-            })?;
-            ensure_capacity(
-                &data.weights,
-                cursor,
-                size,
-                format!("Array {li} Layer {di} Input Mixin Weights"),
-            )?;
-            let raw = &data.weights[cursor..cursor + size];
-            for in_c in 0..cond_ch {
-                for out_c in 0..ch {
-                    out_weights.push(raw[out_c * cond_ch + in_c]);
-                }
-            }
-            cursor = cursor.checked_add(size).ok_or_else(|| {
-                ModelError::new(
-                    NamErrorCode::ModelBuildFailed,
-                    format!("Cursor overflow after Input Mixin in layer {li} dilation {di}"),
-                )
-            })?;
-
-            // 1x1 Pointwise Convolution: Linear channel-mixing matrix across residual features.
-            let size = ch.checked_mul(ch).ok_or_else(|| {
-                ModelError::new(
-                    NamErrorCode::ModelBuildFailed,
-                    format!("1x1 weights size overflow in layer {li} dilation {di}"),
-                )
-            })?;
-            ensure_capacity(
-                &data.weights,
-                cursor,
-                size,
-                format!("Array {li} Layer {di} 1x1 Weights"),
-            )?;
-            let raw = &data.weights[cursor..cursor + size];
-            for in_c in 0..ch {
-                for out_c in 0..ch {
-                    out_weights.push(raw[out_c * ch + in_c]);
-                }
-            }
-            cursor = cursor.checked_add(size).ok_or_else(|| {
-                ModelError::new(
-                    NamErrorCode::ModelBuildFailed,
-                    format!("Cursor overflow after 1x1 weights in layer {li} dilation {di}"),
-                )
-            })?;
-
-            // 1x1 Pointwise Convolution additive bias vector.
-            ensure_capacity(
-                &data.weights,
-                cursor,
                 ch,
-                format!("Array {li} Layer {di} 1x1 Bias"),
+                k,
+                &mut out_weights,
+                &format!("Array {li} Layer {di} Conv1D Weights"),
             )?;
-            out_weights.extend_from_slice(&data.weights[cursor..cursor + ch]);
-            cursor = cursor.checked_add(ch).ok_or_else(|| {
-                ModelError::new(
-                    NamErrorCode::ModelBuildFailed,
-                    format!("Cursor overflow after 1x1 bias in layer {li} dilation {di}"),
-                )
-            })?;
+            push_raw_slice(
+                &data.weights,
+                &mut cursor,
+                conv_out_ch,
+                &mut out_weights,
+                &format!("Array {li} Layer {di} Conv1D Bias"),
+            )?;
+            push_transposed_dense(
+                &data.weights,
+                &mut cursor,
+                ch,
+                cond_ch,
+                &mut out_weights,
+                &format!("Array {li} Layer {di} Input Mixin Weights"),
+            )?;
+            push_transposed_dense(
+                &data.weights,
+                &mut cursor,
+                ch,
+                ch,
+                &mut out_weights,
+                &format!("Array {li} Layer {di} 1x1 Weights"),
+            )?;
+            push_raw_slice(
+                &data.weights,
+                &mut cursor,
+                ch,
+                &mut out_weights,
+                &format!("Array {li} Layer {di} 1x1 Bias"),
+            )?;
         }
 
         // 3. Head Rechannel projection.
@@ -280,88 +274,36 @@ pub fn transpose_wavenet_interleaved4(data: &NamModelData) -> Result<Vec<f32>, M
             ));
         }
         if head_k == 1 && head_dilation == 1 {
-            // Dense head projection: [OUT][IN] -> [IN][OUT].
-            let size = head_ch.checked_mul(ch).ok_or_else(|| {
-                ModelError::new(
-                    NamErrorCode::ModelBuildFailed,
-                    format!("Head Rechannel weights size overflow in layer {li}"),
-                )
-            })?;
-            ensure_capacity(
+            push_transposed_dense(
                 &data.weights,
-                cursor,
-                size,
-                format!("Array {li} Head Rechannel Weights"),
+                &mut cursor,
+                head_ch,
+                ch,
+                &mut out_weights,
+                &format!("Array {li} Head Rechannel Weights"),
             )?;
-            let raw = &data.weights[cursor..cursor + size];
-            for in_c in 0..ch {
-                for out_c in 0..head_ch {
-                    out_weights.push(raw[out_c * ch + in_c]);
-                }
-            }
-            cursor = cursor.checked_add(size).ok_or_else(|| {
-                ModelError::new(
-                    NamErrorCode::ModelBuildFailed,
-                    format!("Cursor overflow after Head Rechannel weights in layer {li}"),
-                )
-            })?;
         } else {
-            // Conv1D head: [OUT][IN][K] -> Interleaved-4 `[block, tap, in, lane]`.
-            let size = head_ch
-                .checked_mul(ch)
-                .and_then(|x| x.checked_mul(head_k))
-                .ok_or_else(|| {
-                    ModelError::new(
-                        NamErrorCode::ModelBuildFailed,
-                        format!("Head Conv1D weights size overflow in layer {li}"),
-                    )
-                })?;
-            ensure_capacity(
+            push_interleaved4_conv(
                 &data.weights,
-                cursor,
-                size,
-                format!("Array {li} Head Conv1D Weights"),
+                &mut cursor,
+                head_ch,
+                ch,
+                head_k,
+                &mut out_weights,
+                &format!("Array {li} Head Conv1D Weights"),
             )?;
-            let raw = &data.weights[cursor..cursor + size];
-            let num_blocks = head_ch.div_ceil(4);
-            for b in 0..num_blocks {
-                for ki in 0..head_k {
-                    for in_c in 0..ch {
-                        for lane in 0..4 {
-                            let out_c = b * 4 + lane;
-                            if out_c < head_ch {
-                                out_weights.push(raw[(out_c * ch + in_c) * head_k + ki]);
-                            } else {
-                                out_weights.push(0.0);
-                            }
-                        }
-                    }
-                }
-            }
-            cursor = cursor.checked_add(size).ok_or_else(|| {
-                ModelError::new(
-                    NamErrorCode::ModelBuildFailed,
-                    format!("Cursor overflow after Head Conv1D weights in layer {li}"),
-                )
-            })?;
         }
 
         // Head Rechannel additive bias vector (defaults to true only on the last layer array).
         let is_last_layer = li + 1 == data.config.layers.len();
         if layer_cfg.head_bias.unwrap_or(is_last_layer) {
-            ensure_capacity(
+            push_raw_slice(
                 &data.weights,
-                cursor,
+                &mut cursor,
                 head_ch,
-                format!("Array {li} Head Rechannel Bias"),
+                &mut out_weights,
+                &format!("Array {li} Head Rechannel Bias"),
             )?;
-            out_weights.extend_from_slice(&data.weights[cursor..cursor + head_ch]);
-            cursor = cursor.checked_add(head_ch).ok_or_else(|| {
-                ModelError::new(
-                    NamErrorCode::ModelBuildFailed,
-                    format!("Cursor overflow after Head Rechannel bias in layer {li}"),
-                )
-            })?;
         }
     }
 

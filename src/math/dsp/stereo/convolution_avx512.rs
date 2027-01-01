@@ -7,9 +7,6 @@
 //! points using 512-bit SIMD intrinsics for double the throughput per iteration
 //! compared to the AVX2 path.
 
-// Architecture-specific AVX-512 convolution helpers and parameter lists.
-#![allow(clippy::too_many_arguments)]
-
 use crate::math::dsp::stereo::conv_kernels::impl_convolve_mono;
 use crate::math::dsp::stereo::conv_kernels::impl_convolve_mono_dual;
 use crate::math::dsp::stereo::conv_kernels::impl_convolve_stereo;

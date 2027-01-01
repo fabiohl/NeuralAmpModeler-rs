@@ -298,7 +298,7 @@ impl PlanarRoute {
             return Ok(0);
         }
 
-        // Direct 1x path: dual-mono stereo if model_r is present, otherwise model_l on L + dry passthru on R.
+        // Direct 1x path: pass caller planes directly without oversampling.
         if self.os_factor == OversampleFactor::Off {
             for (slot, plane) in self.in_ptrs.iter_mut().zip(inputs[..in_ch].iter()) {
                 *slot = plane.as_ptr() as usize;
@@ -413,7 +413,7 @@ impl PlanarRoute {
             return Ok(0);
         }
 
-        // Direct 1x path: dual-mono stereo if model_r is present, otherwise model_l on L + dry passthru on R.
+        // Direct 1x path: process caller planes in-place without oversampling.
         if self.os_factor == OversampleFactor::Off {
             for (slot, plane) in self.in_ptrs.iter_mut().zip(planes[..in_ch].iter()) {
                 *slot = plane.as_ptr() as usize;
@@ -613,17 +613,7 @@ impl PlanarRoute {
         if process_mono {
             passthru(&out_l[..frames], &mut out_r[..frames]);
         } else if let Some(mr) = model_r {
-            if self.os_in_engines.len() < 2
-                || self.os_out_engines.len() < 2
-                || self.os_in_planes.len() < 2
-                || self.os_out_planes.len() < 2
-            {
-                out_r.fill(0.0);
-                if let Some(s) = rt_status {
-                    s.set_flag(RT_STATUS_HOST_CONTRACT_VIOLATION);
-                }
-                return Err(NamErrorCode::HostFormatContractViolation);
-            }
+            // Lane 1 existence was pre-validated above (`need_lanes == 2`).
             let n_os_r = self.os_in_engines[1].upsample(
                 &in_r[..frames],
                 &mut self.os_in_planes[1],

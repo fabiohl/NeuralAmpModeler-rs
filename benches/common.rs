@@ -12,7 +12,6 @@
 
 // Benchmark common utilities shared across multiple bench targets.
 #![allow(dead_code)]
-#![allow(unused_imports)]
 
 use neural_amp_modeler_rs::loader::dispatcher::build_model;
 use neural_amp_modeler_rs::loader::nam_json::{

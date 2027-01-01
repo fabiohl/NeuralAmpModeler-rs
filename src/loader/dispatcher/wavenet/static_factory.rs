@@ -8,10 +8,9 @@
 //! topology match.
 
 use crate::common::diagnostics::NamErrorCode;
-use crate::loader::error::model_error_from_json;
 use crate::loader::nam_json::{
     A2TopologyResult, NamLayerConfig, NamModelData, TopologyError, WavenetTopologyResult,
-    get_wavenet_topology, validate_model_data,
+    get_wavenet_topology,
 };
 use crate::math::common::AlignedVec;
 use crate::models::ModelError;
@@ -52,21 +51,30 @@ pub use crate::loader::nam_json::validation::MAX_CONDITION_SIZE;
 /// `ReLU`; any other *valid* NAMcore activation is rejected with
 /// [`NamErrorCode::NamJsonUnsupportedTopology`] (`E1215`) — never silently
 /// approximated to `Tanh`.
-pub(crate) fn parse_a1_layer_activation(
+/// Resolves a single layer's activation from `layer_raw["activation"]` or
+/// `layer.activation`, defaulting to [`ActivationType::Tanh`] when omitted.
+pub(crate) fn resolve_layer_activation(
     layer: Option<&NamLayerConfig>,
 ) -> Result<ActivationType, ModelError> {
-    let act = match layer
+    match layer
         .and_then(|l| l.layer_raw.as_ref())
         .and_then(|raw| raw.get("activation"))
     {
-        Some(val) => crate::loader::nam_json::try_parse_activation(val)?,
+        Some(val) => crate::loader::nam_json::try_parse_activation(val).map_err(Into::into),
         None => match layer.and_then(|l| l.activation.as_deref()) {
             Some(name) => crate::loader::nam_json::try_parse_activation(
                 &serde_json::Value::String(name.to_string()),
-            )?,
-            None => ActivationType::Tanh,
+            )
+            .map_err(Into::into),
+            None => Ok(ActivationType::Tanh),
         },
-    };
+    }
+}
+
+pub(crate) fn parse_a1_layer_activation(
+    layer: Option<&NamLayerConfig>,
+) -> Result<ActivationType, ModelError> {
+    let act = resolve_layer_activation(layer)?;
     match act {
         ActivationType::Tanh | ActivationType::ReLU => Ok(act),
         other => {
@@ -228,22 +236,6 @@ pub(crate) fn build_wavenet_a2(
 // =============================================================================
 // A2 Max flagship dispatch verification (guard retired)
 // =============================================================================
-
-/// WaveNet A2 Max (`wavenet_a2_max.nam`) — parity verified.
-///
-/// Historical fail-closed guard (`reject_wavenet_a2_max_class`) was
-/// retired after production f32 × NAMCore C++ golden reached **SNR 135.90 dB
-/// (V1, ESR 2.57e-14)** and **SNR 135.97 dB (V2 48 kHz, ESR 2.53e-14)** —
-/// parity gates 1–3 satisfied (see `docs/cpp_parity_map.md` §4.3 retired and §7.1).
-//
-/// **Scope:** A2 Dynamic models only.
-#[cold]
-#[inline(never)]
-fn reject_wavenet_a2_max_class(_data: &NamModelData) -> Result<(), ModelError> {
-    Ok(())
-}
-
-// =============================================================================
 // A2 dynamic / cascade builder
 // =============================================================================
 
@@ -322,7 +314,6 @@ fn a2_dynamic_conv_out(bottleneck: usize, gating: GatingMode) -> usize {
 }
 
 fn build_wavenet_a2_dynamic(data: &NamModelData) -> Result<Box<StaticModel>, ModelError> {
-    reject_wavenet_a2_max_class(data)?;
     use crate::loader::nam_json::validation::{
         MAX_A2_DYN_BOTTLENECK, MAX_A2_DYN_CHANNELS, MAX_A2_HEAD_CHANNELS, MAX_HEAD_SIZE,
     };
@@ -331,19 +322,7 @@ fn build_wavenet_a2_dynamic(data: &NamModelData) -> Result<Box<StaticModel>, Mod
     let total_weights = data.weights.len();
     let mut weight_pos: usize = 0;
 
-    let declared_parent_in = data.config.in_channels;
-    let l0_in = data.config.layers[0].input_size;
-    if let (Some(p_in), Some(l_in)) = (declared_parent_in, l0_in)
-        && p_in != l_in
-    {
-        return Err(ModelError::from(TopologyError {
-            code: NamErrorCode::InvalidModelTopology,
-            reason: format!(
-                "WaveNet config.in_channels ({p_in}) disagrees with layers[0].input_size ({l_in})"
-            ),
-        }));
-    }
-    let parent_in_channels = declared_parent_in.or(l0_in).unwrap_or(1);
+    let parent_in_channels = super::validate_parent_in_channels(data)?;
     if num_arrays > 1 && parent_in_channels != 1 {
         return Err(ModelError::from(TopologyError {
             code: NamErrorCode::InvalidModelTopology,
@@ -652,54 +631,16 @@ fn build_wavenet_a2_dynamic(data: &NamModelData) -> Result<Box<StaticModel>, Mod
     let condition_dsp = if let Some(ref cond_dsp_json) = data.config.condition_dsp
         && !cond_dsp_json.is_null()
     {
-        let cond_dsp_data: NamModelData = serde::Deserialize::deserialize(cond_dsp_json)
-            .map_err(|e| model_error_from_json(crate::loader::nam_json::JsonError::from(e)))?;
-        // The nested sub-model never went through `parse_nam_json`, so the
-        // root version-range/topology validation must be re-applied here
-        // before the sub-model is built.
-        validate_model_data(&cond_dsp_data).map_err(model_error_from_json)?;
-        validate_condition_dsp_lstm(
-            &cond_dsp_data,
-            &arrays.iter().map(|a| a.condition_size).collect::<Vec<_>>(),
-        )?;
-        // C++ strict equality on declared effective rates (`model.cpp:923-932`).
-        let cond_rate = crate::loader::sample_rate::effective_known_rate(&cond_dsp_data)?;
-        if cond_rate != data.sample_rate {
-            return Err(crate::common::diagnostics::NamErrorCode::NamJsonSampleRateMismatch.into());
-        }
-        let cond_model = crate::loader::dispatcher::build_model(&cond_dsp_data)?;
-        let cond_in = cond_model.in_channels();
-        if cond_in != parent_in_channels {
-            return Err(ModelError::from(TopologyError {
-                code: NamErrorCode::InvalidModelTopology,
-                reason: format!(
-                    "condition_dsp input channels ({cond_in}) do not match parent WaveNet input channels ({parent_in_channels})"
-                ),
-            }));
-        }
-        let cond_out = cond_model.num_output_channels();
-        if cond_out == 0 {
-            return Err(ModelError::from(TopologyError {
-                code: NamErrorCode::InvalidModelTopology,
-                reason: "condition_dsp output channels must be >= 1".to_string(),
-            }));
-        }
-        for (ai, arr) in arrays.iter().enumerate() {
-            if cond_out > arr.condition_size {
-                return Err(ModelError::from(TopologyError {
-                    code: NamErrorCode::InvalidModelTopology,
-                    reason: format!(
-                        "condition_dsp output channels ({cond_out}) exceed A2 array[{ai}] condition_size ({})",
-                        arr.condition_size
-                    ),
-                }));
-            }
-        }
-        info!(
-            "[Dispatcher] A2-Dynamic condition_dsp built — architecture={}, in_channels={}, output_channels={}",
-            cond_dsp_data.architecture, cond_in, cond_out
-        );
-        Some(cond_model)
+        let layer_cond_sizes: Vec<usize> = arrays.iter().map(|a| a.condition_size).collect();
+        Some(super::build_and_validate_condition_dsp(
+            cond_dsp_json,
+            data,
+            parent_in_channels,
+            &layer_cond_sizes,
+            "A2 array",
+            "[Dispatcher] A2-Dynamic condition_dsp",
+            crate::loader::dispatcher::build_model,
+        )?)
     } else {
         if num_arrays == 1 && parent_in_channels != condition_size {
             return Err(ModelError::from(TopologyError {

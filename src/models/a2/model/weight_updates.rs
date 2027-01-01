@@ -381,15 +381,9 @@ pub(super) fn write_layer(
     if shape.head1x1_active {
         let h1_in = shape.head1x1_h1_in;
         let h1_out = shape.head_accum_size;
-        let h1_groups = shape.bottleneck / h1_in;
         let h1_raw = take(weights, pos, h1_out * h1_in);
-        if h1_groups == 1 {
-            // Dense head1x1 keeps row-major `[out][in]` layout to match `head1x1_row`.
-            layer.head1x1_w.copy_from_slice(h1_raw);
-        } else {
-            // Grouped head1x1 stores contiguous per-output-channel [oc][ic] rows.
-            layer.head1x1_w.copy_from_slice(h1_raw);
-        }
+        // Both dense (`[out][in]`) and grouped (`[oc][ic]`) head1x1 keep contiguous rows to match `head1x1_row`.
+        layer.head1x1_w.copy_from_slice(h1_raw);
         layer.head1x1_b.copy_from_slice(take(weights, pos, h1_out));
     }
 

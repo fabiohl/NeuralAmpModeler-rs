@@ -14,10 +14,8 @@ static PRECISION_MUTEX: Mutex<()> = Mutex::new(());
 /// RAII guard that sets thread-local activation precision on construction
 /// and restores the original mode on drop.
 ///
-/// Holds the global PRECISION_MUTEX for the guard's lifetime, serializing
-/// concurrent tests that switch activation precision.
-///
-/// Uses thread-local storage instead of process-wide global atomic. Tests running in parallel threads each have independent TLS.
+/// Holds the global `PRECISION_MUTEX` for the guard's lifetime, serializing
+/// tests that switch thread-local activation precision.
 pub struct PrecisionGuard {
     original_mode: ActivationPrecision,
     _lock: MutexGuard<'static, ()>,

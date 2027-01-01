@@ -15,12 +15,12 @@ case "$#:${1:-}" in
   *) usage_fail "tests-quick.sh não aceita argumentos ($*)" ;;
 esac
 lib_init
-PHASE_NAME=init; PHASE_LOG="$LOG_DIR/quick-init.log"
+PHASE_NAME=init
 trap 'trap_fail $?' ERR
 SKIPS="$LOG_DIR/skips-${NAM_RUN_ID}.jsonl"
 
 phase freshness
-log_fresh="$LOG_DIR/quick-freshness.log"; rc_fresh=0; PHASE_LOG="$log_fresh"
+log_fresh="$LOG_DIR/quick-freshness.log"; rc_fresh=0
 cargo run --quiet --locked -p nam-qa --bin nam_freshness -- artifacts-hard > "$log_fresh" 2>&1 || rc_fresh=$?
 case "$rc_fresh" in
   0) emit "PHASE: freshness PASS log=$log_fresh" ;;
@@ -29,7 +29,7 @@ case "$rc_fresh" in
 esac
 
 phase tests
-log_tests="$LOG_DIR/quick-tests.log"; rc_tests=0; PHASE_LOG="$log_tests"
+log_tests="$LOG_DIR/quick-tests.log"; rc_tests=0
 cargo test --locked --features testing,pinned,rt-hardening --no-fail-fast > "$log_tests" 2>&1 || rc_tests=$?
 if [ "$rc_tests" -ne 0 ]; then
   grep -E '(panicked at|FAILED)' "$log_tests" || { echo "--- Cargo/build failure (tail of $log_tests) ---" >&2; tail -n 25 "$log_tests" >&2; }
@@ -42,7 +42,7 @@ else
   FAILS+=("tests"); emit "PHASE: tests FAIL rc=$rc_tests log=$log_tests"; finish || exit 1; exit 1
 fi
 
-log_skips="$LOG_DIR/quick-skips.log"; rc_skips=0; PHASE_NAME=skips; PHASE_LOG="$log_skips"
+log_skips="$LOG_DIR/quick-skips.log"; rc_skips=0; PHASE_NAME=skips
 cargo run --quiet --locked -p nam-qa --bin nam_skips -- --path "$SKIPS" --run-id "$NAM_RUN_ID" --format counts >"$log_skips" 2>&1 || rc_skips=$?
 skip_counts=""; blocking=""
 if [ -s "$log_skips" ]; then skip_counts="$(tail -n 1 "$log_skips")"; fi

@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
-// Specialized GEMM micro-kernels utilize unsafe SIMD intrinsics and parameter lists.
-#![allow(clippy::too_many_arguments)]
 
 //! AVX2 fused 4-gate LSTM GEMV kernel (gate-major `[Gate][IH][Hidden]` layout).
 
@@ -36,9 +34,6 @@ use crate::math::gemm::gemv_4gate::kernel_macro::gemv_4gate_simd_outer_avx2;
     clippy::too_many_arguments,
     reason = "Performance-critical AVX2 LSTM 4-gate kernel requiring many matrix strides/dimensions for maximum SIMD throughput"
 )]
-/// # Safety
-///
-/// Requires AVX2+FMA CPU support and valid pointer/length bounds for all buffers.
 pub unsafe fn gemv_4gate_avx2(
     in_frame: &[f32],
     w0: &[f32],
@@ -217,6 +212,10 @@ mod neon {
     /// when `do_bias`, `bias_ptr` has `4 * out_len` f32s.
     #[inline]
     #[target_feature(enable = "neon")]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "NEON 4-gate strip kernel passes gate weight pointers and strides directly to avoid struct indirection"
+    )]
     unsafe fn gemv_4gate_strip<const BLOCKS: usize>(
         in_ptr: *const f32,
         in_len: usize,
@@ -321,6 +320,10 @@ mod neon {
     /// and completes `H = 4, 8, 12, 16` in a single pass over `in_frame`.
     #[inline]
     #[target_feature(enable = "neon")]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "NEON 4-gate LSTM kernel mirrors gemv_4gate_avx2 signature directly"
+    )]
     pub(super) unsafe fn gemv_4gate_neon(
         in_frame: &[f32],
         w0: &[f32],

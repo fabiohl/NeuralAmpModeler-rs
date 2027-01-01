@@ -1353,6 +1353,10 @@ fn new_rejects_geometry_arithmetic_overflow() {
 // Frozen bit-exact goldens (recorded before the SoA repack)
 // =============================================================================
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Test harness helper mirrors flat frozen golden case parameters"
+)]
 fn run_frozen_case(
     in_ch: usize,
     out_ch: usize,

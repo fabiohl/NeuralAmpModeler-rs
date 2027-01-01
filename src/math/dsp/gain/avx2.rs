@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
 
-// Specialized AVX2 gain processing kernels.
-#![allow(clippy::too_many_arguments)]
-
 //! AVX2 vectorized gain, dither, soft-clipping, and clipping-detection kernels.
 
 use crate::arch::simd::*;

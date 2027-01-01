@@ -112,37 +112,14 @@ pub fn resample_ir_aligned(
 ) -> io::Result<Vec<f32>> {
     let (mut output, _group_delay) = resample_impl(input, input_rate, output_rate)?;
     let probe_peak = impulse_peak_delay(input_rate, output_rate).unwrap_or(0);
-    let max_abs = output
-        .iter()
-        .fold(0.0f64, |acc, &s| acc.max(f64::from(s).abs()));
-    let threshold = 1e-9 * max_abs;
-    let leading_null = if max_abs > 0.0 {
-        output
-            .iter()
-            .take_while(|&&s| f64::from(s).abs() <= threshold)
-            .count()
-    } else {
-        0
-    };
-    let skip = leading_null
+    let skip = leading_null_count(&output)
         .min(probe_peak)
         .min(output.len().saturating_sub(1));
     if skip > 0 {
         output.drain(..skip);
     }
     let scale = f64::from(input_rate) / f64::from(output_rate);
-    for sample in &mut output {
-        let scaled = (f64::from(*sample) * scale) as f32;
-        if !scaled.is_finite() {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!(
-                    "IR resample produced non-finite sample ({input_rate} Hz → {output_rate} Hz)"
-                ),
-            ));
-        }
-        *sample = scaled;
-    }
+    scale_and_validate(&mut output, scale, input_rate, output_rate, "IR resample")?;
     Ok(output)
 }
 
@@ -158,21 +135,8 @@ pub(crate) fn resample_ir_stereo_aligned(
     let (mut out_r, _gd_r) = resample_impl(right, input_rate, output_rate)?;
     let probe_peak = impulse_peak_delay(input_rate, output_rate).unwrap_or(0);
 
-    let leading_null = |buf: &[f32]| -> usize {
-        let max_abs = buf
-            .iter()
-            .fold(0.0f64, |acc, &s| acc.max(f64::from(s).abs()));
-        if max_abs <= 0.0 {
-            return 0;
-        }
-        let threshold = 1e-9 * max_abs;
-        buf.iter()
-            .take_while(|&&s| f64::from(s).abs() <= threshold)
-            .count()
-    };
-
-    let skip = leading_null(&out_l)
-        .min(leading_null(&out_r))
+    let skip = leading_null_count(&out_l)
+        .min(leading_null_count(&out_r))
         .min(probe_peak)
         .min(out_l.len().saturating_sub(1))
         .min(out_r.len().saturating_sub(1));
@@ -182,22 +146,55 @@ pub(crate) fn resample_ir_stereo_aligned(
     }
 
     let scale = f64::from(input_rate) / f64::from(output_rate);
-    for (name, buf) in [("left", &mut out_l), ("right", &mut out_r)] {
-        for sample in buf.iter_mut() {
-            let scaled = (f64::from(*sample) * scale) as f32;
-            if !scaled.is_finite() {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    format!(
-                        "IR stereo resample ({name}) produced non-finite sample ({input_rate} Hz → {output_rate} Hz)"
-                    ),
-                ));
-            }
-            *sample = scaled;
-        }
-    }
+    scale_and_validate(
+        &mut out_l,
+        scale,
+        input_rate,
+        output_rate,
+        "IR stereo resample (left)",
+    )?;
+    scale_and_validate(
+        &mut out_r,
+        scale,
+        input_rate,
+        output_rate,
+        "IR stereo resample (right)",
+    )?;
 
     Ok((out_l, out_r))
+}
+
+fn leading_null_count(buf: &[f32]) -> usize {
+    let max_abs = buf
+        .iter()
+        .fold(0.0f64, |acc, &s| acc.max(f64::from(s).abs()));
+    if max_abs <= 0.0 {
+        return 0;
+    }
+    let threshold = 1e-9 * max_abs;
+    buf.iter()
+        .take_while(|&&s| f64::from(s).abs() <= threshold)
+        .count()
+}
+
+fn scale_and_validate(
+    buf: &mut [f32],
+    scale: f64,
+    input_rate: u32,
+    output_rate: u32,
+    label: &str,
+) -> io::Result<()> {
+    for sample in buf.iter_mut() {
+        let scaled = (f64::from(*sample) * scale) as f32;
+        if !scaled.is_finite() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("{label} produced non-finite sample ({input_rate} Hz → {output_rate} Hz)"),
+            ));
+        }
+        *sample = scaled;
+    }
+    Ok(())
 }
 
 /// Returns the output index of the resampled unit impulse (the kernel peak).

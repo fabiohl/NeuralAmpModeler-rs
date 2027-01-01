@@ -645,19 +645,7 @@ where
 /// previous value.
 ///
 /// Every call site guarantees the slot is empty: Phase 0 `take()`s the
-/// deferred payload before re-parking it and Phase 1 takes the local candidate
-/// before re-parking it. `replace` + `mem::forget` keeps the polymorphic
-/// `Option<Box<Payload>>` destruction path out of the RT binary; a plain
-/// assignment forces the compiler to emit a `drop_glue` branch that a future
-/// protocol change could take on the audio thread.
-#[inline(always)]
-fn park_without_drop<T>(slot: &mut Option<T>, value: T) {
-    debug_assert!(
-        slot.is_none(),
-        "parked payload slot must be empty before parking"
-    );
-    std::mem::forget(slot.replace(value));
-}
+use super::park_without_drop;
 
 /// Raises `RT_STATUS_STRUCTURAL_DEFERRED` (+ monotonic counter, `Relaxed`).
 #[inline(always)]

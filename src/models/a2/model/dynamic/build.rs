@@ -322,32 +322,9 @@ impl WaveNetA2Dyn {
             total,
             &format!("layer[{i}].mixin_w"),
         )?;
-        let mut mixin_w_row = AlignedVec::new(mixin_count, 0.0f32).map_err(|e| {
-            ModelError::new(
-                NamErrorCode::OutOfMemory,
-                format!("A2 weight buffer allocation failed: {e}"),
-            )
-        })?;
-        // Reorder from group-major to per-output-channel-major:
-        // Stream: for each group g, then oc, then ic.
-        // Storage: mixin_w_row[oc * in_per_group + ic_local].
-        {
-            let mut src_idx = 0usize;
-            for g in 0..mg as usize {
-                let out_start = g * mixin_out_per_g;
-                for oc in out_start..out_start + mixin_out_per_g {
-                    let dst_base = oc * mixin_in_pg;
-                    for ic in 0..mixin_in_pg {
-                        mixin_w_row[dst_base + ic] = mixin_w_f32[src_idx];
-                        src_idx += 1;
-                    }
-                }
-            }
-        }
-        // Transpose from row-major [out_per_g][in_pg] to col-major
-        // [in_pg][out_per_g] within each group block, so the hot path can
-        // use contiguous 8-wide SIMD loads across output channels with
-        // Broadcast condition.
+        // Transpose directly from group-major `[g][out_per_g][in_pg]` to
+        // col-major `[g][in_pg][out_per_g]`, so the hot path can use contiguous
+        // 8-wide SIMD loads across output channels with broadcast condition.
         let mut mixin_w = AlignedVec::new(mixin_count, 0.0f32).map_err(|e| {
             ModelError::new(
                 NamErrorCode::OutOfMemory,
@@ -356,11 +333,10 @@ impl WaveNetA2Dyn {
         })?;
         for g in 0..mg as usize {
             let group_base = g * mixin_out_per_g * mixin_in_pg;
-            let out_start = g * mixin_out_per_g;
-            for ic in 0..mixin_in_pg {
-                for oc in 0..mixin_out_per_g {
-                    mixin_w[group_base + ic * mixin_out_per_g + oc] =
-                        mixin_w_row[(out_start + oc) * mixin_in_pg + ic];
+            for oc in 0..mixin_out_per_g {
+                let src_base = group_base + oc * mixin_in_pg;
+                for ic in 0..mixin_in_pg {
+                    mixin_w[group_base + ic * mixin_out_per_g + oc] = mixin_w_f32[src_base + ic];
                 }
             }
         }
@@ -385,7 +361,6 @@ impl WaveNetA2Dyn {
             ));
         }
         let l1x1_in_pg = bottleneck / lg as usize;
-        let l1x1_out_per_g = channels / lg as usize;
         let l1x1_w_count = if lg > 1 {
             channels * l1x1_in_pg
         } else {
@@ -405,17 +380,7 @@ impl WaveNetA2Dyn {
                     format!("A2 weight buffer allocation failed: {e}"),
                 )
             })?;
-            let mut src_idx = 0usize;
-            for g in 0..lg as usize {
-                let out_start = g * l1x1_out_per_g;
-                for oc in out_start..out_start + l1x1_out_per_g {
-                    let dst_base = oc * l1x1_in_pg;
-                    for ic in 0..l1x1_in_pg {
-                        w[dst_base + ic] = l1x1_w_f32[src_idx];
-                        src_idx += 1;
-                    }
-                }
-            }
+            w.copy_from_slice(l1x1_w_f32);
             w
         } else {
             let mut w = AlignedVec::new(l1x1_w_count, 0.0f32).map_err(|e| {
@@ -544,7 +509,6 @@ impl WaveNetA2Dyn {
         } else {
             bottleneck / h1_in
         };
-        let h1_is_grouped = h1_groups > 1;
         let h1_w_count = h1_out * h1_in;
         let h1_w_f32 = super::super::set_weights::read_slice(
             weights,
@@ -553,40 +517,16 @@ impl WaveNetA2Dyn {
             total,
             &format!("layer[{i}].head1x1_w"),
         )?;
-        let h1_w = if h1_is_grouped {
-            // Grouped head1x1 keeps contiguous per-group `[out_per_g][in_per_g]` rows.
-            let mut w = AlignedVec::new(h1_w_count, 0.0f32).map_err(|e| {
-                ModelError::new(
-                    NamErrorCode::OutOfMemory,
-                    format!("A2 weight buffer allocation failed: {e}"),
-                )
-            })?;
-            let out_per_g = h1_out / h1_groups;
-            let in_per_g = h1_in;
-            let mut src_idx = 0usize;
-            for g in 0..h1_groups {
-                let out_start = g * out_per_g;
-                for oc in out_start..out_start + out_per_g {
-                    let dst_base = oc * in_per_g;
-                    for ic in 0..in_per_g {
-                        w[dst_base + ic] = h1_w_f32[src_idx];
-                        src_idx += 1;
-                    }
-                }
-            }
-            w
-        } else {
-            // Un-grouped dense head1x1 keeps row-major `[out][in]` layout to match
-            // `head1x1_row` (`process_frame.rs`) and NAMCore `Conv1x1`.
-            let mut w = AlignedVec::new(h1_w_count, 0.0f32).map_err(|e| {
-                ModelError::new(
-                    NamErrorCode::OutOfMemory,
-                    format!("A2 weight buffer allocation failed: {e}"),
-                )
-            })?;
-            w.copy_from_slice(h1_w_f32);
-            w
-        };
+        // Both grouped (`[g][out_per_g][in_per_g]`) and dense (`[out][in]`)
+        // head1x1 keep contiguous per-output rows to match `head1x1_row` and
+        // NAMCore `Conv1x1`.
+        let mut h1_w = AlignedVec::new(h1_w_count, 0.0f32).map_err(|e| {
+            ModelError::new(
+                NamErrorCode::OutOfMemory,
+                format!("A2 weight buffer allocation failed: {e}"),
+            )
+        })?;
+        h1_w.copy_from_slice(h1_w_f32);
         let h1_b_f32 = super::super::set_weights::read_slice(
             weights,
             pos,

@@ -31,7 +31,9 @@ pub struct RtPreflightResult {
 fn check_cpu_affinity(single_core_required: bool) -> (bool, Option<usize>) {
     #[cfg(target_os = "linux")]
     {
+        // SAFETY: `cpu_set_t` is a plain C bitmask type valid when zero-initialized.
         let mut set: libc::cpu_set_t = unsafe { std::mem::zeroed() };
+        // SAFETY: `pid = 0` targets the calling thread and `set` has exact size `sizeof(cpu_set_t)`.
         let ret =
             unsafe { libc::sched_getaffinity(0, std::mem::size_of::<libc::cpu_set_t>(), &mut set) };
         if ret != 0 {
@@ -40,6 +42,7 @@ fn check_cpu_affinity(single_core_required: bool) -> (bool, Option<usize>) {
 
         let mut pinned: Vec<usize> = Vec::new();
         for cpu in 0..libc::CPU_SETSIZE as usize {
+            // SAFETY: `cpu` is strictly below `libc::CPU_SETSIZE` and `set` was populated by `sched_getaffinity`.
             if unsafe { libc::CPU_ISSET(cpu, &set) } {
                 pinned.push(cpu);
             }
@@ -128,6 +131,7 @@ fn read_load_1m() -> Result<f64, io::Error> {
 fn system_cpu_count() -> usize {
     #[cfg(target_os = "linux")]
     {
+        // SAFETY: `sysconf(_SC_NPROCESSORS_CONF)` is a thread-safe query with no pointer arguments.
         let count = unsafe { libc::sysconf(libc::_SC_NPROCESSORS_CONF) };
         if count > 0 {
             count as usize

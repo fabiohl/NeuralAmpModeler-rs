@@ -110,22 +110,10 @@ pub fn get_alloc_count() -> usize {
     get_local_alloc_count()
 }
 
-pub fn set_alloc_count(val: usize) {
-    set_local_alloc_count(val)
-}
-
 pub fn get_dealloc_count() -> usize {
     get_local_dealloc_count()
 }
 
-pub fn set_dealloc_count(val: usize) {
-    set_local_dealloc_count(val)
-}
-
 pub fn get_realloc_count() -> usize {
     get_local_realloc_count()
-}
-
-pub fn set_realloc_count(val: usize) {
-    set_local_realloc_count(val)
 }

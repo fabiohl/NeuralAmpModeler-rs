@@ -3,7 +3,6 @@
 
 //! Subcommands: probe, compare, coverage, expected-count, persist/restore baseline, pick-core.
 
-use std::env;
 use std::fs;
 use std::path::Path;
 use std::process::exit;
@@ -286,9 +285,12 @@ pub(crate) fn cmd_pick_core(args: &[String]) {
         Err(e) => usage_error("pick-core", &e),
     };
 
-    let explicit_flag = flags.get("bench-core");
-    let env_core = env::var("NAM_BENCH_CORE").ok();
-    let explicit_str = explicit_flag.or(env_core.as_deref());
+    let core_raw = crate::cli::bench_core(&flags);
+    let explicit_str = if core_raw.is_empty() {
+        None
+    } else {
+        Some(core_raw.as_str())
+    };
     let sysfs = flags.get("sysfs").map(Path::new);
 
     if flags.get_bool("require-isolated") {

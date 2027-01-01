@@ -3,9 +3,7 @@
 // Architecture-specific intrinsics and internal helper signatures.
 #![allow(
     // SAFETY: slices are valid; CPU supports AVX2+FMA (x86-64-v3, verified by dispatch).
-    unsafe_op_in_unsafe_fn,
-    clippy::missing_safety_doc,
-    clippy::too_many_arguments
+    unsafe_op_in_unsafe_fn
 )]
 
 //! AVX2 implementations of the `SimdMath` trait.

@@ -409,7 +409,7 @@ impl<T: Copy> HugePageVec<T> {
         }
         // SAFETY: `allocate_huge_pages()` returns `Err(OutOfMemory)` on null /
         // MAP_FAILED across all three allocation tiers (HugeTLB → THP →
-        // posix_memalign).  Reaching this point guarantees `ptr` is non-null.
+        // std::alloc::alloc). Reaching this point guarantees `ptr` is non-null.
         let ptr_nn = unsafe { NonNull::new_unchecked(ptr as *mut T) };
         Ok((
             Self {

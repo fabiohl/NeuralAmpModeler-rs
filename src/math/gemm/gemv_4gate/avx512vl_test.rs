@@ -3,6 +3,10 @@
 
 use super::*;
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Scalar reference mirrors gemv_4gate_avx512vl signature directly"
+)]
 fn scalar_gemv_4gate(
     in_frame: &[f32],
     w0: &[f32],

@@ -20,13 +20,11 @@
 
 use super::super::WeightCursor;
 use super::layout;
-use super::static_factory::validate_condition_dsp_lstm;
 use crate::common::diagnostics::NamErrorCode;
 use crate::loader::dispatcher::checked_arith;
 use crate::loader::error::model_error_from_json;
 use crate::loader::nam_json::{
     FreeWavenetGeometry, NamModelData, TopologyError, WavenetTopologyResult, get_wavenet_topology,
-    validate_model_data,
 };
 use crate::math::common::AlignedVec;
 use crate::models::ModelError;
@@ -260,19 +258,7 @@ fn build_wavenet_dynamic_inner(
         ));
     }
 
-    let declared_parent_in = data.config.in_channels;
-    let l0_in = data.config.layers.first().and_then(|l| l.input_size);
-    if let (Some(p_in), Some(l_in)) = (declared_parent_in, l0_in)
-        && p_in != l_in
-    {
-        return Err(ModelError::from(TopologyError {
-            code: crate::common::diagnostics::NamErrorCode::InvalidModelTopology,
-            reason: format!(
-                "WaveNet config.in_channels ({p_in}) disagrees with layers[0].input_size ({l_in})"
-            ),
-        }));
-    }
-    let parent_in_channels = declared_parent_in.or(l0_in).unwrap_or(1);
+    let parent_in_channels = super::validate_parent_in_channels(data)?;
     if parent_in_channels != 1 {
         return Err(ModelError::from(TopologyError {
             code: crate::common::diagnostics::NamErrorCode::InvalidModelTopology,
@@ -420,14 +406,6 @@ fn build_wavenet_dynamic_inner(
             ));
         }
 
-        let cond_dsp_data: NamModelData = serde::Deserialize::deserialize(cond_dsp_json)
-            .map_err(|e| model_error_from_json(crate::loader::nam_json::JsonError::from(e)))?;
-
-        // The nested sub-model never went through `parse_nam_json`, so the
-        // root version-range/topology validation must be re-applied here
-        // before the sub-model is built.
-        validate_model_data(&cond_dsp_data).map_err(model_error_from_json)?;
-
         // WaveNet (A1 dynamic) layer arrays all share the model-wide `cond`.
         let layer_conds: Vec<usize> = data
             .config
@@ -435,54 +413,15 @@ fn build_wavenet_dynamic_inner(
             .iter()
             .map(|l| l.condition_size.unwrap_or(cond))
             .collect();
-        validate_condition_dsp_lstm(&cond_dsp_data, &layer_conds)?;
-
-        // C++ strict equality on the *declared effective* rates
-        // (`model.cpp:923-932`): a condition_dsp with an unknown rate never
-        // matches a known WaveNet rate, and two differing known rates are
-        // rejected. No tolerance band.
-        let cond_rate = crate::loader::sample_rate::effective_known_rate(&cond_dsp_data)?;
-        if cond_rate != data.sample_rate {
-            return Err(crate::common::diagnostics::NamErrorCode::NamJsonSampleRateMismatch.into());
-        }
-
-        let cond_model = build_sub_model(&cond_dsp_data, depth + 1, container_depth)?;
-
-        let cond_in = cond_model.in_channels();
-        if cond_in != parent_in_channels {
-            return Err(ModelError::from(TopologyError {
-                code: crate::common::diagnostics::NamErrorCode::InvalidModelTopology,
-                reason: format!(
-                    "condition_dsp input channels ({cond_in}) do not match parent WaveNet input channels ({parent_in_channels})"
-                ),
-            }));
-        }
-
-        let cond_out = cond_model.num_output_channels();
-        if cond_out == 0 {
-            return Err(ModelError::from(TopologyError {
-                code: crate::common::diagnostics::NamErrorCode::InvalidModelTopology,
-                reason: "condition_dsp output channels must be >= 1".to_string(),
-            }));
-        }
-        for (ai, layer_cfg) in data.config.layers.iter().enumerate() {
-            let layer_cond = layer_cfg.condition_size.unwrap_or(cond);
-            if cond_out > layer_cond {
-                return Err(ModelError::from(TopologyError {
-                    code: crate::common::diagnostics::NamErrorCode::InvalidModelTopology,
-                    reason: format!(
-                        "condition_dsp output channels ({cond_out}) exceed WaveNet array[{ai}] condition_size ({layer_cond})"
-                    ),
-                }));
-            }
-        }
-
-        info!(
-            "[Dispatcher] condition_dsp built — architecture={}, in_channels={}, output_channels={}",
-            cond_dsp_data.architecture, cond_in, cond_out
-        );
-
-        Some(cond_model)
+        Some(super::build_and_validate_condition_dsp(
+            cond_dsp_json,
+            data,
+            parent_in_channels,
+            &layer_conds,
+            "WaveNet array",
+            "[Dispatcher] condition_dsp",
+            |cond_data| build_sub_model(cond_data, depth + 1, container_depth),
+        )?)
     } else {
         None
     };

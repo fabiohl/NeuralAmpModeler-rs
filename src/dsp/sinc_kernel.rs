@@ -218,7 +218,7 @@ fn generate_sinc_kaiser(length: usize, cutoff: f64, beta: f64) -> Vec<f64> {
 /// Modified Bessel function of the first kind, order zero — I₀(x).
 ///
 /// Taylor series expansion with 20 terms (precision > 1e-12 for β ≤ 25).
-fn bessel_i0(x: f64) -> f64 {
+pub(crate) fn bessel_i0(x: f64) -> f64 {
     let mut sum = 1.0_f64;
     let mut term = 1.0_f64;
     let half_x = x / 2.0;

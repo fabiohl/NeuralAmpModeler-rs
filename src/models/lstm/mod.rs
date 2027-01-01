@@ -11,13 +11,17 @@
 //!
 //! ```text
 //! lstm/
-//! ├── mod.rs        # Re-exports, type aliases, NamModel impls
-//! ├── layer.rs      # LstmLayer (const-generic)
-//! ├── layer_dyn.rs  # LstmLayerDyn (heap-allocated)
-//! ├── model1.rs     # LstmModel1 + define_lstm1_process! macro
-//! ├── model2.rs     # LstmModel2 + define_lstm2_process_pipelined! macro
-//! ├── prewarm.rs    # LstmLike trait + lstm_prewarm_common
-//! └── lstm_test.rs  # Unit and SIMD vs scalar parity tests
+//! ├── mod.rs               # Re-exports, type aliases, NamModel impls
+//! ├── head_projection.rs   # Head linear projection helpers for hidden states
+//! ├── layer.rs             # LstmLayer (const-generic)
+//! ├── layer_dyn.rs         # LstmLayerDyn (heap-allocated)
+//! ├── layer_dyn_kernels.rs # SIMD and scalar inner kernels for dynamic layers
+//! ├── layer_kernels.rs     # SIMD and scalar inner kernels for static layers
+//! ├── model1.rs            # LstmModel1 + define_lstm1_process! macro
+//! ├── model2.rs            # LstmModel2 + define_lstm2_process_pipelined! macro
+//! ├── model_dyn.rs         # Runtime-dimensioned LstmModelDyn
+//! ├── prewarm.rs           # LstmLike trait + lstm_prewarm_common
+//! └── lstm_test.rs         # Unit and SIMD vs scalar parity tests
 //! ```
 
 use super::ModelError;
@@ -190,141 +194,73 @@ impl<const H: usize, const H1_IH: usize, const H2_IH: usize, const H_H4: usize> 
 }
 impl sealed::Sealed for LstmModelDyn {}
 
-// =============================================================================
-// NamModel for LSTM — 1 Layer
-// =============================================================================
+macro_rules! lstm_nam_model_body {
+    () => {
+        fn process(&mut self, input: &[f32], output: &mut [f32]) {
+            self.process(input, output);
+        }
+
+        /// Prewarms recurrent state by feeding silence before live audio begins.
+        #[cold]
+        fn prewarm(&mut self, num_samples: usize) {
+            lstm_prewarm_common(self, num_samples);
+        }
+
+        /// Clears recurrent state and, when `prewarm_on_reset` is enabled, runs prewarm.
+        ///
+        /// Divergence from C++ (which preserves the file-loaded `_xh`/`_c` when
+        /// prewarm is disabled) is recorded as DEC-03 in `docs/architecture.md` §1.7.
+        fn reset(&mut self, _sample_rate: u32, _max_buffer_size: usize) -> Result<(), ModelError> {
+            self.reset_states();
+            if self.prewarm_on_reset() {
+                self.prewarm(self.prewarm_samples());
+            }
+            Ok(())
+        }
+
+        /// Deferred split flow for hard-deadline consumers: clears recurrent
+        /// state and arms the pending stabilization budget without feeding silence.
+        fn prewarm_reset(&mut self) {
+            lstm_prewarm_split_reset(self);
+        }
+
+        /// Advances the armed stabilization by at most `samples` zeroed samples;
+        /// returns the work still pending (0 = converged).
+        fn prewarm_step(&mut self, samples: usize) -> usize {
+            lstm_prewarm_split_step(self, samples)
+        }
+
+        /// Deferred pass pending? (`true` when nothing is armed/left.)
+        fn prewarm_complete(&self) -> bool {
+            self.prewarm_pending == 0
+        }
+
+        fn prewarm_samples(&self) -> usize {
+            let result = (0.5 * self.expected_sample_rate) as isize;
+            if result <= 0 { 1 } else { result as usize }
+        }
+
+        fn prewarm_on_reset(&self) -> bool {
+            self.prewarm_on_reset
+        }
+
+        fn set_prewarm_on_reset(&mut self, val: bool) {
+            self.prewarm_on_reset = val;
+        }
+    };
+}
 
 impl<const H: usize, const H1_IH: usize, const H_H4: usize> NamModel
     for LstmModel1<H, H1_IH, H_H4>
 {
-    /// Executes LSTM audio processing.
-    /// Note: `self.process` calls the struct's inherent method, which already has
-    /// the optimized SIMD dispatch logic (AVX2/512).
-    fn process(&mut self, input: &[f32], output: &mut [f32]) {
-        // Safety: Hardware compatibility check is performed at application startup.
-        self.process(input, output);
-    }
-
-    /// Prewarm is vital for LSTM. Since it's a recurrent model, the internal state (memory)
-    /// needs time processing silence to "stabilize" before real audio starts.
-    #[cold]
-    fn prewarm(&mut self, num_samples: usize) {
-        lstm_prewarm_common(self, num_samples);
-    }
-
-    /// LSTM reset: zeros internal states and, when `prewarm_on_reset` is set,
-    /// executes prewarm to stabilize recurrent state.
-    ///
-    /// The C++ `DSP::Reset` without prewarm preserves the file-loaded `_xh`/`_c`
-    /// (`NAM/lstm.cpp:24-28`); the Rust reset always zeroes them — an intended
-    /// divergence recorded as DEC-03 in `docs/architecture.md` §1.7.
-    fn reset(&mut self, _sample_rate: u32, _max_buffer_size: usize) -> Result<(), ModelError> {
-        self.reset_states();
-        if self.prewarm_on_reset() {
-            self.prewarm(self.prewarm_samples());
-        }
-        Ok(())
-    }
-
-    /// Deferred split flow for hard-deadline consumers: clears recurrent
-    /// state (the integral reset's zero phase) and arms the pending
-    /// zeroed-sample stabilization budget without feeding silence.
-    fn prewarm_reset(&mut self) {
-        lstm_prewarm_split_reset(self);
-    }
-
-    /// Advances the armed stabilization by at most `samples` zeroed samples;
-    /// returns the work still pending (0 = converged).
-    fn prewarm_step(&mut self, samples: usize) -> usize {
-        lstm_prewarm_split_step(self, samples)
-    }
-
-    /// Deferred pass pending? (`true` when nothing is armed/left.)
-    fn prewarm_complete(&self) -> bool {
-        self.prewarm_pending == 0
-    }
-
-    fn prewarm_samples(&self) -> usize {
-        let result = (0.5 * self.expected_sample_rate) as isize;
-        if result <= 0 { 1 } else { result as usize }
-    }
-
-    fn prewarm_on_reset(&self) -> bool {
-        self.prewarm_on_reset
-    }
-
-    fn set_prewarm_on_reset(&mut self, val: bool) {
-        self.prewarm_on_reset = val;
-    }
+    lstm_nam_model_body!();
 }
-
-// =============================================================================
-// NamModel for LSTM — 2 Layers
-// =============================================================================
 
 impl<const H: usize, const H1_IH: usize, const H2_IH: usize, const H_H4: usize> NamModel
     for LstmModel2<H, H1_IH, H2_IH, H_H4>
 {
-    /// Processing identical to the 1-layer model, but operating over the 2-layer chain.
-    fn process(&mut self, input: &[f32], output: &mut [f32]) {
-        self.process(input, output);
-    }
-
-    /// Prewarm for the stacked model. Both layers are stabilized sequentially.
-    #[cold]
-    fn prewarm(&mut self, num_samples: usize) {
-        lstm_prewarm_common(self, num_samples);
-    }
-
-    /// LSTM reset: zeros internal states and, when `prewarm_on_reset` is set,
-    /// executes prewarm to stabilize recurrent state.
-    ///
-    /// The C++ `DSP::Reset` without prewarm preserves the file-loaded `_xh`/`_c`
-    /// (`NAM/lstm.cpp:24-28`); the Rust reset always zeroes them — an intended
-    /// divergence recorded as DEC-03 in `docs/architecture.md` §1.7.
-    fn reset(&mut self, _sample_rate: u32, _max_buffer_size: usize) -> Result<(), ModelError> {
-        self.reset_states();
-        if self.prewarm_on_reset() {
-            self.prewarm(self.prewarm_samples());
-        }
-        Ok(())
-    }
-
-    /// Deferred split flow for hard-deadline consumers: clears recurrent
-    /// state (the integral reset's zero phase) and arms the pending
-    /// zeroed-sample stabilization budget without feeding silence.
-    fn prewarm_reset(&mut self) {
-        lstm_prewarm_split_reset(self);
-    }
-
-    /// Advances the armed stabilization by at most `samples` zeroed samples;
-    /// returns the work still pending (0 = converged).
-    fn prewarm_step(&mut self, samples: usize) -> usize {
-        lstm_prewarm_split_step(self, samples)
-    }
-
-    /// Deferred pass pending? (`true` when nothing is armed/left.)
-    fn prewarm_complete(&self) -> bool {
-        self.prewarm_pending == 0
-    }
-
-    fn prewarm_samples(&self) -> usize {
-        let result = (0.5 * self.expected_sample_rate) as isize;
-        if result <= 0 { 1 } else { result as usize }
-    }
-
-    fn prewarm_on_reset(&self) -> bool {
-        self.prewarm_on_reset
-    }
-
-    fn set_prewarm_on_reset(&mut self, val: bool) {
-        self.prewarm_on_reset = val;
-    }
+    lstm_nam_model_body!();
 }
-
-// =============================================================================
-// NamModel for LSTM — Dynamic (runtime-variable geometry)
-// =============================================================================
 
 impl NamModel for LstmModelDyn {
     fn num_input_channels(&self) -> usize {
@@ -335,60 +271,7 @@ impl NamModel for LstmModelDyn {
         self.out_channels
     }
 
-    /// Executes LSTM audio processing through the dynamic layer chain.
-    fn process(&mut self, input: &[f32], output: &mut [f32]) {
-        self.process(input, output);
-    }
-
-    /// Prewarm via zero-input processing to stabilize recurrent state.
-    #[cold]
-    fn prewarm(&mut self, num_samples: usize) {
-        lstm_prewarm_common(self, num_samples);
-    }
-
-    /// LSTM reset: zeros all layers' internal states and, when
-    /// `prewarm_on_reset` is set, executes prewarm to stabilize recurrent state.
-    ///
-    /// Divergence from C++ (which preserves the file-loaded `_xh`/`_c` when
-    /// prewarm is disabled) is recorded as DEC-03 in `docs/architecture.md` §1.7.
-    fn reset(&mut self, _sample_rate: u32, _max_buffer_size: usize) -> Result<(), ModelError> {
-        self.reset_states();
-        if self.prewarm_on_reset() {
-            self.prewarm(self.prewarm_samples());
-        }
-        Ok(())
-    }
-
-    /// Deferred split flow for hard-deadline consumers: clears recurrent
-    /// state (the integral reset's zero phase) and arms the pending
-    /// zeroed-sample stabilization budget without feeding silence.
-    fn prewarm_reset(&mut self) {
-        lstm_prewarm_split_reset(self);
-    }
-
-    /// Advances the armed stabilization by at most `samples` zeroed samples;
-    /// returns the work still pending (0 = converged).
-    fn prewarm_step(&mut self, samples: usize) -> usize {
-        lstm_prewarm_split_step(self, samples)
-    }
-
-    /// Deferred pass pending? (`true` when nothing is armed/left.)
-    fn prewarm_complete(&self) -> bool {
-        self.prewarm_pending == 0
-    }
-
-    fn prewarm_samples(&self) -> usize {
-        let result = (0.5 * self.expected_sample_rate) as isize;
-        if result <= 0 { 1 } else { result as usize }
-    }
-
-    fn prewarm_on_reset(&self) -> bool {
-        self.prewarm_on_reset
-    }
-
-    fn set_prewarm_on_reset(&mut self, val: bool) {
-        self.prewarm_on_reset = val;
-    }
+    lstm_nam_model_body!();
 }
 
 // =============================================================================

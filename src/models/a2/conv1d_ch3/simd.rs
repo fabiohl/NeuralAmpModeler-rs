@@ -313,8 +313,7 @@ pub unsafe fn layer_forward_ch3_block(
 
     #[cfg(target_arch = "aarch64")]
     {
-        const M_ACT_PRE_ONLY: u8 = 1 << 3;
-        if mask == M_ACT_PRE_ONLY
+        if mask == FilmBlock::MASK_ACT_PRE
             && (conv.kernel == 6 || conv.kernel == 15)
             && frame_start >= (conv.kernel - 1) * conv.dilation
             && let Some(ref act_pre) = film.activation_pre_film
@@ -378,18 +377,12 @@ pub unsafe fn layer_forward_ch3_block(
 
     // Snapshot presence once — load-time fixed, one predictable `u8` test
     // per insertion point instead of an `Option` discriminant per frame.
-    const M_CONV_POST: u8 = 1 << 0;
-    const M_MIXIN_PRE: u8 = 1 << 1;
-    const M_MIXIN_POST: u8 = 1 << 2;
-    const M_ACT_PRE: u8 = 1 << 3;
-    const M_ACT_POST: u8 = 1 << 4;
-    const M_L1X1_POST: u8 = 1 << 5;
-    let has_conv_post = mask & M_CONV_POST != 0;
-    let has_mixin_pre = mask & M_MIXIN_PRE != 0;
-    let has_mixin_post = mask & M_MIXIN_POST != 0;
-    let has_act_pre = mask & M_ACT_PRE != 0;
-    let has_act_post = mask & M_ACT_POST != 0;
-    let has_l1x1_post = mask & M_L1X1_POST != 0;
+    let has_conv_post = mask & FilmBlock::MASK_CONV_POST != 0;
+    let has_mixin_pre = mask & FilmBlock::MASK_MIXIN_PRE != 0;
+    let has_mixin_post = mask & FilmBlock::MASK_MIXIN_POST != 0;
+    let has_act_pre = mask & FilmBlock::MASK_ACT_PRE != 0;
+    let has_act_post = mask & FilmBlock::MASK_ACT_POST != 0;
+    let has_l1x1_post = mask & FilmBlock::MASK_L1X1_POST != 0;
 
     // ── 1. Conv: frame-by-frame unrolled f32-native kernel ─────────────────
     // z_buf stores conv output: [num_frames][4] (CH=3 + 1 pad lane)

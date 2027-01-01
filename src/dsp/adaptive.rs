@@ -572,49 +572,21 @@ impl AdaptiveCompute {
     ///
     /// When `allowed_channels` is absent, scales channels by `ratio` and clamps to `[1, orig_ch]`.
     pub fn wavenet_slimmable_targets(&self) -> Option<Vec<usize>> {
-        if self.wavenet_mono_rt {
-            return Some(vec![self.wavenet_scalar_target(0)?]);
-        }
-        if !self.wavenet_slimmable_capable {
-            return if self.wavenet_array_channels.is_empty() {
-                self.wavenet_full_ch.map(|ch| vec![ch])
-            } else {
-                Some(self.wavenet_array_channels.clone())
-            };
-        }
-        let ratio = self.wavenet_slimmable_ratio();
-        if let Some(ref per_array) = self.wavenet_allowed_channels
+        if !self.wavenet_mono_rt
+            && self.wavenet_slimmable_capable
             && self.wavenet_allowed_channels_active
+            && self
+                .wavenet_allowed_channels
+                .as_ref()
+                .is_some_and(Vec::is_empty)
         {
-            let mut targets = Vec::with_capacity(per_array.len());
-            for (i, allowed) in per_array.iter().enumerate() {
-                if allowed.is_empty() {
-                    let ch = self
-                        .wavenet_array_channels
-                        .get(i)
-                        .copied()
-                        .unwrap_or_else(|| self.wavenet_full_ch.unwrap_or(1));
-                    targets.push(ch);
-                } else {
-                    let idx =
-                        crate::models::slimmable::slimmable_tier_index(ratio as f64, allowed.len());
-                    targets.push(allowed[idx]);
-                }
-            }
-            Some(targets)
-        } else {
-            let mut targets = Vec::with_capacity(self.wavenet_array_channels.len());
-            for &orig in &self.wavenet_array_channels {
-                let t = ((orig as f32) * ratio).round() as usize;
-                targets.push(t.clamp(1, orig));
-            }
-            if targets.is_empty() {
-                let orig = self.wavenet_full_ch?;
-                let t = ((orig as f32) * ratio).round() as usize;
-                targets.push(t.clamp(1, orig));
-            }
-            Some(targets)
+            return Some(Vec::new());
         }
+        let len = self.wavenet_targets_len();
+        if len == 0 {
+            return None;
+        }
+        (0..len).map(|i| self.wavenet_scalar_target(i)).collect()
     }
 
     /// Primary scalar channel target query (returns first array's target channels).
@@ -814,14 +786,7 @@ impl AdaptiveCompute {
     ///
     /// Off-RT only: allocates/frees the tracking buffers.
     pub fn set_wavenet_full_ch(&mut self, ch: usize, capable: bool) {
-        self.wavenet_full_ch = Some(ch);
-        self.wavenet_array_channels = vec![ch];
-        self.wavenet_allowed_channels = None;
-        self.wavenet_allowed_channels_active = false;
-        self.wavenet_targets_current = if capable { vec![ch] } else { Vec::new() };
-        self.wavenet_mono_rt = false;
-        self.wavenet_rt_target_ch = None;
-        self.wavenet_slimmable_capable = capable;
+        self.set_wavenet_slimmable_info(vec![ch], None, capable);
     }
 
     /// RT-safe counterpart of [`Self::set_wavenet_full_ch`] for the

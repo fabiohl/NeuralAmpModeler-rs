@@ -51,6 +51,7 @@ use std::fmt;
 /// (e.g., plugin wrappers, standalone hosts, offline renderers) and are never constructed by this
 /// host-agnostic core crate, except [`ResamplerBuildFailed`](NamErrorCode::ResamplerBuildFailed)
 /// (E2200), [`InvalidCabsimPartitionSize`](NamErrorCode::InvalidCabsimPartitionSize) (E2202),
+/// [`HostFormatContractViolation`](NamErrorCode::HostFormatContractViolation) (E2304),
 /// and [`InvalidSpscCapacity`](NamErrorCode::InvalidSpscCapacity) (E3103),
 /// which are constructor-parameter validation errors. See the module documentation.
 ///

@@ -49,12 +49,6 @@ impl A2Conv1d {
     /// interleaved-4-wide layout (`transpose_conv1d_interleaved_4wide`), so the
     /// validated constructor is invoked with `interleave_width = 4`.
     ///
-    /// Attempts to build an A2 conv1d with pre-validated A2 parameters (groups=1).
-    ///
-    /// The A2 loader always stores the fallback `Conv1dDyn` weights in
-    /// interleaved-4-wide layout (`transpose_conv1d_interleaved_4wide`), so the
-    /// validated constructor is invoked with `interleave_width = 4`.
-    ///
     /// # Errors
     /// Returns an error if:
     /// - `kernel_size` is 0 ([`NamErrorCode::InvalidModelTopology`]);

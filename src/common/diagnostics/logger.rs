@@ -150,12 +150,6 @@ impl LogRecord {
     }
 }
 
-/// Thread-safe ring buffer for retaining a bounded history of log entries.
-///
-/// Uses a `Mutex<VecDeque<LogRecord>>` with a fixed maximum capacity. When
-/// capacity is exceeded, the oldest entry is discarded (FIFO). Designed
-/// exclusively for off-RT use; the `try_push` variant is safe to call from
-/// panic hooks because it falls back gracefully on lock contention.
 /// Writes a single log record line to `writer` without heap allocations,
 /// appending ` (repeated {count}x)` when `repeat_count > 1`.
 fn write_log_line(writer: &mut impl std::fmt::Write, record: &LogRecord, repeat_count: u32) {

@@ -3,13 +3,14 @@
 
 //! Regression phase receipt append and summary commands.
 
-use std::fs::{self, OpenOptions};
-use std::io::{self, Write};
-use std::path::Path;
+use std::fs;
 use std::process::exit;
 
-use serde::Serialize;
 use serde_json::Value;
+
+pub(crate) use nam_qa::phase_receipt::{
+    PhaseReceiptRecord, append_line, append_phase_receipt, append_phase_receipts,
+};
 
 use crate::cli::{
     DEFAULT_RECEIPT, HELP_REQUEST, RECEIPT_STATUSES, parse_flags, parse_u32, required, run_error,
@@ -17,20 +18,6 @@ use crate::cli::{
 };
 
 // ── receipt ──────────────────────────────────────────────────────────────────
-
-/// Phase receipt record — serde serializes fields in declaration order:
-/// `phase_id, status, exit_code, observed_records, expected_records, reason, run_id`
-/// (byte-compatible with `nam_quality`).
-#[derive(Debug, Serialize)]
-pub(crate) struct PhaseReceiptRecord<'a> {
-    pub(crate) phase_id: &'a str,
-    pub(crate) status: &'a str,
-    pub(crate) exit_code: u32,
-    pub(crate) observed_records: u32,
-    pub(crate) expected_records: u32,
-    pub(crate) reason: &'a str,
-    pub(crate) run_id: &'a str,
-}
 
 /// Phases that only count as a pair: a PASS for one without the other is an
 /// incomplete publication and never a success.
@@ -209,73 +196,4 @@ fn cmd_receipt_summary(args: &[String]) {
         "regression receipt: overall {overall_status} ({pass_count}/{phase_count} phases PASS) -> {out}"
     );
     exit(if overall_status == "PASS" { 0 } else { 1 });
-}
-
-fn append_line(out: &str, line: &str) -> io::Result<()> {
-    if let Some(parent) = Path::new(out).parent()
-        && !parent.as_os_str().is_empty()
-    {
-        fs::create_dir_all(parent)?;
-    }
-    let mut file = OpenOptions::new().create(true).append(true).open(out)?;
-    file.write_all(line.as_bytes())?;
-    file.write_all(b"\n")
-}
-
-/// Publishes `records` as one block: a single write on an append-mode handle
-/// followed by `sync_data`. If any step fails, the file is truncated back to
-/// its previous length so no prefix of the block stays visible. Callers must
-/// announce success only after this returns `Ok`.
-pub(crate) fn append_phase_receipts(
-    out: &str,
-    records: &[PhaseReceiptRecord<'_>],
-) -> io::Result<()> {
-    let mut block = String::new();
-    for record in records {
-        block.push_str(&serde_json::to_string(record).map_err(io::Error::other)?);
-        block.push('\n');
-    }
-    if let Some(parent) = Path::new(out).parent()
-        && !parent.as_os_str().is_empty()
-    {
-        fs::create_dir_all(parent)?;
-    }
-    let mut file = OpenOptions::new().create(true).append(true).open(out)?;
-    let before = file.metadata()?.len();
-    let written = file
-        .write_all(block.as_bytes())
-        .and_then(|()| file.sync_data());
-    if let Err(source) = written {
-        return match file.set_len(before) {
-            Ok(()) => Err(source),
-            Err(rb) => Err(io::Error::other(format!("{source}; rollback failed: {rb}"))),
-        };
-    }
-    Ok(())
-}
-
-#[expect(
-    clippy::too_many_arguments,
-    reason = "matches flat JSONL receipt schema columns"
-)]
-pub(crate) fn append_phase_receipt(
-    out: &str,
-    phase_id: &str,
-    status: &str,
-    exit_code: u32,
-    observed_records: u32,
-    expected_records: u32,
-    reason: &str,
-    run_id: &str,
-) -> io::Result<()> {
-    let record = PhaseReceiptRecord {
-        phase_id,
-        status,
-        exit_code,
-        observed_records,
-        expected_records,
-        reason,
-        run_id,
-    };
-    append_phase_receipts(out, std::slice::from_ref(&record))
 }

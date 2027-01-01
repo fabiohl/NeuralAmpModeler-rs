@@ -3,38 +3,11 @@
 
 //! Phase receipt serialization and append command.
 
-use std::fs::{self, OpenOptions};
-use std::io::{self, Write};
-use std::path::Path;
 use std::process::exit;
 
-use serde::Serialize;
+pub(crate) use nam_qa::phase_receipt::{PhaseReceiptRecord, RECEIPT_STATUSES, append_line};
 
 use crate::cli::{HELP_REQUEST, parse_flags, parse_u32, required, run_error, usage_error};
-
-/// Status values accepted by `receipt append` (matching the dashboard receipt
-/// schema plus `NOT_VERIFIED`, written for `regression_gate`).
-pub(crate) const RECEIPT_STATUSES: [&str; 6] = [
-    "PASS",
-    "FAIL",
-    "SKIP_CAPABILITY",
-    "SKIP_OPTIONAL_FIXTURE",
-    "NOT_RUN",
-    "NOT_VERIFIED",
-];
-
-/// Phase receipt record — serde serializes fields in declaration order:
-/// `phase_id, status, exit_code, observed_records, expected_records, reason, run_id`.
-#[derive(Debug, Serialize)]
-pub(crate) struct PhaseReceiptRecord<'a> {
-    pub(crate) phase_id: &'a str,
-    pub(crate) status: &'a str,
-    pub(crate) exit_code: u32,
-    pub(crate) observed_records: u32,
-    pub(crate) expected_records: u32,
-    pub(crate) reason: &'a str,
-    pub(crate) run_id: &'a str,
-}
 
 pub(crate) fn cmd_receipt(args: &[String]) {
     if args.is_empty() {
@@ -132,15 +105,4 @@ fn cmd_receipt_append(args: &[String]) {
     }
     eprintln!("phase receipt: {phase_id} {status} appended to {out}");
     exit(0);
-}
-
-pub(crate) fn append_line(out: &str, line: &str) -> io::Result<()> {
-    if let Some(parent) = Path::new(out).parent()
-        && !parent.as_os_str().is_empty()
-    {
-        fs::create_dir_all(parent)?;
-    }
-    let mut file = OpenOptions::new().create(true).append(true).open(out)?;
-    file.write_all(line.as_bytes())?;
-    file.write_all(b"\n")
 }

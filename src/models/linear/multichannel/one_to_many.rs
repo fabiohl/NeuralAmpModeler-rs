@@ -80,7 +80,7 @@ impl LinearOneToMany {
     /// Constructs a new `LinearOneToMany` instance.
     pub fn new(topo: LinearTopology, weights: &[f32], biases: &[f32]) -> std::io::Result<Self> {
         validate_kernel_layout(&topo, weights)?;
-        if !(topo.in_channels == 1) {
+        if topo.in_channels != 1 {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidInput,
                 "Linear 1->N engine requires exactly one input channel",

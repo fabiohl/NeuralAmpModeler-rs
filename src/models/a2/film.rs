@@ -477,7 +477,7 @@ pub(crate) unsafe fn film_block_apply(
 /// explosion.
 ///
 /// Callers must hoist presence tests out of per-frame loops: each `Option`
-/// is fixed at load time, so `film.is_active(mask)` is evaluated once per
+/// is fixed at load time, so `film.active_mask()` is evaluated once per
 /// block and the per-frame path becomes a single predictable `u8` test
 /// (see `layer_forward_ch8_block` / `layer_forward_ch3_block`). This keeps
 /// the hot loop linear in the I-cache and avoids re-testing 8 pointers
@@ -516,6 +516,13 @@ impl<'a> FilmBlock<'a> {
             head1x1_post_film: None,
         }
     }
+
+    pub(crate) const MASK_CONV_POST: u8 = 1 << 0;
+    pub(crate) const MASK_MIXIN_PRE: u8 = 1 << 1;
+    pub(crate) const MASK_MIXIN_POST: u8 = 1 << 2;
+    pub(crate) const MASK_ACT_PRE: u8 = 1 << 3;
+    pub(crate) const MASK_ACT_POST: u8 = 1 << 4;
+    pub(crate) const MASK_L1X1_POST: u8 = 1 << 5;
 
     /// Pre-computed per-insertion-point presence mask for one block dispatch.
     ///

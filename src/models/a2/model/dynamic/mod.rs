@@ -51,6 +51,8 @@ pub(crate) mod process;
 pub(crate) mod process_cascade;
 /// Per-frame dynamic processing kernel (`process_frame_dyn`).
 pub(crate) mod process_frame;
+#[cfg(target_arch = "x86_64")]
+mod process_staged;
 mod update_weights;
 
 /// Maximum channel width the zero-allocation split prewarm feed can service

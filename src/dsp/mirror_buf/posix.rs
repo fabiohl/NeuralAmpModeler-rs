@@ -44,9 +44,9 @@ pub(super) fn allocation_granularity() -> std::io::Result<usize> {
     Ok(page_size)
 }
 
-/// Allocates two contiguous mirrored virtual views of `size_bytes` backed by an anonymous fd.
+/// Maps two contiguous mirrored virtual views of `size_bytes` backed by an anonymous fd.
 #[cold]
-pub(super) fn alloc_mirrored(size_bytes: usize) -> std::io::Result<*mut u8> {
+fn map_mirrored_views(size_bytes: usize, use_huge: bool) -> std::io::Result<*mut u8> {
     // 1. Create backing store (memfd on Linux, unlinked POSIX shm on macOS)
     // SAFETY: set_errno writes the thread-local errno; create_backing_fd creates
     // an anonymous memory file descriptor sized to size_bytes.
@@ -55,7 +55,7 @@ pub(super) fn alloc_mirrored(size_bytes: usize) -> std::io::Result<*mut u8> {
             set_errno(libc::ENOMEM);
             return Err(std::io::Error::last_os_error());
         }
-        create_backing_fd(size_bytes, false)?
+        create_backing_fd(size_bytes, use_huge)?
     };
 
     // 2. Reserve contiguous virtual space (2x size)
@@ -68,10 +68,22 @@ pub(super) fn alloc_mirrored(size_bytes: usize) -> std::io::Result<*mut u8> {
         )
     })?;
 
+    #[cfg(target_os = "linux")]
+    let reserve_flags = if use_huge {
+        MAP_PRIVATE | MAP_ANONYMOUS | libc::MAP_HUGETLB | libc::MAP_HUGE_2MB
+    } else {
+        MAP_PRIVATE | MAP_ANONYMOUS
+    };
+    #[cfg(not(target_os = "linux"))]
+    let reserve_flags = {
+        let _ = use_huge;
+        MAP_PRIVATE | MAP_ANONYMOUS
+    };
+
     // SAFETY: mmap with null address requests a contiguous unmapped address reservation
     // of total_size (2 * size_bytes) from the kernel; return value is checked against MAP_FAILED.
     let base_ptr = unsafe {
-        if SIMULATE_FAIL.with(|f| f.get()) {
+        if !use_huge && SIMULATE_FAIL.with(|f| f.get()) {
             set_errno(libc::ENOMEM);
             MAP_FAILED
         } else {
@@ -79,7 +91,7 @@ pub(super) fn alloc_mirrored(size_bytes: usize) -> std::io::Result<*mut u8> {
                 ptr::null_mut(),
                 total_size,
                 PROT_READ | PROT_WRITE,
-                MAP_PRIVATE | MAP_ANONYMOUS,
+                reserve_flags,
                 -1,
                 0,
             )
@@ -93,6 +105,7 @@ pub(super) fn alloc_mirrored(size_bytes: usize) -> std::io::Result<*mut u8> {
     }
 
     // 3. Map the first half
+    let map_flags = MAP_FIXED | MAP_SHARED;
     // SAFETY: base_ptr is the base of the reserved virtual address range of size total_size >= size_bytes;
     // MAP_FIXED | MAP_SHARED maps fd (valid descriptor of length size_bytes) at offset 0 into the first half.
     let ptr1 = unsafe {
@@ -100,7 +113,7 @@ pub(super) fn alloc_mirrored(size_bytes: usize) -> std::io::Result<*mut u8> {
             base_ptr,
             size_bytes,
             PROT_READ | PROT_WRITE,
-            MAP_FIXED | MAP_SHARED,
+            map_flags,
             fd,
             0,
         )
@@ -123,7 +136,7 @@ pub(super) fn alloc_mirrored(size_bytes: usize) -> std::io::Result<*mut u8> {
             (base_ptr as *mut u8).add(size_bytes) as *mut c_void,
             size_bytes,
             PROT_READ | PROT_WRITE,
-            MAP_FIXED | MAP_SHARED,
+            map_flags,
             fd,
             0,
         )
@@ -139,10 +152,10 @@ pub(super) fn alloc_mirrored(size_bytes: usize) -> std::io::Result<*mut u8> {
         return Err(err);
     }
 
-    // Hint THP promotion for the data regions, then force synchronous collapse.
+    // Hint THP promotion for regular mappings, then force synchronous collapse.
     // Only report THP active if the kernel confirms success (return 0).
     #[cfg(target_os = "linux")]
-    {
+    if !use_huge {
         // SAFETY: base_ptr points to the valid page-aligned mapped region of size_bytes; madvise provides VM advice.
         let collapse_rc = unsafe {
             libc::madvise(base_ptr, size_bytes, libc::MADV_HUGEPAGE);
@@ -158,6 +171,12 @@ pub(super) fn alloc_mirrored(size_bytes: usize) -> std::io::Result<*mut u8> {
     unsafe { libc::close(fd) };
 
     Ok(base_ptr as *mut u8)
+}
+
+/// Allocates two contiguous mirrored virtual views of `size_bytes` backed by an anonymous fd.
+#[cold]
+pub(super) fn alloc_mirrored(size_bytes: usize) -> std::io::Result<*mut u8> {
+    map_mirrored_views(size_bytes, false)
 }
 
 /// Attempts creation with explicit 2 MB huge pages, honouring `elem_stride` alignment.
@@ -181,100 +200,10 @@ pub(super) fn try_alloc_huge_mirrored(
         )
     })?;
 
-    // 1. Create HugeTLB-backed memfd (falls back to regular memfd)
-    // SAFETY: set_errno writes the thread-local errno; create_backing_fd creates
-    // an anonymous HugeTLB-backed memfd sized to size_bytes.
-    let fd = unsafe {
-        if SIMULATE_FAIL.with(|f| f.get()) {
-            set_errno(libc::ENOMEM);
-            return Err(std::io::Error::last_os_error());
-        }
-        create_backing_fd(size_bytes, true)?
-    };
-
-    let total_size = size_bytes.checked_mul(2).ok_or_else(|| {
-        // SAFETY: fd is open and must be closed before returning overflow error.
-        unsafe { libc::close(fd) };
-        std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            "size_bytes * 2 overflowed",
-        )
-    })?;
-
-    // 2. Reserve 2x virtual space with MAP_HUGETLB
-    // SAFETY: mmap with null address requests a contiguous unmapped huge-page address reservation
-    // of total_size (2 * size_bytes) from the kernel; return value is checked against MAP_FAILED.
-    let base_ptr = unsafe {
-        mmap(
-            ptr::null_mut(),
-            total_size,
-            PROT_READ | PROT_WRITE,
-            MAP_PRIVATE | MAP_ANONYMOUS | libc::MAP_HUGETLB | libc::MAP_HUGE_2MB,
-            -1,
-            0,
-        )
-    };
-    if base_ptr == MAP_FAILED {
-        let err = std::io::Error::last_os_error();
-        // SAFETY: fd is the open file descriptor returned by create_backing_fd; closing it prevents descriptor leaks.
-        unsafe { libc::close(fd) };
-        return Err(err);
-    }
-
-    // 3. Map the first half
-    let map_flags = MAP_FIXED | MAP_SHARED;
-    // SAFETY: base_ptr is the base of the reserved huge-page virtual address range of size total_size >= size_bytes;
-    // MAP_FIXED | MAP_SHARED maps fd (valid descriptor of length size_bytes) at offset 0 into the first half.
-    let ptr1 = unsafe {
-        mmap(
-            base_ptr,
-            size_bytes,
-            PROT_READ | PROT_WRITE,
-            map_flags,
-            fd,
-            0,
-        )
-    };
-    if ptr1 != base_ptr {
-        let err = std::io::Error::last_os_error();
-        // SAFETY: Roll back on failure by unmapping the full total_size huge-page virtual reservation and closing fd.
-        unsafe {
-            munmap(base_ptr, total_size);
-            libc::close(fd);
-        }
-        return Err(err);
-    }
-
-    // 4. Map the second half (mirror)
-    // SAFETY: base_ptr.add(size_bytes) points to the exact start of the second half within the
-    // contiguous total_size reservation; MAP_FIXED | MAP_SHARED maps the same fd at offset 0.
-    let ptr2 = unsafe {
-        mmap(
-            (base_ptr as *mut u8).add(size_bytes) as *mut c_void,
-            size_bytes,
-            PROT_READ | PROT_WRITE,
-            map_flags,
-            fd,
-            0,
-        )
-    };
-    // SAFETY: Invariant check: base_ptr.add(size_bytes) computes the exact expected fixed address for the mirror.
-    if ptr2 != unsafe { (base_ptr as *mut u8).add(size_bytes) as *mut c_void } {
-        let err = std::io::Error::last_os_error();
-        // SAFETY: Roll back by unmapping the entire reserved virtual range (total_size) and closing fd.
-        unsafe {
-            munmap(base_ptr, total_size);
-            libc::close(fd);
-        }
-        return Err(err);
-    }
-
-    // SAFETY: Both huge-page virtual mirrors maintain open references to the backing file in kernel VM state;
-    // closing the user-space fd avoids descriptor leaks without unmapping the memory.
-    unsafe { libc::close(fd) };
-
-    MIRROR_BUF_HUGEPAGE_STATE.fetch_max(HUGEPAGE_STATE_HUGETLB, Ordering::Relaxed);
-    Ok((base_ptr as *mut u8, size_bytes))
+    map_mirrored_views(size_bytes, true).map(|ptr| {
+        MIRROR_BUF_HUGEPAGE_STATE.fetch_max(HUGEPAGE_STATE_HUGETLB, Ordering::Relaxed);
+        (ptr, size_bytes)
+    })
 }
 
 /// Unmaps both contiguous POSIX mirrored views (`[0..size_bytes * 2)`).

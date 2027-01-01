@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
 
+use super::single_frame::isa_supported_by_host;
 use super::*;
-use crate::math::common::Avx2Math;
-use crate::models::a2::A2_DILATIONS;
+use crate::math::common::{Avx2Math, InstructionSet};
 use crate::models::a2::conv1d_fallback::a2_conv1d_single_frame_fallback;
 use crate::models::a2::grouped_conv1d::{
     grouped_conv1d_single_frame_ref, make_test_weights_grouped,
 };
+use crate::models::a2::{A2_DILATIONS, A2_LEAKY_SLOPE};
+use crate::models::wavenet::MAX_KERNEL;
 use crate::models::wavenet::conv1d_dyn::Conv1dDyn;
 #[cfg(debug_assertions)]
 use std::panic::{AssertUnwindSafe, catch_unwind};

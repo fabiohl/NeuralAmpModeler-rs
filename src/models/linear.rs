@@ -241,16 +241,15 @@ impl LinearModel {
             ));
         }
         let mode = if topo.in_channels != 1 || topo.out_channels != 1 {
-            // Multichannel FFT state will be wired in NC-2.2; default to Direct.
+            // Multichannel models default to Direct here; FFT switching lives in `LinearMultichannel`.
             LinearMode::Direct
         } else {
-            let kernel_slice = if weights.len() >= receptive_field {
-                &weights[..receptive_field]
-            } else {
-                &weights[..]
-            };
-            Self::resolve_mode(topo.implementation, receptive_field, kernel_slice)
-                .map_err(|e| std::io::Error::new(std::io::ErrorKind::OutOfMemory, format!("{e}")))?
+            Self::resolve_mode(
+                topo.implementation,
+                receptive_field,
+                &weights[..receptive_field],
+            )
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::OutOfMemory, format!("{e}")))?
         };
 
         let multichannel = if topo.in_channels != 1 || topo.out_channels != 1 {
@@ -262,10 +261,8 @@ impl LinearModel {
         let mut aligned = AlignedVec::from_vec(weights)
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::OutOfMemory, format!("{e}")))?;
 
-        if receptive_field > 0 {
-            for chunk in aligned.chunks_exact_mut(receptive_field) {
-                chunk.reverse();
-            }
+        for chunk in aligned.chunks_exact_mut(receptive_field) {
+            chunk.reverse();
         }
 
         let history = MirroredBuffer::<f32>::new(receptive_field)?;

@@ -338,8 +338,7 @@ impl ContainerModel {
         let active_index = submodels.len() - 1;
         let in_channels = submodels[0].1.in_channels();
         let out_channels = submodels[0].1.num_output_channels();
-        let crossfade_duration =
-            (CROSSFADE_DURATION_MS / 1000.0 * sample_rate as f32).round() as usize;
+        let crossfade_duration = Self::compute_crossfade_duration(sample_rate);
         // The scratch must accommodate the largest pipeline block (`MAX_RESAMP_BUF`),
         // even when no explicit `set_max_buffer_size` call precedes processing.
         let default_buf = 4096usize.max(MAX_RESAMP_BUF);
@@ -353,7 +352,7 @@ impl ContainerModel {
             preparing_index: None,
             requested_index: None,
             crossfade_elapsed: 0,
-            crossfade_duration: crossfade_duration.max(1),
+            crossfade_duration,
             scratch_buffer: Vec::new(),
             scratch_ptrs: Vec::new(),
             sample_rate,
@@ -395,14 +394,55 @@ impl ContainerModel {
         self.active_index
     }
 
-    /// Sets the active submodel index directly, bypassing crossfade (testing only).
-    pub fn set_active_index(&mut self, idx: usize) {
-        assert!(idx < self.submodels.len());
-        self.active_index = idx;
+    #[inline]
+    fn compute_crossfade_duration(sample_rate: u32) -> usize {
+        ((CROSSFADE_DURATION_MS / 1000.0 * sample_rate as f32).round() as usize).max(1)
+    }
+
+    #[inline(always)]
+    fn clear_transition_state(&mut self) {
         self.pending_index = None;
         self.preparing_index = None;
         self.requested_index = None;
         self.crossfade_elapsed = 0;
+    }
+
+    #[inline(always)]
+    fn advance_preparing(&mut self, preparing_idx: usize, n_frames: usize) {
+        if n_frames > 0 {
+            let remaining = self.submodels[preparing_idx].1.prewarm_step(n_frames);
+            if remaining == 0 {
+                self.preparing_index = None;
+                self.pending_index = Some(preparing_idx);
+                self.crossfade_elapsed = 0;
+            }
+        }
+    }
+
+    #[inline(always)]
+    fn finish_crossfade_if_done(&mut self, pending_idx: usize, n_frames: usize) {
+        self.crossfade_elapsed += n_frames;
+        if self.crossfade_elapsed >= self.crossfade_duration {
+            self.active_index = pending_idx;
+            self.pending_index = None;
+            self.crossfade_elapsed = 0;
+
+            // Replacement policy: the active index never jumps mid-blend.
+            // A request queued during the crossfade is honored now, from
+            // the newly active submodel, as a fresh preparation.
+            if let Some(next) = self.requested_index.take()
+                && next != self.active_index
+            {
+                self.begin_rt_transition(next);
+            }
+        }
+    }
+
+    /// Sets the active submodel index directly, bypassing crossfade (testing only).
+    pub fn set_active_index(&mut self, idx: usize) {
+        assert!(idx < self.submodels.len());
+        self.active_index = idx;
+        self.clear_transition_state();
     }
 
     /// Selects and activates the submodel for `val` immediately without crossfade,
@@ -427,10 +467,7 @@ impl ContainerModel {
             return Ok(());
         }
 
-        self.preparing_index = None;
-        self.pending_index = None;
-        self.requested_index = None;
-        self.crossfade_elapsed = 0;
+        self.clear_transition_state();
 
         self.submodels[next]
             .1
@@ -492,14 +529,7 @@ impl NamModel for ContainerModel {
         // stays on the active submodel; the crossfade income is not used to
         // hide this work.
         if let Some(preparing_idx) = self.preparing_index {
-            if n_frames > 0 {
-                let remaining = self.submodels[preparing_idx].1.prewarm_step(n_frames);
-                if remaining == 0 {
-                    self.preparing_index = None;
-                    self.pending_index = Some(preparing_idx);
-                    self.crossfade_elapsed = 0;
-                }
-            }
+            self.advance_preparing(preparing_idx, n_frames);
             self.submodels[self.active_index]
                 .1
                 .process(&input[..in_len], &mut output[..out_len]);
@@ -568,21 +598,7 @@ impl NamModel for ContainerModel {
                     .copy_from_slice(&self.scratch_buffer[tail_start..out_len]);
             }
 
-            self.crossfade_elapsed += n_frames;
-            if self.crossfade_elapsed >= self.crossfade_duration {
-                self.active_index = pending_idx;
-                self.pending_index = None;
-                self.crossfade_elapsed = 0;
-
-                // Replacement policy: the active index never jumps mid-blend.
-                // A request queued during the crossfade is honored now, from
-                // the newly active submodel, as a fresh preparation.
-                if let Some(next) = self.requested_index.take()
-                    && next != self.active_index
-                {
-                    self.begin_rt_transition(next);
-                }
-            }
+            self.finish_crossfade_if_done(pending_idx, n_frames);
         } else {
             self.submodels[self.active_index]
                 .1
@@ -622,12 +638,7 @@ impl NamModel for ContainerModel {
             return;
         }
         if let Some(preparing_idx) = self.preparing_index {
-            let remaining = self.submodels[preparing_idx].1.prewarm_step(num_frames);
-            if remaining == 0 {
-                self.preparing_index = None;
-                self.pending_index = Some(preparing_idx);
-                self.crossfade_elapsed = 0;
-            }
+            self.advance_preparing(preparing_idx, num_frames);
             // SAFETY: Caller guarantees input/output pointer tables satisfy the container geometry.
             unsafe {
                 self.submodels[self.active_index]
@@ -699,18 +710,7 @@ impl NamModel for ContainerModel {
                 }
             }
 
-            self.crossfade_elapsed += num_frames;
-            if self.crossfade_elapsed >= self.crossfade_duration {
-                self.active_index = pending_idx;
-                self.pending_index = None;
-                self.crossfade_elapsed = 0;
-
-                if let Some(next) = self.requested_index.take()
-                    && next != self.active_index
-                {
-                    self.begin_rt_transition(next);
-                }
-            }
+            self.finish_crossfade_if_done(pending_idx, num_frames);
         } else {
             // SAFETY: Caller guarantees input/output pointer tables satisfy the container geometry.
             unsafe {
@@ -789,8 +789,7 @@ impl NamModel for ContainerModel {
         self.sample_rate = sample_rate;
         self.rebuild_scratch_planes(max_buffer_size)
             .map_err(ModelError::from)?;
-        self.crossfade_duration =
-            ((CROSSFADE_DURATION_MS / 1000.0 * sample_rate as f32).round() as usize).max(1);
+        self.crossfade_duration = Self::compute_crossfade_duration(sample_rate);
         // A host reset is the off-RT preparation point: it sizes every
         // member's scratch, so later RT transitions never allocate. It also
         // cancels every in-flight transition component (preparation, armed
@@ -798,10 +797,7 @@ impl NamModel for ContainerModel {
         // inactive members, so no post-reset block can resume a blend against
         // state that was just cleared. The active member is the tier that
         // survives a reset.
-        self.preparing_index = None;
-        self.pending_index = None;
-        self.requested_index = None;
-        self.crossfade_elapsed = 0;
+        self.clear_transition_state();
         for (_, model) in &mut self.submodels {
             model.set_max_buffer_size(max_buffer_size)?;
         }

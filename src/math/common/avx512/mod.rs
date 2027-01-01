@@ -5,9 +5,7 @@
     // SAFETY: All unsafe blocks in this module are guarded by CPU feature detection
     // (AVX-512F) at dispatch time via SimdMathConfig::current().
     // Each function's doc comment documents specific slice/pointer invariants.
-    unsafe_op_in_unsafe_fn,
-    clippy::missing_safety_doc,
-    clippy::too_many_arguments
+    unsafe_op_in_unsafe_fn
 )]
 
 //! AVX-512 implementations of the `SimdMath` trait.
@@ -28,7 +26,7 @@ mod gemv;
 mod reduce;
 
 use crate::math::common::InstructionSet;
-use crate::math::common::scalar_ref::*;
+use crate::math::common::scalar_ref::{fused_add_gemv_fallback, gemv_overwrite_fallback};
 use crate::math::common::traits::SimdMath;
 use core::arch::x86_64::*;
 

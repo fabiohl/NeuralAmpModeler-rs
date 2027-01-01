@@ -97,28 +97,10 @@ fn validate_receipt_for_save(receipt_path: &str, require_perf: bool) {
         );
     }
 
-    match latest_phases.get(PROVENANCE_PHASE) {
-        Some((status, observed, expected))
-            if status == "PASS" && !(*expected > 0 && *observed < *expected) => {}
-        Some((status, observed, expected)) => run_error(format!(
-            "contract NOT saved: provenance phase '{PROVENANCE_PHASE}' status is '{status}' (observed={observed}/{expected}; --save requires PASS)"
-        )),
-        None => run_error(format!(
-            "contract NOT saved: provenance phase '{PROVENANCE_PHASE}' is missing (--save requires PASS)"
-        )),
-    }
+    require_phase_pass(&latest_phases, PROVENANCE_PHASE, "provenance phase", false);
 
     for phase_id in MANDATORY_FIDELITY_PHASES {
-        match latest_phases.get(phase_id) {
-            Some((status, observed, expected))
-                if status == "PASS" && !(*expected > 0 && *observed < *expected) => {}
-            Some((status, observed, expected)) => run_error(format!(
-                "contract NOT saved: mandatory fidelity phase '{phase_id}' status is '{status}' (observed={observed}/{expected}; --save requires PASS)"
-            )),
-            None => run_error(format!(
-                "contract NOT saved: mandatory fidelity phase '{phase_id}' is missing (--save requires PASS)"
-            )),
-        }
+        require_phase_pass(&latest_phases, phase_id, "mandatory fidelity phase", false);
     }
 
     for (phase_id, (status, observed, expected)) in &latest_phases {
@@ -135,17 +117,33 @@ fn validate_receipt_for_save(receipt_path: &str, require_perf: bool) {
     }
 
     if require_perf {
-        match latest_phases.get("regression_gate") {
-            Some((status, observed, expected))
-                if status == "PASS" && !(*expected > 0 && *observed < *expected) => {}
-            Some((status, observed, expected)) => run_error(format!(
-                "contract NOT saved: regression_gate status is '{status}' (observed={observed}/{expected}; --save without --fidelity-only requires PASS)"
-            )),
-            None => run_error(
-                "contract NOT saved: regression_gate status is 'NOT_RUN' (--save without --fidelity-only requires PASS)"
-                    .to_string(),
-            ),
-        }
+        require_phase_pass(&latest_phases, "regression_gate", "regression_gate", true);
+    }
+}
+
+fn require_phase_pass(
+    latest_phases: &std::collections::HashMap<String, (String, u64, u64)>,
+    phase_id: &str,
+    label: &str,
+    missing_is_not_run: bool,
+) {
+    let requirement = if missing_is_not_run {
+        "--save without --fidelity-only requires PASS"
+    } else {
+        "--save requires PASS"
+    };
+    match latest_phases.get(phase_id) {
+        Some((status, observed, expected))
+            if status == "PASS" && !(*expected > 0 && *observed < *expected) => {}
+        Some((status, observed, expected)) => run_error(format!(
+            "contract NOT saved: {label} '{phase_id}' status is '{status}' (observed={observed}/{expected}; {requirement})"
+        )),
+        None if missing_is_not_run => run_error(format!(
+            "contract NOT saved: {phase_id} status is 'NOT_RUN' ({requirement})"
+        )),
+        None => run_error(format!(
+            "contract NOT saved: {label} '{phase_id}' is missing ({requirement})"
+        )),
     }
 }
 

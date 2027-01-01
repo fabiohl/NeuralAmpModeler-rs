@@ -307,7 +307,6 @@ fn test_accumulate_head() {
         }
     }
 
-    // test_backend::<ScalarMath>(); // ScalarMath removed (Project targets x86-64-v3+)
     test_backend::<Avx2Math>();
     #[cfg(nam_avx512)]
     // Full F+VL+BW+DQ matrix required: Avx512Math reaches F+VL kernels

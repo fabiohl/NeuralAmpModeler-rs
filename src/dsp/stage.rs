@@ -94,22 +94,7 @@ const fn next_phase(p: usize, len: usize) -> usize {
     if np == len { 0 } else { np }
 }
 
-fn bessel_i0(x: f64) -> f64 {
-    // Duplicated from `sinc_kernel.rs` to keep the half-band filter design
-    // self-contained within this module. Both copies implement the same
-    // series expansion (1 + Σ(x²/4)ᵏ/(k!)² for k=1..20).
-    let mut sum = 1.0_f64;
-    let mut term = 1.0_f64;
-    let half_x = x / 2.0;
-    for k in 1..=20 {
-        term *= (half_x / k as f64) * (half_x / k as f64);
-        sum += term;
-        if term < 1e-15 * sum {
-            break;
-        }
-    }
-    sum
-}
+use super::sinc_kernel::bessel_i0;
 
 /// Half-band filter kernel with Kaiser window.
 pub(crate) struct HalfBandFilter {

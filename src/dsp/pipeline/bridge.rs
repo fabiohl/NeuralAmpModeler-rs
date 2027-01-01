@@ -714,6 +714,17 @@ pub enum BridgeRead<R> {
     },
 }
 
+/// Scope guard clearing [`DspBridgeReader::in_read`] even if the caller's
+/// closure panics.
+struct ReadReentrancyGuard<'a>(&'a Cell<bool>);
+
+impl Drop for ReadReentrancyGuard<'_> {
+    #[inline(always)]
+    fn drop(&mut self) {
+        self.0.set(false);
+    }
+}
+
 /// Read face of `DspBridge` exposed exclusively to the single SPSC playback thread.
 ///
 /// Intentionally neither [`Clone`], [`Copy`], nor [`Sync`]: at most one
@@ -731,18 +742,6 @@ pub enum BridgeRead<R> {
 /// fn assert_sync<T: Sync>() {}
 /// fn main() { assert_sync::<DspBridgeReader>(); }
 /// ```
-/// Scope guard clearing [`DspBridgeReader::in_read`] even if the caller's
-/// closure panics.
-struct ReadReentrancyGuard<'a>(&'a Cell<bool>);
-
-impl Drop for ReadReentrancyGuard<'_> {
-    #[inline(always)]
-    fn drop(&mut self) {
-        self.0.set(false);
-    }
-}
-
-/// Read face of `DspBridge` exposed exclusively to the single SPSC playback thread.
 pub struct DspBridgeReader {
     bridge: std::ptr::NonNull<DspBridge>,
     /// Rejects reentrant `read_block*` calls on the same reader while a

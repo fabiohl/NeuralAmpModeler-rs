@@ -31,7 +31,7 @@ pub struct ErrorContext {
 /// - By default (when `full` is false), absolute path prefixes like `$HOME` are replaced with `~`,
 ///   and `$XDG_RUNTIME_DIR` paths are replaced with a placeholder. Basenames of model files are shown
 ///   instead of full paths.
-/// - When `full` is true (e.g. `--diagnose-full` or interactive `:diag --full`), paths are shown unredacted (bruto).
+/// - When `full` is true (e.g. `--diagnose-full` or interactive `:diag --full`), paths are shown unredacted.
 /// - Weights content, audio signals, and user/host names are never captured or included.
 #[non_exhaustive]
 #[derive(Debug, Clone)]
