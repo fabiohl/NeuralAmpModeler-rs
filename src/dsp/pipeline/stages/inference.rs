@@ -1117,6 +1117,158 @@ pub fn run_inference(
 
 /// Streaming inference pass with strict host cardinality (F-PERF-002).
 ///
+#[cold]
+#[inline(never)]
+fn fail_closed_host_contract(
+    out_l: &mut [f32],
+    out_r: &mut [f32],
+    n: usize,
+    rt_status: &RtStatusFlags,
+) -> usize {
+    rt_status.set_flag(RT_STATUS_HOST_CONTRACT_VIOLATION);
+    let safe_l = out_l.len().min(n);
+    out_l[..safe_l].fill(0.0);
+    let safe_r = out_r.len().min(n);
+    out_r[..safe_r].fill(0.0);
+    0
+}
+
+#[cold]
+#[inline(never)]
+fn zero_output_slices(out_l: &mut [f32], out_r: &mut [f32], n: usize) -> usize {
+    let safe_l = out_l.len().min(n);
+    out_l[..safe_l].fill(0.0);
+    let safe_r = out_r.len().min(n);
+    out_r[..safe_r].fill(0.0);
+    0
+}
+
+/// Pre-validated routing flags and clamped frame count for one streaming call.
+struct StreamingPlan {
+    n: usize,
+    need_out_r: bool,
+    is_crossfading_wavenet: bool,
+    mono_needs_dummy_out_r: bool,
+    mono_needs_dummy_in_r: bool,
+}
+
+/// Validates host/model topology and scratch capacities outside the caller's
+/// register-allocation region so both steady-state and crossfade callers stay
+/// compact and avoid stack spills.
+#[inline(never)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "pre-validates all disjoint streaming slices and capacities in one cold-sized frame"
+)]
+fn prepare_streaming_plan(
+    in_l_len: usize,
+    in_r_len: usize,
+    out_l_len: usize,
+    out_r_len: usize,
+    n_samples: usize,
+    ctx: &DspPipelineContext<'_>,
+    stream: &StreamingResampleBuffer,
+    os_in_l_len: usize,
+    os_in_r_len: usize,
+    os_model_l_len: usize,
+    os_model_r_len: usize,
+    crossfade_scratch_l_len: usize,
+    crossfade_scratch_r_len: usize,
+) -> Result<StreamingPlan, usize> {
+    let process_mono = *ctx.process_mono;
+    let n = if process_mono {
+        n_samples.min(in_l_len).min(MAX_RESAMP_BUF)
+    } else {
+        n_samples.min(in_l_len).min(in_r_len).min(MAX_RESAMP_BUF)
+    };
+    if n == 0 {
+        return Err(0);
+    }
+    if n != n_samples {
+        ctx.rt_status.set_flag(RT_STATUS_HOST_CONTRACT_VIOLATION);
+    }
+
+    let (model_in_ch, model_out_ch) = effective_model_topology(ctx);
+    if !matches!(
+        (model_in_ch, model_out_ch),
+        (1, 1) | (1, 2) | (2, 1) | (2, 2)
+    ) {
+        return Err(n);
+    }
+
+    let host_in_stereo = !process_mono;
+    let need_out_r = host_in_stereo || model_out_ch == 2;
+    let need_os_in_r = host_in_stereo || model_in_ch == 2;
+
+    let mut capacity_valid = in_l_len >= n && out_l_len >= n;
+    if host_in_stereo {
+        capacity_valid = capacity_valid && in_r_len >= n;
+    }
+    if need_out_r {
+        capacity_valid = capacity_valid && out_r_len >= n;
+    }
+
+    let factor_l = if ctx.os_l.is_bypass() {
+        1
+    } else {
+        ctx.os_l.factor().multiplier()
+    };
+    let max_chunk = stream.max_block().min(MAX_RESAMP_BUF);
+    // `StreamingResampleBuffer::build` clamps `max_block` to `MAX_STREAM_BLOCK`,
+    // so `max_model_block()` matches `max_model_samples(max_chunk, ...)` with
+    // zero integer division on the real-time audio path.
+    const {
+        assert!(MAX_STREAM_BLOCK <= MAX_RESAMP_BUF);
+    }
+    let max_model_chunk = if stream.is_bypass() {
+        max_chunk
+    } else {
+        stream.max_model_block().min(MAX_RESAMP_BUF)
+    };
+    if factor_l > 1 {
+        capacity_valid = capacity_valid
+            && max_model_chunk
+                .checked_mul(factor_l)
+                .is_some_and(|need_os| os_in_l_len >= need_os && os_model_l_len >= need_os);
+    }
+    if need_os_in_r || need_out_r {
+        let factor_r = if ctx.os_r.is_bypass() {
+            1
+        } else {
+            ctx.os_r.factor().multiplier()
+        };
+        if factor_r > 1 {
+            capacity_valid = capacity_valid
+                && max_model_chunk
+                    .checked_mul(factor_r)
+                    .is_some_and(|need_os| {
+                        (!need_os_in_r || os_in_r_len >= need_os)
+                            && (!need_out_r || os_model_r_len >= need_os)
+                    });
+        }
+    }
+    let is_crossfading_wavenet = effective_is_crossfading_wavenet(ctx, process_mono);
+    if is_crossfading_wavenet {
+        if ctx.sri_l.is_none() {
+            capacity_valid = capacity_valid && crossfade_scratch_l_len >= max_model_chunk;
+        }
+        if !process_mono && ctx.sri_r.is_none() {
+            capacity_valid = capacity_valid && crossfade_scratch_r_len >= max_model_chunk;
+        }
+    }
+    if !capacity_valid {
+        return Err(n);
+    }
+
+    Ok(StreamingPlan {
+        n,
+        need_out_r,
+        is_crossfading_wavenet,
+        mono_needs_dummy_out_r: !need_out_r && out_r_len < n,
+        mono_needs_dummy_in_r: process_mono && in_r_len < n,
+    })
+}
+
 /// Drives the host-agnostic [`StreamingResampleBuffer`] through the real model
 /// processing chain, guaranteeing that **exactly** `n_samples` host samples are
 /// consumed and produced per call — regardless of the sample-rate ratio, block
@@ -1152,103 +1304,32 @@ pub fn run_inference_streaming(
     crossfade_scratch_l: &mut [f32],
     crossfade_scratch_r: &mut [f32],
 ) -> usize {
-    let n = if *ctx.process_mono {
-        n_samples.min(in_l.len()).min(MAX_RESAMP_BUF)
-    } else {
-        n_samples
-            .min(in_l.len())
-            .min(in_r.len())
-            .min(MAX_RESAMP_BUF)
-    };
-    if n == 0 {
-        return 0;
-    }
-    if n != n_samples {
-        ctx.rt_status.set_flag(RT_STATUS_HOST_CONTRACT_VIOLATION);
-    }
-
-    let (model_in_ch, model_out_ch) = effective_model_topology(ctx);
-    if !matches!(
-        (model_in_ch, model_out_ch),
-        (1, 1) | (1, 2) | (2, 1) | (2, 2)
+    let plan = match prepare_streaming_plan(
+        in_l.len(),
+        in_r.len(),
+        out_l.len(),
+        out_r.len(),
+        n_samples,
+        ctx,
+        stream,
+        os_in_l.len(),
+        os_in_r.len(),
+        os_model_l.len(),
+        os_model_r.len(),
+        crossfade_scratch_l.len(),
+        crossfade_scratch_r.len(),
     ) {
-        ctx.rt_status.set_flag(RT_STATUS_HOST_CONTRACT_VIOLATION);
-        let safe_l = out_l.len().min(n);
-        out_l[..safe_l].fill(0.0);
-        let safe_r = out_r.len().min(n);
-        out_r[..safe_r].fill(0.0);
-        return 0;
-    }
-
-    let host_in_stereo = !*ctx.process_mono;
-    let need_out_r = host_in_stereo || model_out_ch == 2;
-    let need_os_in_r = host_in_stereo || model_in_ch == 2;
-
-    let mut capacity_valid = in_l.len() >= n && out_l.len() >= n;
-    if host_in_stereo {
-        capacity_valid = capacity_valid && in_r.len() >= n;
-    }
-    if need_out_r {
-        capacity_valid = capacity_valid && out_r.len() >= n;
-    }
-
-    let factor_l = if ctx.os_l.is_bypass() {
-        1
-    } else {
-        ctx.os_l.factor().multiplier()
+        Ok(plan) => plan,
+        Err(0) => return 0,
+        Err(fail_n) => return fail_closed_host_contract(out_l, out_r, fail_n, ctx.rt_status),
     };
-    let max_block = stream.max_block();
-    let max_chunk = max_block.min(MAX_RESAMP_BUF);
-    // `StreamingResampleBuffer::build` clamps `max_block` to `MAX_STREAM_BLOCK`,
-    // so `max_model_block()` matches `max_model_samples(max_chunk, ...)` with
-    // zero integer division on the real-time audio path.
-    const {
-        assert!(MAX_STREAM_BLOCK <= MAX_RESAMP_BUF);
-    }
-    let max_model_chunk = if stream.is_bypass() {
-        max_chunk
-    } else {
-        stream.max_model_block().min(MAX_RESAMP_BUF)
-    };
-    if factor_l > 1 {
-        capacity_valid = capacity_valid
-            && max_model_chunk
-                .checked_mul(factor_l)
-                .is_some_and(|need_os| os_in_l.len() >= need_os && os_model_l.len() >= need_os);
-    }
-    if need_os_in_r || need_out_r {
-        let factor_r = if ctx.os_r.is_bypass() {
-            1
-        } else {
-            ctx.os_r.factor().multiplier()
-        };
-        if factor_r > 1 {
-            capacity_valid = capacity_valid
-                && max_model_chunk
-                    .checked_mul(factor_r)
-                    .is_some_and(|need_os| {
-                        (!need_os_in_r || os_in_r.len() >= need_os)
-                            && (!need_out_r || os_model_r.len() >= need_os)
-                    });
-        }
-    }
-    let is_crossfading_wavenet = effective_is_crossfading_wavenet(ctx, *ctx.process_mono);
-    if is_crossfading_wavenet {
-        if ctx.sri_l.is_none() {
-            capacity_valid = capacity_valid && crossfade_scratch_l.len() >= max_model_chunk;
-        }
-        if !*ctx.process_mono && ctx.sri_r.is_none() {
-            capacity_valid = capacity_valid && crossfade_scratch_r.len() >= max_model_chunk;
-        }
-    }
-    if !capacity_valid {
-        ctx.rt_status.set_flag(RT_STATUS_HOST_CONTRACT_VIOLATION);
-        let safe_l = out_l.len().min(n);
-        out_l[..safe_l].fill(0.0);
-        let safe_r = out_r.len().min(n);
-        out_r[..safe_r].fill(0.0);
-        return 0;
-    }
+    let StreamingPlan {
+        n,
+        need_out_r,
+        is_crossfading_wavenet,
+        mono_needs_dummy_out_r,
+        mono_needs_dummy_in_r,
+    } = plan;
 
     let lstm_passthrough = configure_adaptive_model(
         ctx.active_model_l,
@@ -1264,8 +1345,6 @@ pub fn run_inference_streaming(
     // input is silently dropped and cardinality stays exact.
     let max_block = stream.max_block();
     let process_mono = *ctx.process_mono;
-    let mono_needs_dummy_out_r = !need_out_r && out_r.len() < n;
-    let mono_needs_dummy_in_r = process_mono && in_r.len() < n;
     let mut dummy_out_r = [0.0f32; 256];
     let mut offset = 0;
     let mut failed_closed = false;
@@ -1316,7 +1395,9 @@ pub fn run_inference_streaming(
             let mut inner = 0;
             while inner < total {
                 let inner_chunk = (total - inner).min(inner_cap);
-                let crossfade_host_offset = if stream_is_bypass {
+                let crossfade_host_offset = if !is_crossfading_wavenet {
+                    0
+                } else if stream_is_bypass {
                     accum_model_frames as usize
                 } else {
                     (accum_model_frames.saturating_mul(stream_host_rate) / stream_model_rate)
@@ -1375,11 +1456,7 @@ pub fn run_inference_streaming(
             model,
         );
         if failed_closed {
-            let safe_l = out_l.len().min(n);
-            out_l[..safe_l].fill(0.0);
-            let safe_r = out_r.len().min(n);
-            out_r[..safe_r].fill(0.0);
-            return 0;
+            return zero_output_slices(out_l, out_r, n);
         }
         offset += chunk;
     }
