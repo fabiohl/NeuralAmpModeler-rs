@@ -13,9 +13,6 @@ Produces:
 
 All models use deterministic PRNG seeds and calibrated weight scales
 for realistic audio amplitude regime.
-
-SPDX-License-Identifier: Apache-2.0
-Copyright (c) 2026 Fábio Henrique de Lima Silva (fhl.bsb@gmail.com) All rights reserved.
 """
 
 import json

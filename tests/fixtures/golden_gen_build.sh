@@ -176,22 +176,26 @@ if ! ensure_third_party hard; then
 fi
 
 # =============================================================================
-# Verify NeuralAmpModelerPlugin and dependencies
+# Verify NeuralAmpModelerPlugin and NeuralAmpModelerCore vendor pins
 # =============================================================================
+verify_vendor_repo() {
+    local name="$1" dir="$2" tag="$3" commit="$4"
+    if [ ! -d "$dir" ]; then
+        echo "ERROR: $name not found at $dir."
+        echo "Please run './utils/setup-third-party.sh' to download and setup dependencies."
+        exit 1
+    fi
+    local current_sha
+    current_sha=$(cd "$dir" && git rev-parse HEAD 2>/dev/null || echo "unknown")
+    if [ "$current_sha" != "$commit" ]; then
+        echo "ERROR: $name version mismatch ($tag @ $commit expected, installed: $current_sha)."
+        echo "Please run './utils/setup-third-party.sh' to synchronize dependencies."
+        exit 1
+    fi
+}
+
 phase "Verifying NeuralAmpModelerPlugin (C++ IR reference)..."
-if [ ! -d "$NAM_PLUGIN_DIR" ]; then
-    echo "ERROR: NeuralAmpModelerPlugin not found at $NAM_PLUGIN_DIR."
-    echo "Please run './utils/setup-third-party.sh' to download and setup dependencies."
-    exit 1
-fi
-
-CURRENT_PLUGIN_SHA=$(cd "$NAM_PLUGIN_DIR" && git rev-parse HEAD 2>/dev/null || echo "unknown")
-if [ "$CURRENT_PLUGIN_SHA" != "$NAM_PLUGIN_COMMIT" ]; then
-    echo "ERROR: NeuralAmpModelerPlugin version mismatch ($NAM_PLUGIN_TAG @ $NAM_PLUGIN_COMMIT expected, installed: $CURRENT_PLUGIN_SHA)."
-    echo "Please run './utils/setup-third-party.sh' to synchronize dependencies."
-    exit 1
-fi
-
+verify_vendor_repo "NeuralAmpModelerPlugin" "$NAM_PLUGIN_DIR" "$NAM_PLUGIN_TAG" "$NAM_PLUGIN_COMMIT"
 AUDIO_DSP_TOOLS_DIR="$NAM_PLUGIN_DIR/AudioDSPTools"
 if [ ! -f "$AUDIO_DSP_TOOLS_DIR/dsp/ImpulseResponse.cpp" ] || [ ! -d "$AUDIO_DSP_TOOLS_DIR/Dependencies/eigen/Eigen" ]; then
     echo "ERROR: Submodules for NeuralAmpModelerPlugin are missing."
@@ -200,23 +204,8 @@ if [ ! -f "$AUDIO_DSP_TOOLS_DIR/dsp/ImpulseResponse.cpp" ] || [ ! -d "$AUDIO_DSP
 fi
 echo "  NeuralAmpModelerPlugin verified ($NAM_PLUGIN_TAG @ $NAM_PLUGIN_COMMIT, submodules present)"
 
-# =============================================================================
-# Verify NeuralAmpModelerCore (standard)
-# =============================================================================
 phase "Verifying NeuralAmpModelerCore..."
-if [ ! -d "$NAM_CORE_DIR" ]; then
-    echo "ERROR: NeuralAmpModelerCore not found at $NAM_CORE_DIR."
-    echo "Please run './utils/setup-third-party.sh' to download and setup dependencies."
-    exit 1
-fi
-
-CURRENT_CORE_SHA=$(cd "$NAM_CORE_DIR" && git rev-parse HEAD 2>/dev/null || echo "unknown")
-if [ "$CURRENT_CORE_SHA" != "$NAM_CORE_COMMIT" ]; then
-    echo "ERROR: NeuralAmpModelerCore version mismatch ($NAM_CORE_TAG @ $NAM_CORE_COMMIT expected, installed: $CURRENT_CORE_SHA)."
-    echo "Please run './utils/setup-third-party.sh' to synchronize dependencies."
-    exit 1
-fi
-
+verify_vendor_repo "NeuralAmpModelerCore" "$NAM_CORE_DIR" "$NAM_CORE_TAG" "$NAM_CORE_COMMIT"
 for sub in eigen AudioDSPTools; do
     sub_path="$NAM_CORE_DIR/Dependencies/$sub"
     if [ ! -d "$sub_path" ] || [ -z "$(ls -A "$sub_path" 2>/dev/null)" ]; then
@@ -228,42 +217,33 @@ done
 echo "  NeuralAmpModelerCore verified ($NAM_CORE_TAG @ $NAM_CORE_COMMIT, submodules present)"
 
 # =============================================================================
-# Generate A2 dynamic/FiLM synthetic fixtures
+# Generate synthetic fixtures (Python)
 # =============================================================================
-phase "Generating A2 dynamic/FiLM fixtures (Python)..."
-A2_FIXTURES_PY="$FIXTURES_DIR/generate_a2_fixtures.py"
-if [ ! -f "$A2_FIXTURES_PY" ]; then
-    echo "ERROR: generate_a2_fixtures.py not found at $A2_FIXTURES_PY"
-    exit 1
-fi
-python3 "$A2_FIXTURES_PY"
-echo "  A2 dynamic/FiLM .nam fixtures regenerated in $MODELS_DIR/"
+run_python_gen() {
+    local phase_label="$1" script_path="$2" done_msg="$3"
+    phase "$phase_label"
+    if [ ! -f "$script_path" ]; then
+        echo "ERROR: $(basename "$script_path") not found at $script_path"
+        exit 1
+    fi
+    python3 "$script_path"
+    echo "  $done_msg"
+}
 
-# =============================================================================
-# Generate synthetic topology fixtures (LSTM 1×10/2×24/3×8, ConvNet
-# nobn/ReLU/SiLU, Linear nobias)
-# =============================================================================
-phase "Generating synthetic topology fixtures (Python)..."
-S3_FIXTURES_PY="$FIXTURES_DIR/generate_fixtures.py"
-if [ ! -f "$S3_FIXTURES_PY" ]; then
-    echo "ERROR: generate_fixtures.py not found at $S3_FIXTURES_PY"
-    exit 1
-fi
-python3 "$S3_FIXTURES_PY"
-echo "  Synthetic .nam fixtures regenerated in $MODELS_DIR/"
+run_python_gen \
+    "Generating A2 dynamic/FiLM fixtures (Python)..." \
+    "$FIXTURES_DIR/generate_a2_fixtures.py" \
+    "A2 dynamic/FiLM .nam fixtures regenerated in $MODELS_DIR/"
 
-# =============================================================================
-# Generate NAMCore v0.6.0 synthetic fixtures (multichannel linear, sequential,
-# head dilation WaveNet)
-# =============================================================================
-phase "Generating NAMCore v0.6.0 synthetic fixtures (Python)..."
-V060_FIXTURES_PY="$FIXTURES_DIR/generate_namcore_v060_fixtures.py"
-if [ ! -f "$V060_FIXTURES_PY" ]; then
-    echo "ERROR: generate_namcore_v060_fixtures.py not found at $V060_FIXTURES_PY"
-    exit 1
-fi
-python3 "$V060_FIXTURES_PY"
-echo "  NAMCore v0.6.2 synthetic .nam fixtures regenerated in $MODELS_DIR/"
+run_python_gen \
+    "Generating synthetic topology fixtures (Python)..." \
+    "$FIXTURES_DIR/generate_fixtures.py" \
+    "Synthetic .nam fixtures regenerated in $MODELS_DIR/"
+
+run_python_gen \
+    "Generating NAMCore v0.6.0 synthetic fixtures (Python)..." \
+    "$FIXTURES_DIR/generate_namcore_v060_fixtures.py" \
+    "NAMCore v0.6.2 synthetic .nam fixtures regenerated in $MODELS_DIR/"
 
 # =============================================================================
 # Build render tool (single unified binary at v0.6.2 with A2-fast)
@@ -391,6 +371,26 @@ phase "Running render for each model (v1)..."
 TEMP_DIR="$FIXTURES_DIR/.temp_golden"
 mkdir -p "$TEMP_DIR"
 
+render_and_convert() {
+    local model_path="$1" input_wav="$2" out_wav="$3" golden_bin="$4"
+    local tmp_log="$5" agg_log="$6" fail_msg="$7"
+    local render_status=0
+    set +o pipefail
+    "$RENDER_BIN" "$model_path" "$input_wav" "$out_wav" > "$tmp_log" 2>&1 || render_status=$?
+    tail -1 "$tmp_log"
+    cat "$tmp_log" >> "$agg_log"
+    rm -f "$tmp_log"
+    set -o pipefail
+    if [ "$render_status" -ne 0 ] || [ ! -f "$out_wav" ]; then
+        echo "  $fail_msg (exit=$render_status). Full log: $agg_log"
+        return 1
+    fi
+    "$WAV_TO_GOLDEN" \
+        --input "$out_wav" \
+        --reference "$input_wav" \
+        --output "$golden_bin" 2>&1
+}
+
 for entry in "${CATALOG[@]}"; do
     IFS=':' read -r nam_file golden_name label v2_scope skip_srs skip_reason <<< "$entry"
     OUTPUT_WAV="$TEMP_DIR/${golden_name}.wav"
@@ -407,25 +407,10 @@ for entry in "${CATALOG[@]}"; do
     fi
 
     echo "  Processing $label ($nam_file)..."
-
-    TEMP_RENDER_LOG="$TEMP_DIR/${golden_name}_v1_render.log"
-    render_status=0
-    "$RENDER_BIN" "$MODEL_PATH" "$STRESS_WAV" "$OUTPUT_WAV" > "$TEMP_RENDER_LOG" 2>&1 || render_status=$?
-    tail -1 "$TEMP_RENDER_LOG"
-    cat "$TEMP_RENDER_LOG" >> "$LOGS_DIR/render_v1.log"
-    rm -f "$TEMP_RENDER_LOG"
-    set -o pipefail
-    if [ "$render_status" -ne 0 ] || [ ! -f "$OUTPUT_WAV" ]; then
-        echo "  ERROR: Render failed for $label (exit=$render_status). Full log: $LOGS_DIR/render_v1.log"
-        continue
-    fi
-
-    # Convert WAV output → .golden.bin (Rust native replacement for Python block)
-    "$WAV_TO_GOLDEN" \
-        --input "$OUTPUT_WAV" \
-        --reference "$STRESS_WAV" \
-        --output "$GOLDEN_BIN" 2>&1
-
+    render_and_convert \
+        "$MODEL_PATH" "$STRESS_WAV" "$OUTPUT_WAV" "$GOLDEN_BIN" \
+        "$TEMP_DIR/${golden_name}_v1_render.log" "$LOGS_DIR/render_v1.log" \
+        "ERROR: Render failed for $label" || continue
 done
 
 # =============================================================================
@@ -478,24 +463,10 @@ for entry in "${CATALOG[@]}"; do
         v2_out_wav="$TEMP_DIR/${golden_name}_v2_${sr}.wav"
 
         echo "    $label @ ${sr} Hz (v2)..."
-
-        TEMP_RENDER_LOG="$TEMP_DIR/${golden_name}_v2_${sr}_render.log"
-        set +o pipefail
-        render_status=0
-        "$RENDER_BIN" "$MODEL_PATH" "$v2_wav" "$v2_out_wav" > "$TEMP_RENDER_LOG" 2>&1 || render_status=$?
-        tail -1 "$TEMP_RENDER_LOG"
-        cat "$TEMP_RENDER_LOG" >> "$LOGS_DIR/render_v2.log"
-        rm -f "$TEMP_RENDER_LOG"
-        set -o pipefail
-        if [ "$render_status" -ne 0 ] || [ ! -f "$v2_out_wav" ]; then
-            echo "    SKIP: render failed for $label @ ${sr} Hz (likely SR mismatch in C++ tool). Full log: $LOGS_DIR/render_v2.log"
-            continue
-        fi
-
-        "$WAV_TO_GOLDEN" \
-            --input "$v2_out_wav" \
-            --reference "$v2_wav" \
-            --output "$v2_golden" 2>&1
+        render_and_convert \
+            "$MODEL_PATH" "$v2_wav" "$v2_out_wav" "$v2_golden" \
+            "$TEMP_DIR/${golden_name}_v2_${sr}_render.log" "$LOGS_DIR/render_v2.log" \
+            "  SKIP: render failed for $label @ ${sr} Hz (likely SR mismatch in C++ tool)" || continue
     done
 done
 
@@ -558,7 +529,7 @@ echo ""
 echo "=== Golden vectors generated successfully ==="
 echo "  v1 files at $FIXTURES_DIR/:"
 for entry in "${CATALOG[@]}"; do
-    IFS=':' read -r _ golden_name _ ___ ___ <<< "$entry"
+    IFS=':' read -r _ golden_name _ _ _ _ <<< "$entry"
     [ -f "$FIXTURES_DIR/${golden_name}.bin" ] && echo "    ${golden_name}.bin"
 done
 for cpp_file in golden_cabsim_cpp_short.bin golden_cabsim_cpp_medium.bin \
@@ -567,7 +538,7 @@ for cpp_file in golden_cabsim_cpp_short.bin golden_cabsim_cpp_medium.bin \
 done
 echo "  v2 multi-SR files at $FIXTURES_DIR/:"
 for entry in "${CATALOG[@]}"; do
-    IFS=':' read -r _ golden_name label v2_scope ___ <<< "$entry"
+    IFS=':' read -r _ golden_name label _ _ _ <<< "$entry"
     count=0
     for sr_entry in "${V2_STRESS_WAVS[@]}"; do
         IFS=':' read -r sr _ <<< "$sr_entry"

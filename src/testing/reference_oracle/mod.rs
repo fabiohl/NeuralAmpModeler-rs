@@ -777,11 +777,9 @@ fn is_a2_model(model_data: &NamModelData) -> bool {
     {
         return false;
     }
-    // Condition_dsp models with an A1-style scalar activation route through the
-    // A1 WaveNet oracle path, matching the production builder's is_a2_shape
-    // routing. The A2 path would try to read A2-specific weights (FiLM, head1x1)
-    // that don't exist in A1-style models. The A1 oracle supports condition_dsp
-    // and multi-channel conditioning via oracle_wavenet_forward.
+    // Models with `condition_dsp` and non-`Tanh` activations (scalar `Tanh`
+    // models already returned `false` above) route through the A2 oracle path,
+    // matching `topology::a2::is_a2_shape`.
     if model_data.config.condition_dsp.is_some() {
         return true;
     }

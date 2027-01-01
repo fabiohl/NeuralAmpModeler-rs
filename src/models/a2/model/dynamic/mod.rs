@@ -283,6 +283,10 @@ impl WaveNetA2Dyn {
             Some(sub) => sub.memory_bytes() + self.condition_dsp_output.memory_bytes(),
             None => self.condition_dsp_output.memory_bytes(),
         };
+        #[cfg(target_arch = "aarch64")]
+        let cond_packed = self.cond_packed_scratch.memory_bytes();
+        #[cfg(not(target_arch = "aarch64"))]
+        let cond_packed = 0;
         layers
             + history
             + self.rechannel_w_f32.memory_bytes()
@@ -297,6 +301,7 @@ impl WaveNetA2Dyn {
             + self.mixin_scratch.memory_bytes()
             + self.l1x1_scratch.memory_bytes()
             + self.cond_scratch.memory_bytes()
+            + cond_packed
             + self.cond_blk_scratch.memory_bytes()
             + self.mixin_blk_scratch.memory_bytes()
             + self.act_blk_scratch.memory_bytes()

@@ -25,7 +25,6 @@ import math
 import struct
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
 
@@ -47,49 +46,6 @@ def generate_multitone(duration: float, sample_rate: int,
         value = 0.0
         for f in freqs:
             value += amp * math.sin(2.0 * math.pi * f * t)
-
-        # Quarter-sine fade in
-        if i < n_fade:
-            value *= math.sin(0.5 * math.pi * i / n_fade)
-        # Quarter-sine fade out
-        if i >= n_total - n_fade:
-            j = n_total - 1 - i
-            value *= math.sin(0.5 * math.pi * j / n_fade)
-
-        samples.append(float(value))
-
-    return samples
-
-
-def generate_chirp(duration: float, sample_rate: int,
-                   f_start: float, f_end: float) -> list[float]:
-    """Generate a linear chirp with quarter-sine fade in/out.
-
-    Parameters
-    ----------
-    duration : float
-        Duration in seconds.
-    sample_rate : int
-        Sample rate in Hz.
-    f_start : float
-        Start frequency in Hz.
-    f_end : float
-        End frequency in Hz.
-
-    Returns
-    -------
-    list[float]
-        f32 samples in [-1.0, 1.0].
-    """
-    n_total = int(duration * sample_rate)
-    n_fade = n_total // 10  # 10% fade in/out
-
-    samples = []
-    for i in range(n_total):
-        t = i / sample_rate
-        # Linear chirp instantaneous phase
-        phase = 2.0 * math.pi * (f_start * t + 0.5 * (f_end - f_start) * t * t / duration)
-        value = math.sin(phase)
 
         # Quarter-sine fade in
         if i < n_fade:

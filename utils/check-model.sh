@@ -5,34 +5,6 @@
 # Uso: utils/check-model.sh [-d|--dir <DIR>] [--json] [--manifest] [--release] [-h|--help] <arquivo|diretorio> [...]
 # Orçamento: 190
 set -x; PS4='+ ${BASH_SOURCE##*/}:${LINENO}: '
-#
-# check-model.sh — NAM Model Inspector
-#
-# Canonical model inspection tool for NeuralAmpModeler-rs.
-# Delegates format detection, topology analysis, DSP profile, and metadata
-# extraction to the official loader via the `inspect_model` example.
-#
-# Supports .nam (JSON) and .namb (binary) files natively.
-#
-# Usage:
-#   utils/check-model.sh [OPTIONS] <file.nam|.namb|directory> [...]
-#
-# Options:
-#   -d, --dir <DIR>  Recursively scan directory for compatible model files (.nam, .namb)
-#   --json           Emit machine-readable JSON instead of human-readable text
-#   --manifest       Batch mode: emit a JSON array with one entry per file
-#   --release        Build/run with release optimizations (recommended for large .namb files)
-#   --help, -h       Show this help message
-#
-# Examples:
-#   utils/check-model.sh model.nam
-#   utils/check-model.sh model.namb --json
-#   utils/check-model.sh -d models/
-#   utils/check-model.sh --dir=models/ --json
-#   utils/check-model.sh --manifest -d models/
-#   utils/check-model.sh --manifest models/*.nam models/*.namb
-#   utils/check-model.sh model.nam --release
-
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
