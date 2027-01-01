@@ -151,25 +151,15 @@ fn restore_all_to_full(
     );
 }
 
-#[inline(always)]
-pub(crate) fn configure_adaptive_model(
+#[inline(never)]
+fn configure_adaptive_model_active(
     model_l: &mut Option<Box<StaticModel>>,
     model_r: &mut Option<Box<StaticModel>>,
     sri_l: Option<&mut SriModelBank>,
     sri_r: Option<&mut SriModelBank>,
-    adaptive: &mut AdaptiveCompute,
+    adaptive: &AdaptiveCompute,
     rt_status: &RtStatusFlags,
 ) -> bool {
-    // If adaptive compute is disabled and no manual slimmable override is requested,
-    // restore any previously reduced models/banks to Full once, then stay zero-overhead.
-    if adaptive.mode() == AdaptiveComputeMode::Off && adaptive.slim_override() == SlimOverride::Auto
-    {
-        if adaptive.take_needs_full_restore() {
-            restore_all_to_full(model_l, model_r, sri_l, sri_r, adaptive, rt_status);
-        }
-        return false;
-    }
-
     // A bank attached to a channel owns that channel's model: drive the bank
     // and leave the legacy slot alone (it is not processed in that mode).
     let legacy_l = if sri_l.is_some() {
@@ -214,4 +204,26 @@ pub(crate) fn configure_adaptive_model(
         rt_status,
     );
     false
+}
+
+#[inline(always)]
+pub(crate) fn configure_adaptive_model(
+    model_l: &mut Option<Box<StaticModel>>,
+    model_r: &mut Option<Box<StaticModel>>,
+    sri_l: Option<&mut SriModelBank>,
+    sri_r: Option<&mut SriModelBank>,
+    adaptive: &mut AdaptiveCompute,
+    rt_status: &RtStatusFlags,
+) -> bool {
+    // If adaptive compute is disabled and no manual slimmable override is requested,
+    // restore any previously reduced models/banks to Full once, then stay zero-overhead.
+    if adaptive.mode() == AdaptiveComputeMode::Off && adaptive.slim_override() == SlimOverride::Auto
+    {
+        if adaptive.take_needs_full_restore() {
+            restore_all_to_full(model_l, model_r, sri_l, sri_r, adaptive, rt_status);
+        }
+        return false;
+    }
+
+    configure_adaptive_model_active(model_l, model_r, sri_l, sri_r, adaptive, rt_status)
 }
